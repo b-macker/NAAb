@@ -7390,6 +7390,19 @@ static NaabVal agentFanOut(std::vector<NaabVal>& args) {
 // Returns the final response. Intermediate responses stored in handle history.
 // ============================================================================
 
+// A242: a message the engine sends to an agent on the program's behalf, built
+// from an earlier reply, answers to the taint sinks a direct agent.send() of
+// the same value answers to. The VM checks a stdlib call's arguments at the
+// call; an internal agentSend() passes no such check. A reply is tainted
+// exactly when agentSend() marks it so -- whenever taint tracking is on -- and
+// the decision is the VM's own (checkTaintedValueAtSink(), sink "agent.send").
+static void checkAgentMessageSink(const std::string& label) {
+    auto* ge = governance::GovernanceEngine::getCurrent();
+    if (!ge || !ge->isActive() || !ge->getRules().taint_tracking.enabled) return;
+    std::string terr = ge->checkTaintedValueAtSink(label, "agent.send", "", 0);
+    if (!terr.empty()) throw std::runtime_error(terr);
+}
+
 static NaabVal agentPipeline(std::vector<NaabVal>& args) {
     if (args.size() < 2) {
         throw std::runtime_error(
@@ -7480,6 +7493,10 @@ static NaabVal agentPipeline(std::vector<NaabVal>& args) {
     std::vector<NaabVal> stage_traces;
 
     for (size_t i = 0; i < handles.size(); i++) {
+        // A242: every stage after the first is sent the previous stage's reply.
+        if (i > 0) {
+            checkAgentMessageSink(fmt::format("stage {} message of 'agent.pipeline()'", i));
+        }
         std::vector<NaabVal> send_args = {handles[i], NaabVal::makeString(current_message)};
         try {
             last_response = agentSend(send_args);
