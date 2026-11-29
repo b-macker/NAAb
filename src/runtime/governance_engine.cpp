@@ -9844,19 +9844,23 @@ std::string GovernanceEngine::checkAdmission(const std::string& agent_config) {
                 lookupRationale("exposure_tracking"), "", ""));
     }
 
-    // Project: would this agent push unique count over threshold?
+    // A243: the agent handles made so far, the number agent.create() refuses
+    // the next one at. This compared the config NAMES that had acted
+    // (unique_agents_), so several handles of one config counted once, and
+    // after a reload lowered the limit below the handles already made, sends
+    // went on. A handle is made only under the limit, so this refuses only
+    // when the limit has been lowered since.
     if (cfg.max_unique_agents > 0) {
-        std::lock_guard<std::mutex> lock(exposure_mutex_);
-        bool is_new = unique_agents_.find(agent_config) == unique_agents_.end();
-        if (is_new && static_cast<int>(unique_agents_.size()) + 1 > cfg.max_unique_agents) {
+        const int handles = agentHandlesCreated();
+        if (handles > cfg.max_unique_agents) {
             clearTrace();
-            addTrace(fmt::format("admission_denied: agent '{}' would exceed unique agent limit {}",
-                agent_config, cfg.max_unique_agents));
+            addTrace(fmt::format("admission_denied: {} agent handles exceed the limit {}",
+                handles, cfg.max_unique_agents));
             return enforce("exposure_tracking", cfg.level,
                 formatError(cfg.level,
-                    fmt::format("Admission denied — new agent would exceed unique agent limit\n\n"
-                        "  Projected: {}\n  Limit: {}\n  Agent: {}\n",
-                        unique_agents_.size() + 1, cfg.max_unique_agents, agent_config),
+                    fmt::format("Admission denied — more agent handles than the limit allows\n\n"
+                        "  Agent handles: {}\n  Limit: {}\n  Agent: {}\n",
+                        handles, cfg.max_unique_agents, agent_config),
                     "", "exposure_tracking",
                     lookupRationale("exposure_tracking"), "", ""));
         }

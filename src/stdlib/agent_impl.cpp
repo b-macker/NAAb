@@ -1571,8 +1571,9 @@ static NaabVal agentCreate(std::vector<NaabVal>& args) {
         // a program could catch it and nothing was recorded. Where enforce()
         // returns, the agent is still not created.
         int max_agents = engine->getRules().exposure_tracking.max_unique_agents;
-        if (max_agents > 0 && static_cast<int>(s_trackers.size()) >= max_agents) {
-            const int active = static_cast<int>(s_trackers.size());
+        // A243: the engine's count of handles made, which admission reads too.
+        if (max_agents > 0 && engine->agentHandlesCreated() >= max_agents) {
+            const int active = engine->agentHandlesCreated();
             lock.unlock();  // enforce() records, reports and may run a hook
             engine->refuseAgentCreation(active, max_agents);
             throw std::runtime_error(
@@ -1584,6 +1585,7 @@ static NaabVal agentCreate(std::vector<NaabVal>& args) {
         }
 
         handle_id = ++s_handle_counter;
+        engine->noteAgentHandleCreated();  // A243: under s_agent_mutex, with the check above
         std::string nonce_input = std::to_string(handle_id) + ":" + config_name + ":" +
             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
         nonce = security::CryptoUtils::hmacSha256(nonce_input, s_process_secret);

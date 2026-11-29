@@ -1886,7 +1886,7 @@
     { "language": "javascript", "required": "18", "level": "advisory" }
   ],
 
-  "_comment_exposure_tracking": "Exposure Tracking — aggregate autonomous agent action volume monitoring. max_pipeline_depth limits nested agent.pipeline() depth (0 = unlimited). checkpoint_cooldown_turns enforces mandatory pause after reality checkpoint fires (trading halt analog). min_capability_utilization requires minimum ratio of exercised/granted capabilities after utilization_check_after_turns turns.",
+  "_comment_exposure_tracking": "Exposure Tracking — aggregate autonomous agent action volume monitoring. max_unique_agents counts agent HANDLES created this run (every agent.create(), two handles of one agent count twice): agent.create() refuses the next one at the limit, and the admission check before a send refuses once a reload has lowered the limit below the handles already made (A243). max_pipeline_depth limits nested agent.pipeline() depth (0 = unlimited). checkpoint_cooldown_turns enforces mandatory pause after reality checkpoint fires (trading halt analog). min_capability_utilization requires minimum ratio of exercised/granted capabilities after utilization_check_after_turns turns.",
   "exposure_tracking": {
     "enabled": false,
     "max_autonomous_actions": 50,

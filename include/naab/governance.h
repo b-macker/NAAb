@@ -4555,6 +4555,11 @@ public:
     std::string recordAutonomousAction(const std::string& agent_config);
     int getAutonomousActionCount() const;
     size_t getUniqueAgentCount() const;
+    // A243: exposure_tracking.max_unique_agents counts agent HANDLES, at both
+    // of its sites -- agent.create() and the admission check before a send --
+    // so the two read one number. agentCreate() reports each handle it makes.
+    void noteAgentHandleCreated() { agent_handles_created_.fetch_add(1, std::memory_order_relaxed); }
+    int agentHandlesCreated() const { return agent_handles_created_.load(std::memory_order_relaxed); }
     std::string checkBehavioralSequence(const governance::SequenceMatchResult& match);
     std::string checkPreExecution(governance::RuntimeEventType type,
                                    const std::string& detail,
@@ -4863,7 +4868,8 @@ private:
 
     // Exposure tracking: aggregate autonomous action counters
     std::atomic<int> autonomous_actions_{0};
-    std::unordered_set<std::string> unique_agents_;
+    std::unordered_set<std::string> unique_agents_;  // names that acted (display only)
+    std::atomic<int> agent_handles_created_{0};      // A243: what the limit counts
     // Per-handle pipeline depth — authoritative across worker threads
     std::unordered_map<int, int> pipeline_depths_;
     mutable std::mutex exposure_mutex_;         // guards unique_agents_ + pipeline_depths_
