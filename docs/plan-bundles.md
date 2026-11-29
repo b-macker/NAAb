@@ -26,6 +26,7 @@ A **bundle** is one branch, one pull request and one validated push. **Confirm a
 | 20: run history -- what NAAb refused, what helped, what agents claimed | merged, five PRs by the owner's decisions (2026-11-21): PR 1 #394 (rebuilt after Bundle 19 PR 2, #393, which overlapped it), PR 2 #395, PR 3 #396, PR 4 #397, PR 5 #398 (`abf2c4cd`). After it, A209 in its own PR, #399 (`31c90c23`) | Bundle 20 below |
 | 21: what governs this -- govern.json, CLAUDE.md and the setup files, read honestly | merged, three PRs; scope confirmed by the owner (2026-11-23). PR 1 #400 (`0bfa212c`), PR 2 #404 (`d55ddbf8`), PR 3 and `naab-gov context` as one PR by the owner's decision (2026-11-28), #406 (`4cdfa5ee`): A236 and A237 fixed. The MCP `naab_guidance` tool moved to Bundle 22 (the owner's decision, 2026-11-28) | Bundle 21 below |
 | 22: nothing sits unused -- governance tools used at the moment they matter | investigation first; added by the owner (2026-11-28), the MCP `naab_guidance` tool folded in the same day | Bundle 22 below |
+| 23: pipeline shapes -- the engine holds a multi-step agent pipeline's record and decides its transitions | added by the owner (2026-11-29); Phase 0 done (A241-A245 recorded); four PRs, scope confirmed the same day: PR 1 fixes A241-A245, PR 2 shapes, PR 3 the trail checked, PR 4 measured | Bundle 23 below |
 
 Outside the bundles: A92 (the cycle collector cleared lists another engine was using) was fixed in #350 (`96a129b1`). A145 and A146 (node 24: the child memory budget, TypeScript's flags, and the runtime-pin message) were fixed in #366 (`97dab417`). The bundle plan itself was recorded in #351 (`86fc33c9`). Release 2.0.2 (CHANGELOG `[2.0.2]`) carries everything merged from #350 to #387; like 2.0.1, its tag is put on the merged release commit.
 
@@ -498,6 +499,54 @@ Added to the plan by the owner (2026-11-28): "Don't like things just sitting aro
 **Decisions waiting for the owner, each with a recommendation (2026-11-28):** contract counterexamples at run time -- recommended no: the search runs the program's functions, so keep it in CI where `patch-check` runs it, and show the failing clause's inputs at run time; `patch-check` in CI as a report first.
 
 **Not taken:** a line that names a tool without using it (the owner's direction).
+
+## Bundle 23 -- pipeline shapes: the engine holds the record, writes each field from its owner, and decides every transition
+
+Added to the plan by the owner (2026-11-29), from a proposal for declarative pipeline "shapes" in `govern.json`: a typed shared record, stages bound to actors (`agent:NAME` or `fn:NAME`), per-stage reads and writes, transitions with visit caps, `requires`/`ensures` clauses, invalidation of fields derived from a value that changed, contract-first prompting, and a hand-off trail. NAAb governs each agent turn and each function; it did not govern the line between them.
+
+**Decisions (the owner, 2026-11-29):**
+1. The engine runs the graph: one call, `agent.run_shape(name, inputs)`; each run's record is a local of that call, never held by the program (the A211 reason: state a program holds is state it can forge).
+2. An agent stage is sent the schema of what it must write and the values it reads, never the clause text (Bundle 21's rule on what a model is shown).
+3. A bad actor output is refused through `enforce()` at `shapes.level` (default hard); at every level the bad write never enters the record.
+4. The proposal's keys all stay (`inject_prompt`, `invalidate_downstream`, `immutable`, `allow_extra_fields`, `required_at_entry`), each with a meaning that changes behaviour, a strict default and an absent/false/true test.
+5. Shape actors are exclusive (`shapes.exclusive_actors`, default true): an agent config a shape names can be created and driven only by `agent.run_shape`, so a script cannot skip the tester by talking to the publisher.
+6. One handle per (shape, agent actor), kept across runs: each run clears its conversation and keeps its drift state.
+7. A244: a declared `fn` name cannot be reassigned, on both engines, in every mode.
+8. A241: `output_contract` refusals go through `enforce()` at a new `agents.<name>.output_contract.level`, default `detect`.
+9. A242: each stage-to-stage send in `agent.pipeline` is checked against the configured taint sinks.
+10. A243: `max_unique_agents` counts agent handles at both of its sites.
+
+**Phase 0 (2026-11-29, master `62ed81ee`):**
+- *History* (full clone): no pipeline-state design was ever built or rejected (screened). The decided precedents are A139 (an inert `orchestra` section removed), Bundle 11 ("NAAb expressions, not a declarative form") and Bundle 21 (what a model is shown).
+- *The gaps reproduce* (observed, stub, enforce, each beside its control):
+  - R1: a script's `agent.record_validation(h, true)` with no test run writes the same event types as an honest run.
+  - R2: a pass recorded for v1 ships a rewritten v2 that fails its tests.
+  - R3: `{"candidate_code": ""}` passes a JSON output contract and reaches the publisher with no tester.
+  - R4: a loop stops at a handle's `max_turns` (50), but a script that renews handles keeps going; there is no per-stage cap.
+  - R5: a prompt and a contract that disagree are found only after a paid call.
+  - R6: telemetry names the agent of a failure, not a stage, field or hand-off.
+- *Findings:* A241-A245 (`docs/open-investigations.md`).
+
+**PRs, in order:**
+- **PR 1 -- the Phase 0 findings fixed:** A244 first (it also protects a shape's fn actors and their callees), then A241, A242, A243, A245.
+- **PR 2 -- shapes end to end:**
+  - the clause compiler factored, with a bytecode golden captured from master first;
+  - the pure core (`include/naab/shape.h`), test-first, with a property test;
+  - the config plumbing;
+  - `agent.run_shape`, exclusivity and handle lifetime;
+  - `PIPELINE_*` telemetry and an end-of-run line;
+  - `examples/shape_pipeline/` and `tests/governance_v4/test_shapes.sh`.
+- **PR 3 -- the trail, checked:** `naab-gov replay` re-derives a run's transitions and invalidations from telemetry; `naab-gov context shape:NAME`.
+- **PR 4 -- measured:**
+  - `examples/agent_harness` converted, counting what the shape replaces and what it cannot;
+  - an adversarial run rewarded for shipping untested or forged output;
+  - one llm-bridge session.
+
+**Limits, stated where the claims are made:**
+- A shape enforces the process, not the quality of a test: a field bound to `fn:run_tests` is as honest as that function's code and its contracts.
+- `inputs` are what the script passes.
+- Polyglot code in an fn actor is bounded by the sandbox only (CONTRA-013).
+- Runs need the VM.
 
 ## Not bundled (open, the owner's call)
 
