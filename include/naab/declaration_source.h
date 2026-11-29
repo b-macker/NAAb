@@ -133,5 +133,45 @@ inline std::string declarationText(const std::vector<std::string>& lines, int li
     return body;
 }
 
+// The name a line declares: `fn NAME` (a whole word after `fn` and
+// whitespace, as declaresFunction() reads it) gives NAME; a line whose first
+// word is `main` followed by `{` or whitespace gives "main", the name the
+// per-declaration checks use for the main block. Otherwise "".
+inline std::string declaredName(const std::string& ln) {
+    for (size_t p = ln.find("fn"); p != std::string::npos; p = ln.find("fn", p + 1)) {
+        if (p > 0 && isIdentChar(ln[p - 1])) continue;
+        size_t q = p + 2;
+        if (q >= ln.size() || (ln[q] != ' ' && ln[q] != '\t')) continue;
+        while (q < ln.size() && (ln[q] == ' ' || ln[q] == '\t')) ++q;
+        size_t r = q;
+        while (r < ln.size() && isIdentChar(ln[r])) ++r;
+        if (r > q) return ln.substr(q, r - q);
+    }
+    size_t q = ln.find_first_not_of(" \t");
+    if (q != std::string::npos && ln.compare(q, 4, "main") == 0) {
+        const size_t r = q + 4;
+        if (r == ln.size() || ln[r] == '{' || ln[r] == ' ' || ln[r] == '\t') return "main";
+    }
+    return "";
+}
+
+// A240: the innermost declaration whose text (declarationText(), as the
+// per-declaration checks take it) holds 1-based line `at`. Returns the
+// declaring line (1-based) and sets `name` ("main" for the main block, "" for
+// none); 0 when no declaration holds it.
+inline int enclosingDeclaration(const std::vector<std::string>& lines, int at, std::string& name) {
+    name.clear();
+    if (at <= 0 || at > static_cast<int>(lines.size())) return 0;
+    for (int i = at; i >= 1; --i) {
+        const std::string n = declaredName(lines[static_cast<size_t>(i - 1)]);
+        if (n.empty()) continue;
+        const std::string text = declarationText(lines, i, n == "main" ? "" : n);
+        int count = 0;
+        for (char c : text) if (c == '\n') ++count;
+        if (i + count - 1 >= at) { name = n; return i; }
+    }
+    return 0;
+}
+
 }  // namespace source
 }  // namespace naab

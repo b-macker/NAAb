@@ -2179,7 +2179,7 @@ std::string GovernanceEngine::enforce(
 
         case EnforcementLevel::HARD:
             g_governance_hard_block = true;
-            emitRefusalAttestation(rule_name, level, "hard", violation_message);
+            emitRefusalAttestation(rule_name, level, "hard", violation_message, my_record);
             fireHook(rules().hooks.on_violation, {
                 {"rule_name", rule_name}, {"level", "hard"},
                 {"file", checkFile()},
@@ -2192,7 +2192,7 @@ std::string GovernanceEngine::enforce(
             // Same detection as HARD, but throws catchable std::runtime_error.
             // NAAb try/catch CAN catch this — used for governance tests that
             // verify violation detection without being killed.
-            emitRefusalAttestation(rule_name, level, "detect", violation_message);
+            emitRefusalAttestation(rule_name, level, "detect", violation_message, my_record);
             fireHook(rules().hooks.on_violation, {
                 {"rule_name", rule_name}, {"level", "detect"},
                 {"file", checkFile()},
@@ -2211,7 +2211,7 @@ std::string GovernanceEngine::enforce(
                 return "";
             }
             g_governance_hard_block = true;
-            emitRefusalAttestation(rule_name, level, "approval_denied", violation_message);
+            emitRefusalAttestation(rule_name, level, "approval_denied", violation_message, my_record);
             fireHook(rules().hooks.on_violation, {
                 {"rule_name", rule_name}, {"level", "approval_denied"},
                 {"file", checkFile()},
@@ -2228,7 +2228,7 @@ std::string GovernanceEngine::enforce(
                 // Require reason if configured — block silently if missing
                 if (rules().require_override_reason && override_reason_.empty()) {
                     g_governance_hard_block = true;
-                    emitRefusalAttestation(rule_name, level, "soft_missing_reason", violation_message);
+                    emitRefusalAttestation(rule_name, level, "soft_missing_reason", violation_message, my_record);
                     throw GovernanceHardError(refusalShown(violation_message));
                 }
                 // Log override with provenance
@@ -2267,7 +2267,7 @@ std::string GovernanceEngine::enforce(
                         "\n  Governance level is HIGH: advisory findings are enforced\n"
                         "  as blocks at this level. Execution stops here.\n";
                 }
-                emitRefusalAttestation(rule_name, level, "soft_no_override", soft_msg);
+                emitRefusalAttestation(rule_name, level, "soft_no_override", soft_msg, my_record);
                 fireHook(rules().hooks.on_violation, {
                     {"rule_name", rule_name},
                     {"level", level_promoted ? "soft_promoted" : "soft"},
@@ -2350,7 +2350,7 @@ std::string GovernanceEngine::enforce(
                     rule_name.c_str(), occ_copy, esc.soft_after);
                 adv_lock.unlock();  // release before attestation (avoids deadlock)
                 emitRefusalAttestation(rule_name, EnforcementLevel::HARD,
-                    "advisory_escalation", escalation_msg);
+                    "advisory_escalation", escalation_msg, my_record);
                 fireHook(rules().hooks.on_violation, {
                     {"rule_name", rule_name}, {"level", "advisory_escalated"},
                     {"occurrence", std::to_string(occ_copy)},
@@ -8057,6 +8057,21 @@ GovernanceMode GovernanceEngine::modeUnderEnvironment(const std::string& env_nam
     auto mk = it->second.find("mode");
     if (mk == it->second.end()) return m;
     return modeAfterEnvironment(m, mk->second);
+}
+
+std::vector<std::string> GovernanceEngine::unsetKeyVariableSettings() const {
+    const auto& r = rules();
+    std::vector<std::string> out;
+    const auto& tt = r.telemetry_output.tamper_evidence;
+    if (r.telemetry_output.enabled && tt.enabled && tt.key_variable_unset && tt.hmac_key.empty())
+        out.push_back("telemetry.tamper_evidence.hmac_key_env");
+    const auto& at = r.audit.tamper_evidence;
+    if (r.audit.level != "none" && at.enabled && at.key_variable_unset && at.hmac_key.empty())
+        out.push_back("audit.tamper_evidence.hmac_key_env");
+    const auto& pv = r.audit.provenance;
+    if (pv.sign_records && pv.key_variable_unset && pv.signing_key.empty())
+        out.push_back("audit.provenance.signing_key_env");
+    return out;
 }
 
 // Lays the environment env_name over target_rules. Returns false when the

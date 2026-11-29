@@ -1079,6 +1079,18 @@ std::string naab::cli::generateGovernJson(const GovernanceInitConfig& config) {
             "telemetry and records whether a refusal was repaired. It never changes a "
             "verdict by itself. See it with: naab-gov history telemetry.jsonl";
         root["history"]["enabled"] = true;
+        // Bundle 22 PR 1 (the owner's decision of 2026-11-29): the history
+        // also speaks at a refusal. Its guidance source has one section per
+        // rule earlier runs refused, which the automatic violation route
+        // shows at the terminal when that rule refuses again -- which
+        // function was refused before and which later passed. Engine-written
+        // facts only, shape-checked; it reads no path, URL or program.
+        root["_comment_guidance"] =
+            "Guidance from the run history: when a rule refuses, the refusal also "
+            "shows what earlier runs of this project refused under that rule and "
+            "what later passed. Engine-written facts only. Add sources (a playbook "
+            "file, a database) beside it to deliver your own project knowledge.";
+        root["guidance"]["sources"] = nlohmann::json::array({{{"type", "history"}}});
     }
 
     // ── meta ───────────────────────────────────────────────────────
@@ -1490,7 +1502,15 @@ bool naab::cli::writeGovernJson(const std::string& path,
     fmt::print("  Capabilities: {} | Scanner: {}\n",
         cap_desc, config.scanner_enabled ? "enabled" : "disabled");
     fmt::print("  Sandbox: {}\n", kStandardSandboxNote);
-    fmt::print("  Run history: on (telemetry.jsonl, chained; naab-gov history telemetry.jsonl)\n");
+    fmt::print("  Run history: on (telemetry.jsonl, chained; naab-gov history telemetry.jsonl),\n"
+               "    shown at a refusal through the history guidance source\n");
+    if (config.strictness == StrictnessPreset::PARANOID) {
+        // A239: a run refuses when the key variable a key setting names is
+        // not set, so say which one before the first run does.
+        fmt::print("  Signing: records are signed with the key file NAAB_SIGNING_KEY names.\n"
+                   "    Set it before a run (naab-lang --keygen PATH makes one); a run is\n"
+                   "    refused without it.\n");
+    }
 
     return true;
 }

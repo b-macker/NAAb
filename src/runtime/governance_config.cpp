@@ -3049,6 +3049,8 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
                 const char* env_val = std::getenv(env_name.c_str());
                 if (env_val && env_val[0] != '\0') {
                     rules_.audit.tamper_evidence.hmac_key = env_val;
+                } else if (!env_name.empty()) {
+                    rules_.audit.tamper_evidence.key_variable_unset = true;   // A239
                 }
             }
         }
@@ -3075,6 +3077,8 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
                 if (!env_name.empty()) rules_.key_env_names.push_back(env_name);  // A33(b)
                 const char* env_val = std::getenv(env_name.c_str());
                 if (env_val) rules_.audit.provenance.signing_key = env_val;
+                if (!env_name.empty() && (!env_val || env_val[0] == '\0'))
+                    rules_.audit.provenance.key_variable_unset = true;   // A239
             }
         }
     }
@@ -4058,6 +4062,8 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
                 if (!env_name.empty()) rules_.key_env_names.push_back(env_name);  // A33(b)
                 const char* env_val = std::getenv(env_name.c_str());
                 if (env_val) rules_.telemetry_output.tamper_evidence.hmac_key = env_val;
+                if (!env_name.empty() && (!env_val || env_val[0] == '\0'))
+                    rules_.telemetry_output.tamper_evidence.key_variable_unset = true;   // A239
             }
         }
         if (tel.contains("decision_snapshots") && tel["decision_snapshots"].is_boolean())

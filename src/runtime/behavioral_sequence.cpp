@@ -1944,6 +1944,14 @@ bool ContextDriftAnalyzer::recordTurn(int handle_id, int turn_number,
         }
         // Consume the latched result — one validation outcome per turn.
         state.has_validation_result = false;
+    } else if (state.has_validation_result) {
+        // A203: with S22 off nothing scores the result, but it is consumed
+        // all the same, one per turn, as S24's latch is. Left latched, a
+        // recorded failure was never cleared, so every later pass was
+        // reported as not applied for the rest of the run. Nothing is
+        // charged or credited here: last_consumed_validation_failed is left
+        // as it is, so no recovery credit is owed for a failure never charged.
+        state.has_validation_result = false;
     }
 
     // Signal 24 (Bundle 20 PR 5): a claim a failed validation contradicts.
