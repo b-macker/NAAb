@@ -620,7 +620,8 @@ void GovernanceEngine::emitRefusalAttestation(
     const std::string& rule_name,
     EnforcementLevel level,
     const std::string& enforcement_path,
-    const std::string& violation_message) {
+    const std::string& violation_message,
+    uint64_t record_id) {
 
     // Always increment refusal counter (even without provenance — visible in dashboard/health)
     {
@@ -675,11 +676,19 @@ void GovernanceEngine::emitRefusalAttestation(
     ev["violation_message"] = violation_message.size() > 500
         ? violation_message.substr(0, 500) + "..."
         : violation_message;
-    // Include rationale and decision trace from the CheckResult just pushed
+    // Include rationale and decision trace from this refusal's own CheckResult
+    // (A204). results_mutex_ was released after enforce() pushed it, so back()
+    // can be another thread's result by now (async fns, agent.batch) -- the
+    // shape A65 fixed in the escalation branch. Searched from the back; an
+    // evicted record contributes nothing.
     {
         std::lock_guard<std::mutex> lock(results_mutex_);
-        if (!check_results_.empty()) {
-            const auto& last = check_results_.back();
+        const CheckResult* mine = nullptr;
+        for (auto it = check_results_.rbegin(); it != check_results_.rend(); ++it) {
+            if (it->record_id == record_id) { mine = &*it; break; }
+        }
+        if (mine) {
+            const auto& last = *mine;
             if (!last.rationale.empty()) ev["rationale"] = last.rationale;
             if (!last.decision_trace.empty()) {
                 ev["decision_trace"] = nlohmann::json::array();

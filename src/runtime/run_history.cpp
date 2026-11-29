@@ -278,6 +278,12 @@ const char* const kResetFileShorter =
     "the telemetry file is shorter than when the history was written";
 const char* const kResetCarryGone =
     "the telemetry file no longer holds the history it was anchored to";
+// A238: the anchored carry is still in the file, at its offset and with the
+// anchored hash, but its own hash does not recompute. That is what a changed
+// chain key looks like, and also an edited line; the reader cannot tell the
+// two apart, so the reason names both. The line is still never used.
+const char* const kResetCarryUnverified =
+    "the history's anchor line does not verify: the chain key changed, or the line was edited";
 
 std::string str(const json& o, const char* k) {
     auto it = o.find(k);
@@ -472,7 +478,18 @@ RunHistory readRunHistory(const std::string& telemetry_path,
                 have_carry = true;
                 h.from_anchor = true;
             } else {
+                // A238: name the case. A carry that is there, under the
+                // anchored hash, and fails only its own verification is a key
+                // change or an edit; anything else is a file that no longer
+                // holds the carry the anchor names.
                 h.reset_reason = kResetCarryGone;
+                if (!lines.empty() && lines[0].text.size() <= naab::evidence::kMaxTelemetryLineBytes &&
+                    naab::evidence::jsonNestingWithin(lines[0].text, naab::evidence::kMaxJsonDepth)) {
+                    json raw = json::parse(lines[0].text, nullptr, false);
+                    if (raw.is_object() && str(raw, "event_type") == "HISTORY_CARRY" &&
+                        !carry_hash.empty() && str(raw, "hash") == carry_hash)
+                        h.reset_reason = kResetCarryUnverified;
+                }
                 lines.clear();
             }
         }
@@ -626,7 +643,8 @@ std::string carryTalliesJson(const std::vector<naab::guidance::SectionTally>& ta
 
 bool knownResetReason(const std::string& reason) {
     return reason == kResetAnchorUnreadable || reason == kResetFileGone ||
-           reason == kResetFileShorter || reason == kResetCarryGone;
+           reason == kResetFileShorter || reason == kResetCarryGone ||
+           reason == kResetCarryUnverified;
 }
 
 HistoryReport readHistoryReport(const std::string& telemetry_path,

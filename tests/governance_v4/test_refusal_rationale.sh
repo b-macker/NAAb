@@ -259,7 +259,12 @@ fi
 KEYVAR="NAAB_RR_CHAIN_KEY"
 TEL='"telemetry":{"enabled":true,"output_file":"t.jsonl","tamper_evidence":{"enabled":true,"hmac_key_env":"'"$KEYVAR"'"}},'
 d="$TEST_TMP/rr08"
+# The variable is set: a key setting whose variable is not set refuses the run
+# under enforce before anything runs (A239), and this arm is about the refusal
+# the program reaches.
+export NAAB_RR_CHAIN_KEY="rr08-key-$RANDOM-$RANDOM"
 arm "$d" "$(env_cfg ',"rationale":"the chain key lives in '"$KEYVAR"'"' "$TEL")" "$ENV_PROG"
+unset NAAB_RR_CHAIN_KEY
 if [ "$(rc "$d")" = 3 ] && has "$d" "  Why: (the project's reason for this rule is not shown" && ! has "$d" "$KEYVAR"; then
     pass "RR-08" "a rationale naming the chain key's variable is not shown, and the name is nowhere in the output"
 else

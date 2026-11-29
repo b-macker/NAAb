@@ -1834,6 +1834,46 @@ int main(int argc, char** argv) {
             naab::exitProcess(4);
         }
 
+        // A239 (the owner's decision of 2026-11-28): govern.json asks for keyed
+        // evidence -- a keyed telemetry or audit chain, signed attestations --
+        // through a variable that is not set. The key would be empty, and the
+        // evidence written unkeyed or unsigned without a word. Under enforce
+        // the run is refused before anything runs or is written (exit 4); in
+        // audit and off, one warning. "Under enforce" is judged as for
+        // --tree-walk below: with --env, and with governance.default_env.
+        // The setting is named, never the variable's name or value.
+        if (gov_loaded) {
+            const auto unset = shared_governance.unsetKeyVariableSettings();
+            if (!unset.empty()) {
+                using naab::governance::GovernanceMode;
+                const std::string& default_env = shared_governance.getRules().default_env;
+                const bool enforced =
+                    shared_governance.modeUnderEnvironment(governance_env) == GovernanceMode::ENFORCE ||
+                    shared_governance.modeUnderEnvironment(
+                        governance_env.empty() ? default_env : governance_env) == GovernanceMode::ENFORCE;
+                std::string names;
+                for (const auto& u : unset) names += "    " + u + "\n";
+                if (enforced) {
+                    fprintf(stderr,
+                        "Error: govern.json asks for keyed evidence, and the key is not set\n\n"
+                        "  Got: a key setting whose variable is not set:\n%s"
+                        "  Expected: the variable set to the key before the run\n\n"
+                        "  Help:\n"
+                        "  - Without the key the evidence would be written unkeyed or\n"
+                        "    unsigned. Nothing was run.\n"
+                        "  - Set the variable the setting names (for signing, to the path\n"
+                        "    of the key file), or remove the setting from govern.json.\n",
+                        names.c_str());
+                    fflush(nullptr);
+                    naab::exitProcess(4);
+                }
+                fprintf(stderr,
+                    "[governance] Warning: a key setting names a variable that is not set,\n"
+                    "  so its evidence is written unkeyed or unsigned in this run:\n%s",
+                    names.c_str());
+            }
+        }
+
         // Replay the caller's earlier events before anything runs. Unreadable
         // history refuses the run: running without it would under-detect.
         if (!event_seed.empty() && gov_loaded &&
