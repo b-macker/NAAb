@@ -3059,7 +3059,8 @@ std::string GovernanceEngine::checkIntentValidation(
 }
 
 std::string GovernanceEngine::checkIncompleteLogic(const std::string& code, int line, const std::string& source_file,
-                                                   bool code_starts_at_line) {
+                                                   bool code_starts_at_line,
+                                                   const std::string* whole_source) {
     auto& cfg = rules().code_quality.no_incomplete_logic;
     if (!cfg.enabled) return "";
     clearTrace();
@@ -3097,6 +3098,22 @@ std::string GovernanceEngine::checkIncompleteLogic(const std::string& code, int 
         const int at = matchLine(line, code, pos, code_starts_at_line);
         std::optional<ScopedCheckContext> at_ctx;  // recorded where printed (A76(b))
         if (code_starts_at_line && line > 0) at_ctx.emplace(checkFile(), at);
+        // A240: the whole-source check refuses before the function-body scan
+        // can, so its refusal names the declaration the line sits in -- the
+        // text, name and file that scan would have used -- or the run history
+        // never remembers it. The verdict is unchanged; only the subject.
+        std::string subject_name, subject_text;
+        std::optional<ScopedCheckSubject> subject_scope;
+        if (whole_source && history_active_.load() && code_starts_at_line && line == 1 && at > 0) {
+            const auto lines = naab::source::splitLines(*whole_source);
+            const int decl = naab::source::enclosingDeclaration(lines, at, subject_name);
+            if (decl > 0) {
+                subject_text = naab::source::declarationText(
+                    lines, decl, subject_name == "main" ? "" : subject_name);
+                if (!subject_text.empty())
+                    subject_scope.emplace(buildCheckSubject(subject_name, subject_text, source_file));
+            }
+        }
         return enforce("code_quality.no_incomplete_logic", cfg.level,
             formatError(cfg.level, fmt::format("Incomplete logic detected: \"{}\"", found),
                 at > 0 ? fmt::format("line {}", at) : "", "code_quality.no_incomplete_logic",
@@ -4887,7 +4904,7 @@ std::string GovernanceEngine::checkNaabSourceText(const std::string& source,
                                    /*code_starts_at_line=*/true);
         }
         if (!err.empty()) return err;
-        return checkIncompleteLogic(source, 1, source_file, /*code_starts_at_line=*/true);
+        return checkIncompleteLogic(source, 1, source_file, /*code_starts_at_line=*/true, &source);
     });
 }
 

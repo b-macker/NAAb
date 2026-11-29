@@ -1084,6 +1084,10 @@ struct TamperEvidenceConfig {
     std::string chain_genesis = "NAAB-GOVERNANCE-GENESIS";
     std::string hmac_key;      // HMAC-SHA256 key; empty = plain SHA-256 fallback
     std::string hmac_key_env;  // Env var name to read key from (preferred over literal)
+    // A239: govern.json named a key variable (`hmac_key_env`) that was not set,
+    // or set to the empty string, when the config was read. Copied with the
+    // section by an `extends` merge, as the key itself is.
+    bool key_variable_unset = false;
 };
 
 struct LogEventsConfig {
@@ -1114,6 +1118,7 @@ struct ProvenanceConfig {
     bool sign_records = false;
     std::string signing_key;
     std::string signing_key_env;  // env var for signing key path (preferred)
+    bool key_variable_unset = false;  // A239: `signing_key_env` named an unset variable
 };
 
 struct AuditConfig {
@@ -3964,8 +3969,13 @@ public:
 
     // LLM anti-drift checks
     std::string checkOversimplification(const std::string& code, int line = 0);
+    // `whole_source` (A240): the whole NAAb text `code` is, from line 1. A
+    // refusal then names the function (or main block) its line sits in as
+    // its subject, so the run history remembers it as the function-body
+    // scan's refusal would be remembered. Only checkNaabSourceText() passes it.
     std::string checkIncompleteLogic(const std::string& code, int line = 0, const std::string& source_file = "",
-                                     bool code_starts_at_line = false);
+                                     bool code_starts_at_line = false,
+                                     const std::string* whole_source = nullptr);
     std::string checkCosmeticSanitizer(const std::string& function_name,
                                         const std::string& body, int line = 0);
     std::string checkEmptyMain(const std::string& source);
@@ -4391,6 +4401,12 @@ public:
     // (the loaded mode for an empty or unknown name). Decide-only: rules are
     // not changed. The CLI uses it to refuse the tree-walker under enforce.
     GovernanceMode modeUnderEnvironment(const std::string& env_name) const;
+    // A239: the key settings whose variable was not set when the config was
+    // read, for each one whose feature would use the key -- the telemetry
+    // chain, the audit chain, attestation signing. A setting a literal key
+    // still covers, or whose feature is off, is not listed. The setting path
+    // only, never the variable's name or value.
+    std::vector<std::string> unsetKeyVariableSettings() const;
 
     // Phase 8.4: Runtime version pinning. Called from checkPolyglotBlock()
     // for every block about to run, on both engines and every entry point;
@@ -4622,10 +4638,13 @@ public:
     void emitAttestation(const std::string& action_type,
         const std::string& agent_config, int turn, double pressure);
 
-    // Refusal attestation: non-binding evidence that governance blocked an action
+    // Refusal attestation: non-binding evidence that governance blocked an action.
+    // `record_id` is the refusal's own CheckResult (A204): the attestation's
+    // rationale, trace, escalation flag and CWE ids come from that record, found
+    // again by id, never from whichever result another thread pushed last.
     void emitRefusalAttestation(const std::string& rule_name,
         EnforcementLevel level, const std::string& enforcement_path,
-        const std::string& violation_message);
+        const std::string& violation_message, uint64_t record_id);
 
     // FIX-DX-8: Scope pattern validation
     void validateScopePatterns(const std::vector<std::string>& function_names);

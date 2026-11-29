@@ -295,7 +295,22 @@ for preset in relaxed standard strict paranoid; do
     D="$TEST_DIR/p_$preset"; rm -rf "$D"; mkdir -p "$D"
     (cd "$D" && echo "" | "$NAAB_BIN" init --governance --governance-preset "$preset" > /dev/null 2>&1)
     printf 'main {\n    let name = "World"\n    print("Hello, " + name + "!")\n}\n' > "$D/hello.naab"
-    HOUT=$(cd "$D" && "$NAAB_BIN" hello.naab 2>&1); HRC=$?
+    # paranoid signs its records through NAAB_SIGNING_KEY. Under enforce a run
+    # whose key variable is not set is refused before anything runs (A239,
+    # the owner's decision of 2026-11-28), so the preset runs with a key, and
+    # is refused without one.
+    KEYENV=()
+    if [ "$preset" = paranoid ]; then
+        "$NAAB_BIN" --keygen "$TEST_DIR/paranoid-sign-key.pem" > /dev/null 2>&1
+        NOKEY_OUT=$(cd "$D" && env -u NAAB_SIGNING_KEY "$NAAB_BIN" hello.naab 2>&1); NOKEY_RC=$?
+        check "paranoid: without its signing key the run is refused, nothing run (A239)" \
+            '[ "$NOKEY_RC" -eq 4 ] && ! grep -q "^Hello, World!" <<<"$NOKEY_OUT" && grep -q "Nothing was run" <<<"$NOKEY_OUT"'
+        INIT_OUT=$(cd "$D" && echo "" | "$NAAB_BIN" init --governance --governance-preset paranoid --force 2>&1)
+        check "paranoid: init says the signing key must be set" \
+            'grep -q "NAAB_SIGNING_KEY" <<<"$INIT_OUT"'
+        KEYENV=(NAAB_SIGNING_KEY="$TEST_DIR/paranoid-sign-key.pem")
+    fi
+    HOUT=$(cd "$D" && env "${KEYENV[@]}" "$NAAB_BIN" hello.naab 2>&1); HRC=$?
     check "$preset: Hello World runs (exit 0, prints its line)" \
         '[ "$HRC" -eq 0 ] && grep -q "^Hello, World!" <<<"$HOUT"'
     check "$preset: no setting the engine ignores, cannot parse or does not enforce" \
