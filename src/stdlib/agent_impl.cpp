@@ -902,6 +902,88 @@ static const governance::AgentConfig* findAgentConfig(const std::string& name) {
     return nullptr;
 }
 
+// A241: what an agent's output_contract says about a reply -- "" when it holds.
+// One copy for send, each propose candidate and commit (it lived inline in
+// agentSend(), so propose and commit checked no contract). An empty reply
+// violates any declared format (the owner's decision of 2026-10-09); only
+// "json" has field checks behind it.
+static std::string outputContractViolation(
+        const governance::AgentConfig::OutputContract& oc, const std::string& content) {
+    if (oc.format.empty()) return "";
+    if (content.empty()) return "empty response";
+    if (oc.format != "json") return "";
+    try {
+        auto parsed = nlohmann::json::parse(content);
+        for (const auto& req_field : oc.required_fields) {
+            if (!parsed.contains(req_field))
+                return fmt::format("missing required field '{}'", req_field);
+        }
+        for (const auto& [field, expected_type] : oc.field_types) {
+            if (!parsed.contains(field)) continue;  // type check only for present fields
+            const auto& field_val = parsed[field];
+            bool type_matches = false;
+            if (expected_type == "string") type_matches = field_val.is_string();
+            else if (expected_type == "number") type_matches = field_val.is_number();
+            else if (expected_type == "boolean") type_matches = field_val.is_boolean();
+            else if (expected_type == "array") type_matches = field_val.is_array();
+            else if (expected_type == "object") type_matches = field_val.is_object();
+            if (!type_matches)
+                return fmt::format("field '{}' type mismatch (expected {}, got {})",
+                                   field, expected_type, field_val.type_name());
+        }
+        for (const auto& [field, pattern_str] : oc.regex_checks) {
+            if (!parsed.contains(field)) continue;
+            if (!parsed[field].is_string()) continue;
+            std::string field_str = parsed[field].get<std::string>();
+            try {
+                naab::rx::regex pattern(pattern_str);
+                if (!naab::rx::regex_search(field_str, pattern))
+                    return fmt::format("field '{}' does not match pattern: {}", field, pattern_str);
+            } catch (const std::regex_error& e) {
+                return fmt::format("invalid regex in contract: {}", e.what());
+            } catch (const naab::rx::resource_error&) {
+                // Not matched is not the same as not checked, but both fail
+                // the contract: a field the pattern could not finish reading
+                // is refused, not passed (A89).
+                return fmt::format("field '{}' could not be checked against its pattern "
+                                   "within the matcher's work limit", field);
+            }
+        }
+    } catch (const nlohmann::json::exception& e) {
+        return fmt::format("JSON parse failed: {}", e.what());
+    }
+    return "";
+}
+
+// A241: refuse a reply that broke its contract -- through enforce() at the
+// contract's level, then here as well, so the reply is refused where enforce()
+// returns (advisory, an overridden soft, audit mode), as A88/A168 decided.
+// CONTRACT_VIOLATION is written first; the hook is enforce()'s, with the real
+// level (it was fired here as "hard" whatever happened).
+[[noreturn]] static void refuseContractViolation(
+        governance::GovernanceEngine* gov_engine, const governance::AgentConfig& config,
+        int handle_id, int turn, const std::string& violation, size_t content_length) {
+    if (gov_engine && gov_engine->isActive()) {
+        gov_engine->writeAgentTelemetry("CONTRACT_VIOLATION", {
+            {"handle_id",      std::to_string(handle_id)},
+            {"config_name",    config.name},
+            {"turn",           std::to_string(turn)},
+            {"format",         config.output_contract.format},
+            {"violation",      violation},
+            {"content_length", std::to_string(content_length)}
+        });
+        gov_engine->refuseOutputContract(config.name, config.output_contract.format,
+                                         violation, config.output_contract.level);
+    }
+    throw std::runtime_error(
+        fmt::format("Agent error: output contract violation\n\n"
+            "  Agent: {}\n"
+            "  Format: {}\n"
+            "  Violation: {}\n\n"
+            "  The LLM response does not match the expected output schema.\n",
+            config.name, config.output_contract.format, violation));
+}
+
 // Forward declaration — validates handle and verifies HMAC nonce
 static std::pair<std::string, int> validateHandle(NaabVal& handle_val);
 // A211: the engine's copy of a handle's history (see AgentTracker::history)
@@ -4712,7 +4794,6 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
     // empty replies, which used to be counted, into that hole too.
     std::string contract_error;
     if (config && !config->output_contract.format.empty()) {
-
         // A declared contract is not met by saying nothing. This block used to
         // run only for non-empty content, so an agent whose contract required
         // fields could hand the script "" (llm-bridge-findings open item 3);
@@ -4720,94 +4801,30 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
         // exemption. Project owner's decision 2026-10-09: an empty reply is a
         // violation. The usual cause is a tool loop that stopped on a budget
         // with no final text turn, so name it when that is what happened.
-        if (content.empty()) {
-            if (tool_loop_final_turn == "granted")
-                contract_error = fmt::format(
-                    "empty response (the final tool-less turn after {} returned no text)",
-                    tool_loop_exit_reason);
-            else if (tool_calls_this_send > 0 && tool_loop_exit_reason != "text_response")
-                contract_error = fmt::format(
-                    "empty response (tool loop ended without a final text turn: {}{})",
-                    tool_loop_exit_reason,
-                    tool_loop_final_turn.empty() ? "" : ", final turn " + tool_loop_final_turn);
-            else
-                contract_error = "empty response";
-        } else if (config->output_contract.format == "json") {
-            try {
-                auto parsed = nlohmann::json::parse(content);
-
-                // Check required fields
-                for (const auto& req_field : config->output_contract.required_fields) {
-                    if (!parsed.contains(req_field)) {
-                        contract_error = fmt::format("missing required field '{}'", req_field);
-                        break;
-                    }
-                }
-
-                // Check field types (if provided)
-                if (contract_error.empty()) {
-                    for (const auto& [field, expected_type] : config->output_contract.field_types) {
-                        if (!parsed.contains(field)) continue;  // type check only for present fields
-
-                        const auto& field_val = parsed[field];
-                        bool type_matches = false;
-
-                        if (expected_type == "string") type_matches = field_val.is_string();
-                        else if (expected_type == "number") type_matches = field_val.is_number();
-                        else if (expected_type == "boolean") type_matches = field_val.is_boolean();
-                        else if (expected_type == "array") type_matches = field_val.is_array();
-                        else if (expected_type == "object") type_matches = field_val.is_object();
-
-                        if (!type_matches) {
-                            contract_error = fmt::format(
-                                "field '{}' type mismatch (expected {}, got {})",
-                                field, expected_type, field_val.type_name());
-                            break;
-                        }
-                    }
-                }
-
-                // Check regex patterns (if provided)
-                if (contract_error.empty()) {
-                    for (const auto& [field, pattern_str] : config->output_contract.regex_checks) {
-                        if (!parsed.contains(field)) continue;
-                        if (!parsed[field].is_string()) continue;
-
-                        std::string field_str = parsed[field].get<std::string>();
-                        try {
-                            naab::rx::regex pattern(pattern_str);
-                            if (!naab::rx::regex_search(field_str, pattern)) {
-                                contract_error = fmt::format(
-                                    "field '{}' does not match pattern: {}", field, pattern_str);
-                                break;
-                            }
-                        } catch (const std::regex_error& e) {
-                            contract_error = fmt::format("invalid regex in contract: {}", e.what());
-                            break;
-                        } catch (const naab::rx::resource_error&) {
-                            // Not matched is not the same as not checked, but
-                            // both fail the contract: a field the pattern could
-                            // not finish reading is refused, not passed (A89).
-                            contract_error = fmt::format(
-                                "field '{}' could not be checked against its pattern "
-                                "within the matcher's work limit", field);
-                            break;
-                        }
-                    }
-                }
-
-            } catch (const nlohmann::json::exception& e) {
-                contract_error = fmt::format("JSON parse failed: {}", e.what());
-            }
-        }
-
+        if (content.empty() && tool_loop_final_turn == "granted")
+            contract_error = fmt::format(
+                "empty response (the final tool-less turn after {} returned no text)",
+                tool_loop_exit_reason);
+        else if (content.empty() && tool_calls_this_send > 0 &&
+                 tool_loop_exit_reason != "text_response")
+            contract_error = fmt::format(
+                "empty response (tool loop ended without a final text turn: {}{})",
+                tool_loop_exit_reason,
+                tool_loop_final_turn.empty() ? "" : ", final turn " + tool_loop_final_turn);
+        else
+            contract_error = outputContractViolation(config->output_contract, content);
     }
     if (transcript_active) {
         nlohmann::json cc;
         cc["json_valid"] = json_valid_result;
         if (config && !config->output_contract.format.empty()) {
             cc["contract_format"] = config->output_contract.format;
-            cc["contract_result"] = "pass"; // would have thrown on fail
+            // A241: what the check found. It read "pass" here before the check
+            // threw, so a violating turn's entry said the contract passed.
+            cc["contract_result"] = contract_error.empty() ? "pass" : "fail";
+            if (!contract_error.empty()) cc["contract_violation"] = contract_error;
+            if (config->output_contract.format == "json")
+                cc["json_valid"] = !content.empty() && nlohmann::json::accept(content);
         }
         transcript_entry["contract_check"] = cc;
     }
@@ -4856,32 +4873,9 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
     // Output contract: enforced only now, after the accounting and exposure
     // commits above, and still before CDD and the history append (a violating
     // reply never enters history and is not scored).
-    // Emit CONTRACT_VIOLATION telemetry if contract failed
     if (!contract_error.empty()) {
-        if (gov_engine && gov_engine->isActive()) {
-            gov_engine->writeAgentTelemetry("CONTRACT_VIOLATION", {
-                {"handle_id",     std::to_string(handle_id)},
-                {"config_name",   config_name},
-                {"turn",          std::to_string(current_turn)},
-                {"format",        config->output_contract.format},
-                {"violation",     contract_error},
-                {"content_length", std::to_string(content.size())}
-            });
-            gov_engine->fireHook(gov_engine->getRules().hooks.on_violation, {
-                {"rule_name", "contract_violation"},
-                {"level", "hard"},
-                {"agent", config_name},
-                {"turn", std::to_string(current_turn)}
-            });
-        }
-        // Block the response by throwing an error
-        throw std::runtime_error(
-            fmt::format("Agent error: output contract violation\n\n"
-                "  Agent: {}\n"
-                "  Format: {}\n"
-                "  Violation: {}\n\n"
-                "  The LLM response does not match the expected output schema.\n",
-                config_name, config->output_contract.format, contract_error));
+        refuseContractViolation(gov_engine, *config, handle_id, current_turn,
+                                contract_error, content.size());
     }
 
     // Live guidance, full chain: the reply to a request that carried guidance
@@ -6239,9 +6233,18 @@ static NaabVal agentPropose(std::vector<NaabVal>& args) {
                 inadmissible_reason = "contract";
             }
         }
+        // A241: the agent's output_contract too -- a candidate that breaks it
+        // is not admissible, and commit refuses it through the contract's own
+        // check (enforced and recorded). Kept apart from scan_ok, which commit
+        // reads as "failed response scanning" and refuses with nothing recorded.
+        bool contract_ok = true;
+        if (scan_ok && !outputContractViolation(config->output_contract, content).empty()) {
+            contract_ok = false;
+            inadmissible_reason = "contract";
+        }
 
         double score = evaluateCandidateScore(gov_engine, handle_id, content);
-        bool admissible = scan_ok && !pulse_impaired &&
+        bool admissible = scan_ok && contract_ok && !pulse_impaired &&
             (!oa_active || score >= oac.threshold);
         if (!admissible && inadmissible_reason.empty())
             inadmissible_reason = pulse_impaired ? "pulse_impaired" : "below_threshold";
@@ -6514,6 +6517,16 @@ static NaabVal agentCommit(std::vector<NaabVal>& args) {
             " but it expired before it was committed\n"
             "  - Create a new agent handle for a fresh conversation\n"
             "  - Or enable step_up challenges to allow lease renewal\n");
+    }
+
+    // A241: the committed reply meets the agent's output_contract, as a sent
+    // one must; checked before anything of it is committed.
+    if (config) {
+        std::string violation = outputContractViolation(config->output_contract, selected.content);
+        if (!violation.empty()) {
+            refuseContractViolation(gov_engine, *config, handle_id, current_turn,
+                                    violation, selected.content.size());
+        }
     }
 
     // Claims (Bundle 20 PR 5): the committed candidate is the scored reply.

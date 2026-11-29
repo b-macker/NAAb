@@ -266,6 +266,7 @@ agents.<name>.output_contract.required_fields    order superset -- traced: each 
 agents.<name>.output_contract.field_types.<field>  fixed -- untraced: a contract check whose tighter direction depends on the field; any mid-run change refused
 agents.<name>.output_contract.regex_checks.<field>  fixed -- untraced: a contract check whose tighter direction depends on the field; any mid-run change refused
 agents.<name>.output_contract.format             fixed -- untraced: a contract check whose tighter direction depends on the field; any mid-run change refused
+agents.<name>.output_contract.level              order level default="detect" -- traced: the level a reply that breaks the contract is refused at (refuseOutputContract(), A241)
 agents.<name>.provider                           fixed -- untraced: which provider API the agent calls; endpoint changes are an operator decision between runs
 agents.<name>.response_format                    fixed -- untraced: no single tighter direction established for this key; any mid-run change refused (fail closed)
 agents.<name>.stop_reason_action                 fixed -- untraced: no single tighter direction established for this key; any mid-run change refused (fail closed)

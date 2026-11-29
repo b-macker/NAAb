@@ -516,7 +516,7 @@ Added to the plan by the owner (2026-11-29), from a proposal for declarative pip
 9. A242: each stage-to-stage send in `agent.pipeline` is checked against the configured taint sinks.
 10. A243: `max_unique_agents` counts agent handles at both of its sites.
 
-**Phase 0 (2026-11-29, master `62ed81ee`):**
+**Phase 0 (2026-11-29, master `62ed81e8`):**
 - *History* (full clone): no pipeline-state design was ever built or rejected (screened). The decided precedents are A139 (an inert `orchestra` section removed), Bundle 11 ("NAAb expressions, not a declarative form") and Bundle 21 (what a model is shown).
 - *The gaps reproduce* (observed, stub, enforce, each beside its control):
   - R1: a script's `agent.record_validation(h, true)` with no test run writes the same event types as an honest run.

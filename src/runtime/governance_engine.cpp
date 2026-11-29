@@ -2570,6 +2570,28 @@ std::string GovernanceEngine::refuseAgentCreation(int active, int limit) {
             lookupRationale("exposure_tracking"), "", ""));
 }
 
+std::string GovernanceEngine::refuseOutputContract(const std::string& agent,
+                                                   const std::string& format,
+                                                   const std::string& violation,
+                                                   EnforcementLevel level) {
+    // A241: a contract violation was a plain std::runtime_error -- catchable,
+    // recorded as no check, with the hook it fired always saying "hard". It
+    // is a governance refusal at the contract's own level, like A168's.
+    clearTrace();
+    addTrace(fmt::format("output_contract: agent '{}' reply violates its {} contract: {}",
+        agent, format, violation));
+    const std::string rule = "agents." + agent + ".output_contract";
+    return enforce(rule, level,
+        formatError(level,
+            // "output contract violation" is the phrase a violation has always
+            // carried, and scripts that catch the refusal match on it.
+            fmt::format("Agent reply refused: output contract violation\n\n"
+                "  Agent: {}\n  Format: {}\n  Violation: {}\n\n"
+                "  The reply does not match the schema its output contract declares.\n",
+                agent, format, violation),
+            "", rule, lookupRationale(rule), "", ""));
+}
+
 std::string GovernanceEngine::checkLanguageAllowed(
     const std::string& language, int line) {
     clearTrace();

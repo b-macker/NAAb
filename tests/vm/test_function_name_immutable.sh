@@ -10,7 +10,7 @@
 # declared (OP_SET_GLOBAL replaced any global, a declared function's name
 # included), so every later call of run_tests ran fake. Contract clauses are
 # attached to the compiled function, not to the name its callers use, so the
-# rebound call ran no clause: observed on master 62ed81ee under enforce with
+# rebound call ran no clause: observed on master 62ed81e8 under enforce with
 # contracts.functions.run_tests.ensures ["result == 1"] at hard -- the control
 # (the declared function returning 2) exits 3, the rebound call returns 2 with
 # "Governance: PASS", exit 0. The tree-walker's assignment did the same.
@@ -60,7 +60,7 @@
 #   M5 no tree-walker check                              -> FR-01t, FR-03t, FR-04t
 #   M6 holdsDeclarationOf ignores the name (an import    -> FR-09
 #      alias is then marked as a declaration)
-# On master 62ed81ee: FR-01, FR-01t, FR-02, FR-03, FR-03t, FR-03u, FR-04,
+# On master 62ed81e8: FR-01, FR-01t, FR-02, FR-03, FR-03t, FR-03u, FR-04,
 # FR-04t and FR-05 red, the seven controls green (observed).
 # ============================================================
 set -uo pipefail
