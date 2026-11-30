@@ -19,7 +19,11 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
+#include <string>
+#include <system_error>
+#include <vector>
 
 namespace fs = std::filesystem;
 
