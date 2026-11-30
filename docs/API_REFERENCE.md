@@ -720,10 +720,10 @@ The agent module provides governed LLM conversations with multi-provider support
 |----------|-----------|---------|-------------|
 | `agent.create` | `name: string`, `config?: dict` | `dict` (handle) | Create an LLM-backed agent with optional configuration |
 | `agent.send` | `handle: dict`, `message: string` | `dict` | Send a message and receive a response (single turn) |
-| `agent.run` | `handle: dict`, `message: string` | `dict` | Alias for `agent.send` |
-| `agent.batch` | `handle: dict`, `prompts: array` | `array` | Execute multiple prompts in parallel |
-| `agent.fan_out` | `handle: dict`, `fn: function`, `data: array` | `array` | Map a function over data using the agent |
-| `agent.pipeline` | `handle: dict`, `stages: array` | `dict` | Process data through sequential stages |
+| `agent.run` | `name: string`, `prompt: string` | `dict` | Create a handle of the named agent and send it one prompt (`agent.create` then `agent.send`) |
+| `agent.batch` | `handles: array`, `messages: array` | `array` | Send `messages[i]` to `handles[i]`, concurrently; one result per handle, in order |
+| `agent.fan_out` | `handles: array`, `message: string` | `array` | Send the same message to every handle, concurrently; one result per handle, in order |
+| `agent.pipeline` | `handles: array`, `initial_message: string` | `dict` | Send to each handle in turn, each stage's reply becoming the next stage's message; returns the last reply with `stage_traces` |
 | `agent.messages` | `handle: dict` | `array` | Get the conversation the agent has had: the history every request carries, kept by the engine (editing `h["messages"]` changes nothing sent; a handle whose list differs is refused) |
 | `agent.usage` | `handle: dict` | `dict` | Get token and turn usage statistics |
 

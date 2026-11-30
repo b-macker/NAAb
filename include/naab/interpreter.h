@@ -418,6 +418,10 @@ public:
     explicit Environment(std::shared_ptr<Environment> parent) : parent_(parent) {}
 
     void define(const std::string& name, NaabVal value);
+    // A244: a binding made by a function declaration (or a named import of
+    // one under its own name); an assignment to it is refused.
+    void defineFunction(const std::string& name, NaabVal value);
+    bool isDeclaredFunctionBinding(const std::string& name) const;
     NaabVal get(const std::string& name);
     void set(const std::string& name, NaabVal value);
     bool has(const std::string& name) const;
@@ -433,6 +437,7 @@ public:
     std::shared_ptr<Environment> shallowCopy() const {
         auto copy = std::make_shared<Environment>();
         copy->values_ = values_;  // copy the map
+        copy->function_bindings_ = function_bindings_;  // A244
         copy->exported_structs_ = exported_structs_;  // async needs struct types
         copy->exported_enums_ = exported_enums_;       // async needs enum types
         // Don't copy parent_ — async gets a flat snapshot of globals
@@ -447,6 +452,7 @@ public:
 
 private:
     std::unordered_map<std::string, NaabVal> values_;
+    std::unordered_set<std::string> function_bindings_;  // A244
     std::shared_ptr<Environment> parent_;
 };
 

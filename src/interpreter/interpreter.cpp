@@ -293,6 +293,18 @@ void Value::traverse(std::function<void(const NaabVal&)> visitor) const {
 
 void Environment::define(const std::string& name, NaabVal value) {
     values_[name] = std::move(value);
+    function_bindings_.erase(name);  // a new binding of the name is a variable
+}
+
+void Environment::defineFunction(const std::string& name, NaabVal value) {
+    values_[name] = std::move(value);
+    function_bindings_.insert(name);
+}
+
+bool Environment::isDeclaredFunctionBinding(const std::string& name) const {
+    // The binding an assignment reaches is the innermost one, as in set().
+    if (values_.find(name) != values_.end()) return function_bindings_.count(name) > 0;
+    return parent_ ? parent_->isDeclaredFunctionBinding(name) : false;
 }
 
 NaabVal Environment::get(const std::string& name) {
@@ -1316,7 +1328,7 @@ void Interpreter::visit(ast::FunctionDecl& node) {
     // Store in environment
     // ISS-022 Fix: Use current_env_ instead of global_env_ so module functions
     // can access module imports (like stdlib modules)
-    current_env_->define(node.getName(), NaabVal::makeFunction(func_value));
+    current_env_->defineFunction(node.getName(), NaabVal::makeFunction(func_value));  // A244
 
     LOG_DEBUG("[INFO] Defined function: {}({} params)",
                node.getName(), param_names.size());

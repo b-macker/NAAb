@@ -17,3 +17,4 @@ languages.per_language.<lang_name>.no_var.level	a per-language entry, keyed by a
 languages.per_language.<lang_name>.no_wget_pipe_bash.level	a per-language entry, keyed by a language name the environment block has no way to address
 languages.per_language.<lang_name>.require_set_e.level	a per-language entry, keyed by a language name the environment block has no way to address
 languages.per_language.<lang_name>.strict_mode.level	a per-language entry, keyed by a language name the environment block has no way to address
+agents.<name>.output_contract.level	a per-agent level: an environment's flat key map raises project-wide checks (kEnvironmentChecks), and a key naming one agent is warned about as one it cannot change (A185), not applied

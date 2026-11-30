@@ -18,6 +18,7 @@
 {"agents.<name>.output_contract.field_types.<field>", DeclaredOrder::Fixed, nullptr, nullptr},
 {"agents.<name>.output_contract.regex_checks.<field>", DeclaredOrder::Fixed, nullptr, nullptr},
 {"agents.<name>.output_contract.format", DeclaredOrder::Fixed, nullptr, nullptr},
+{"agents.<name>.output_contract.level", DeclaredOrder::Level, nullptr, "\"detect\""},
 {"agents.<name>.provider", DeclaredOrder::Fixed, nullptr, nullptr},
 {"agents.<name>.response_format", DeclaredOrder::Fixed, nullptr, nullptr},
 {"agents.<name>.stop_reason_action", DeclaredOrder::Fixed, nullptr, nullptr},

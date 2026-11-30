@@ -5,6 +5,7 @@
 //           visit(ExportStmt), loadAndExecuteModule
 
 #include "naab/interpreter.h"
+#include "naab/function_rebind.h"
 #include "naab/paths.h"
 #include "naab/governance.h"
 #include "naab/logger.h"
@@ -643,7 +644,14 @@ void Interpreter::visit(ast::ImportStmt& node) {
             if (privateModuleFunctions(import_module_programs_[canonical_path]).count(import_name))
                 throw std::runtime_error("'" + import_name + "' is a function the module does not export");
             auto value = module_env->get(import_name);
-            current_env_->define(local_name, value);
+            // A244: `import {f}` binds the module's declared function under its
+            // own name, a declaration like `fn f`; an alias (`as g`) is a variable.
+            if (value.isFunction() && value.asFunctionConst() &&
+                naab::lang::holdsDeclarationOf(value.asFunctionConst()->name, local_name)) {
+                current_env_->defineFunction(local_name, value);
+            } else {
+                current_env_->define(local_name, value);
+            }
             markImportBindingTainted(canonical_path, local_name, import_name);  // A224
 
             LOG_DEBUG("[SUCCESS] Imported {} as '{}' from {}\n",

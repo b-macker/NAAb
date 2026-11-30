@@ -68,6 +68,9 @@ private:
             // local was declared, put back when it goes out of scope.
             bool outer_tainted = false;
             int range_index = -1;   // F46: its entry in function->local_ranges
+            // A244: this local is a nested `fn` declaration's name, which
+            // an assignment may not replace.
+            bool is_function = false;
         };
         std::vector<Local> locals;
         std::vector<UpvalueDesc> upvalues;
@@ -120,6 +123,11 @@ private:
     // Names explicitly exported by the module (populated during visit(ExportStmt))
     std::unordered_set<std::string> exported_names_;
 
+    // A244: the top-level `fn` (and `export fn`) names of the file being
+    // compiled, filled before anything is compiled, so an assignment to one
+    // is refused wherever it appears (assignsDeclaredFunction()).
+    std::unordered_set<std::string> declared_global_functions_;
+
     // Module import bindings (populated during visit(ImportStmt) / visit(ModuleUseStmt))
     std::unordered_set<std::string> module_import_bindings_;
     // The name each `use <stdlib module>` binds, and the module it names:
@@ -170,6 +178,10 @@ private:
     // Variable emission (resolves local vs upvalue vs global)
     void emitGetVariable(const std::string& name, int line);
     void emitSetVariable(const std::string& name, int line);
+    // A244: does an assignment to NAME, resolved as emitSetVariable resolves
+    // it (local, then each enclosing state, then global), reach a declared
+    // function? Marks nothing captured, unlike resolveUpvalue().
+    bool assignsDeclaredFunction(const std::string& name) const;
 
     // Compile a function body (shared by FunctionDecl, LambdaExpr, FunctionDeclStmt)
     void compileFunctionBody(const std::string& name,

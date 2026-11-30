@@ -3476,6 +3476,19 @@ if [ -f "$MODEXP_SCRIPT" ]; then
 else
     echo "  test_module_exports_only.sh: not found, skipping"
 fi
+FNIMM_SCRIPT="tests/vm/test_function_name_immutable.sh"
+if [ -f "$FNIMM_SCRIPT" ]; then
+    # A244 (Bundle 23 PR 1): a declared function's name cannot be reassigned,
+    # on both engines; kill table of 6 mutants in its header.
+    if run_shell_test "$FNIMM_SCRIPT" 2>&1; then
+        echo "  test_function_name_immutable.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_function_name_immutable.sh")
+    fi
+else
+    echo "  test_function_name_immutable.sh: not found, skipping"
+fi
 A64UT_SCRIPT="tests/governance_v4/test_a64_untested_paths.sh"
 if [ -f "$A64UT_SCRIPT" ]; then
     # A64 (Bundle 19 PR 4): the governance functions no unit executed, each

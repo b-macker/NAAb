@@ -4361,6 +4361,9 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
                     auto& oc = cfg_json["output_contract"];
                     if (oc.contains("format") && oc["format"].is_string())
                         agent.output_contract.format = oc["format"].get<std::string>();
+                    // A241: the level a violation is refused at (default detect).
+                    if (oc.contains("level"))
+                        parseLevelIfValid(oc["level"], agent.output_contract.level);
                     // Only "json" has checks behind it; required_fields,
                     // field_types and regex_checks are all keyed by a JSON
                     // field. Any other format declares a contract that checks

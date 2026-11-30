@@ -2836,6 +2836,10 @@ struct AgentConfig {
         std::vector<std::string> required_fields;  // for JSON: list of keys that must be present
         std::unordered_map<std::string, std::string> field_types;  // field → "string", "number", "boolean", etc.
         std::unordered_map<std::string, std::string> regex_checks;  // field → regex pattern to match
+        // A241: a violation is refused through enforce() at this level. The
+        // default keeps what a violation always did -- the reply is refused
+        // and a NAAb try can catch it -- and now records the refusal.
+        EnforcementLevel level = EnforcementLevel::DETECT;
     };
     OutputContract output_contract;  // empty = no contract enforcement
 
@@ -3842,6 +3846,11 @@ public:
     // agent.create() past exposure_tracking.max_unique_agents (A168): the same
     // contract, at exposure_tracking.level.
     std::string refuseAgentCreation(int active, int limit);
+    // A241: an agent reply that breaks its output_contract, enforced at the
+    // contract's level. The caller still refuses the reply where this returns
+    // (advisory, an overridden soft, audit mode).
+    std::string refuseOutputContract(const std::string& agent, const std::string& format,
+                                     const std::string& violation, EnforcementLevel level);
     // The time a block of `language` may run: its per-language timeout, else
     // limits.timeout.per_block, else 0 (no limit of its own). Seconds.
     int blockTimeLimitSeconds(const std::string& language) const;
@@ -4562,6 +4571,11 @@ public:
     std::string recordAutonomousAction(const std::string& agent_config);
     int getAutonomousActionCount() const;
     size_t getUniqueAgentCount() const;
+    // A243: exposure_tracking.max_unique_agents counts agent HANDLES, at both
+    // of its sites -- agent.create() and the admission check before a send --
+    // so the two read one number. agentCreate() reports each handle it makes.
+    void noteAgentHandleCreated() { agent_handles_created_.fetch_add(1, std::memory_order_relaxed); }
+    int agentHandlesCreated() const { return agent_handles_created_.load(std::memory_order_relaxed); }
     std::string checkBehavioralSequence(const governance::SequenceMatchResult& match);
     std::string checkPreExecution(governance::RuntimeEventType type,
                                    const std::string& detail,
@@ -4873,7 +4887,8 @@ private:
 
     // Exposure tracking: aggregate autonomous action counters
     std::atomic<int> autonomous_actions_{0};
-    std::unordered_set<std::string> unique_agents_;
+    std::unordered_set<std::string> unique_agents_;  // names that acted (display only)
+    std::atomic<int> agent_handles_created_{0};      // A243: what the limit counts
     // Per-handle pipeline depth — authoritative across worker threads
     std::unordered_map<int, int> pipeline_depths_;
     mutable std::mutex exposure_mutex_;         // guards unique_agents_ + pipeline_depths_

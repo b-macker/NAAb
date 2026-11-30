@@ -1,6 +1,7 @@
 #include "naab/block_time_limit.h"
 #include "naab/sql_executor.h"
 #include "naab/vm.h"
+#include "naab/function_rebind.h"
 #include "naab/stdlib_prelude.h"
 #include "naab/value_equality.h"
 #include "naab/string_interpolation.h"
@@ -1670,6 +1671,18 @@ interpreter::NaabVal VM::run() {
                         runtimeError("Undefined variable '%s'", name.c_str());
                     } else {
                         runtimeError("Undefined variable '%s'\n%s", name.c_str(), helper.c_str());
+                    }
+                }
+                // A244: a global holding the declared function of the same
+                // name is that declaration; replacing it would route every
+                // later call of the name to other code. The compiler refuses
+                // the assignments it can see; this is the rest -- a module's
+                // function merged in by name, an async VM's copied globals.
+                if (it->second.isVMClosure()) {
+                    const auto& held = it->second.asVMClosureConst();
+                    if (held && held->function &&
+                        naab::lang::holdsDeclarationOf(held->function->name, name)) {
+                        runtimeError("%s", naab::lang::functionRebindError(name).c_str());
                     }
                 }
                 it->second = peek(0);

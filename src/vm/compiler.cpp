@@ -1,4 +1,5 @@
 #include "naab/compiler.h"
+#include "naab/function_rebind.h"
 #include "naab/taint_rule.h"
 #include "naab/string_interpolation.h"
 #include "naab/governance.h"
@@ -335,7 +336,24 @@ void Compiler::emitGetVariable(const std::string& name, int line) {
     }
 }
 
+bool Compiler::assignsDeclaredFunction(const std::string& name) const {
+    for (const CompilerState* state = current_; state; state = state->enclosing) {
+        for (int i = static_cast<int>(state->locals.size()) - 1; i >= 0; i--) {
+            const auto& local = state->locals[static_cast<size_t>(i)];
+            if (local.name == name) return local.is_function;
+        }
+    }
+    return declared_global_functions_.count(name) > 0;
+}
+
 void Compiler::emitSetVariable(const std::string& name, int line) {
+    // A244: the one emitter of the set opcodes, reached only by an assignment
+    // (a declaration stores its closure itself), so the refusal here covers
+    // every assignment the compiler can see.
+    if (assignsDeclaredFunction(name)) {
+        throw std::runtime_error(naab::lang::functionRebindError(name) +
+                                 "\n  At: line " + std::to_string(line) + "\n");
+    }
     int slot = resolveLocal(current_, name);
     if (slot != -1) {
         emitWide(OpCode::OP_SET_LOCAL, static_cast<uint32_t>(slot), line);
@@ -567,6 +585,17 @@ void Compiler::attachContractClauses(CompiledFunction* fn, const std::string& na
 // ============================================================================
 
 void Compiler::visit(ast::Program& node) {
+    // A244: every top-level function name is known before anything is
+    // compiled, so an assignment to one is refused even when it comes first
+    // (inside an earlier function, or in main before a later declaration).
+    for (auto& func : node.getFunctions()) {
+        declared_global_functions_.insert(func->getName());
+    }
+    for (auto& exp : node.getExports()) {
+        if (exp->getKind() == ast::ExportStmt::ExportKind::Function && exp->getFunctionDecl()) {
+            declared_global_functions_.insert(exp->getFunctionDecl()->getName());
+        }
+    }
     // Visit all top-level declarations in order
     for (auto& import : node.getImports()) {
         import->accept(*this);
@@ -638,6 +667,7 @@ void Compiler::visit(ast::CompoundStmt& node) {
                 emitOp(OpCode::OP_NULL, fn_stmt->getDecl()->getLocation().line);
                 addLocal(fn_stmt->getDecl()->getName());
                 markInitialized();
+                current_->locals.back().is_function = true;  // A244
             }
         }
     }
@@ -1510,6 +1540,7 @@ void Compiler::visit(ast::FunctionDeclStmt& node) {
     if (existing == -1) {
         // Not pre-hoisted: declare local BEFORE compiling body (self-recursion)
         addLocal(decl->getName());
+        current_->locals.back().is_function = true;  // A244
     }
 
     compileFunctionBody(decl->getName(), decl->getParams(), decl->getBody(),

@@ -6,6 +6,7 @@
 //           visit(RangeExpr), visit(StructLiteralExpr)
 
 #include "naab/limits.h"
+#include "naab/function_rebind.h"
 #include "naab/value_equality.h"
 #include "naab/string_interpolation.h"
 #include "naab/interpreter.h"
@@ -123,6 +124,10 @@ void Interpreter::visit(ast::BinaryExpr& node) {
             auto value_to_assign = right;
             if (right.isList() || right.isDict()) {
                 value_to_assign = copyValue(right);
+            }
+            // A244: a declared function's name is not a variable.
+            if (current_env_->isDeclaredFunctionBinding(id->getName())) {
+                throw std::runtime_error(naab::lang::functionRebindError(id->getName()));
             }
             current_env_->set(id->getName(), value_to_assign);
             result_ = value_to_assign;

@@ -927,7 +927,9 @@
         "format": "",
         "required_fields": [],
         "field_types": {},
-        "regex_checks": {}
+        "regex_checks": {},
+        "_comment_level": "The level a reply that breaks the contract is refused at (A241). detect (default): the reply is refused, a NAAb try can catch the refusal, and it is recorded. hard: uncatchable, exit 3. At advisory the refusal is recorded as a warning and the reply is still refused. Lowering it mid-run is a ratchet violation.",
+        "level": "detect"
       },
       "retry": {
         "max_attempts": 1,
@@ -1884,7 +1886,7 @@
     { "language": "javascript", "required": "18", "level": "advisory" }
   ],
 
-  "_comment_exposure_tracking": "Exposure Tracking — aggregate autonomous agent action volume monitoring. max_pipeline_depth limits nested agent.pipeline() depth (0 = unlimited). checkpoint_cooldown_turns enforces mandatory pause after reality checkpoint fires (trading halt analog). min_capability_utilization requires minimum ratio of exercised/granted capabilities after utilization_check_after_turns turns.",
+  "_comment_exposure_tracking": "Exposure Tracking — aggregate autonomous agent action volume monitoring. max_unique_agents counts agent HANDLES created this run (every agent.create(), two handles of one agent count twice): agent.create() refuses the next one at the limit, and the admission check before a send refuses once a reload has lowered the limit below the handles already made (A243). max_pipeline_depth limits nested agent.pipeline() depth (0 = unlimited). checkpoint_cooldown_turns enforces mandatory pause after reality checkpoint fires (trading halt analog). min_capability_utilization requires minimum ratio of exercised/granted capabilities after utilization_check_after_turns turns.",
   "exposure_tracking": {
     "enabled": false,
     "max_autonomous_actions": 50,
@@ -2024,7 +2026,7 @@
 
   "_comment_orchestra": "Multi-Agent Orchestration — the orchestra module (use orchestra) provides agent lifecycle patterns: sequential_refinement(handles, prompt, iterations), consensus_vote(votes), enforce_convergence(response, spec). It has no govern.json section: its behaviour is set by each call's arguments, and agents are governed by the agents section.",
 
-  "_comment_output_contract": "Agent Output Contracts — per-agent response validation. Add 'output_contract' to individual agent configs in the 'agents' section. Fields: format ('json'), required_fields (array of key names), field_types (dict of key→type: 'string'|'number'|'boolean'|'array'|'object'), regex_checks (dict of key→regex pattern). Only 'json' is validated; any other format checks only that the reply is not empty, and the loader warns. An empty reply is a violation. Violation emits CONTRACT_VIOLATION telemetry and throws (after the call is accounted). Example: {\"format\": \"json\", \"required_fields\": [\"severity\"], \"regex_checks\": {\"severity\": \"^(low|medium|high|critical)$\"}}",
+  "_comment_output_contract": "Agent Output Contracts — per-agent response validation. Add 'output_contract' to individual agent configs in the 'agents' section. Fields: format ('json'), required_fields (array of key names), field_types (dict of key→type: 'string'|'number'|'boolean'|'array'|'object'), regex_checks (dict of key→regex pattern). Only 'json' is validated; any other format checks only that the reply is not empty, and the loader warns. An empty reply is a violation. Violation emits CONTRACT_VIOLATION telemetry and is refused (after the call is accounted) through enforce() at output_contract.level (default detect: catchable, recorded); agent.propose() marks a breaking candidate inadmissible and agent.commit() refuses it. Example: {\"format\": \"json\", \"required_fields\": [\"severity\"], \"regex_checks\": {\"severity\": \"^(low|medium|high|critical)$\"}}",
 
   "_comment_telemetry_events": "Agent Telemetry Event Types: AGENT_CREATE, AGENT_SEND, AGENT_RESPONSE, PROMPT_SCAN, RESPONSE_SCAN, RESPONSE_SUPPRESSED (empty response after retries), CDD_TURN, BSD_MATCH, BSD_TRANSITION, CONTRACT_VIOLATION, TOOL_EXEC, TOOL_BLOCKED, AGENT_KEY_REVIVED, PULSE_VERDICT. All events include run_id and prev_hash (tamper-evident hash chain).",
 
