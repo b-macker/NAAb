@@ -1,0 +1,34 @@
+// agent.run_shape (Bundle 23): plan -> generate -> validate -> publish, run by
+// the engine. The program supplies the request and the validator; it never
+// holds the record, so it cannot set validation_passed, skip the validator,
+// or publish code the validator did not pass.
+use agent
+use json
+
+// The fn: actor of stage "validate". It receives the stage's reads as a dict
+// and returns the stage's writes. A shape enforces the PROCESS: this function
+// is as honest as its code (and any contract govern.json gives it).
+fn run_tests(record) {
+    let code = record["candidate_code"]
+    let errors = []
+    if (!code.contains("def ")) {
+        errors.push("the code defines no function")
+    }
+    if (code.contains("TODO")) {
+        errors.push("the code still holds a TODO")
+    }
+    return {"validation_passed": errors.length() == 0, "validation_errors": errors}
+}
+
+main {
+    let result = agent.run_shape("PipelineState", {"raw_request": "a function that returns the sum of a list of integers"})
+    print("status: " + result["status"])
+    let stages = []
+    for v in result["visits"] { stages.push(v["stage"] + "#" + string(v["visit"])) }
+    print("visits: " + stages.join(" -> "))
+    if (result["status"] == "completed") {
+        print(result["record"]["final_artifact"])
+    } else {
+        print("reasons: " + json.stringify(result["reasons"]))
+    }
+}

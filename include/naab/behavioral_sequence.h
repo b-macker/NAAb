@@ -733,6 +733,19 @@ public:
     // Used by agent.reset() to give a degraded agent a clean slate.
     void resetDriftState(int handle_id);
 
+    // Bundle 23 PR 2: agent.run_shape clears a shape agent's conversation at
+    // every run and keeps its drift state (decision 6). What refers to the
+    // CONTENT of the cleared conversation is cleared with it, because the
+    // agent can no longer see it: the instructions it carried (S13 recall,
+    // S16 conflict), the replies it held (S1's fingerprints, S10's previous
+    // reply, S21's repeats), the plan and entities it named (S14, S15) and
+    // the tool results it returned (S18, S19). Kept: coherence, every
+    // baseline and counter, the turn number, the mandate (S11), the
+    // statistical windows (S5, S9, S17) -- what CDD learned about the agent.
+    // Without this, run 2's replies are scored against run 1's instructions
+    // (P3, measured by test_shapes.sh SH-20).
+    void beginNewConversation(int handle_id);
+
     // Initialize mandate keywords from system_prompt (for mandate alignment signal)
     void initializeMandateKeywords(int handle_id, const std::unordered_set<std::string>& keywords);
 

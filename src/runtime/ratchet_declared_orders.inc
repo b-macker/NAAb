@@ -50,6 +50,7 @@
 {"governance.require_override_reason", DeclaredOrder::True, nullptr, nullptr},
 {"output.voice", DeclaredOrder::Fixed, nullptr, nullptr},
 {"output.voice_cache", DeclaredOrder::Fixed, nullptr, nullptr},
+{"shapes", DeclaredOrder::Fixed, nullptr, nullptr},
 {"meta.environment.allow_env_var_substitution", DeclaredOrder::Fixed, nullptr, nullptr},
 {"hooks.on_complete.inherit_governance_keys", DeclaredOrder::False, nullptr, nullptr},
 {"hooks.on_complete.args", DeclaredOrder::Fixed, nullptr, nullptr},

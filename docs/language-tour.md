@@ -333,6 +333,6 @@ NAAb recognises idioms from other languages and names the NAAb equivalent:
 NAAb accepts multiple keyword styles so AI-generated code works without manual edits:
 
 - `function` / `func` / `fn` / `def` — all valid
-- `let` / `const` — both declare a variable (`const` does not yet prevent reassignment)
+- `let` / `const` — both declare a variable; a `const` name cannot be assigned again (what it holds can still change: `a[0] = 9` on a `const` list works)
 - Semicolons — optional (accepted but not required)
 - `return` — optional in single-expression functions

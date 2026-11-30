@@ -649,6 +649,10 @@ void Interpreter::visit(ast::ImportStmt& node) {
             if (value.isFunction() && value.asFunctionConst() &&
                 naab::lang::holdsDeclarationOf(value.asFunctionConst()->name, local_name)) {
                 current_env_->defineFunction(local_name, value);
+            } else if (local_name == import_name && module_env->isConstBinding(import_name)) {
+                // A246: `import {MAX}` of the module's `export const MAX` is
+                // a constant under its own name; an alias is a variable.
+                current_env_->defineConst(local_name, value);
             } else {
                 current_env_->define(local_name, value);
             }
@@ -882,7 +886,10 @@ std::shared_ptr<Environment> Interpreter::loadAndExecuteModule(const std::string
 
         // Copy module exports to module environment
         for (const auto& [name, value] : module_exports_) {
-            module_env->define(name, value);
+            // A246: an `export const` keeps its mark; define() cleared it, so
+            // the module's own functions could reassign it.
+            if (module_env->isConstBinding(name)) module_env->defineConst(name, value);
+            else module_env->define(name, value);
         }
         import_module_programs_[module_path] = module->ast.get();  // A216
         // A224: which exports hold tainted data, read now -- BUG-O restores

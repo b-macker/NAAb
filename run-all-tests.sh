@@ -246,6 +246,7 @@ EXPECTED_ERROR_TESTS["test_persistent_runtime_gov.naab"]=1 # languages.blocked (
 # silently loses one still fails instead of disappearing into this class.
 declare -A LIVE_AGENT_TESTS
 LIVE_AGENT_TESTS["experiment.naab"]=1   # examples/experiment-coherence-tighten
+LIVE_AGENT_TESTS["shape_pipeline.naab"]=1   # examples/shape_pipeline (test_shapes.sh SH-T runs it against the stub)
 
 declare -A MISSING_EXECUTOR_TESTS
 MISSING_EXECUTOR_TESTS["polyglot_optimization_test.naab"]=1   # needs numpy, Go, Nim, Ruby
@@ -3488,6 +3489,19 @@ if [ -f "$FNIMM_SCRIPT" ]; then
     fi
 else
     echo "  test_function_name_immutable.sh: not found, skipping"
+fi
+CONSTB_SCRIPT="tests/vm/test_const_binding.sh"
+if [ -f "$CONSTB_SCRIPT" ]; then
+    # A246 (Bundle 23 PR 2): a `const` name cannot be reassigned, on both
+    # engines and across modules; kill table of 10 mutants in its header.
+    if run_shell_test "$CONSTB_SCRIPT" 2>&1; then
+        echo "  test_const_binding.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_const_binding.sh")
+    fi
+else
+    echo "  test_const_binding.sh: not found, skipping"
 fi
 A64UT_SCRIPT="tests/governance_v4/test_a64_untested_paths.sh"
 if [ -f "$A64UT_SCRIPT" ]; then

@@ -17,6 +17,7 @@
 #include "naab_val.h"
 #include "debug_local.h"
 #include "ast.h"
+#include "shape_vm_hooks.h"
 
 namespace naab {
 
@@ -301,6 +302,9 @@ struct CompiledFunction {
     // at most one instruction, which an empty main never is, so the check
     // never fired on the default engine.
     bool has_main_block = false;
+    // A246: names this chunk defines as constants at top level
+    // (`export const`); OP_DEFINE_GLOBAL records them in VM::const_globals_.
+    std::unordered_set<std::string> const_globals;
     std::string source_file;
     int source_line = 0;
 
@@ -330,6 +334,14 @@ struct CompiledFunction {
     // clause; the body then starts with OP_CONTRACT_ENTRY.
     std::vector<ContractClause> contract_requires;
     std::vector<ContractClause> contract_ensures;
+
+    // Bundle 23 PR 2, on the entry program's "<script>" function only:
+    // every shape stage clause, keyed by naab::shape::clauseKey(shape, text)
+    // and compiled over the shape's field names, sorted; and every top-level
+    // function the entry program DECLARES, by name -- what a shape's fn:
+    // actor binds to (never the globals table, which a program can rebind).
+    std::unordered_map<std::string, CompiledFunction*> shape_clauses;
+    std::unordered_map<std::string, CompiledFunction*> entry_functions;
 };
 
 // ============================================================================
@@ -435,6 +447,9 @@ public:
     void setScriptArgs(const std::vector<std::string>& args) { script_args_ = args; }
     void setCurrentFile(const std::string& f) { current_file_ = f; }
     void setGlobals(const std::unordered_map<std::string, interpreter::NaabVal>& g) { globals_ = g; }
+    // A246: the globals that are constants travel with copies of the globals.
+    void setConstGlobals(const std::unordered_set<std::string>& c) { const_globals_ = c; }
+    const std::unordered_set<std::string>& getConstGlobals() const { return const_globals_; }
     void setGlobal(const std::string& name, interpreter::NaabVal val) { globals_[name] = std::move(val); }
     void setModuleResolver(modules::ModuleResolver* mr) { module_resolver_ = mr; }
     void setGovernanceVerbose(bool v) { governance_verbose_ = v; }
@@ -500,6 +515,12 @@ private:
     // or cannot be evaluated is a violation, enforced at the contract's level.
     // `frame_index` is the checked function's frame (the search tells its own
     // call's requires apart from a nested one).
+    // Run one compiled clause (a contract's, a shape stage's) on `args` under
+    // the clause purity guard (contract_eval_depth_), the return-taint flag
+    // saved and put back. `eval_error` is set when it did not evaluate; a
+    // GovernanceHardError is rethrown.
+    void evaluateClause(CompiledFunction* check, const std::vector<interpreter::NaabVal>& args,
+                        interpreter::NaabVal& value, std::string& eval_error);
     void evalContractClauses(CompiledFunction* fn, bool ensures,
                              const std::vector<interpreter::NaabVal>& args,
                              const interpreter::NaabVal* result, int line,
@@ -508,6 +529,15 @@ private:
     // at run time: a call that is not len/type/typeof, a member access on a
     // value that is not a dict (naab/contract_expr.h).
     void refuseInContractClause(const char* what);
+    // Bundle 23 PR 2: what agent.run_shape asks this VM (naab/shape_vm_hooks.h).
+    // entry_function_ is the entry program's "<script>" function, set by
+    // execute() for that function only -- null in an async fn's VM and a
+    // module's VM, whose functions are copies or another file's.
+    CompiledFunction* entry_function_ = nullptr;
+    shape::ClauseVerdict evalShapeClause(const std::string& shape_name, const std::string& text,
+                                         const std::map<std::string, std::string>& scope);
+    shape::FnActorResult callShapeFunction(const std::string& name, const std::string& arg_json,
+                                           bool arg_tainted);
     int contract_eval_depth_ = 0;
     // A function with a contract that returns through OP_RETURN or
     // OP_RETURN_NULL: the output contract and the ensures clauses.
@@ -588,6 +618,9 @@ private:
 
     // Globals
     std::unordered_map<std::string, interpreter::NaabVal> globals_;
+    // A246: globals defined with `const` (a module's `export const`); an
+    // OP_SET_GLOBAL of one is refused.
+    std::unordered_set<std::string> const_globals_;
 
     // Module cache: all user-defined globals (for merging into caller scope)
     std::unordered_map<std::string, std::shared_ptr<std::unordered_map<std::string, interpreter::NaabVal>>> module_cache_;

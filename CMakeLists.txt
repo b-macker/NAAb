@@ -447,6 +447,7 @@ add_library(naab_security
     src/runtime/guidance_efficacy.cpp        # Guidance efficacy (Bundle 20 PR 4), read after the run
     src/runtime/utf8_text.cpp                # Evidence text is valid UTF-8 (A207)
     src/runtime/claim_reader.cpp             # The claim reader shared by S19 and S24 (Bundle 20 PR 5)
+    src/runtime/shape.cpp                    # Pipeline shapes: the pure core (Bundle 23 PR 2)
     src/utils/safe_regex.cpp                # Phase 1 Item 7: Regex timeout protection
     src/runtime/tamper_evident_logger.cpp    # Phase 1 Item 8: Tamper-evident logging
     src/runtime/ffi_callback_validator.cpp   # Phase 1 Item 9: FFI callback safety
@@ -1532,6 +1533,8 @@ if(HAVE_GOOGLETEST)
         tests/unit/guidance_efficacy_test.cpp   # the guidance efficacy judge, holdout draw and tallies (Bundle 20 PR 4)
         tests/unit/utf8_text_test.cpp           # evidence text is valid UTF-8 (A207)
         tests/unit/contract_expr_test.cpp       # requires/ensures clauses: the purity whitelist (Bundle 11)
+        tests/unit/shape_test.cpp               # pipeline shapes: validator, load checks, record, transitions, F1-F4 (Bundle 23)
+        tests/unit/clause_compile_golden_test.cpp # contract clause bytecode pinned across the clause compiler's factoring (Bundle 23)
         tests/unit/capability_manifest_test.cpp # the capability manifest's file format (Bundle 11 PR 2)
         tests/unit/taint_rule_test.cpp          # the static taint rule: an unknown kind is tainted (Bundle 12)
         tests/unit/profiler_test.cpp            # the profiler behind --profile (A58)
@@ -1556,6 +1559,8 @@ if(HAVE_GOOGLETEST)
         spdlog::spdlog
     )
     # utf8_text_test builds nlohmann documents (the evidence writers' helper).
+    # clause_compile_golden_test.cpp reads its golden from the source tree.
+    target_compile_definitions(naab_unit_tests PRIVATE NAAB_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     target_include_directories(naab_unit_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/external/json/single_include)
 

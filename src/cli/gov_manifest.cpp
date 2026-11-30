@@ -112,6 +112,7 @@ const std::set<std::string>& effectModules() {
 
 struct Inference {
     std::set<std::string> actions, languages, hosts, files_read, files_write, agents;
+    std::set<std::string> shapes;                // agent.run_shape("NAME") (Bundle 23)
     std::map<std::string, std::string> modules;  // relative path -> sha256
     std::vector<std::string> notes;
     std::set<std::string> unwalked;              // node kinds the walk does not know
@@ -230,8 +231,13 @@ private:
             }
         } else if (mod == "agent") {
             static const std::set<std::string> sends = {
-                "send", "run", "batch", "fan_out", "pipeline", "propose"};
+                "send", "run", "batch", "fan_out", "pipeline", "propose", "run_shape"};
             if (sends.count(fn)) inf_.actions.insert("AGENT_SEND");
+            if (fn == "run_shape") {
+                const auto* a0 = stringLiteral(arg(0));
+                if (a0) inf_.shapes.insert(a0->getValue());
+                else if (argc > 0) note("agent.run_shape at " + where + ": the shape name is computed; add its agents under agents");
+            }
             if (fn == "create") {
                 const auto* a0 = stringLiteral(arg(0));
                 if (a0) inf_.agents.insert(a0->getValue());
@@ -469,6 +475,28 @@ int cmdInfer(const std::vector<std::string>& args) {
     stdlib::StdLib lib;
     Inferrer walker(inf, base, lib);
     walker.walkFile(*prog, abs);
+
+    // A shape's agents are created by agent.run_shape(), under the manifest's
+    // agent list like any other create: read them from the govern.json the run
+    // would load. Nothing found there is a note, never a guess.
+    if (!inf.shapes.empty()) {
+        governance::GovernanceEngine gov;
+        if (!gov.discoverAndLoad(base.string())) {
+            for (const auto& s : inf.shapes)
+                inf.notes.push_back("agent.run_shape(\"" + s + "\"): the shape's agents could not be read "
+                                    "(no govern.json loaded); add them under agents");
+        } else {
+            for (const auto& s : inf.shapes) {
+                const auto* sh = gov.getRules().shapes.find(s);
+                if (!sh) {
+                    inf.notes.push_back("agent.run_shape(\"" + s + "\"): govern.json declares no such shape");
+                    continue;
+                }
+                for (const auto& st : sh->stages)
+                    if (st.actor_kind == naab::shape::StageDecl::ActorKind::Agent) inf.agents.insert(st.actor);
+            }
+        }
+    }
 
     if (!inf.unwalked.empty()) {
         std::cout << "UNMEASURABLE: the walk met nodes it does not know, so the draft would be incomplete:\n";

@@ -294,6 +294,19 @@ void Value::traverse(std::function<void(const NaabVal&)> visitor) const {
 void Environment::define(const std::string& name, NaabVal value) {
     values_[name] = std::move(value);
     function_bindings_.erase(name);  // a new binding of the name is a variable
+    const_bindings_.erase(name);
+}
+
+void Environment::defineConst(const std::string& name, NaabVal value) {
+    values_[name] = std::move(value);
+    function_bindings_.erase(name);
+    const_bindings_.insert(name);
+}
+
+bool Environment::isConstBinding(const std::string& name) const {
+    // The innermost binding, as set() and isDeclaredFunctionBinding() find it.
+    if (values_.find(name) != values_.end()) return const_bindings_.count(name) > 0;
+    return parent_ ? parent_->isConstBinding(name) : false;
 }
 
 void Environment::defineFunction(const std::string& name, NaabVal value) {
@@ -2714,11 +2727,20 @@ void Interpreter::visit(ast::VarDeclStmt& node) {
         value = copyValue(value);
     }
 
-    current_env_->define(node.getName(), value);
+    if (node.isConst()) {
+        current_env_->defineConst(node.getName(), value);  // A246
+    } else {
+        current_env_->define(node.getName(), value);
+    }
 }
 
 // Destructuring: let [a, b] = expr  OR  let {x, y} = expr
 void Interpreter::visit(ast::DestructureStmt& node) {
+    // A246: `const [a, b] = ...` binds every name as a constant.
+    auto defineDestructured = [this](bool is_const, const std::string& n, NaabVal v) {
+        if (is_const) current_env_->defineConst(n, std::move(v));
+        else current_env_->define(n, std::move(v));
+    };
     auto value = eval(*node.getInit());
     const auto& names = node.getNames();
 
@@ -2755,9 +2777,9 @@ void Interpreter::visit(ast::DestructureStmt& node) {
                 for (size_t j = static_cast<size_t>(rest_idx); j < arr.size(); ++j) {
                     rest_arr.push_back(copyValue(arr[j]));
                 }
-                current_env_->define(names[i], NaabVal::makeList(std::move(rest_arr)));
+                defineDestructured(node.isConst(), names[i], NaabVal::makeList(std::move(rest_arr)));
             } else {
-                current_env_->define(names[i], copyValue(arr[i]));
+                defineDestructured(node.isConst(), names[i], copyValue(arr[i]));
             }
 
             if (is_tainted) {
@@ -2787,9 +2809,9 @@ void Interpreter::visit(ast::DestructureStmt& node) {
         for (const auto& name : names) {
             auto it = dict.find(name);
             if (it != dict.end()) {
-                current_env_->define(name, copyValue(it->second));
+                defineDestructured(node.isConst(), name, copyValue(it->second));
             } else {
-                current_env_->define(name, NaabVal::makeNull());  // null for missing keys
+                defineDestructured(node.isConst(), name, NaabVal::makeNull());  // null for missing keys
             }
 
             // Governance taint: propagate from dict source

@@ -102,6 +102,8 @@ CompiledFunction* Compiler::compile(ast::Program& program, const std::string& so
     // Visit the program
     program.accept(*this);
 
+    compileShapeClauses(fn);
+
     return endFunction();
 }
 
@@ -346,12 +348,26 @@ bool Compiler::assignsDeclaredFunction(const std::string& name) const {
     return declared_global_functions_.count(name) > 0;
 }
 
+bool Compiler::assignsConstant(const std::string& name) const {
+    for (const CompilerState* state = current_; state; state = state->enclosing) {
+        for (int i = static_cast<int>(state->locals.size()) - 1; i >= 0; i--) {
+            const auto& local = state->locals[static_cast<size_t>(i)];
+            if (local.name == name) return local.is_const;
+        }
+    }
+    return declared_global_consts_.count(name) > 0;
+}
+
 void Compiler::emitSetVariable(const std::string& name, int line) {
     // A244: the one emitter of the set opcodes, reached only by an assignment
     // (a declaration stores its closure itself), so the refusal here covers
     // every assignment the compiler can see.
     if (assignsDeclaredFunction(name)) {
         throw std::runtime_error(naab::lang::functionRebindError(name) +
+                                 "\n  At: line " + std::to_string(line) + "\n");
+    }
+    if (assignsConstant(name)) {  // A246
+        throw std::runtime_error(naab::lang::constRebindError(name) +
                                  "\n  At: line " + std::to_string(line) + "\n");
     }
     int slot = resolveLocal(current_, name);
@@ -493,6 +509,7 @@ void Compiler::compileFunctionBody(const std::string& name,
 
     // endFunction emits OP_RETURN_NULL (unless we already emitted a return)
     CompiledFunction* compiled = endFunction();
+    last_function_body_ = compiled;
 
     // Emit OP_CLOSURE with the function constant
     int fn_idx = makeConstant(interpreter::NaabVal::makeVMClosure(
@@ -504,6 +521,65 @@ void Compiler::compileFunctionBody(const std::string& name,
     for (auto& upval : compiled->upvalues) {
         uint32_t desc = (upval.is_local ? (1u << 24) : 0u) | upval.index;
         currentChunk().emit(desc, line);
+    }
+}
+
+CompiledFunction* Compiler::compileClauseFunction(ast::Expr& expr,
+                                                 const std::vector<std::string>& locals, int line) {
+    // A function of its own, compiled at top level so nothing can
+    // resolve to a variable of the function it checks.
+    CompilerState* saved = current_;
+    current_ = nullptr;
+    CompiledFunction* check = newFunction("");
+    check->arity = check->max_arity = static_cast<int>(locals.size());
+    check->source_file = source_file_;
+    check->source_line = line;
+    beginFunction(check);
+    for (const auto& l : locals) { addLocal(l); markInitialized(); }
+    expr.accept(*this);
+    emitOp(OpCode::OP_RETURN, line);
+    endFunction();
+    current_ = saved;
+    return check;
+}
+
+void Compiler::compileShapeClauses(CompiledFunction* script) {
+    if (!governance_ || !governance_->isActive() || !script) return;
+    const auto& shapes = governance_->getRules().shapes;
+    if (!shapes.present) return;
+    for (const auto& shape : shapes.shapes) {
+        std::vector<std::string> locals;
+        for (const auto& f : shape.fields) locals.push_back(f.name);
+        std::sort(locals.begin(), locals.end());
+        auto compileOne = [&](const std::string& text) {
+            const std::string key = naab::shape::clauseKey(shape.name, text);
+            if (script->shape_clauses.count(key)) return;
+            std::vector<std::string> names;
+            std::string why;
+            auto expr = contracts::parseContractClause(text, names, why);
+            for (const auto& n : names) {
+                if (!expr) break;
+                if (std::find(locals.begin(), locals.end(), n) != locals.end()) continue;
+                if (contracts::isPureContractBuiltin(n)) continue;
+                why = "'" + n + "' is not a field of the shape";
+                expr.reset();
+            }
+            if (!expr) {
+                throw std::runtime_error(
+                    "Governance config error: a clause of shape '" + shape.name +
+                    "' cannot be checked\n\n"
+                    "  Clause: " + text + "\n\n"
+                    "  Help:\n"
+                    "  - " + why + "\n"
+                    "  - A stage clause reads the shape's fields (and len, type, typeof)\n"
+                    "    and nothing else.\n");
+            }
+            script->shape_clauses[key] = compileClauseFunction(*expr, locals, 0);
+        };
+        for (const auto& stage : shape.stages) {
+            for (const auto& t : stage.requires_clauses) compileOne(t);
+            for (const auto& t : stage.ensures_clauses) compileOne(t);
+        }
     }
 }
 
@@ -558,21 +634,7 @@ void Compiler::attachContractClauses(CompiledFunction* fn, const std::string& na
                              (ensures ? " (nor result)" : "") + "; a clause can only read\n"
                              "    the function's inputs" + (ensures ? " and its returned value." : "."));
             }
-            // A function of its own, compiled at top level so nothing can
-            // resolve to a variable of the function it checks.
-            CompilerState* saved = current_;
-            current_ = nullptr;
-            CompiledFunction* check = newFunction("");
-            check->arity = check->max_arity = static_cast<int>(locals.size());
-            check->source_file = source_file_;
-            check->source_line = line;
-            beginFunction(check);
-            for (const auto& l : locals) { addLocal(l); markInitialized(); }
-            expr->accept(*this);
-            emitOp(OpCode::OP_RETURN, line);
-            endFunction();
-            current_ = saved;
-            out.push_back(ContractClause{text, check});
+            out.push_back(ContractClause{text, compileClauseFunction(*expr, locals, line)});
         }
     };
     compileClauses(contract.requires_clauses, false, fn->contract_requires);
@@ -594,6 +656,10 @@ void Compiler::visit(ast::Program& node) {
     for (auto& exp : node.getExports()) {
         if (exp->getKind() == ast::ExportStmt::ExportKind::Function && exp->getFunctionDecl()) {
             declared_global_functions_.insert(exp->getFunctionDecl()->getName());
+        }
+        if (exp->getKind() == ast::ExportStmt::ExportKind::Variable && exp->getVarDecl() &&
+            exp->getVarDecl()->isConst()) {
+            declared_global_consts_.insert(exp->getVarDecl()->getName());  // A246
         }
     }
     // Visit all top-level declarations in order
@@ -753,9 +819,14 @@ void Compiler::visit(ast::VarDeclStmt& node) {
         // Local variable
         addLocal(node.getName());
         markInitialized();
+        current_->locals.back().is_const = node.isConst();  // A246
     } else {
         // Global variable
         int name_idx = identifierConstant(node.getName());
+        if (node.isConst()) {  // A246: the VM records it as constant at the define
+            declared_global_consts_.insert(node.getName());
+            if (current_->function) current_->function->const_globals.insert(node.getName());
+        }
         emitWide(OpCode::OP_DEFINE_GLOBAL, static_cast<uint32_t>(name_idx), line);
     }
     // The new variable's compile-time taint, written after addLocal() has
@@ -1439,6 +1510,14 @@ void Compiler::visit(ast::FunctionDecl& node) {
     compileFunctionBody(node.getName(), node.getParams(), node.getBody(),
                         node.isAsync(), node.getLocation().line);
 
+    // A top-level declaration of the entry program is what a shape's fn:
+    // actor binds to (Bundle 23 PR 2): the function as compiled here, not
+    // whatever the globals table later holds under its name.
+    if (!is_local && !skip_main_ && current_ && current_->function &&
+        current_->function->name == "<script>" && last_function_body_) {
+        current_->function->entry_functions[node.getName()] = last_function_body_;
+    }
+
     // The closure is now on the stack. Define it.
     if (!is_local) {
         int name_idx = identifierConstant(node.getName());
@@ -1617,6 +1696,7 @@ void Compiler::visit(ast::DestructureStmt& node) {
             }
             addLocal(names[i]);
             markInitialized();
+            current_->locals.back().is_const = node.isConst();  // A246
         }
     } else {
         // Dict destructuring: let {x, y} = expr
@@ -1630,6 +1710,7 @@ void Compiler::visit(ast::DestructureStmt& node) {
             emitWide(OpCode::OP_CALL_METHOD, method_arg, line);
             addLocal(name);
             markInitialized();
+            current_->locals.back().is_const = node.isConst();  // A246
         }
     }
     // Hidden local stays on stack — cleaned up when scope ends

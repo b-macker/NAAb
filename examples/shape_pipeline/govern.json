@@ -1,0 +1,145 @@
+{
+  "_comment": "Example for agent.run_shape (Bundle 23). The shape is the template's _comment_example_PipelineState, renamed. Set GEMINI_API_KEY to run it against a real model; tests/governance_v4/test_shapes.sh SH-T runs it against a local stub.",
+  "mode": "enforce",
+  "security": {
+    "sandbox_level": "elevated"
+  },
+  "telemetry": {
+    "enabled": true,
+    "output_file": "telemetry.jsonl"
+  },
+  "agents": {
+    "planner": {
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "api_key_env": "GEMINI_API_KEY",
+      "max_tokens": 1024,
+      "system_prompt": "You turn a feature request into a short specification: the target function and its constraints."
+    },
+    "coder": {
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "api_key_env": "GEMINI_API_KEY",
+      "max_tokens": 2048,
+      "system_prompt": "You write one small Python function that meets the specification. When validation errors are given, fix them."
+    },
+    "publisher": {
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "api_key_env": "GEMINI_API_KEY",
+      "max_tokens": 2048,
+      "system_prompt": "You write the final artifact: the validated code with a one-line docstring."
+    }
+  },
+  "shapes": {
+    "level": "hard",
+    "exclusive_actors": true,
+    "PipelineState": {
+      "entry": "parse",
+      "terminal": [
+        "publish"
+      ],
+      "allow_extra_fields": false,
+      "inject_prompt": true,
+      "invalidate_downstream": true,
+      "fields": {
+        "raw_request": {
+          "type": "string",
+          "non_empty": true,
+          "immutable": true,
+          "required_at_entry": true
+        },
+        "parsed_spec": {
+          "type": "dict",
+          "keys": {
+            "target": {
+              "type": "string",
+              "non_empty": true
+            },
+            "constraints": {
+              "type": "array",
+              "items": "string"
+            }
+          }
+        },
+        "candidate_code": {
+          "type": "string",
+          "non_empty": true
+        },
+        "validation_passed": {
+          "type": "bool"
+        },
+        "validation_errors": {
+          "type": "array",
+          "items": "string"
+        },
+        "final_artifact": {
+          "type": "string",
+          "non_empty": true
+        }
+      },
+      "stages": {
+        "parse": {
+          "actor": "agent:planner",
+          "reads": [
+            "raw_request"
+          ],
+          "writes": [
+            "parsed_spec"
+          ],
+          "next": [
+            "generate"
+          ]
+        },
+        "generate": {
+          "actor": "agent:coder",
+          "reads": [
+            "raw_request",
+            "parsed_spec"
+          ],
+          "optional_reads": [
+            "validation_errors"
+          ],
+          "writes": [
+            "candidate_code"
+          ],
+          "next": [
+            "validate"
+          ],
+          "max_visits": 3
+        },
+        "validate": {
+          "actor": "fn:run_tests",
+          "reads": [
+            "parsed_spec",
+            "candidate_code"
+          ],
+          "writes": [
+            "validation_passed",
+            "validation_errors"
+          ],
+          "ensures": [
+            "validation_passed == true || len(validation_errors) > 0"
+          ],
+          "next": [
+            "publish",
+            "generate"
+          ]
+        },
+        "publish": {
+          "actor": "agent:publisher",
+          "reads": [
+            "candidate_code",
+            "validation_passed"
+          ],
+          "writes": [
+            "final_artifact"
+          ],
+          "requires": [
+            "validation_passed == true"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -34,6 +34,7 @@
 #include "naab/naab_val.h"
 #include "naab/behavioral_sequence.h"
 #include "naab/capability_manifest.h"
+#include "naab/shape.h"
 
 namespace naab {
 class TelemetryForwarder;  // Forward declaration (telemetry_forwarder.h)
@@ -2936,6 +2937,12 @@ struct GovernanceRules {
         std::vector<std::string> test_paths;        // empty = the default, tests/ and test/
         std::vector<std::string> protected_paths;
     } patch_check;
+    // Pipeline shapes (Bundle 23 PR 2): parsed and checked whole by the shape
+    // core (include/naab/shape.h); run by agent.run_shape(). shapes_level is
+    // the level a bad actor output, an out-of-order use or a forged input is
+    // refused at (shapes.level, default hard).
+    naab::shape::ShapesConfig shapes;
+    EnforcementLevel shapes_level = EnforcementLevel::HARD;
     std::vector<ScopeOverride> scopes;
     OutputConfig output;
     AuditConfig audit;
@@ -3851,6 +3858,17 @@ public:
     // (advisory, an overridden soft, audit mode).
     std::string refuseOutputContract(const std::string& agent, const std::string& format,
                                      const std::string& violation, EnforcementLevel level);
+    // Bundle 23 PR 2: a refusal of agent.run_shape -- its inputs, an actor's
+    // output, an ensures clause, the program, separation, an exclusive actor
+    // used directly -- under rule shapes.<shape>.<what>, at `level`
+    // (shapes.level; pipeline_separation.level for separation). The caller
+    // still refuses where this returns: the bad write never enters the record.
+    // `message` names fields and clause text, never a field's value (F7).
+    std::string refuseShape(const std::string& shape, const std::string& what,
+                            const std::string& message, EnforcementLevel level);
+    // A finished run of a shape, by status; the end-of-run block prints the
+    // counts once (flushGroupedAdvisories(), every exit path) and clears them.
+    void noteShapeRun(const std::string& shape, const std::string& status);
     // The time a block of `language` may run: its per-language timeout, else
     // limits.timeout.per_block, else 0 (no limit of its own). Seconds.
     int blockTimeLimitSeconds(const std::string& language) const;
@@ -4639,6 +4657,9 @@ public:
 
     // Reset drift state for a specific handle (agent.reset() — fresh conversation).
     void resetDriftState(int handle_id);
+    // Bundle 23 PR 2: a shape run starts an agent's conversation over and
+    // keeps what CDD learned about it (ContextDriftAnalyzer).
+    void beginNewConversation(int handle_id);
 
     // Reality checkpoint: get pressure data for response dict
     struct CheckpointData {
@@ -4990,6 +5011,8 @@ private:
     // Scoring calibration — operator-driven weight overrides
     mutable std::unordered_map<std::string, ScoringCalibrationEntry> scoring_calibration_;
     mutable std::atomic<bool> scoring_calibration_loaded_{false};
+    mutable std::mutex shape_runs_mutex_;  // guards shape_runs_ (Bundle 23 PR 2)
+    std::map<std::string, std::map<std::string, int>> shape_runs_;  // shape -> status -> runs
     mutable std::mutex calibration_mutex_;  // guards scoring_calibration_ + dirty flag
     bool scoring_calibration_dirty_ = false;
     void loadScoringCalibration() const;

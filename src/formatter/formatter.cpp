@@ -477,6 +477,9 @@ void Formatter::visitCompoundStmt(const ast::CompoundStmt& node) {
             case ast::NodeKind::VarDeclStmt:
                 visitVarDeclStmt(*dynamic_cast<ast::VarDeclStmt*>(stmt.get()));
                 break;
+            case ast::NodeKind::DestructureStmt:  // A246: was "unknown statement"
+                visitDestructureStmt(*dynamic_cast<ast::DestructureStmt*>(stmt.get()));
+                break;
             case ast::NodeKind::ExportStmt:
                 visitExportStmt(*dynamic_cast<ast::ExportStmt*>(stmt.get()));
                 break;
@@ -694,9 +697,27 @@ void Formatter::visitContinueStmt(const ast::ContinueStmt& node) {
     writeNewline();
 }
 
+void Formatter::visitDestructureStmt(const ast::DestructureStmt& node) {
+    writeIndent();
+    write(node.isConst() ? "const " : "let ");
+    const bool is_array = node.getDestructureKind() == ast::DestructureStmt::Kind::Array;
+    write(is_array ? "[" : "{");
+    const auto& names = node.getNames();
+    for (size_t i = 0; i < names.size(); ++i) {
+        if (i > 0) write(", ");
+        if (static_cast<int>(i) == node.getRestIndex()) write("...");
+        write(names[i]);
+    }
+    write(is_array ? "]" : "}");
+    write(" = ");
+    visitExpressionNode(node.getInit());
+    writeSemicolon();
+    writeNewline();
+}
+
 void Formatter::visitVarDeclStmt(const ast::VarDeclStmt& node) {
     writeIndent();
-    write("let ");
+    write(node.isConst() ? "const " : "let ");  // A246: it wrote `let` for both
     write(node.getName());
 
     // Type annotation

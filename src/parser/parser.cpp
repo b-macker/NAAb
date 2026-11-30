@@ -2,6 +2,7 @@
 // Assembled from LLVM/Clang parser patterns
 
 #include "naab/parser.h"
+#include "naab/function_rebind.h"
 #include "naab/limits.h"  // Week 1, Task 1.3: Recursion depth limits
 #include "error_hints.h"  // Phase 2.1: Enhanced error hints
 #include <fmt/core.h>
@@ -1987,21 +1988,26 @@ std::unique_ptr<ast::VarDeclStmt> Parser::parseVarDeclStmt() {
     if (match(lexer::TokenType::EQ)) {
         skipNewlines();  // A190: as parseAssignment() does after '='
         init = parseExpression();
+    } else if (is_const) {
+        // A246: a constant can never be assigned, so one without a value
+        // would be null for good.
+        throw ParseError(formatError(naab::lang::constWithoutValueError(name), name_token));
     }
 
-    // Note: is_const currently not supported in AST, type is optional
     std::optional<ast::Type> opt_type = (var_type.kind != ast::TypeKind::Any)
         ? std::optional<ast::Type>(var_type)
         : std::nullopt;
 
     optionalSemicolon();  // Allow optional semicolon after var decl
 
-    return std::make_unique<ast::VarDeclStmt>(
+    auto decl = std::make_unique<ast::VarDeclStmt>(
         name,
         std::move(init),
         opt_type,
         ast::SourceLocation(start.line, start.column)
     );
+    decl->setConst(is_const);  // A246
+    return decl;
 }
 
 std::unique_ptr<ast::DestructureStmt> Parser::parseDestructureStmt() {
@@ -2072,10 +2078,12 @@ std::unique_ptr<ast::DestructureStmt> Parser::parseDestructureStmt() {
 
     optionalSemicolon();
 
-    return std::make_unique<ast::DestructureStmt>(
+    auto decl = std::make_unique<ast::DestructureStmt>(
         kind, std::move(names), std::move(init),
         rest_index,
         ast::SourceLocation(start.line, start.column));
+    decl->setConst(is_const);  // A246
+    return decl;
 }
 
 std::unique_ptr<ast::ExprStmt> Parser::parseExprStmt() {

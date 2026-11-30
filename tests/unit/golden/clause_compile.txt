@@ -1,0 +1,171 @@
+### function 0 name=[<script>] arity=0 max_arity=0 requires=0 ensures=0
+  constants: [unknown:unknown] [string:clamp] [unknown:unknown] [string:keys_of] [unknown:unknown] [string:pick] [string:print] [string:clamp] [int:5] [int:1] [int:3] [string:print] [string:keys_of] [string:k] [int:1] [string:print] [string:pick] [string:a]
+== <script> ==
+0000    1 OP_CLOSURE               0
+0001    | OP_DEFINE_GLOBAL         1 'clamp'
+0002    6 OP_CLOSURE               2
+0003    | OP_DEFINE_GLOBAL         3 'keys_of'
+0004    9 OP_CLOSURE               4
+0005    | OP_DEFINE_GLOBAL         5 'pick'
+0006   14 OP_GET_GLOBAL            6 'print'
+0007    | OP_GET_GLOBAL            7 'clamp'
+0008    | OP_CONST                 8 '5'
+0009    | OP_CONST                 9 '1'
+0010    | OP_CONST                 10 '3'
+0011    | OP_CALL                  3 args
+0012    | OP_CALL                  1 args
+0013    | OP_POP                  
+0014   15 OP_GET_GLOBAL            11 'print'
+0015    | OP_GET_GLOBAL            12 'keys_of'
+0016    | OP_CONST                 13 'k'
+0017    | OP_CONST                 14 '1'
+0018    | OP_DICT                  1
+0019    | OP_CALL                  1 args
+0020    | OP_CALL                  1 args
+0021    | OP_POP                  
+0022   16 OP_GET_GLOBAL            15 'print'
+0023    | OP_GET_GLOBAL            16 'pick'
+0024    | OP_CONST                 17 'a'
+0025    | OP_LIST                  1
+0026    | OP_CALL                  1 args
+0027    | OP_CALL                  1 args
+0028    | OP_POP                  
+0029    0 OP_RETURN_NULL          
+### function 1 name=[clamp] arity=3 max_arity=3 requires=2 ensures=1
+  requires: lo <= hi
+  requires: type(x) == "int"
+  ensures: result >= lo && result <= hi
+  constants:
+== clamp ==
+0000    1 OP_CONTRACT_ENTRY       
+0001    2 OP_GET_LOCAL             1
+0002    | OP_GET_LOCAL             2
+0003    | OP_LT                   
+0004    | OP_JUMP_IF_FALSE         4
+0005    | OP_POP                  
+0006    | OP_GET_LOCAL             2
+0007    | OP_RETURN               
+0008    | OP_JUMP                  1
+0009    | OP_POP                  
+0010    3 OP_GET_LOCAL             1
+0011    | OP_GET_LOCAL             3
+0012    | OP_GT                   
+0013    | OP_JUMP_IF_FALSE         4
+0014    | OP_POP                  
+0015    | OP_GET_LOCAL             3
+0016    | OP_RETURN               
+0017    | OP_JUMP                  1
+0018    | OP_POP                  
+0019    4 OP_GET_LOCAL             1
+0020    | OP_RETURN               
+### function 2 name=[] arity=3 max_arity=3 requires=0 ensures=0
+  constants:
+== <clause> ==
+0000    1 OP_GET_LOCAL             2
+0001    | OP_GET_LOCAL             3
+0002    | OP_LE                   
+0003    | OP_RETURN               
+### function 3 name=[] arity=3 max_arity=3 requires=0 ensures=0
+  constants: [string:type] [string:int]
+== <clause> ==
+0000    1 OP_GET_GLOBAL            0 'type'
+0001    | OP_GET_LOCAL             1
+0002    | OP_CALL                  1 args
+0003    | OP_CONST                 1 'int'
+0004    | OP_EQ                   
+0005    | OP_RETURN               
+### function 4 name=[] arity=4 max_arity=4 requires=0 ensures=0
+  constants:
+== <clause> ==
+0000    1 OP_GET_LOCAL             4
+0001    | OP_GET_LOCAL             2
+0002    | OP_GE                   
+0003    | OP_JUMP_IF_FALSE         4
+0004    | OP_POP                  
+0005    | OP_GET_LOCAL             4
+0006    | OP_GET_LOCAL             3
+0007    | OP_LE                   
+0008    | OP_RETURN               
+### function 5 name=[keys_of] arity=1 max_arity=1 requires=1 ensures=2
+  requires: len(d) > 0
+  ensures: len(result) == len(d)
+  ensures: d["k"] ?? true
+  constants: [string:keys]
+== keys_of ==
+0000    6 OP_CONTRACT_ENTRY       
+0001    7 OP_GET_LOCAL             1
+0002    | OP_CALL_METHOD           0 'keys' 0 args
+0003    | OP_RETURN               
+### function 6 name=[] arity=1 max_arity=1 requires=0 ensures=0
+  constants: [string:len] [int:0]
+== <clause> ==
+0000    1 OP_GET_GLOBAL            0 'len'
+0001    | OP_GET_LOCAL             1
+0002    | OP_CALL                  1 args
+0003    | OP_CONST                 1 '0'
+0004    | OP_GT                   
+0005    6 OP_RETURN               
+### function 7 name=[] arity=2 max_arity=2 requires=0 ensures=0
+  constants: [string:len] [string:len]
+== <clause> ==
+0000    1 OP_GET_GLOBAL            0 'len'
+0001    | OP_GET_LOCAL             2
+0002    | OP_CALL                  1 args
+0003    | OP_GET_GLOBAL            1 'len'
+0004    | OP_GET_LOCAL             1
+0005    | OP_CALL                  1 args
+0006    | OP_EQ                   
+0007    6 OP_RETURN               
+### function 8 name=[] arity=2 max_arity=2 requires=0 ensures=0
+  constants: [string:k]
+== <clause> ==
+0000    1 OP_GET_LOCAL             1
+0001    | OP_CONST                 0 'k'
+0002    | OP_GET_INDEX            
+0003    | OP_DUP                  
+0004    | OP_JUMP_IF_NULL          2
+0005    | OP_POP                  
+0006    | OP_JUMP                  2
+0007    | OP_POP                  
+0008    | OP_TRUE                 
+0009    6 OP_RETURN               
+### function 9 name=[pick] arity=1 max_arity=1 requires=1 ensures=1
+  requires: "a" in opts || opts == []
+  ensures: result != null
+  constants: [string:len] [int:0] [string:none] [int:0]
+== pick ==
+0000    9 OP_CONTRACT_ENTRY       
+0001   10 OP_GET_GLOBAL            0 'len'
+0002    | OP_GET_LOCAL             1
+0003    | OP_CALL                  1 args
+0004    | OP_CONST                 1 '0'
+0005    | OP_EQ                   
+0006    | OP_JUMP_IF_FALSE         4
+0007    | OP_POP                  
+0008    | OP_CONST                 2 'none'
+0009    | OP_RETURN               
+0010    | OP_JUMP                  1
+0011    | OP_POP                  
+0012   11 OP_GET_LOCAL             1
+0013    | OP_CONST                 3 '0'
+0014    | OP_GET_INDEX            
+0015    | OP_RETURN               
+### function 10 name=[] arity=1 max_arity=1 requires=0 ensures=0
+  constants: [string:a]
+== <clause> ==
+0000    1 OP_CONST                 0 'a'
+0001    | OP_GET_LOCAL             1
+0002    | OP_IN                   
+0003    | OP_JUMP_IF_TRUE          4
+0004    | OP_POP                  
+0005    | OP_GET_LOCAL             1
+0006    | OP_LIST                  0
+0007    | OP_EQ                   
+0008    9 OP_RETURN               
+### function 11 name=[] arity=2 max_arity=2 requires=0 ensures=0
+  constants:
+== <clause> ==
+0000    1 OP_GET_LOCAL             2
+0001    | OP_NULL                 
+0002    | OP_NE                   
+0003    9 OP_RETURN               

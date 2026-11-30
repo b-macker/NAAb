@@ -507,6 +507,9 @@ public:
     const std::string& getName() const { return name_; }
     Expr* getInit() const { return init_.get(); }
     std::optional<Type> getType() const { return type_; }
+    // A246: declared with `const`; an assignment to the name is refused.
+    bool isConst() const { return is_const_; }
+    void setConst(bool c) { is_const_ = c; }
 
     void accept(ASTVisitor& visitor) override;
 
@@ -514,6 +517,7 @@ private:
     std::string name_;
     std::unique_ptr<Expr> init_;
     std::optional<Type> type_;
+    bool is_const_ = false;
 };
 
 // import {name1, name2 as alias} from "./module.naab"
@@ -761,6 +765,9 @@ public:
     const std::vector<std::string>& getNames() const { return names_; }
     Expr* getInit() const { return init_.get(); }
     int getRestIndex() const { return rest_index_; }
+    // A246: `const [a, b] = ...` -- every name it binds is a constant.
+    bool isConst() const { return is_const_; }
+    void setConst(bool c) { is_const_ = c; }
 
     void accept(ASTVisitor& visitor) override;
 
@@ -769,6 +776,7 @@ private:
     std::vector<std::string> names_;
     std::unique_ptr<Expr> init_;
     int rest_index_;  // -1 = no rest, >= 0 = index of ...rest name
+    bool is_const_ = false;
 };
 
 // ============================================================================

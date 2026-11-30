@@ -209,6 +209,17 @@ VM::VM()
         stdlib::DebugModule::setVMDebugHooks(
             [](void* vm) { return static_cast<VM*>(vm)->debugStack(); },
             [](void* vm) { return static_cast<VM*>(vm)->debugScope(); });
+        // Bundle 23 PR 2: agent.run_shape's clause and fn: actor calls.
+        naab::shape::setVMHooks(
+            [](void* vm, const std::string& shape_name, const std::string& text,
+               const std::map<std::string, std::string>& scope) {
+                return static_cast<VM*>(vm)->evalShapeClause(shape_name, text, scope);
+            },
+            [](void* vm, const std::string& name, const std::string& arg_json, bool arg_tainted) {
+                return static_cast<VM*>(vm)->callShapeFunction(name, arg_json, arg_tainted);
+            },
+            [](void* vm) { return static_cast<VM*>(vm)->entry_function_ != nullptr; },
+            [](void* vm) { return static_cast<VM*>(vm)->callback_args_tainted_; });
         return true;
     }();
     (void)debug_hooks_registered;
@@ -229,6 +240,9 @@ interpreter::NaabVal VM::execute(CompiledFunction* main_fn) {
 
     // Wrap main function in a closure for uniform handling
     main_closure_ = std::make_shared<VMClosure>(main_fn, std::vector<std::shared_ptr<ObjUpvalue>>{});
+    // Bundle 23 PR 2: the entry program, which a shape's clauses and fn:
+    // actors were compiled with (a module's VM runs "<module>").
+    entry_function_ = (main_fn && main_fn->name == "<script>") ? main_fn : nullptr;
 
     // Push the main function as first stack slot
     push(interpreter::NaabVal::makeNull());  // Placeholder for function slot
@@ -1685,6 +1699,13 @@ interpreter::NaabVal VM::run() {
                         runtimeError("%s", naab::lang::functionRebindError(name).c_str());
                     }
                 }
+                // A246: a constant -- a module's `export const` -- is bound
+                // once; an importer's or another module's assignment by name
+                // reached the module's own copy (the importer and the
+                // module share one table), so the module read the new value.
+                if (const_globals_.count(name)) {
+                    runtimeError("%s", naab::lang::constRebindError(name).c_str());
+                }
                 it->second = peek(0);
                 if (governance_ && governance_->isActive()) {
                     if (peekTaint(0)) {
@@ -1725,6 +1746,7 @@ interpreter::NaabVal VM::run() {
                     }
                 }
                 globals_[name] = pop();
+                if (frame->function->const_globals.count(name)) const_globals_.insert(name);  // A246
                 if (governance_ && governance_->isActive()) {
                     if (t) {
                         int gov_line = CURRENT_CHUNK().getLine(
@@ -4262,6 +4284,7 @@ bool VM::callValue(interpreter::NaabVal callee, int argc) {
             for (auto& [k, v] : globals_) {
                 globals_copy[k] = v.deepCopy();
             }
+            std::unordered_set<std::string> const_globals_copy = const_globals_;  // A246
 
             auto future_val = std::make_shared<interpreter::FutureValue>();
             auto return_taint = future_val->return_tainted;
@@ -4298,7 +4321,7 @@ bool VM::callValue(interpreter::NaabVal callee, int argc) {
             // collection in this VM in that window cleared them.
             interpreter::PendingEngine async_pending;
             auto shared_future = std::async(std::launch::async,
-                [closure_copy, args, arg_taint, return_taint, async_stdlib, file, globals_copy,
+                [closure_copy, args, arg_taint, return_taint, async_stdlib, file, globals_copy, const_globals_copy,
                  private_fns_copy = module_private_functions_,
                  async_sandbox_config, async_governance, async_vm_governance,
                  owned_fns = async_owned_fns,
@@ -4326,6 +4349,7 @@ bool VM::callValue(interpreter::NaabVal callee, int argc) {
                         async_vm.setGovernance(async_vm_governance);
                         async_vm.setCurrentFile(file);
                         async_vm.setGlobals(globals_copy);
+                        async_vm.setConstGlobals(const_globals_copy);  // A246
                         async_vm.module_private_functions_ = private_fns_copy;  // A216
                         auto result = async_vm.callNaabFunction(
                             interpreter::NaabVal::makeVMClosure(closure_copy), args,
@@ -4936,6 +4960,11 @@ VM::importModule(const std::string& module_path) {
             notePrivateModuleFunction(name, {c->function, module_path});
         }
     }
+
+    // A246: the module's constants (its own `export const`, and those of the
+    // modules it imported) stay constant in the importer's table.
+    for (const auto& cname : module_vm.const_globals_)
+        if (all_globals->count(cname)) const_globals_.insert(cname);
 
     // A231: the module's own functions resolve to themselves in its code,
     // whatever another file merges into the same global names later (the
@@ -5956,11 +5985,126 @@ std::string contractFirstLine(const std::string& s) {
 }  // namespace vm
 namespace stdlib {
 interpreter::NaabVal jsonToValue(const nlohmann::json& j);  // json_impl.cpp
+// What a shape field may hold, as canonical JSON text (json_impl.cpp).
+bool shapeDataToJsonText(const interpreter::NaabVal& v, std::string& out, std::string& why);
 }  // namespace stdlib
 namespace vm {
 
 void VM::refuseInContractClause(const char* what) {
     runtimeError("Contract clause error: a contract clause may not %s", what);
+}
+
+void VM::evaluateClause(CompiledFunction* check, const std::vector<interpreter::NaabVal>& args,
+                        interpreter::NaabVal& value, std::string& eval_error) {
+    // A clause's own return writes the engine's per-thread return-taint
+    // flag; put back what the program's code left there, so checking a
+    // contract can neither launder a taint nor invent one.
+    const bool saved_taint = governance_->lastReturnWasTainted();
+    const std::string saved_source = governance_->lastTaintSource();
+    ++contract_eval_depth_;
+    try {
+        auto closure = std::make_shared<VMClosure>(
+            check, std::vector<std::shared_ptr<ObjUpvalue>>{});
+        value = callNaabFunction(interpreter::NaabVal::makeVMClosure(std::move(closure)),
+                                 args);
+    } catch (const governance::GovernanceHardError&) {
+        --contract_eval_depth_;
+        governance_->setLastReturnTainted(saved_taint, saved_source);
+        throw;
+    } catch (const std::exception& e) {
+        eval_error = contractFirstLine(e.what());
+    }
+    --contract_eval_depth_;
+    governance_->setLastReturnTainted(saved_taint, saved_source);
+}
+
+// ---------------------------------------------------------------------------
+// Bundle 23 PR 2: agent.run_shape's questions (naab/shape_vm_hooks.h)
+// ---------------------------------------------------------------------------
+
+
+shape::ClauseVerdict VM::evalShapeClause(const std::string& shape_name, const std::string& text,
+                                         const std::map<std::string, std::string>& scope) {
+    shape::ClauseVerdict verdict;
+    if (!entry_function_ || !governance_) {
+        verdict.error = "the clause was not compiled with this program";
+        return verdict;
+    }
+    auto it = entry_function_->shape_clauses.find(shape::clauseKey(shape_name, text));
+    if (it == entry_function_->shape_clauses.end() || !it->second) {
+        verdict.error = "the clause was not compiled with this program";
+        return verdict;
+    }
+    // The clause's parameters are the shape's fields in name order, as
+    // Compiler::compileShapeClauses() compiled it; std::map is that order.
+    std::vector<interpreter::NaabVal> args;
+    args.reserve(scope.size());
+    for (const auto& [name, value_text] : scope) {
+        (void)name;
+        try {
+            args.push_back(stdlib::jsonToValue(nlohmann::json::parse(value_text)));
+        } catch (const std::exception&) {
+            verdict.error = "a field's value did not convert";
+            return verdict;
+        }
+    }
+    interpreter::NaabVal value;
+    std::string eval_error;
+    evaluateClause(it->second, args, value, eval_error);
+    if (!eval_error.empty()) {
+        verdict.error = eval_error;
+        return verdict;
+    }
+    if (!value.isBool()) {
+        verdict.error = "it evaluated to " + value.getTypeName() + ", not true or false";
+        return verdict;
+    }
+    verdict.holds = value.asBool();
+    return verdict;
+}
+
+shape::FnActorResult VM::callShapeFunction(const std::string& name, const std::string& arg_json,
+                                           bool arg_tainted) {
+    using Status = shape::FnActorResult::Status;
+    shape::FnActorResult r;
+    if (!entry_function_) return r;  // NotFound
+    auto it = entry_function_->entry_functions.find(name);
+    if (it == entry_function_->entry_functions.end() || !it->second) return r;
+    CompiledFunction* f = it->second;
+    if (f->is_async || f->is_generator || f->max_arity != 1) {
+        r.status = Status::NotCallable;
+        r.detail = f->is_async ? "it is an async fn"
+                 : f->is_generator ? "it is a generator"
+                 : "it takes " + std::to_string(f->max_arity) + " parameters, not one";
+        return r;
+    }
+    if (arg_json.empty()) {  // a probe: the function exists and can be an actor
+        r.status = Status::Ok;
+        return r;
+    }
+    interpreter::NaabVal arg;
+    try {
+        arg = stdlib::jsonToValue(nlohmann::json::parse(arg_json));
+    } catch (const std::exception&) {
+        r.status = Status::NotData;
+        r.detail = "its argument did not convert";
+        return r;
+    }
+    // A top-level function captures nothing: this closure is the declared one.
+    auto closure = std::make_shared<VMClosure>(f, std::vector<std::shared_ptr<ObjUpvalue>>{});
+    const std::vector<bool> taint{arg_tainted};
+    interpreter::NaabVal result = callNaabFunction(
+        interpreter::NaabVal::makeVMClosure(std::move(closure)), {arg}, false, &taint);
+    r.tainted = governance_ && governance_->lastReturnWasTainted();
+    std::string why;
+    if (!stdlib::shapeDataToJsonText(result, r.json, why)) {
+        r.status = Status::NotData;
+        r.detail = why;
+        r.json.clear();
+        return r;
+    }
+    r.status = Status::Ok;
+    return r;
 }
 
 void VM::evalContractClauses(CompiledFunction* fn, bool ensures,
@@ -5974,26 +6118,7 @@ void VM::evalContractClauses(CompiledFunction* fn, bool ensures,
         if (ensures) call_args.push_back(result ? *result : interpreter::NaabVal::makeNull());
         interpreter::NaabVal value;
         std::string eval_error;
-        // A clause's own return writes the engine's per-thread return-taint
-        // flag; put back what the program's code left there, so checking a
-        // contract can neither launder a taint nor invent one.
-        const bool saved_taint = governance_->lastReturnWasTainted();
-        const std::string saved_source = governance_->lastTaintSource();
-        ++contract_eval_depth_;
-        try {
-            auto closure = std::make_shared<VMClosure>(
-                clause.check, std::vector<std::shared_ptr<ObjUpvalue>>{});
-            value = callNaabFunction(interpreter::NaabVal::makeVMClosure(std::move(closure)),
-                                     call_args);
-        } catch (const governance::GovernanceHardError&) {
-            --contract_eval_depth_;
-            governance_->setLastReturnTainted(saved_taint, saved_source);
-            throw;
-        } catch (const std::exception& e) {
-            eval_error = contractFirstLine(e.what());
-        }
-        --contract_eval_depth_;
-        governance_->setLastReturnTainted(saved_taint, saved_source);
+        evaluateClause(clause.check, call_args, value, eval_error);
         // Only true holds. A clause that is not a boolean, or that cannot be
         // evaluated, is a violation: it checked nothing.
         if (eval_error.empty() && value.isBool() && value.asBool()) continue;
