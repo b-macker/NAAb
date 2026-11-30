@@ -86,7 +86,7 @@
 # observed 2026-11-30 on the default build; the arms that turned red):
 #   M1  inputs may set a stage-owned field              -> SH-05
 #   M2  no exclusivity check in agent.create()          -> SH-19 SH-19x SH-19b
-#   M3  exemption = "a run is in progress" (thread-     -> (second batch)
+#   M3  exemption = "a run is in progress" (thread-     -> SH-19b
 #       local), not the shape_owned argument
 #   M4  conversation cleared, CDD conversation state    -> SH-20b SH-20c
 #       kept (no beginNewConversation)
@@ -116,7 +116,19 @@
 #   M23 no load notice for invalidate_downstream false  -> SH-03f
 #   M24 an undeclared key inside a dict input kept      -> survived the first batch (no arm
 #                                                          passed a dict input); SH-04i added
-#   (second batch: M3, M15b, M24, M25-M30 -- filled below)
+#   Second batch, after the arms below the first table were added:
+#   M15b refusals returned, never enforced (after the    -> 23 arms (as M15, plus SH-R, SH-12b)
+#        status is set before enforce())
+#   M24  (again)                                         -> SH-04i
+#   M25  a shape refusal finds no rationale              -> SH-R
+#   M26b manifest infer lists no shape agent             -> SH-M
+#   M27  S21's fingerprints kept across runs             -> SH-20b
+#   M28  S13's instructions kept across runs             -> SH-20c
+#   M29  a run an exception ends leaves its trail open   -> SH-12b
+#   M30  the status set after enforce() (a HARD refusal  -> SH-12b
+#        closes its trail as "error")
+#   M31  PIPELINE_VISIT left out of eventClassTable()    -> GE-00 (test_guidance_efficacy.sh)
+#   M32  the undeclared key's name shown again           -> SH-12k
 # ============================================================
 set -uo pipefail
 
