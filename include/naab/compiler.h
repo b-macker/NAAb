@@ -208,6 +208,15 @@ private:
     // The caller has parsed the clause and checked the names it reads.
     CompiledFunction* compileClauseFunction(ast::Expr& expr, const std::vector<std::string>& locals,
                                             int line);
+    // Bundle 23 PR 2: compile every stage clause of every configured shape
+    // into the entry program's "<script>" function (shape_clauses). A clause
+    // the contract parser refuses, or that reads a name that is not one of
+    // the shape's fields (or len/type/typeof), refuses the program -- the
+    // loader already refused it, so this is the second layer.
+    void compileShapeClauses(CompiledFunction* script);
+    // The function compileFunctionBody() compiled last (visit(FunctionDecl)
+    // records a top-level declaration of the entry program by it).
+    CompiledFunction* last_function_body_ = nullptr;
     void attachContractClauses(CompiledFunction* fn, const std::string& name,
                                const std::vector<ast::Parameter>& params, int line);
 

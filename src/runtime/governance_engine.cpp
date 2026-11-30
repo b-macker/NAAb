@@ -2592,6 +2592,15 @@ std::string GovernanceEngine::refuseOutputContract(const std::string& agent,
             "", rule, lookupRationale(rule), "", ""));
 }
 
+std::string GovernanceEngine::refuseShape(const std::string& shape, const std::string& what,
+                                          const std::string& message, EnforcementLevel level) {
+    clearTrace();
+    addTrace(fmt::format("shapes: shape '{}' refused ({})", shape, what));
+    const std::string rule = "shapes." + shape + "." + what;
+    return enforce(rule, level,
+        formatError(level, message, "", rule, lookupRationale(rule), "", ""));
+}
+
 std::string GovernanceEngine::checkLanguageAllowed(
     const std::string& language, int line) {
     clearTrace();
@@ -4613,9 +4622,35 @@ void GovernanceEngine::flushGroupedAdvisories() {
         advisory_count_ = 0;
         advisory_suppressed_ = 0;
     }
+    // Pipeline shapes (Bundle 23 PR 2): how this run's shape runs ended.
+    // Counts only -- which field held what is telemetry's (hashes) and the
+    // result's.
+    {
+        std::map<std::string, std::map<std::string, int>> runs;
+        {
+            std::lock_guard<std::mutex> lock(shape_runs_mutex_);
+            runs.swap(shape_runs_);
+        }
+        for (const auto& [shape, by_status] : runs) {
+            int total = 0;
+            std::string parts;
+            for (const auto& [st, n] : by_status) {
+                total += n;
+                if (!parts.empty()) parts += ", ";
+                parts += fmt::format("{} {}", n, st);
+            }
+            fmt::print(stderr, "-- Shape {}: {} run{} ({}) --\n", shape, total,
+                       total == 1 ? "" : "s", parts);
+        }
+    }
     // Live guidance: what reached agents this run, at the end like an error
     // message's help. Every exit path calls this function; prints once.
     try { printGuidanceSummary(); } catch (...) {}
+}
+
+void GovernanceEngine::noteShapeRun(const std::string& shape, const std::string& status) {
+    std::lock_guard<std::mutex> lock(shape_runs_mutex_);
+    ++shape_runs_[shape][status.empty() ? std::string("unfinished") : status];
 }
 
 // ============================================================================
@@ -11186,6 +11221,10 @@ void GovernanceEngine::recordEscalation(
 
 int GovernanceEngine::updateQuarantineStreak(int handle_id, bool quarantined) {
     return drift_analyzer_.updateQuarantineStreak(handle_id, quarantined);
+}
+
+void GovernanceEngine::beginNewConversation(int handle_id) {
+    drift_analyzer_.beginNewConversation(handle_id);
 }
 
 void GovernanceEngine::resetDriftState(int handle_id) {

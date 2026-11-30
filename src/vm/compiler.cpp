@@ -102,6 +102,8 @@ CompiledFunction* Compiler::compile(ast::Program& program, const std::string& so
     // Visit the program
     program.accept(*this);
 
+    compileShapeClauses(fn);
+
     return endFunction();
 }
 
@@ -507,6 +509,7 @@ void Compiler::compileFunctionBody(const std::string& name,
 
     // endFunction emits OP_RETURN_NULL (unless we already emitted a return)
     CompiledFunction* compiled = endFunction();
+    last_function_body_ = compiled;
 
     // Emit OP_CLOSURE with the function constant
     int fn_idx = makeConstant(interpreter::NaabVal::makeVMClosure(
@@ -538,6 +541,46 @@ CompiledFunction* Compiler::compileClauseFunction(ast::Expr& expr,
     endFunction();
     current_ = saved;
     return check;
+}
+
+void Compiler::compileShapeClauses(CompiledFunction* script) {
+    if (!governance_ || !governance_->isActive() || !script) return;
+    const auto& shapes = governance_->getRules().shapes;
+    if (!shapes.present) return;
+    for (const auto& shape : shapes.shapes) {
+        std::vector<std::string> locals;
+        for (const auto& f : shape.fields) locals.push_back(f.name);
+        std::sort(locals.begin(), locals.end());
+        auto compileOne = [&](const std::string& text) {
+            const std::string key = naab::shape::clauseKey(shape.name, text);
+            if (script->shape_clauses.count(key)) return;
+            std::vector<std::string> names;
+            std::string why;
+            auto expr = contracts::parseContractClause(text, names, why);
+            for (const auto& n : names) {
+                if (!expr) break;
+                if (std::find(locals.begin(), locals.end(), n) != locals.end()) continue;
+                if (contracts::isPureContractBuiltin(n)) continue;
+                why = "'" + n + "' is not a field of the shape";
+                expr.reset();
+            }
+            if (!expr) {
+                throw std::runtime_error(
+                    "Governance config error: a clause of shape '" + shape.name +
+                    "' cannot be checked\n\n"
+                    "  Clause: " + text + "\n\n"
+                    "  Help:\n"
+                    "  - " + why + "\n"
+                    "  - A stage clause reads the shape's fields (and len, type, typeof)\n"
+                    "    and nothing else.\n");
+            }
+            script->shape_clauses[key] = compileClauseFunction(*expr, locals, 0);
+        };
+        for (const auto& stage : shape.stages) {
+            for (const auto& t : stage.requires_clauses) compileOne(t);
+            for (const auto& t : stage.ensures_clauses) compileOne(t);
+        }
+    }
 }
 
 void Compiler::attachContractClauses(CompiledFunction* fn, const std::string& name,
@@ -1466,6 +1509,14 @@ void Compiler::visit(ast::FunctionDecl& node) {
     // Compile the function body into a new CompiledFunction
     compileFunctionBody(node.getName(), node.getParams(), node.getBody(),
                         node.isAsync(), node.getLocation().line);
+
+    // A top-level declaration of the entry program is what a shape's fn:
+    // actor binds to (Bundle 23 PR 2): the function as compiled here, not
+    // whatever the globals table later holds under its name.
+    if (!is_local && !skip_main_ && current_ && current_->function &&
+        current_->function->name == "<script>" && last_function_body_) {
+        current_->function->entry_functions[node.getName()] = last_function_body_;
+    }
 
     // The closure is now on the stack. Define it.
     if (!is_local) {

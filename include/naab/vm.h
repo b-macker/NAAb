@@ -17,6 +17,7 @@
 #include "naab_val.h"
 #include "debug_local.h"
 #include "ast.h"
+#include "shape_vm_hooks.h"
 
 namespace naab {
 
@@ -333,6 +334,14 @@ struct CompiledFunction {
     // clause; the body then starts with OP_CONTRACT_ENTRY.
     std::vector<ContractClause> contract_requires;
     std::vector<ContractClause> contract_ensures;
+
+    // Bundle 23 PR 2, on the entry program's "<script>" function only:
+    // every shape stage clause, keyed by naab::shape::clauseKey(shape, text)
+    // and compiled over the shape's field names, sorted; and every top-level
+    // function the entry program DECLARES, by name -- what a shape's fn:
+    // actor binds to (never the globals table, which a program can rebind).
+    std::unordered_map<std::string, CompiledFunction*> shape_clauses;
+    std::unordered_map<std::string, CompiledFunction*> entry_functions;
 };
 
 // ============================================================================
@@ -520,6 +529,15 @@ private:
     // at run time: a call that is not len/type/typeof, a member access on a
     // value that is not a dict (naab/contract_expr.h).
     void refuseInContractClause(const char* what);
+    // Bundle 23 PR 2: what agent.run_shape asks this VM (naab/shape_vm_hooks.h).
+    // entry_function_ is the entry program's "<script>" function, set by
+    // execute() for that function only -- null in an async fn's VM and a
+    // module's VM, whose functions are copies or another file's.
+    CompiledFunction* entry_function_ = nullptr;
+    shape::ClauseVerdict evalShapeClause(const std::string& shape_name, const std::string& text,
+                                         const std::map<std::string, std::string>& scope);
+    shape::FnActorResult callShapeFunction(const std::string& name, const std::string& arg_json,
+                                           bool arg_tainted);
     int contract_eval_depth_ = 0;
     // A function with a contract that returns through OP_RETURN or
     // OP_RETURN_NULL: the output contract and the ensures clauses.

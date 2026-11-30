@@ -1,11 +1,13 @@
 // Pipeline shapes (Bundle 23 PR 2): the pure core. See include/naab/shape.h.
 #include "naab/shape.h"
+#include "naab/shape_vm_hooks.h"
 
 #include "naab/bounded_jsonl.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <deque>
 #include <fmt/core.h>
 
@@ -826,6 +828,29 @@ long long visitBound(const ShapeDecl& shape) {
     }
     return caps + uncapped * (caps + 1);
 }
+
+// ---------------------------------------------------------------------------
+// The VM's hooks (shape_vm_hooks.h). Written once, by the first VM built;
+// read by agent.run_shape on any thread, so atomics.
+// ---------------------------------------------------------------------------
+namespace {
+std::atomic<ClauseHook> g_clause_hook{nullptr};
+std::atomic<FnActorHook> g_fn_hook{nullptr};
+std::atomic<EntryProgramHook> g_entry_hook{nullptr};
+std::atomic<ArgsTaintedHook> g_args_tainted_hook{nullptr};
+}  // namespace
+
+void setVMHooks(ClauseHook clause, FnActorHook fn, EntryProgramHook entry,
+                ArgsTaintedHook args_tainted) {
+    g_clause_hook.store(clause);
+    g_fn_hook.store(fn);
+    g_entry_hook.store(entry);
+    g_args_tainted_hook.store(args_tainted);
+}
+ClauseHook clauseHook() { return g_clause_hook.load(); }
+FnActorHook fnActorHook() { return g_fn_hook.load(); }
+EntryProgramHook entryProgramHook() { return g_entry_hook.load(); }
+ArgsTaintedHook argsTaintedHook() { return g_args_tainted_hook.load(); }
 
 }  // namespace shape
 }  // namespace naab

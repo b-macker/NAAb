@@ -3094,6 +3094,28 @@ void ContextDriftAnalyzer::resetDriftState(int handle_id) {
     it->second.damage_history = std::move(dmg_hist);
 }
 
+void ContextDriftAnalyzer::beginNewConversation(int handle_id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = drift_states_.find(handle_id);
+    if (it == drift_states_.end()) return;
+    DriftState& st = it->second;
+    st.turn_fingerprints.clear();            // S1
+    st.turn_tool_signatures.clear();         // S1 (tool-call form)
+    st.prev_response_keywords.clear();       // S10
+    st.instruction_keywords.clear();         // S13
+    st.instruction_keywords_per_turn.clear();
+    st.instruction_visible_turns = 0;
+    st.plan_extracted = false;               // S14
+    st.plan_step_keywords.clear();
+    st.plan_last_step_matched = -1;
+    st.entity_context.clear();               // S15
+    st.instruction_history.clear();          // S16
+    st.tool_result_keywords.clear();         // S18
+    st.tool_last_outcome.clear();            // S19
+    st.turn_prompt_keywords.clear();         // S20 (per turn)
+    st.response_fingerprints.clear();        // S21
+}
+
 // Snapshot cumulative signal counters into signal_baselines[].snapshot
 // (17 signals with counters; S6/S7 have no cumulative counter and stay at 0).
 // Used at baseline completion and on scoped config-change resets — the

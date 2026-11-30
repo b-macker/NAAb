@@ -4507,6 +4507,19 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
             rules_.shapes_level = parseLevelOnly(nlohmann::json(rules_.shapes.level));
         }
         validateShapesAgainst(rules_);
+        // The two keys that make a shape enforce less than its name says get
+        // one line each at load, so the choice is visible where it is made.
+        if (!rules_.shapes.exclusive_actors && !rules_.shapes.shapes.empty()) {
+            fmt::print(stderr, "[governance] Notice: shapes.exclusive_actors is false -- a script "
+                "can create and drive a shape's agents directly, so a shape can be bypassed\n");
+        }
+        for (const auto& sh : rules_.shapes.shapes) {
+            if (!sh.invalidate_downstream) {
+                fmt::print(stderr, "[governance] Notice: shape '{}' sets invalidate_downstream false "
+                    "-- a field derived from a replaced value is kept and marked stale, not cleared\n",
+                    sh.name);
+            }
+        }
     }
 
     // --- Named Scorers ---

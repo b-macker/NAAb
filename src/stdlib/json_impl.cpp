@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <sstream>
 #include <climits>
+#include <cmath>
 #include <cstdint>
 
 using json = nlohmann::json;
@@ -209,6 +210,54 @@ json valueToJson(const interpreter::NaabVal& val, int depth = 0,
         return obj;
     }
     return "<unsupported>";
+}
+
+// Bundle 23 PR 2: what a shape field may hold, and only that -- no function,
+// struct, module or handle crosses into a shape's record, and nothing JSON
+// cannot carry exactly. Unlike valueToJson() (json.stringify), a value that is
+// not data is refused, never written as "<unsupported>". Shared by the VM's
+// fn: actor call and agent.run_shape's inputs (one copy).
+namespace {
+bool shapeDataToJson(const interpreter::NaabVal& v, json& out, int depth, std::string& why) {
+    if (depth > 64) { why = "it is nested more than 64 levels deep"; return false; }
+    if (v.isNull()) { out = nullptr; return true; }
+    if (v.isBool()) { out = v.asBool(); return true; }
+    if (v.isInt()) { out = v.asInt(); return true; }
+    if (v.isDouble()) {
+        const double d = v.asDouble();
+        if (!std::isfinite(d)) { why = "it holds a number JSON cannot carry (NaN or infinity)"; return false; }
+        out = d;
+        return true;
+    }
+    if (v.isString()) { out = v.asString(); return true; }
+    if (v.isList()) {
+        out = json::array();
+        for (const auto& item : v.asListConst()) {
+            json j;
+            if (!shapeDataToJson(item, j, depth + 1, why)) return false;
+            out.push_back(std::move(j));
+        }
+        return true;
+    }
+    if (v.isDict()) {
+        out = json::object();
+        for (const auto& [k, item] : v.asDictConst()) {
+            json j;
+            if (!shapeDataToJson(item, j, depth + 1, why)) return false;
+            out[k] = std::move(j);
+        }
+        return true;
+    }
+    why = "it holds a " + v.getTypeName() + ", which is not data";
+    return false;
+}
+}  // namespace
+
+bool shapeDataToJsonText(const interpreter::NaabVal& v, std::string& out, std::string& why) {
+    json j;
+    if (!shapeDataToJson(v, j, 0, why)) return false;
+    out = j.dump(-1, ' ', false, json::error_handler_t::replace);
+    return true;
 }
 
 interpreter::NaabVal JSONModule::parse(

@@ -217,6 +217,7 @@ inline const StdlibEventClass kTable[] = {
     noEvent("agent", "batch"),
     noEvent("agent", "fan_out"),
     noEvent("agent", "pipeline"),
+    noEvent("agent", "run_shape"),  // its stages send through agentSend(), which records AGENT_SEND
     noEvent("agent", "check"),
     noEvent("agent", "key_health"),
     noEvent("agent", "dispatch_status"),

@@ -5,6 +5,7 @@
 
 #include "naab/bounded_jsonl.h"
 #include "naab/shape.h"  // Bundle 23: the one JSON value validator
+#include "naab/shape_vm_hooks.h"
 #include "naab/thread_vm.h"
 #include "naab/utf8_text.h"
 #include "naab/claim_reader.h"
@@ -33,6 +34,8 @@
 #include "naab/resource_limits.h"
 #include <thread>
 #include <algorithm>
+#include <map>
+#include <set>
 #ifdef _WIN32
 #include <process.h>
 #define getpid _getpid
@@ -45,6 +48,8 @@ namespace naab {
 namespace stdlib {
 
 interpreter::NaabVal jsonToValue(const nlohmann::json& j);  // json_impl.cpp (F52)
+// What a shape field may hold, as canonical JSON text (json_impl.cpp, Bundle 23).
+bool shapeDataToJsonText(const interpreter::NaabVal& v, std::string& out, std::string& why);
 
 using interpreter::NaabVal;
 using json = nlohmann::json;
@@ -1455,7 +1460,17 @@ static NaabVal agentRegisterTool(std::vector<NaabVal>& args) {
 // agent.create(config_name) → handle dict
 // ============================================================================
 
+// Bundle 23 PR 2: `shape_owned` is true only for agent.run_shape's own create
+// of a shape's agent actor -- an explicit argument, never a thread-local "a
+// run is in progress" flag, because program code (an fn: actor, a stage's
+// tool) runs inside a run and must not be able to create an actor's agent
+// (P2; test_shapes.sh SH-19b).
+static NaabVal agentCreateImpl(std::vector<NaabVal>& args, bool shape_owned);
 static NaabVal agentCreate(std::vector<NaabVal>& args) {
+    return agentCreateImpl(args, /*shape_owned=*/false);
+}
+
+static NaabVal agentCreateImpl(std::vector<NaabVal>& args, bool shape_owned) {
     if (args.empty() || !args[0].isString()) {
         throw std::runtime_error(
             "Agent error: agent.create requires a config name\n\n"
@@ -1485,6 +1500,35 @@ static NaabVal agentCreate(std::vector<NaabVal>& args) {
     {
         std::string merr = engine->checkManifestAgent(config_name);
         if (!merr.empty()) throw std::runtime_error(merr);
+    }
+
+    // Bundle 23 PR 2: a shape's agent actor is created and driven by
+    // agent.run_shape() only (shapes.exclusive_actors, default true), so a
+    // script cannot reach the agents a shape governs around the shape. Where
+    // the refusal returns (advisory, an overridden soft, audit mode), the
+    // agent is still not created.
+    if (!shape_owned) {
+        const auto& sc = engine->getRules().shapes;
+        if (sc.present && sc.exclusive_actors && sc.namesAgent(config_name)) {
+            std::string owner;
+            for (const auto& sh : sc.shapes) {
+                for (const auto& st : sh.stages) {
+                    if (st.actor_kind == naab::shape::StageDecl::ActorKind::Agent &&
+                        st.actor == config_name) { owner = sh.name; break; }
+                }
+                if (!owner.empty()) break;
+            }
+            const std::string msg = fmt::format(
+                "Shape error: agent '{}' is an actor of shape '{}'\n\n"
+                "  The agents a shape names are created and driven by agent.run_shape()\n"
+                "  only, so every step of the shape runs in the order it declares.\n\n"
+                "  Help:\n"
+                "  - Run the shape: agent.run_shape(\"{}\", inputs)\n"
+                "  - For work outside the shape, use an agent the shape does not name\n",
+                config_name, owner, owner);
+            engine->refuseShape(owner, "exclusive", msg, engine->getRules().shapes_level);
+            throw std::runtime_error(msg);
+        }
     }
 
     // Fix 3B: mark agent phase active so Pulse consecutive_passes counter
@@ -7958,13 +8002,563 @@ static NaabVal agentRecordValidation(std::vector<NaabVal>& args) {
 // Module Interface
 // ============================================================================
 
+// ============================================================================
+// agent.run_shape(name [, inputs]) -> {status, record, visits, ...}
+// Bundle 23 PR 2: the engine runs a shape govern.json declares. The record is
+// a local of this call -- no API hands it to the program -- and a field is
+// written only from the validated output of the stage that owns it. Design and
+// decisions: docs/plan-bundles.md (Bundle 23); the pure core is
+// include/naab/shape.h.
+// ============================================================================
+
+namespace {
+
+// One handle per (shape, agent actor), made by the shape's first run and never
+// returned to the program (decision 6). Kept as the parts a handle dict is
+// rebuilt from: a NaabVal in a static would outlive the value table.
+struct ShapeHandle {
+    int id = 0;
+    std::string nonce;
+    std::string config_name;
+};
+std::mutex s_shape_mutex;  // guards the two below
+std::map<std::pair<std::string, std::string>, ShapeHandle> s_shape_handles;
+std::set<std::string> s_running_shapes;
+// How deep this thread is inside run_shape: an fn: actor or anything it calls
+// runs at depth 1, and a run started there is refused (a nested run could
+// reach the outer run's handles through its own stages).
+thread_local int t_shape_run_depth = 0;
+
+struct ShapeRunGuard {
+    std::string name;
+    bool held = false;
+    ~ShapeRunGuard() {
+        if (held) {
+            std::lock_guard<std::mutex> lock(s_shape_mutex);
+            s_running_shapes.erase(name);
+        }
+    }
+};
+struct ShapeDepthGuard {
+    ShapeDepthGuard() { ++t_shape_run_depth; }
+    ~ShapeDepthGuard() { --t_shape_run_depth; }
+    ShapeDepthGuard(const ShapeDepthGuard&) = delete;
+    ShapeDepthGuard& operator=(const ShapeDepthGuard&) = delete;
+};
+
+std::string firstLineOf(const std::string& s) {
+    auto nl = s.find('\n');
+    return nl == std::string::npos ? s : s.substr(0, nl);
+}
+
+std::string actorLabel(const naab::shape::StageDecl& st) {
+    return (st.actor_kind == naab::shape::StageDecl::ActorKind::Agent ? "agent:" : "fn:") + st.actor;
+}
+
+NaabVal jsonTextToValue(const std::string& text) {
+    try {
+        return jsonToValue(nlohmann::json::parse(text));
+    } catch (const std::exception&) {
+        return NaabVal::makeNull();
+    }
+}
+
+}  // namespace
+
+static NaabVal agentRunShape(std::vector<NaabVal>& args) {
+    namespace sh = naab::shape;
+    if (args.empty() || !args[0].isString() || (args.size() >= 2 && !args[1].isDict() && !args[1].isNull())) {
+        throw std::runtime_error(
+            "Agent error: agent.run_shape requires a shape name and an inputs dict\n\n"
+            "  Expected: agent.run_shape(\"shape_name\", {field: value, ...})\n\n"
+            "  Help:\n"
+            "  - The name must match an entry of govern.json's \"shapes\" section\n"
+            "  - inputs set the shape's entry fields (the fields no stage writes)\n\n"
+            "  Example:\n"
+            "    x Wrong: agent.run_shape(\"pipeline\", \"write a parser\")\n"
+            "    v Right: agent.run_shape(\"pipeline\", {task: \"write a parser\"})\n");
+    }
+    auto* ge = governance::GovernanceEngine::getCurrent();
+    if (!ge || !ge->isActive() || !ge->getRules().shapes.present) {
+        throw std::runtime_error(
+            "Agent error: agent.run_shape requires a \"shapes\" section in govern.json\n\n"
+            "  Help:\n"
+            "  - Declare the shape (its fields, stages and actors) in govern.json\n");
+    }
+    const std::string shape_name = args[0].asString();
+    const sh::ShapeDecl* found = ge->getRules().shapes.find(shape_name);
+    if (!found) {
+        std::string available;
+        for (const auto& s2 : ge->getRules().shapes.shapes) {
+            if (!available.empty()) available += ", ";
+            available += "\"" + s2.name + "\"";
+        }
+        throw std::runtime_error(fmt::format(
+            "Agent error: no shape named '{}' in govern.json\n\n"
+            "  Available shapes: {}\n\n"
+            "  Help:\n"
+            "  - Add the shape to govern.json's \"shapes\" section, or use one listed above\n",
+            shape_name, available.empty() ? "(none)" : available));
+    }
+    // The run uses the shape as it was when the run began: a reload cannot
+    // change a running shape (the ratchet refuses any change to "shapes",
+    // and the rules may be replaced under us by a reload during a send).
+    const sh::ShapeDecl shape = *found;
+    const governance::EnforcementLevel level = ge->getRules().shapes_level;
+    const bool separation_on = ge->getRules().pipeline_separation.enabled;
+    const governance::EnforcementLevel separation_level = ge->getRules().pipeline_separation.level;
+
+    std::string status;
+    std::vector<std::string> reasons;
+    std::vector<NaabVal> trail;
+    int total_visits = 0;
+    std::string last_stage;
+    sh::Record record(shape);
+    std::map<std::string, bool> field_tainted;
+    std::vector<std::pair<std::string, int>> used_agents;  // (config, handle id)
+
+    // Every refusal goes through enforce() at its level; where enforce()
+    // returns, the run ends "refused" and the write it refused never enters
+    // the record (the A88 rule).
+    auto refuse = [&](const std::string& what, const std::string& message,
+                      governance::EnforcementLevel lvl) {
+        ge->refuseShape(shape.name, what, message, lvl);
+        status = "refused";
+        reasons.push_back(firstLineOf(message));
+    };
+    auto shapeMessage = [&](const std::string& title, const std::string& body,
+                            const std::string& help) {
+        return fmt::format("Shape error: {}\n\n  Shape: {}\n{}\n  Help:\n{}",
+                           title, shape.name, body, help);
+    };
+
+    auto finish = [&]() -> NaabVal {
+        ge->writeAgentTelemetry("PIPELINE_RUN_END", {
+            {"shape", shape.name},
+            {"status", status},
+            {"visits", std::to_string(total_visits)},
+            {"last_stage", last_stage},
+            {"reasons", std::to_string(reasons.size())},
+        });
+        ge->noteShapeRun(shape.name, status);
+        std::unordered_map<std::string, NaabVal> rec;
+        bool any_tainted = false;
+        for (const auto& f : shape.fields) {
+            const sh::FieldState* fs = record.get(f.name);
+            if (!fs || !fs->set) continue;
+            rec[f.name] = jsonTextToValue(fs->value);
+            if (field_tainted[f.name]) any_tainted = true;
+        }
+        std::vector<NaabVal> stale;
+        for (const auto& f : shape.fields) {
+            const sh::FieldState* fs = record.get(f.name);
+            if (fs && fs->set && fs->stale) stale.push_back(NaabVal::makeString(f.name));
+        }
+        std::vector<NaabVal> reason_list;
+        for (const auto& r : reasons) reason_list.push_back(NaabVal::makeString(r));
+        std::unordered_map<std::string, NaabVal> usage;
+        {
+            std::lock_guard<std::mutex> lock(s_agent_mutex);
+            for (const auto& [cfg, hid] : used_agents) {
+                auto it = s_trackers.find(hid);
+                if (it == s_trackers.end()) continue;
+                std::unordered_map<std::string, NaabVal> u;
+                u["turns"] = NaabVal::makeInt(it->second.turns);
+                u["input_tokens"] = makeCount(it->second.input_tokens);
+                u["output_tokens"] = makeCount(it->second.output_tokens);
+                usage[cfg] = NaabVal::makeDict(std::move(u));
+            }
+        }
+        std::unordered_map<std::string, NaabVal> out;
+        out["shape"] = NaabVal::makeString(shape.name);
+        out["status"] = NaabVal::makeString(status);
+        out["record"] = NaabVal::makeDict(std::move(rec));
+        out["visits"] = NaabVal::makeList(std::move(trail));
+        out["stale"] = NaabVal::makeList(std::move(stale));
+        out["reasons"] = NaabVal::makeList(std::move(reason_list));
+        out["last_stage"] = NaabVal::makeString(last_stage);
+        out["usage"] = NaabVal::makeDict(std::move(usage));
+        // What an agent wrote is model output; what an fn: actor returned
+        // carries its own taint; inputs carry the call's. The result is
+        // tainted when any field of the record is (as agent.pipeline's is).
+        ge->setLastReturnTainted(any_tainted, "agent.run_shape");
+        return NaabVal::makeDict(std::move(out));
+    };
+
+    // ---- The program: a VM running the entry program, not in a tool, not
+    //      inside another run, and no other run of this shape in progress.
+    void* vm = naab::runtime::currentThreadVM().vm;
+    auto clause_hook = sh::clauseHook();
+    auto fn_hook = sh::fnActorHook();
+    auto entry_hook = sh::entryProgramHook();
+    auto taint_hook = sh::argsTaintedHook();
+    std::string program_problem;
+    if (!vm || !clause_hook || !fn_hook || !entry_hook || !taint_hook) {
+        program_problem = "no VM runs this program, and a shape runs on the VM only";
+    } else if (!entry_hook(vm)) {
+        program_problem = "it was called inside an async fn; a shape runs from the program's own thread";
+    } else if (t_in_tool_execution_for_handle >= 0) {
+        program_problem = "it was called from an agent's tool";
+    } else if (t_shape_run_depth > 0) {
+        program_problem = "it was called inside another shape run (from an fn: actor)";
+    }
+    ShapeRunGuard run_guard{shape.name, false};
+    if (program_problem.empty()) {
+        std::lock_guard<std::mutex> lock(s_shape_mutex);
+        if (s_running_shapes.count(shape.name)) {
+            program_problem = "another run of this shape is in progress";
+        } else {
+            s_running_shapes.insert(shape.name);
+            run_guard.held = true;
+        }
+    }
+    ge->writeAgentTelemetry("PIPELINE_RUN_START", {
+        {"shape", shape.name},
+        {"entry", shape.entry},
+        {"stages", std::to_string(shape.stages.size())},
+        {"fields", std::to_string(shape.fields.size())},
+    });
+    if (!program_problem.empty()) {
+        refuse("program", shapeMessage("agent.run_shape cannot run here",
+            fmt::format("  Why: {}\n", program_problem),
+            "  - Call agent.run_shape() from the program's main block or a function it calls\n"),
+            level);
+        return finish();
+    }
+    ShapeDepthGuard depth_guard;
+
+    // fn: actors must be one-parameter functions the entry program declares.
+    for (const auto& st : shape.stages) {
+        if (st.actor_kind != sh::StageDecl::ActorKind::Fn) continue;
+        sh::FnActorResult probe = fn_hook(vm, st.actor, "", false);
+        if (probe.status != sh::FnActorResult::Status::Ok) {
+            refuse("program", shapeMessage(
+                fmt::format("stage '{}' names fn:{}, which this program does not declare as an actor can be", st.name, st.actor),
+                probe.status == sh::FnActorResult::Status::NotFound
+                    ? std::string("  Why: no top-level function of that name is declared in the program file\n")
+                    : fmt::format("  Why: {}\n", probe.detail),
+                "  - Declare `fn " + st.actor + "(record) { ... }` at the top level of the program\n"
+                "    that calls agent.run_shape(); it receives the stage's reads as a dict\n"
+                "    and returns a dict holding the stage's writes\n"),
+                level);
+            return finish();
+        }
+    }
+
+    // Separation of duties (pipeline_separation.enabled): no stage reads a
+    // field its own actor writes, once, before anything runs.
+    if (separation_on) {
+        for (const auto& st : shape.stages) {
+            std::vector<std::string> all_reads = st.reads;
+            all_reads.insert(all_reads.end(), st.optional_reads.begin(), st.optional_reads.end());
+            for (const auto& r : all_reads) {
+                const sh::FieldDecl* fd = shape.field(r);
+                if (!fd || fd->owner.empty()) continue;
+                const sh::StageDecl* owner = shape.stage(fd->owner);
+                if (!owner || owner->actor_kind != st.actor_kind || owner->actor != st.actor) continue;
+                refuse("separation", shapeMessage(
+                    fmt::format("stage '{}' reads '{}', which its own actor writes", st.name, r),
+                    fmt::format("  Actor: {}\n  Field: {} (written by stage '{}')\n",
+                                actorLabel(st), r, fd->owner),
+                    "  - Give the stage that judges a field a different actor from the one\n"
+                    "    that writes it, so no actor grades its own work\n"),
+                    separation_level);
+                return finish();
+            }
+        }
+    }
+
+    // ---- Inputs: entry fields only, each its declared type.
+    const bool inputs_tainted = taint_hook(vm);
+    std::map<std::string, std::string> inputs;
+    if (args.size() >= 2 && args[1].isDict()) {
+        for (const auto& [k, v] : args[1].asDictConst()) {
+            const sh::FieldDecl* fd = shape.field(k);
+            if (!fd || !fd->owner.empty()) {
+                refuse("inputs", shapeMessage(
+                    fmt::format("input '{}' is not an entry field of the shape", k),
+                    !fd ? std::string("  Why: the shape declares no field of that name\n")
+                        : fmt::format("  Why: stage '{}' writes it; only its output can set it\n", fd->owner),
+                    "  - Pass only the shape's entry fields (the fields no stage writes)\n"),
+                    level);
+                return finish();
+            }
+            std::string text, why;
+            if (!stdlib::shapeDataToJsonText(v, text, why)) {
+                refuse("inputs", shapeMessage(fmt::format("input '{}' is not data", k),
+                    fmt::format("  Why: {}\n", why),
+                    "  - Pass strings, numbers, booleans, lists and dicts only\n"), level);
+                return finish();
+            }
+            if (auto err = sh::checkValue(text, fd->spec, shape.allow_extra_fields, k)) {
+                refuse("inputs", shapeMessage(fmt::format("input '{}' does not match its field", k),
+                    "  Why: " + sh::describe(*err) + "\n",
+                    "  - Pass a value of the type the field declares\n"), level);
+                return finish();
+            }
+            if (shape.allow_extra_fields) text = sh::dropUndeclared(text, fd->spec);
+            inputs[k] = text;
+        }
+    }
+    for (const auto& f : shape.fields) {
+        if (f.required_at_entry && !inputs.count(f.name)) {
+            refuse("inputs", shapeMessage(fmt::format("input '{}' is required", f.name),
+                "  Why: the shape requires it at entry\n",
+                "  - Pass it in the inputs dict\n"), level);
+            return finish();
+        }
+    }
+    record.setInputs(inputs);
+    {
+        std::unordered_map<std::string, std::string> hashes;
+        nlohmann::json ih = nlohmann::json::object();
+        for (const auto& [k, t] : inputs) {
+            ih[k] = security::CryptoUtils::sha256(t);
+            field_tainted[k] = inputs_tainted;
+        }
+        ge->writeAgentTelemetry("PIPELINE_INPUTS", {
+            {"shape", shape.name},
+            {"inputs", naab::text::dumpEvidence(ih)},
+        });
+    }
+
+    // ---- The agent actors' handles: made on the shape's first run; at every
+    //      run the conversation is cleared and the drift state kept.
+    std::map<std::string, NaabVal> handles;
+    for (const auto& st : shape.stages) {
+        if (st.actor_kind != sh::StageDecl::ActorKind::Agent || handles.count(st.actor)) continue;
+        ShapeHandle h;
+        bool have = false;
+        {
+            std::lock_guard<std::mutex> lock(s_shape_mutex);
+            auto it = s_shape_handles.find({shape.name, st.actor});
+            if (it != s_shape_handles.end()) { h = it->second; have = true; }
+        }
+        if (!have) {
+            std::vector<NaabVal> cargs{NaabVal::makeString(st.actor)};
+            NaabVal created = agentCreateImpl(cargs, /*shape_owned=*/true);
+            auto& d = created.asDict();
+            h.id = d["id"].asInt();
+            h.nonce = d["__nonce"].asString();
+            h.config_name = st.actor;
+            std::lock_guard<std::mutex> lock(s_shape_mutex);
+            s_shape_handles[{shape.name, st.actor}] = h;
+        } else {
+            std::lock_guard<std::mutex> lock(s_agent_mutex);
+            auto it = s_trackers.find(h.id);
+            if (it != s_trackers.end()) it->second.history.clear();
+            s_pending_proposals.erase(h.id);
+        }
+        if (have) ge->beginNewConversation(h.id);
+        std::unordered_map<std::string, NaabVal> hd;
+        hd["__agent_handle"] = NaabVal::makeBool(true);
+        hd["__nonce"] = NaabVal::makeString(h.nonce);
+        hd["id"] = NaabVal::makeInt(h.id);
+        hd["config_name"] = NaabVal::makeString(h.config_name);
+        hd["messages"] = NaabVal::makeList({});
+        hd["input_tokens"] = NaabVal::makeInt(0);
+        hd["output_tokens"] = NaabVal::makeInt(0);
+        hd["turns"] = NaabVal::makeInt(0);
+        handles[st.actor] = NaabVal::makeDict(std::move(hd));
+        used_agents.emplace_back(st.actor, h.id);
+    }
+
+    sh::ClauseEvaluator eval = [&](const std::string& text,
+                                   const std::map<std::string, std::string>& scope) {
+        return clause_hook(vm, shape.name, text, scope);
+    };
+    const long long bound = sh::visitBound(shape);
+    std::map<std::string, int> visits;
+    std::string current = shape.entry;
+    {
+        sh::Eligibility e = sh::eligibilityOf(*shape.stage(current), record, 0, eval);
+        if (!e.eligible) {
+            status = e.capped ? "exhausted" : "stuck";
+            reasons.push_back(current + ": " + e.reason);
+            return finish();
+        }
+    }
+
+    while (true) {
+        const sh::StageDecl* st = shape.stage(current);
+        if (!st || total_visits >= bound) {  // the load check makes this unreachable
+            refuse("program", shapeMessage("the run exceeded the visits its caps allow",
+                fmt::format("  Bound: {}\n", bound), "  - Report this: the load check should prevent it\n"),
+                level);
+            return finish();
+        }
+        const int v = ++visits[current];
+        ++total_visits;
+        last_stage = current;
+        const std::string reads_json = record.readsObject(*st);
+        bool reads_tainted = false;
+        for (const auto& r : st->reads) reads_tainted = reads_tainted || field_tainted[r];
+        for (const auto& r : st->optional_reads)
+            reads_tainted = reads_tainted || (record.isSet(r) && field_tainted[r]);
+
+        // The output schema: exactly the stage's writes.
+        sh::ValueSpec out_spec;
+        out_spec.type = sh::ValueType::Dict;
+        out_spec.has_keys = true;
+        for (const auto& w : st->writes) out_spec.keys.emplace_back(w, shape.field(w)->spec);
+
+        std::string output;            // the actor's output, canonical JSON
+        bool output_tainted = false;
+        const std::string visit_label = fmt::format("  Stage: {} (visit {})\n  Actor: {}\n",
+                                                    st->name, v, actorLabel(*st));
+        if (st->actor_kind == sh::StageDecl::ActorKind::Agent) {
+            std::string message;
+            if (shape.inject_prompt) {
+                message = fmt::format("[Shape {}, stage {}, visit {}{}]\n\nInputs:\n{}\n\n"
+                                      "Reply with only a JSON object with exactly these keys:\n",
+                                      shape.name, st->name, v,
+                                      st->max_visits > 0 ? " of " + std::to_string(st->max_visits) : "",
+                                      reads_json);
+                for (const auto& [w, spec] : out_spec.keys)
+                    message += "- " + w + ": " + sh::schemaText(spec) + "\n";
+            } else {
+                message = reads_json;
+            }
+            if (reads_tainted) {
+                checkAgentMessageSink(fmt::format("stage '{}' message of 'agent.run_shape()'", st->name));
+            }
+            std::vector<NaabVal> send_args{handles[st->actor], NaabVal::makeString(message)};
+            NaabVal resp = agentSend(send_args);
+            std::string content;
+            if (resp.isDict()) {
+                auto& rd = resp.asDict();
+                auto c = rd.find("content");
+                if (c != rd.end() && c->second.isString()) content = c->second.asString();
+            }
+            std::string why;
+            auto canon = sh::parseCanonical(content, 64, why);
+            if (!canon) {
+                refuse("output", shapeMessage("the agent's reply is not a JSON object",
+                    visit_label + "  Why: " + (content.empty() ? std::string("the reply is empty") : why) + "\n",
+                    "  - The actor must reply with only a JSON object holding the stage's fields\n"),
+                    level);
+                break;
+            }
+            output = *canon;
+            output_tainted = true;  // model output
+        } else {
+            sh::FnActorResult r = fn_hook(vm, st->actor, reads_json, reads_tainted);
+            if (r.status != sh::FnActorResult::Status::Ok) {
+                refuse("output", shapeMessage("the function's result is not data",
+                    visit_label + "  Why: " + r.detail + "\n",
+                    "  - Return a dict holding the stage's fields (strings, numbers, booleans,\n"
+                    "    lists and dicts)\n"),
+                    level);
+                break;
+            }
+            output = r.json;
+            output_tainted = r.tainted;
+        }
+
+        if (auto err = sh::checkValue(output, out_spec, shape.allow_extra_fields, "")) {
+            refuse("output", shapeMessage("the stage's output does not match its fields",
+                visit_label + "  Why: " + sh::describe(*err) + "\n",
+                "  - The actor must return exactly the stage's fields, each of its declared type\n"),
+                level);
+            break;
+        }
+        if (shape.allow_extra_fields) output = sh::dropUndeclared(output, out_spec);
+        std::map<std::string, std::string> writes;
+        for (const auto& w : st->writes) writes[w] = *sh::member(output, w);
+
+        {
+            std::string which;
+            if (record.rewritesImmutable(*st, &which)) {
+                refuse("output", shapeMessage(fmt::format("field '{}' is immutable and is already set", which),
+                    visit_label, "  - An immutable field is written once per run\n"), level);
+                break;
+            }
+        }
+
+        // ensures: over the record as it would be with these writes.
+        bool ensures_ok = true;
+        {
+            auto scope = record.clauseScope();
+            for (const auto& [w, t] : writes) scope[w] = t;
+            for (const auto& clause : st->ensures_clauses) {
+                sh::ClauseVerdict verdict = eval(clause, scope);
+                if (verdict.holds) continue;
+                refuse("ensures", shapeMessage("an ensures clause of the stage does not hold",
+                    visit_label + "  Clause: " + clause + "\n  Outcome: " +
+                        (verdict.error.empty() ? std::string("evaluated to false") : "could not be evaluated: " + verdict.error) + "\n",
+                    "  - The actor's output must satisfy the stage's ensures clauses\n"),
+                    level);
+                ensures_ok = false;
+                break;
+            }
+        }
+        if (!ensures_ok) break;
+
+        // Commit: the only place a field changes.
+        std::map<std::string, int> read_versions;
+        for (const auto& r : st->reads) if (const auto* fs = record.get(r)) read_versions[r] = fs->version;
+        for (const auto& r : st->optional_reads)
+            if (const auto* fs = record.get(r); fs && fs->set) read_versions[r] = fs->version;
+        std::vector<sh::Invalidation> inv = record.commit(*st, v, writes);
+        for (const auto& [w, t] : writes) field_tainted[w] = output_tainted;
+        if (shape.invalidate_downstream) {
+            for (const auto& i : inv) field_tainted.erase(i.field);
+        }
+
+        nlohmann::json wj = nlohmann::json::object();
+        std::unordered_map<std::string, NaabVal> vrec;
+        std::vector<NaabVal> wl, il;
+        for (const auto& [w, t] : writes) {
+            const auto* fs = record.get(w);
+            wj[w] = {{"version", fs ? fs->version : 0}, {"sha256", security::CryptoUtils::sha256(t)}};
+            wl.push_back(NaabVal::makeString(w));
+        }
+        nlohmann::json ij = nlohmann::json::array();
+        for (const auto& i : inv) {
+            ij.push_back({{"field", i.field}, {"version", i.version},
+                          {"because", i.because}, {"because_version", i.because_version}});
+            il.push_back(NaabVal::makeString(i.field));
+        }
+        nlohmann::json rj = nlohmann::json::object();
+        for (const auto& [r, ver] : read_versions) rj[r] = ver;
+        ge->writeAgentTelemetry("PIPELINE_VISIT", {
+            {"shape", shape.name},
+            {"stage", st->name},
+            {"visit", std::to_string(v)},
+            {"actor", actorLabel(*st)},
+            {"reads", naab::text::dumpEvidence(rj)},
+            {"writes", naab::text::dumpEvidence(wj)},
+            {shape.invalidate_downstream ? "cleared" : "stale", naab::text::dumpEvidence(ij)},
+        });
+        vrec["stage"] = NaabVal::makeString(st->name);
+        vrec["visit"] = NaabVal::makeInt(v);
+        vrec["actor"] = NaabVal::makeString(actorLabel(*st));
+        vrec["writes"] = NaabVal::makeList(std::move(wl));
+        vrec[shape.invalidate_downstream ? "cleared" : "stale"] = NaabVal::makeList(std::move(il));
+        trail.push_back(NaabVal::makeDict(std::move(vrec)));
+
+        if (shape.isTerminal(current)) {
+            status = "completed";
+            break;
+        }
+        sh::Transition t = sh::nextStage(shape, *st, record, visits, eval);
+        if (!t.status.empty()) {
+            status = t.status;
+            for (const auto& [cand, why] : t.reasons) reasons.push_back(cand + ": " + why);
+            break;
+        }
+        current = t.next_stage;
+    }
+    return finish();
+}
+
 bool AgentModule::hasFunction(const std::string& name) const {
     static const std::unordered_set<std::string> functions = {
         "create", "send", "run", "messages", "usage",
         "batch", "fan_out", "pipeline", "check",
         "key_health", "dispatch_status", "environment",
         "register_tool", "extract_code", "propose", "commit",
-        "coherence", "reset", "record_validation"
+        "coherence", "reset", "record_validation", "run_shape"
     };
     return functions.count(name) > 0;
 }
@@ -7994,7 +8588,8 @@ NaabVal AgentModule::call(
     // the standing lease and CRITICAL suspension.
     if (function_name == "send" || function_name == "run" ||
         function_name == "batch" || function_name == "fan_out" ||
-        function_name == "pipeline" || function_name == "propose") {
+        function_name == "pipeline" || function_name == "propose" ||
+        function_name == "run_shape") {
         auto* gov = governance::GovernanceEngine::getCurrent();
         if (gov && gov->isActive()) {
             std::string ferr = gov->checkFunctionCapability(
@@ -8011,6 +8606,7 @@ NaabVal AgentModule::call(
     if (function_name == "batch") return agentBatch(args);
     if (function_name == "fan_out") return agentFanOut(args);
     if (function_name == "pipeline") return agentPipeline(args);
+    if (function_name == "run_shape") return agentRunShape(args);
     if (function_name == "check") return agentCheck(args);
     if (function_name == "key_health") return agentKeyHealth(args);
     if (function_name == "dispatch_status") return agentDispatchStatus(args);
@@ -8025,7 +8621,7 @@ NaabVal AgentModule::call(
 
     throw std::runtime_error(fmt::format(
         "Agent error: Unknown function 'agent.{}'\n\n"
-        "  Available functions: create, send, run, messages, usage, batch, fan_out, pipeline, check, key_health, dispatch_status, environment, register_tool, extract_code, propose, commit, coherence, reset, record_validation\n\n"
+        "  Available functions: create, send, run, messages, usage, batch, fan_out, pipeline, run_shape, check, key_health, dispatch_status, environment, register_tool, extract_code, propose, commit, coherence, reset, record_validation\n\n"
         "  Help:\n"
         "  - agent.create(name) — create agent handle from govern.json config\n"
         "  - agent.send(handle, msg) — send message, get response\n"
@@ -8035,6 +8631,7 @@ NaabVal AgentModule::call(
         "  - agent.batch(handles, msgs) — parallel: send msgs[i] to handles[i]\n"
         "  - agent.fan_out(handles, msg) — parallel: send same msg to all handles\n"
         "  - agent.pipeline(handles, msg) — sequential: chain agents, output->input\n"
+        "  - agent.run_shape(name, inputs) — run a shape govern.json declares\n"
         "  - agent.check(name) — pre-flight: validate config + API key, returns {{valid, error}}\n"
         "  - agent.key_health(name) — key rotation status: active vs dead keys\n"
         "  - agent.dispatch_status() — run-level dispatch counters and hard stop status\n"

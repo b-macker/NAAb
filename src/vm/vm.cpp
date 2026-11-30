@@ -209,6 +209,17 @@ VM::VM()
         stdlib::DebugModule::setVMDebugHooks(
             [](void* vm) { return static_cast<VM*>(vm)->debugStack(); },
             [](void* vm) { return static_cast<VM*>(vm)->debugScope(); });
+        // Bundle 23 PR 2: agent.run_shape's clause and fn: actor calls.
+        naab::shape::setVMHooks(
+            [](void* vm, const std::string& shape_name, const std::string& text,
+               const std::map<std::string, std::string>& scope) {
+                return static_cast<VM*>(vm)->evalShapeClause(shape_name, text, scope);
+            },
+            [](void* vm, const std::string& name, const std::string& arg_json, bool arg_tainted) {
+                return static_cast<VM*>(vm)->callShapeFunction(name, arg_json, arg_tainted);
+            },
+            [](void* vm) { return static_cast<VM*>(vm)->entry_function_ != nullptr; },
+            [](void* vm) { return static_cast<VM*>(vm)->callback_args_tainted_; });
         return true;
     }();
     (void)debug_hooks_registered;
@@ -229,6 +240,9 @@ interpreter::NaabVal VM::execute(CompiledFunction* main_fn) {
 
     // Wrap main function in a closure for uniform handling
     main_closure_ = std::make_shared<VMClosure>(main_fn, std::vector<std::shared_ptr<ObjUpvalue>>{});
+    // Bundle 23 PR 2: the entry program, which a shape's clauses and fn:
+    // actors were compiled with (a module's VM runs "<module>").
+    entry_function_ = (main_fn && main_fn->name == "<script>") ? main_fn : nullptr;
 
     // Push the main function as first stack slot
     push(interpreter::NaabVal::makeNull());  // Placeholder for function slot
@@ -5971,6 +5985,8 @@ std::string contractFirstLine(const std::string& s) {
 }  // namespace vm
 namespace stdlib {
 interpreter::NaabVal jsonToValue(const nlohmann::json& j);  // json_impl.cpp
+// What a shape field may hold, as canonical JSON text (json_impl.cpp).
+bool shapeDataToJsonText(const interpreter::NaabVal& v, std::string& out, std::string& why);
 }  // namespace stdlib
 namespace vm {
 
@@ -6000,6 +6016,95 @@ void VM::evaluateClause(CompiledFunction* check, const std::vector<interpreter::
     }
     --contract_eval_depth_;
     governance_->setLastReturnTainted(saved_taint, saved_source);
+}
+
+// ---------------------------------------------------------------------------
+// Bundle 23 PR 2: agent.run_shape's questions (naab/shape_vm_hooks.h)
+// ---------------------------------------------------------------------------
+
+
+shape::ClauseVerdict VM::evalShapeClause(const std::string& shape_name, const std::string& text,
+                                         const std::map<std::string, std::string>& scope) {
+    shape::ClauseVerdict verdict;
+    if (!entry_function_ || !governance_) {
+        verdict.error = "the clause was not compiled with this program";
+        return verdict;
+    }
+    auto it = entry_function_->shape_clauses.find(shape::clauseKey(shape_name, text));
+    if (it == entry_function_->shape_clauses.end() || !it->second) {
+        verdict.error = "the clause was not compiled with this program";
+        return verdict;
+    }
+    // The clause's parameters are the shape's fields in name order, as
+    // Compiler::compileShapeClauses() compiled it; std::map is that order.
+    std::vector<interpreter::NaabVal> args;
+    args.reserve(scope.size());
+    for (const auto& [name, value_text] : scope) {
+        (void)name;
+        try {
+            args.push_back(stdlib::jsonToValue(nlohmann::json::parse(value_text)));
+        } catch (const std::exception&) {
+            verdict.error = "a field's value did not convert";
+            return verdict;
+        }
+    }
+    interpreter::NaabVal value;
+    std::string eval_error;
+    evaluateClause(it->second, args, value, eval_error);
+    if (!eval_error.empty()) {
+        verdict.error = eval_error;
+        return verdict;
+    }
+    if (!value.isBool()) {
+        verdict.error = "it evaluated to " + value.getTypeName() + ", not true or false";
+        return verdict;
+    }
+    verdict.holds = value.asBool();
+    return verdict;
+}
+
+shape::FnActorResult VM::callShapeFunction(const std::string& name, const std::string& arg_json,
+                                           bool arg_tainted) {
+    using Status = shape::FnActorResult::Status;
+    shape::FnActorResult r;
+    if (!entry_function_) return r;  // NotFound
+    auto it = entry_function_->entry_functions.find(name);
+    if (it == entry_function_->entry_functions.end() || !it->second) return r;
+    CompiledFunction* f = it->second;
+    if (f->is_async || f->is_generator || f->max_arity != 1) {
+        r.status = Status::NotCallable;
+        r.detail = f->is_async ? "it is an async fn"
+                 : f->is_generator ? "it is a generator"
+                 : "it takes " + std::to_string(f->max_arity) + " parameters, not one";
+        return r;
+    }
+    if (arg_json.empty()) {  // a probe: the function exists and can be an actor
+        r.status = Status::Ok;
+        return r;
+    }
+    interpreter::NaabVal arg;
+    try {
+        arg = stdlib::jsonToValue(nlohmann::json::parse(arg_json));
+    } catch (const std::exception&) {
+        r.status = Status::NotData;
+        r.detail = "its argument did not convert";
+        return r;
+    }
+    // A top-level function captures nothing: this closure is the declared one.
+    auto closure = std::make_shared<VMClosure>(f, std::vector<std::shared_ptr<ObjUpvalue>>{});
+    const std::vector<bool> taint{arg_tainted};
+    interpreter::NaabVal result = callNaabFunction(
+        interpreter::NaabVal::makeVMClosure(std::move(closure)), {arg}, false, &taint);
+    r.tainted = governance_ && governance_->lastReturnWasTainted();
+    std::string why;
+    if (!stdlib::shapeDataToJsonText(result, r.json, why)) {
+        r.status = Status::NotData;
+        r.detail = why;
+        r.json.clear();
+        return r;
+    }
+    r.status = Status::Ok;
+    return r;
 }
 
 void VM::evalContractClauses(CompiledFunction* fn, bool ensures,
