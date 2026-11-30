@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added -- Bundle 23 PR 2: pipeline shapes, `agent.run_shape()`
+- **govern.json `shapes` declares the line multi-step agent work runs on** -- a typed record, stages bound to an agent (`agent:NAME`) or a declared function of the program (`fn:NAME`), each stage's reads, writes, `next`, `max_visits` and `requires`/`ensures` clauses -- and **`agent.run_shape(name, inputs)` runs it, with the engine holding the record**. A field is written only from the validated output of the stage that owns it; inputs set entry fields only; the next stage is the first eligible one; a changed value clears what was built from the old one; agents are sent their reads and the schema of their writes, never the clauses. A bad output, a forged input, a broken `ensures` is refused at `shapes.level` (default hard), and the refused write never enters the record. See `examples/shape_pipeline/`.
+  - **Exclusive actors (default):** an agent a shape names can be created and driven only by `run_shape`; `agent.create()` of it is refused. Set `shapes.exclusive_actors: false` to allow it (the loader says the shape can then be bypassed).
+  - **Handles persist across runs:** one per (shape, agent), each run starting its conversation over and keeping its drift state and turn count, so an agent's `max_turns` bounds it over every run of the shape.
+  - **Limits:** a run needs the VM, from the program's own thread -- not `--tree-walk`, not an `async fn`, not an agent's tool or another run. A shape enforces the process, not the quality of a validator: a field bound to `fn:run_tests` is as honest as that function.
+  - New telemetry: `PIPELINE_RUN_START`, `PIPELINE_INPUTS`, `PIPELINE_VISIT`, `PIPELINE_RUN_END` (versions and SHA-256 hashes only).
+
 ### Fixed -- Bundle 23 PR 2: `const` is a constant (A246; migration notes)
 - **A name declared with `const` cannot be assigned again (A246), on both engines.** `const` parsed and bound like `let`, so `const x = 1` then `x = 2` printed 2. Across modules the VM let an importer -- or, after `use m`, an unqualified assignment the importer never imported -- change a module's `export const`, and the module's own functions read the new value. The binding is constant; what it holds is not frozen (`a[0] = 9` on a `const` list still works). `const x` with no value is a parse error.
   - **Migration:** a program that assigns to a `const` name now stops with "is a constant and cannot be reassigned"; declare it with `let` if it is meant to change. None of the tree's 1,286 `.naab` files did.

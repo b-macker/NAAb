@@ -545,6 +545,14 @@ Added to the plan by the owner (2026-11-29), from a proposal for declarative pip
 
 **Corrected while building PR 2 (2026-11-30):** the plan's invalidation rule -- "a visit's write invalidates every field derived from the old value of what it replaced; the visit's own writes are never invalidated by that visit, which breaks the generate <-> validate cycle" -- does not break the cycle: when validate writes feedback v2, the code it reviewed was derived from feedback v1, so the rule cleared the code and the run could never end; and closing "derived" over every earlier value cleared a field built from that code at the next review. The rule built, pinned by `tests/unit/shape_test.cpp`: a write of X invalidates every field whose visit READ an older version of X, except a field X's new value was itself derived from, and in turn every field whose visit read one so invalidated.
 
+**Changed from the plan while building `agent.run_shape` (2026-11-30), each traced or measured:**
+- **No run inside an `async fn`.** Its VM runs deep copies of the program's functions, holding value handles from another thread's range (`deepCopyFunctionTree()`), so an `fn:` actor cannot be bound to the entry program's declaration there; the run is refused (SH-21). With that and the tool refusal, no program route starts two runs at once: the concurrent-run guard stays, untested, and the plan's "different shapes may run concurrently" has no route that reaches it.
+- **No run from any agent tool**, not only a stage's (SH-16t): a tool runs on a lent VM inside an agent call.
+- **The per-run clear covers more than S13.** Clearing the conversation and keeping drift state left every signal that remembers what was SAID scoring the next run against it: with identical inputs and replies, run 2 fired signals run 1 did not (SH-20b, mutant M4). `ContextDriftAnalyzer::beginNewConversation()` clears those references (S1, S10, S13-S16, S18, S19, S21) and keeps coherence, baselines, counters and the turn number.
+- **An `ensures` refusal shows the clause and its outcome, not field values**: a refusal is recorded in telemetry, where F7 allows hashes only.
+- **A shape's own `rationale` key is gone**: it was type-checked and stored nowhere. `shapes.rationale` is the section's.
+- **Four events, not three**: `PIPELINE_INPUTS` carries the inputs' hashes once they are validated; `PIPELINE_RUN_START` is written before any check, so a refused run is in the trail too.
+
 **Limits, stated where the claims are made:**
 - A shape enforces the process, not the quality of a test: a field bound to `fn:run_tests` is as honest as that function's code and its contracts.
 - `inputs` are what the script passes.
