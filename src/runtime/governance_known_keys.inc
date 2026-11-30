@@ -1534,6 +1534,7 @@
 "security\x1f""blocked_paths",
 "security\x1f""sandbox_level",
 "security\x1f""strict_types",
+"shapes",
 "taint_tracking",
 "taint_tracking\x1f""cross_block_level",
 "taint_tracking\x1f""cross_block_level\x1f""enabled",

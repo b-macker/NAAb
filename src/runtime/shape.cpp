@@ -16,6 +16,12 @@ using json = nlohmann::json;
 
 namespace {
 
+// A key starting with "_" is the operator's annotation, as everywhere in
+// govern.json (the template's _comment_* keys, its _example_* shape): skipped
+// at every level. A skipped stage or field fails closed -- a `next` or a
+// `writes` that names it is refused at load.
+bool isAnnotation(const std::string& k) { return !k.empty() && k[0] == '_'; }
+
 std::optional<json> parseText(const std::string& text) {
     try {
         return json::parse(text);
@@ -108,7 +114,7 @@ std::optional<std::string> parseSpec(const json& j, ValueSpec& out, const std::s
     if (!j.is_object()) return where + " must be a type name or an object";
     for (auto it = j.begin(); it != j.end(); ++it) {
         const std::string& k = it.key();
-        if (k.rfind("_comment", 0) == 0) continue;
+        if (isAnnotation(k)) continue;
         if (k != "type" && k != "non_empty" && k != "items" && k != "keys" &&
             k != "required_at_entry" && k != "immutable") {
             return where + ": unknown key \"" + k + "\"";
@@ -159,7 +165,7 @@ std::optional<std::string> parseStage(const std::string& name, const json& j, St
     static const std::set<std::string> kKeys = {"actor", "reads", "optional_reads", "writes", "next",
                                                 "max_visits", "requires", "ensures"};
     for (auto it = j.begin(); it != j.end(); ++it) {
-        if (it.key().rfind("_comment", 0) == 0) continue;
+        if (isAnnotation(it.key())) continue;
         if (!kKeys.count(it.key())) return where + ": unknown key \"" + it.key() + "\"";
     }
     st.name = name;
@@ -202,7 +208,7 @@ std::optional<std::string> parseShape(const std::string& name, const json& j, Sh
                                                 "inject_prompt", "invalidate_downstream",
                                                 "fields", "stages", "rationale"};
     for (auto it = j.begin(); it != j.end(); ++it) {
-        if (it.key().rfind("_comment", 0) == 0) continue;
+        if (isAnnotation(it.key())) continue;
         if (!kKeys.count(it.key())) return where + ": unknown key \"" + it.key() + "\"";
     }
     sh.name = name;
@@ -227,7 +233,7 @@ std::optional<std::string> parseShape(const std::string& name, const json& j, Sh
     auto f = j.find("fields");
     if (f == j.end() || !f->is_object() || f->empty()) return where + ".fields must declare the record's fields";
     for (auto it = f->begin(); it != f->end(); ++it) {
-        if (it.key().rfind("_comment", 0) == 0) continue;
+        if (isAnnotation(it.key())) continue;
         FieldDecl fd;
         fd.name = it.key();
         const std::string fw = where + ".fields." + it.key();
@@ -246,7 +252,7 @@ std::optional<std::string> parseShape(const std::string& name, const json& j, Sh
     auto s = j.find("stages");
     if (s == j.end() || !s->is_object() || s->empty()) return where + ".stages must declare the stages";
     for (auto it = s->begin(); it != s->end(); ++it) {
-        if (it.key().rfind("_comment", 0) == 0) continue;
+        if (isAnnotation(it.key())) continue;
         StageDecl st;
         if (auto err = parseStage(it.key(), *it, st, where + ".stages." + it.key())) return err;
         sh.stages.push_back(std::move(st));
@@ -428,7 +434,7 @@ std::optional<std::string> parseShapesSection(const std::string& section_json, S
     out.present = true;
     for (auto it = j->begin(); it != j->end(); ++it) {
         const std::string& k = it.key();
-        if (k.rfind("_comment", 0) == 0) continue;
+        if (isAnnotation(k)) continue;
         // level, exclusive_actors and rationale are settings only when their
         // value is text or a switch: every shape is an object, so a shape named
         // "level" stays a shape (the capabilities.functions.level precedent).

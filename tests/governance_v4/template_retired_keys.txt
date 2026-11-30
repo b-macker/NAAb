@@ -8,7 +8,7 @@
 # name was searched in every source file, and no reader builds a key name at
 # run time (no "_level" or "detect_" concatenation; checked by grep).
 #
-# Four are read elsewhere and stay in the template (READ ELSEWHERE, pinned by
+# Six are read elsewhere and stay in the template (READ ELSEWHERE, pinned by
 # test_template_coverage.sh TC-07: `--unread` must print exactly these). The
 # other 136 are parsed by nothing. By the owner's decision 6 (Bundle 19, the
 # settings-liveness step-3 rule): a key that asks for a refusal, a detection,
@@ -44,6 +44,10 @@ update_reason
 # (input_a_json); `message` is the example's argument name, not a setting.
 contracts.functions.classify_event.must_differentiate.[].a.message
 contracts.functions.classify_event.must_differentiate.[].b.message
+# The loader hands "shapes" whole to the shape core, parseShapesSection()
+# (src/runtime/shape.cpp, Bundle 23), which reads these two.
+shapes.exclusive_actors
+shapes.level
 
 # --- WARNED, never parsed (A175(b)): asks for something nothing provides.
 # The audit trail records approvals, contract checks, overrides, polyglot runs,

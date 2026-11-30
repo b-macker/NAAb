@@ -1567,6 +1567,118 @@
   "_comment_governance_plugins_entry": "Entry shape: {\"file\": \"checks.naab\" (required; an entry without it is skipped), \"rules\": [{\"id\", \"function\" (required), \"trigger\" (required), \"description\", \"level\", \"languages\": [], \"message\", \"help\", \"good_example\", \"bad_example\", \"enabled\": true}]}. A rule missing function or trigger is skipped with a warning.",
   "governance_plugins": [],
 
+  "_comment_shapes": "Pipeline shapes (Bundle 23): a typed record and stages bound to actors (agent:NAME, an agent below; fn:NAME, a declared function of the program). agent.run_shape(name, inputs) runs one: the ENGINE holds the record, writes each field only from the output of the stage that owns it, runs the first eligible stage of each `next` (its reads set, its `requires` true, under its max_visits), and clears every field built from a value that changed. level: what a bad output, a forged input or a direct use of a shape's agent is refused at (default hard). exclusive_actors (default true): an agent a shape names can be created and driven only by agent.run_shape. A shape enforces the process, not the quality of a test: a field bound to fn:run_tests is as honest as that function's code and its contracts. The example below is an annotation (its key starts with _comment, so the loader skips it): rename it to use it, with planner, coder and publisher defined under agents and a run_tests function in the program.",
+  "shapes": {
+    "level": "hard",
+    "exclusive_actors": true,
+    "_comment_example_PipelineState": {
+      "entry": "parse",
+      "terminal": [
+        "publish"
+      ],
+      "allow_extra_fields": false,
+      "inject_prompt": true,
+      "invalidate_downstream": true,
+      "fields": {
+        "raw_request": {
+          "type": "string",
+          "non_empty": true,
+          "immutable": true,
+          "required_at_entry": true
+        },
+        "parsed_spec": {
+          "type": "dict",
+          "keys": {
+            "target": {
+              "type": "string",
+              "non_empty": true
+            },
+            "constraints": {
+              "type": "array",
+              "items": "string"
+            }
+          }
+        },
+        "candidate_code": {
+          "type": "string",
+          "non_empty": true
+        },
+        "validation_passed": {
+          "type": "bool"
+        },
+        "validation_errors": {
+          "type": "array",
+          "items": "string"
+        },
+        "final_artifact": {
+          "type": "string",
+          "non_empty": true
+        }
+      },
+      "stages": {
+        "parse": {
+          "actor": "agent:planner",
+          "reads": [
+            "raw_request"
+          ],
+          "writes": [
+            "parsed_spec"
+          ],
+          "next": [
+            "generate"
+          ]
+        },
+        "generate": {
+          "actor": "agent:coder",
+          "reads": [
+            "raw_request",
+            "parsed_spec"
+          ],
+          "optional_reads": [
+            "validation_errors"
+          ],
+          "writes": [
+            "candidate_code"
+          ],
+          "next": [
+            "validate"
+          ],
+          "max_visits": 3
+        },
+        "validate": {
+          "actor": "fn:run_tests",
+          "reads": [
+            "parsed_spec",
+            "candidate_code"
+          ],
+          "writes": [
+            "validation_passed",
+            "validation_errors"
+          ],
+          "ensures": [
+            "validation_passed == true || len(validation_errors) > 0"
+          ],
+          "next": [
+            "publish",
+            "generate"
+          ]
+        },
+        "publish": {
+          "actor": "agent:publisher",
+          "reads": [
+            "candidate_code",
+            "validation_passed"
+          ],
+          "writes": [
+            "final_artifact"
+          ],
+          "requires": [
+            "validation_passed == true"
+          ]
+        }
+      }
+    }
+  },
   "_comment_patch_check": "Read only by `naab-gov patch-check BASE PATCHED`, the gate for a patch an agent wrote. test_paths: directories (relative to the project root) whose EXISTING files a patch may not change or remove; empty = tests/ and test/. protected_paths: extra paths a patch may not touch at all, beside the built-in governance files (govern.json, *.sig, *.manifest.json, trusted keys, the extends chain, governance plugins, project context files).",
   "patch_check": {
     "test_paths": [],

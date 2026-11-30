@@ -1406,6 +1406,37 @@ static void loadFromJson(const nlohmann::json& j, GovernanceRules& rules_) {
     reconcileCodeQualityMirrors(rules_);
 }
 
+// The load checks of every shape against the config's agents (Bundle 23):
+// on a parse and again after an `extends` merge, which can add a parent's
+// shapes beside the child's agents.
+static void validateShapesAgainst(const GovernanceRules& rules_) {
+    for (const auto& shape : rules_.shapes.shapes) {
+        auto why = naab::shape::validateShape(
+            shape,
+            [&](const std::string& a) {
+                for (const auto& ag : rules_.agents) if (ag.name == a) return true;
+                return false;
+            },
+            [&](const std::string& a) {
+                for (const auto& ag : rules_.agents)
+                    if (ag.name == a && ag.output_contract.format == "json")
+                        return ag.output_contract.required_fields;
+                return std::vector<std::string>{};
+            },
+            [](const std::string& text, std::vector<std::string>& names, std::string& reason) {
+                return naab::contracts::parseContractClause(text, names, reason) != nullptr;
+            });
+        if (!why.empty()) {
+            std::string list;
+            for (const auto& w : why) list += "  - " + w + "\n";
+            throw std::runtime_error("Governance config error: pipeline shape '" + shape.name +
+                "' cannot be enforced\n\n" + list + "\n"
+                "  Help:\n  - Each item above names the key to fix; a shape is refused\n"
+                "    whole rather than run with part of what it declares.\n");
+        }
+    }
+}
+
 static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
     // A top-level "scopes" block (per-file overrides) is read by nothing: the
     // exemptions it lists exempt no file. `naab-gov init` and the template
@@ -4457,6 +4488,25 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
 
             rules_.agents.push_back(agent);
         }
+    }
+
+    // --- Pipeline shapes (Bundle 23 PR 2) ---
+    // Parsed and checked whole by the shape core (include/naab/shape.h): a
+    // key it does not read, a value of the wrong type, a graph a run could go
+    // round forever in, a field with two writers, an agent the config does not
+    // define, a clause outside the contract-clause whitelist -- each refuses
+    // the config (exit 4), because a shape loaded without it would enforce
+    // less than it says.
+    if (j.contains("shapes")) {
+        if (auto err = naab::shape::parseShapesSection(j["shapes"].dump(), rules_.shapes)) {
+            throw std::runtime_error("Governance config error: " + *err + "\n\n"
+                "  Help:\n  - A pipeline shape the loader cannot read would not be enforced,\n"
+                "    so the config is refused rather than loaded without it.\n");
+        }
+        if (rules_.shapes.level_set) {
+            rules_.shapes_level = parseLevelOnly(nlohmann::json(rules_.shapes.level));
+        }
+        validateShapesAgainst(rules_);
     }
 
     // --- Named Scorers ---
@@ -9331,6 +9381,32 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
             "allowed by both: {}. Under `extends` a child can only narrow its parent's "
             "allow lists, and an empty list would mean unrestricted.", keys);
         return false;
+    }
+
+    // --- Pipeline shapes (Bundle 23): a child adds shapes and never
+    // redefines a parent's (redefining one is how a child would drop a stage
+    // or a cap); the level and exclusivity are the stricter of the two; the
+    // merged set must still hold against the child's agents.
+    if (base.shapes.present) {
+        for (const auto& ps : base.shapes.shapes) {
+            if (child.shapes.find(ps.name)) {
+                error = "shapes." + ps.name + " is defined by the parent config. Under `extends` "
+                        "a child may add pipeline shapes, not redefine one.";
+                return false;
+            }
+            child.shapes.shapes.push_back(ps);
+        }
+        std::sort(child.shapes.shapes.begin(), child.shapes.shapes.end(),
+                  [](const auto& a, const auto& b) { return a.name < b.name; });
+        child.shapes.present = true;
+        if (base.shapes.exclusive_actors) child.shapes.exclusive_actors = true;
+        child.shapes_level = stricterLevel(base.shapes_level, child.shapes_level);
+        try {
+            validateShapesAgainst(child);
+        } catch (const std::exception& e) {
+            error = e.what();
+            return false;
+        }
     }
     reconcileCapabilityMirrors(child);
     return true;

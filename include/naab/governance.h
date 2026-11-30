@@ -34,6 +34,7 @@
 #include "naab/naab_val.h"
 #include "naab/behavioral_sequence.h"
 #include "naab/capability_manifest.h"
+#include "naab/shape.h"
 
 namespace naab {
 class TelemetryForwarder;  // Forward declaration (telemetry_forwarder.h)
@@ -2936,6 +2937,12 @@ struct GovernanceRules {
         std::vector<std::string> test_paths;        // empty = the default, tests/ and test/
         std::vector<std::string> protected_paths;
     } patch_check;
+    // Pipeline shapes (Bundle 23 PR 2): parsed and checked whole by the shape
+    // core (include/naab/shape.h); run by agent.run_shape(). shapes_level is
+    // the level a bad actor output, an out-of-order use or a forged input is
+    // refused at (shapes.level, default hard).
+    naab::shape::ShapesConfig shapes;
+    EnforcementLevel shapes_level = EnforcementLevel::HARD;
     std::vector<ScopeOverride> scopes;
     OutputConfig output;
     AuditConfig audit;
