@@ -4506,8 +4506,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
         if (rules_.shapes.level_set) {
             rules_.shapes_level = parseLevelOnly(nlohmann::json(rules_.shapes.level));
         }
-        const auto& shapes_j = j["shapes"];
-        parseRationale(shapes_j, rules_.shapes.rationale);
+        parseRationale(j["shapes"], rules_.shapes.rationale);
         validateShapesAgainst(rules_);
         // The two keys that make a shape enforce less than its name says get
         // one line each at load, so the choice is visible where it is made.

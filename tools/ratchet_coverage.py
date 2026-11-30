@@ -135,6 +135,12 @@ def leaf_paths(reads):
         if node and path and all(is_level_artifact(p + (k,)) and not v for k, v in node.items()):
             out.append(".".join(p))
             return
+        # A section read whole whose only other read is its rationale
+        # (shapes: the shape core parses it, the loader reads only
+        # shapes.rationale) is itself the setting.
+        if node and path and set(node) == {"rationale"} and not node["rationale"]:
+            out.append(".".join(p))
+            return
         if not node:
             if is_level_artifact(p) or p[-1] == "rationale":
                 return

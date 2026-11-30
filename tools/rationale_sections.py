@@ -58,10 +58,18 @@ def main():
 
     out = []
     call = re.compile(r'parseRationale\(\s*(\w+)\s*,')
+    # parseRationale(j["shapes"], ...): a section read in place, not through a variable
+    call_member = re.compile(r'parseRationale\(\s*(\w+)\[\s*"([a-z_]+)"\s*\]\s*,')
     simple = re.compile(r'loadSimpleCheck\(\s*"([a-z_]+)"')
     simple_keys = [m.group(1) for line in src for m in [simple.search(line)] if m]
     for i, line in enumerate(src):
         if "static void parseRationale" in line:
+            continue
+        mm = call_member.search(line)
+        if mm:
+            parent = resolve(mm.group(1), i)
+            out.append((parent + "." if parent else "") + mm.group(2) if parent is not None
+                       else f"?UNRESOLVED {mm.group(1)} line {i + 1}")
             continue
         m = call.search(line)
         if m:

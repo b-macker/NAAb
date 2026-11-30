@@ -91,3 +91,4 @@ circuit_breaker|output_admissibility
 taint_tracking|pass2.cross_block_taint
 manifest|manifest.required
 codegen|codegen.run
+shapes|shapes.pipe.output
