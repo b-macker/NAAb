@@ -2,6 +2,7 @@
 // Provides sequential refinement, consensus voting, and convergence enforcement
 
 #include "naab/orchestra.h"
+#include "naab/shape.h"  // Bundle 23: the one JSON value validator
 #include "naab/naab_val.h"
 #include "naab/interpreter.h"
 #include "naab/governance.h"
@@ -225,10 +226,13 @@ interpreter::NaabVal orchestraEnforceConvergence(std::vector<interpreter::NaabVa
         try {
             auto json_obj = nlohmann::json::parse(response);
             is_valid = true;
+            // Whether the reply holds a key is the shape validator's decision
+            // (include/naab/shape.h), shared with the agent output contract.
+            const std::string text = json_obj.dump();
             for (const auto& field_val : spec.at("required_fields").asListConst()) {
                 if (field_val.isString()) {
                     std::string field = field_val.asString();
-                    if (!json_obj.contains(field)) {
+                    if (!naab::shape::hasKey(text, field)) {
                         is_valid = false;
                         validation_error = fmt::format("missing required field: {}", field);
                         break;

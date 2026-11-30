@@ -4,6 +4,7 @@
 // Requires "agents" section in govern.json for configuration
 
 #include "naab/bounded_jsonl.h"
+#include "naab/shape.h"  // Bundle 23: the one JSON value validator
 #include "naab/thread_vm.h"
 #include "naab/utf8_text.h"
 #include "naab/claim_reader.h"
@@ -914,22 +915,20 @@ static std::string outputContractViolation(
     if (oc.format != "json") return "";
     try {
         auto parsed = nlohmann::json::parse(content);
+        // The type and key decisions are the shape validator's (include/naab/
+        // shape.h), one copy for this contract, orchestra and pipeline shapes;
+        // the words are this contract's own, unchanged.
+        const std::string text = parsed.dump();
         for (const auto& req_field : oc.required_fields) {
-            if (!parsed.contains(req_field))
+            if (!naab::shape::hasKey(text, req_field))
                 return fmt::format("missing required field '{}'", req_field);
         }
         for (const auto& [field, expected_type] : oc.field_types) {
-            if (!parsed.contains(field)) continue;  // type check only for present fields
-            const auto& field_val = parsed[field];
-            bool type_matches = false;
-            if (expected_type == "string") type_matches = field_val.is_string();
-            else if (expected_type == "number") type_matches = field_val.is_number();
-            else if (expected_type == "boolean") type_matches = field_val.is_boolean();
-            else if (expected_type == "array") type_matches = field_val.is_array();
-            else if (expected_type == "object") type_matches = field_val.is_object();
-            if (!type_matches)
+            auto field_text = naab::shape::member(text, field);
+            if (!field_text) continue;  // type check only for present fields
+            if (!naab::shape::valueTypeMatches(*field_text, naab::shape::parseContractType(expected_type)))
                 return fmt::format("field '{}' type mismatch (expected {}, got {})",
-                                   field, expected_type, field_val.type_name());
+                                   field, expected_type, naab::shape::jsonTypeNameOf(*field_text));
         }
         for (const auto& [field, pattern_str] : oc.regex_checks) {
             if (!parsed.contains(field)) continue;

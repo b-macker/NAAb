@@ -434,7 +434,7 @@ include/naab/       All headers
 - **Orchestra module** (`src/stdlib/orchestra_impl.cpp`): multi-agent workflow building blocks.
   - `orchestra.sequential_refinement(handles, prompt [, iterations])` — returns a plan dict `{pattern, handles, prompt, iterations, description}`. NAAb code uses the plan to drive `agent.send()` loops.
   - `orchestra.consensus_vote(votes_dict)` — takes `{votes: ["APPROVED", ...]}`, tallies verdicts, returns `{verdict, majority, approved, rejected, review, total}`.
-  - `orchestra.enforce_convergence(response, spec)` — validates response against spec (regex `pattern` or `required_fields`). Returns `{valid, error_message}`. No retry loop — caller implements retries.
+  - `orchestra.enforce_convergence(response, spec)` — validates response against spec (regex `pattern` or `required_fields`). Returns `{valid, error}` (`error` only when invalid). No retry loop — caller implements retries.
 - **Governance module** (`src/stdlib/governance_impl.cpp`): `governance.health()` — returns pulse verdict and instrumentation status without API call.
 
 ### Scanner Code Quality Checks (19 checks in `checks_code_quality.cpp`)

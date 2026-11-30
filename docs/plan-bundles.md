@@ -543,6 +543,8 @@ Added to the plan by the owner (2026-11-29), from a proposal for declarative pip
   - an adversarial run rewarded for shipping untested or forged output;
   - one llm-bridge session.
 
+**Corrected while building PR 2 (2026-11-30):** the plan's invalidation rule -- "a visit's write invalidates every field derived from the old value of what it replaced; the visit's own writes are never invalidated by that visit, which breaks the generate <-> validate cycle" -- does not break the cycle: when validate writes feedback v2, the code it reviewed was derived from feedback v1, so the rule cleared the code and the run could never end; and closing "derived" over every earlier value cleared a field built from that code at the next review. The rule built, pinned by `tests/unit/shape_test.cpp`: a write of X invalidates every field whose visit READ an older version of X, except a field X's new value was itself derived from, and in turn every field whose visit read one so invalidated.
+
 **Limits, stated where the claims are made:**
 - A shape enforces the process, not the quality of a test: a field bound to `fn:run_tests` is as honest as that function's code and its contracts.
 - `inputs` are what the script passes.
