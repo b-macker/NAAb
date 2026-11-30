@@ -26,7 +26,7 @@ A **bundle** is one branch, one pull request and one validated push. **Confirm a
 | 20: run history -- what NAAb refused, what helped, what agents claimed | merged, five PRs by the owner's decisions (2026-11-21): PR 1 #394 (rebuilt after Bundle 19 PR 2, #393, which overlapped it), PR 2 #395, PR 3 #396, PR 4 #397, PR 5 #398 (`abf2c4cd`). After it, A209 in its own PR, #399 (`31c90c23`) | Bundle 20 below |
 | 21: what governs this -- govern.json, CLAUDE.md and the setup files, read honestly | merged, three PRs; scope confirmed by the owner (2026-11-23). PR 1 #400 (`0bfa212c`), PR 2 #404 (`d55ddbf8`), PR 3 and `naab-gov context` as one PR by the owner's decision (2026-11-28), #406 (`4cdfa5ee`): A236 and A237 fixed. The MCP `naab_guidance` tool moved to Bundle 22 (the owner's decision, 2026-11-28) | Bundle 21 below |
 | 22: nothing sits unused -- governance tools used at the moment they matter | investigation first; added by the owner (2026-11-28), the MCP `naab_guidance` tool folded in the same day; plan entry #407 (`62ed81e8`); PR 1 (init's history source, A238, A239, A240, A203, A204 as one PR by the owner's decision of 2026-11-29) open | Bundle 22 below |
-| 23: pipeline shapes -- the engine holds a multi-step agent pipeline's record and decides its transitions | added by the owner (2026-11-29); Phase 0 done (A241-A245 recorded); four PRs, scope confirmed the same day: PR 1 fixes A241-A245, PR 2 shapes, PR 3 the trail checked, PR 4 measured; PR 1 merged, #409 (`0bea36cf`); PR 2 in progress, with A246 and the JSON-shape consolidation folded in by the owner (2026-11-30) | Bundle 23 below |
+| 23: pipeline shapes -- the engine holds a multi-step agent pipeline's record and decides its transitions | added by the owner (2026-11-29); Phase 0 done (A241-A245 recorded); four PRs, scope confirmed the same day: PR 1 fixes A241-A245, PR 2 shapes, PR 3 the trail checked, PR 4 measured; PR 1 merged, #409 (`0bea36cf`); PR 2 merged, #410 (`f36344e6`), with A246 and the JSON-shape consolidation folded in by the owner (2026-11-30); PR 3 next, with A247 added by the owner (2026-11-30) | Bundle 23 below |
 
 Outside the bundles: A92 (the cycle collector cleared lists another engine was using) was fixed in #350 (`96a129b1`). A145 and A146 (node 24: the child memory budget, TypeScript's flags, and the runtime-pin message) were fixed in #366 (`97dab417`). The bundle plan itself was recorded in #351 (`86fc33c9`). Release 2.0.2 (CHANGELOG `[2.0.2]`) carries everything merged from #350 to #387; like 2.0.1, its tag is put on the merged release commit.
 
@@ -537,7 +537,7 @@ Added to the plan by the owner (2026-11-29), from a proposal for declarative pip
   - `agent.run_shape`, exclusivity and handle lifetime;
   - `PIPELINE_*` telemetry and an end-of-run line;
   - `examples/shape_pipeline/` and `tests/governance_v4/test_shapes.sh`.
-- **PR 3 -- the trail, checked:** `naab-gov replay` re-derives a run's transitions and invalidations from telemetry; `naab-gov context shape:NAME`.
+- **PR 3 -- the trail, checked:** `naab-gov replay` re-derives a run's transitions and invalidations from telemetry; `naab-gov context shape:NAME`; and A247 (`naab-lang fmt` drops a statement it cannot print; its idempotence test is registered nowhere), added by the owner on 2026-11-30 as independent of shapes and not needed in PR 2.
 - **PR 4 -- measured:**
   - `examples/agent_harness` converted, counting what the shape replaces and what it cannot;
   - an adversarial run rewarded for shipping untested or forged output;
