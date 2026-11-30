@@ -49,9 +49,9 @@ this program against a local stub.
 
 ```bash
 export GEMINI_API_KEY=...          # the agents in govern.json use Gemini
-cd examples/shape_pipeline && ../../build/naab-lang run main.naab
+cd examples/shape_pipeline && ../../build/naab-lang run shape_pipeline.naab
 ```
 
-The run's telemetry (`shape_pipeline.telemetry.jsonl`) carries one
+The run's telemetry (`telemetry.jsonl`, in the directory it is run from) carries one
 `PIPELINE_RUN_START`, a `PIPELINE_INPUTS`, a `PIPELINE_VISIT` per stage visit
 and a `PIPELINE_RUN_END`: field versions and SHA-256 hashes, never a value.

@@ -246,6 +246,7 @@ EXPECTED_ERROR_TESTS["test_persistent_runtime_gov.naab"]=1 # languages.blocked (
 # silently loses one still fails instead of disappearing into this class.
 declare -A LIVE_AGENT_TESTS
 LIVE_AGENT_TESTS["experiment.naab"]=1   # examples/experiment-coherence-tighten
+LIVE_AGENT_TESTS["shape_pipeline.naab"]=1   # examples/shape_pipeline (test_shapes.sh SH-T runs it against the stub)
 
 declare -A MISSING_EXECUTOR_TESTS
 MISSING_EXECUTOR_TESTS["polyglot_optimization_test.naab"]=1   # needs numpy, Go, Nim, Ruby

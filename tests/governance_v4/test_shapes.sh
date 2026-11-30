@@ -66,12 +66,55 @@
 #          grow; on identical replies run 2 fires no signal run 1 did not
 #          (20b); S13 scores run 2 against run 2's instructions only (20c)
 #   SH-21  a run inside an async fn is refused; the same call in main runs
+#   SH-22  taint: a stage message carrying an agent's reply meets an
+#          agent.send sink (22); the record an agent wrote is tainted (22r); a
+#          tainted input reaches generate's message (22i)
+#   SH-04i allow_extra_fields: an undeclared key inside a dict input is dropped
+#   SH-12b a HARD refusal and a throwing fn: actor each close the trail
+#          (PIPELINE_RUN_END refused / error) and are counted at the end
+#   SH-19r agent.run() of a shape's agent is refused
+#   SH-R   shapes.rationale is the refusal's Why line (none when none written)
+#   SH-M   naab-gov manifest infer lists a literal shape's agents
+#   SH-T   the example's shape is the template's, and the example runs it
 #   SH-D   defaults: required_at_entry absent | false | true, max_visits
 #          absent | set; (level, exclusive_actors, allow_extra_fields,
 #          inject_prompt, invalidate_downstream, immutable: in the arms above)
 #
-# Kill table: see the end of this header block once filled (each mutant
-# applied alone, rebuilt, this suite run).
+# Kill table (each mutant applied alone, naab-lang rebuilt, this suite run;
+# observed 2026-11-30 on the default build; the arms that turned red):
+#   M1  inputs may set a stage-owned field              -> SH-05
+#   M2  no exclusivity check in agent.create()          -> SH-19 SH-19x SH-19b
+#   M3  exemption = "a run is in progress" (thread-     -> (second batch)
+#       local), not the shape_owned argument
+#   M4  conversation cleared, CDD conversation state    -> SH-20b SH-20c
+#       kept (no beginNewConversation)
+#   M5  history not cleared between runs                -> SH-20 (SH-20c unmeasurable)
+#   M6  requires clause text appended to the message    -> SH-08
+#   M7  ensures not evaluated                           -> SH-07
+#   M8  no nested-run guard                             -> SH-16
+#   M9  no tool guard                                   -> SH-16t
+#   M10 no async-fn guard                               -> SH-21
+#   M11 no separation check                             -> SH-17
+#   M12 immutable not enforced                          -> SH-18
+#   M13 extra keys always accepted (dropped only when   -> SH-04 SH-D.allow_extra_fields
+#       allow_extra_fields)
+#   M14 run_shape not on the AGENT_SEND list            -> SH-15
+#   M15 refusals returned, never enforced               -> 21 arms (SH-04..SH-07, SH-09l/p,
+#                                                          SH-13d/a/x, SH-14, SH-16/16t,
+#                                                          SH-17, SH-18, SH-21, SH-D.*)
+#   M16 telemetry carries the value, not its hash       -> SH-12
+#   M17 the composed message not checked at the sink    -> SH-22 SH-22i
+#   M18 agent-written fields not tainted                -> SH-22 SH-22r
+#   M19 inputs do not take the call's taint             -> SH-22i
+#   M20 a two-parameter function probed as an actor     -> SH-09p
+#   M21 any executed chunk counts as the entry program  -> survives: equivalent (traced --
+#                                                          no route makes a module's VM the
+#                                                          thread's VM when run_shape runs)
+#   M22 the run stops after its first visit             -> SH-00
+#   M23 no load notice for invalidate_downstream false  -> SH-03f
+#   M24 an undeclared key inside a dict input kept      -> survived the first batch (no arm
+#                                                          passed a dict input); SH-04i added
+#   (second batch: M3, M15b, M24, M25-M30 -- filled below)
 # ============================================================
 set -uo pipefail
 
@@ -858,7 +901,7 @@ for name, a in c["agents"].items():
 c["telemetry"]["output_file"] = "tele.jsonl"
 json.dump(c, open(sys.argv[2], "w", encoding="utf-8"), indent=1)
 PY
-    cp "$REPO/examples/shape_pipeline/main.naab" "$D/main.naab"
+    cp "$REPO/examples/shape_pipeline/shape_pipeline.naab" "$D/main.naab"
     RC=0; OUT=$(cd "$D" && timeout 60s "$NAAB" run main.naab 2>&1) || RC=$?
     stop_stub
     if [ "$same" = same ] && [ "$RC" = 0 ] && grep -q '^status: completed' <<<"$OUT" && \

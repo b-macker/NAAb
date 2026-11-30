@@ -6,7 +6,7 @@
   },
   "telemetry": {
     "enabled": true,
-    "output_file": "shape_pipeline.telemetry.jsonl"
+    "output_file": "telemetry.jsonl"
   },
   "agents": {
     "planner": {
