@@ -8122,9 +8122,9 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
     // the record (the A88 rule).
     auto refuse = [&](const std::string& what, const std::string& message,
                       governance::EnforcementLevel lvl) {
-        ge->refuseShape(shape.name, what, message, lvl);
         status = "refused";
         reasons.push_back(firstLineOf(message));
+        ge->refuseShape(shape.name, what, message, lvl);
     };
     auto shapeMessage = [&](const std::string& title, const std::string& body,
                             const std::string& help) {
@@ -8132,7 +8132,9 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
                            title, shape.name, body, help);
     };
 
+    bool run_closed = false;
     auto finish = [&]() -> NaabVal {
+        run_closed = true;
         ge->writeAgentTelemetry("PIPELINE_RUN_END", {
             {"shape", shape.name},
             {"status", status},
@@ -8218,9 +8220,26 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
         {"stages", std::to_string(shape.stages.size())},
         {"fields", std::to_string(shape.fields.size())},
     });
+    // A run an exception ends -- a HARD block inside a send, a throw in an
+    // fn: actor -- closes its trail as "error" on the way out.
+    struct RunCloser {
+        std::function<void()> close;
+        bool& closed;
+        ~RunCloser() {
+            if (closed) return;
+            try { close(); } catch (...) {}
+        }
+    } run_closer{[&]() {
+        ge->writeAgentTelemetry("PIPELINE_RUN_END", {
+            {"shape", shape.name}, {"status", status.empty() ? std::string("error") : status},
+            {"visits", std::to_string(total_visits)}, {"last_stage", last_stage},
+            {"reasons", std::to_string(reasons.size())},
+        });
+        ge->noteShapeRun(shape.name, status.empty() ? std::string("error") : status);
+    }, run_closed};
     if (!program_problem.empty()) {
         refuse("program", shapeMessage("agent.run_shape cannot run here",
-            fmt::format("  Why: {}\n", program_problem),
+            fmt::format("  Reason: {}\n", program_problem),
             "  - Call agent.run_shape() from the program's main block or a function it calls\n"),
             level);
         return finish();
@@ -8235,8 +8254,8 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
             refuse("program", shapeMessage(
                 fmt::format("stage '{}' names fn:{}, which this program does not declare as an actor can be", st.name, st.actor),
                 probe.status == sh::FnActorResult::Status::NotFound
-                    ? std::string("  Why: no top-level function of that name is declared in the program file\n")
-                    : fmt::format("  Why: {}\n", probe.detail),
+                    ? std::string("  Reason: no top-level function of that name is declared in the program file\n")
+                    : fmt::format("  Reason: {}\n", probe.detail),
                 "  - Declare `fn " + st.actor + "(record) { ... }` at the top level of the program\n"
                 "    that calls agent.run_shape(); it receives the stage's reads as a dict\n"
                 "    and returns a dict holding the stage's writes\n"),
@@ -8277,8 +8296,8 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
             if (!fd || !fd->owner.empty()) {
                 refuse("inputs", shapeMessage(
                     fmt::format("input '{}' is not an entry field of the shape", k),
-                    !fd ? std::string("  Why: the shape declares no field of that name\n")
-                        : fmt::format("  Why: stage '{}' writes it; only its output can set it\n", fd->owner),
+                    !fd ? std::string("  Reason: the shape declares no field of that name\n")
+                        : fmt::format("  Reason: stage '{}' writes it; only its output can set it\n", fd->owner),
                     "  - Pass only the shape's entry fields (the fields no stage writes)\n"),
                     level);
                 return finish();
@@ -8286,13 +8305,13 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
             std::string text, why;
             if (!stdlib::shapeDataToJsonText(v, text, why)) {
                 refuse("inputs", shapeMessage(fmt::format("input '{}' is not data", k),
-                    fmt::format("  Why: {}\n", why),
+                    fmt::format("  Reason: {}\n", why),
                     "  - Pass strings, numbers, booleans, lists and dicts only\n"), level);
                 return finish();
             }
             if (auto err = sh::checkValue(text, fd->spec, shape.allow_extra_fields, k)) {
                 refuse("inputs", shapeMessage(fmt::format("input '{}' does not match its field", k),
-                    "  Why: " + sh::describe(*err) + "\n",
+                    "  Reason: " + sh::describe(*err) + "\n",
                     "  - Pass a value of the type the field declares\n"), level);
                 return finish();
             }
@@ -8303,7 +8322,7 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
     for (const auto& f : shape.fields) {
         if (f.required_at_entry && !inputs.count(f.name)) {
             refuse("inputs", shapeMessage(fmt::format("input '{}' is required", f.name),
-                "  Why: the shape requires it at entry\n",
+                "  Reason: the shape requires it at entry\n",
                 "  - Pass it in the inputs dict\n"), level);
             return finish();
         }
@@ -8434,7 +8453,7 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
             auto canon = sh::parseCanonical(content, 64, why);
             if (!canon) {
                 refuse("output", shapeMessage("the agent's reply is not a JSON object",
-                    visit_label + "  Why: " + (content.empty() ? std::string("the reply is empty") : why) + "\n",
+                    visit_label + "  Reason: " + (content.empty() ? std::string("the reply is empty") : why) + "\n",
                     "  - The actor must reply with only a JSON object holding the stage's fields\n"),
                     level);
                 break;
@@ -8445,7 +8464,7 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
             sh::FnActorResult r = fn_hook(vm, st->actor, reads_json, reads_tainted);
             if (r.status != sh::FnActorResult::Status::Ok) {
                 refuse("output", shapeMessage("the function's result is not data",
-                    visit_label + "  Why: " + r.detail + "\n",
+                    visit_label + "  Reason: " + r.detail + "\n",
                     "  - Return a dict holding the stage's fields (strings, numbers, booleans,\n"
                     "    lists and dicts)\n"),
                     level);
@@ -8457,7 +8476,7 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
 
         if (auto err = sh::checkValue(output, out_spec, shape.allow_extra_fields, "")) {
             refuse("output", shapeMessage("the stage's output does not match its fields",
-                visit_label + "  Why: " + sh::describe(*err) + "\n",
+                visit_label + "  Reason: " + sh::describe(*err) + "\n",
                 "  - The actor must return exactly the stage's fields, each of its declared type\n"),
                 level);
             break;

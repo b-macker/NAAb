@@ -70,6 +70,10 @@ const std::vector<std::pair<const char*, const char*>>& eventClassTable() {
         {"MANDATE_INJECTION", "intervention"},        // a reminder or a correction was prepended
         {"OUTPUT_ADMISSIBILITY_EVAL", "observation"},
         {"OUTPUT_INADMISSIBLE", "observation"},
+        {"PIPELINE_INPUTS", "observation"},           // Bundle 23: a shape run's inputs (hashes)
+        {"PIPELINE_RUN_END", "observation"},
+        {"PIPELINE_RUN_START", "intervention"},       // each run starts its agents' conversations over
+        {"PIPELINE_VISIT", "observation"},
         {"POLYGLOT_EXEC", "observation"},
         {"PROMPT_SCAN", "observation"},
         {"PULSE_TRANSITION", "observation"},

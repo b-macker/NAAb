@@ -1630,6 +1630,16 @@ GovernanceEngine::RuleSectionInfo GovernanceEngine::ruleSectionInfo(const Govern
         none.section = "contracts";
         return none;
     }
+    // Pipeline shapes (Bundle 23): every shape's refusals, shapes.<S>.<what>,
+    // are under the one section; its level is shapes.level.
+    if (ruleUnderPath(rule_name, "shapes")) {
+        RuleSectionInfo i;
+        i.section = "shapes";
+        i.rationale = r.shapes.rationale;
+        i.enabled = r.shapes.present ? 1 : 0;
+        i.level = sectionLevelName(r.shapes_level);
+        return i;
+    }
     if (ruleUnderPath(rule_name, "custom_rules")) {
         const std::string id = ruleSegmentAfter(rule_name, "custom_rules");
         for (const auto& cr : r.custom_rules)

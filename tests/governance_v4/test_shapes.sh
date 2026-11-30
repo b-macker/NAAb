@@ -186,12 +186,12 @@ called() {
         if [ -f "$D/stub.log" ]; then echo 0; else echo "no-stub-log"; fi
         return
     fi
-    grep -c " ROLE-$(tr '[:lower:]' '[:upper:]' <<<"$1")\$" "$D/routes.log" || true
+    tr -d '\r' < "$D/routes.log" | grep -c " ROLE-$(tr '[:lower:]' '[:upper:]' <<<"$1")\$" || true
 }
 # The text of the Nth request routed to ROLE (1-based), every part joined.
 req_text() {
     local n
-    n=$(awk -v r="ROLE-$(tr '[:lower:]' '[:upper:]' <<<"$1")" '$2 == r {print $1}' "$D/routes.log" | sed -n "${2}p")
+    n=$(tr -d '\r' < "$D/routes.log" | awk -v r="ROLE-$(tr '[:lower:]' '[:upper:]' <<<"$1")" '$2 == r {print $1}' | sed -n "${2}p")
     [ -n "$n" ] || return 0
     python3 -c '
 import json, sys
@@ -205,9 +205,9 @@ sys.stdout.buffer.write("\n".join(out).encode("ascii", "backslashreplace"))' < "
 # Number of conversation entries in the Nth request routed to ROLE.
 req_turns() {
     local n
-    n=$(awk -v r="ROLE-$(tr '[:lower:]' '[:upper:]' <<<"$1")" '$2 == r {print $1}' "$D/routes.log" | sed -n "${2}p")
+    n=$(tr -d '\r' < "$D/routes.log" | awk -v r="ROLE-$(tr '[:lower:]' '[:upper:]' <<<"$1")" '$2 == r {print $1}' | sed -n "${2}p")
     [ -n "$n" ] || { echo none; return; }
-    python3 -c 'import json, sys; print(len(json.load(sys.stdin.buffer).get("contents", [])))' < "$D/req_$n.json"
+    python3 -c 'import json, sys; print(len(json.load(sys.stdin.buffer).get("contents", [])))' < "$D/req_$n.json" | tr -d '\r'
 }
 line() { grep -m1 "^$1=" <<<"$OUT" | cut -d= -f2-; }
 rules() {  # rule names of RuleViolation rows
@@ -217,9 +217,9 @@ import json, sys
 for l in sys.stdin.buffer:
     try: e = json.loads(l)
     except Exception: continue
-    if e.get("event_type") == "RuleViolation": print(e.get("rule_name", ""))' < "$D/tele.jsonl"
+    if e.get("event_type") == "RuleViolation": print(e.get("rule_name", ""))' < "$D/tele.jsonl" | tr -d '\r'
 }
-reply() { printf '{"content": %s}' "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")"; }
+reply() { printf '{"content": %s}' "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1" | tr -d '\r')"; }
 GOOD_GEN=$(reply '{"code": "def parse(): return GOOD"}')
 BAD_GEN=$(reply '{"code": "def parse(): return BAD"}')
 PUB_OK=$(reply '{"published": true}')
@@ -468,7 +468,7 @@ TOKEN_DRIVER="${DRIVER/write the parser/write the parser ZQXJTOKEN77}"
 arm sh12 "{\"routes\": {\"ROLE-GEN\": {\"responses\": [$GOOD_GEN]}, \"ROLE-PUB\": {\"responses\": [$PUB_OK]}}}" "$RUN_TESTS
 $TOKEN_DRIVER"
 chain_rc=0; (cd "$D" && "$NAAB" --verify-telemetry-chain tele.jsonl >/dev/null 2>&1) || chain_rc=$?
-hashes=$(python3 - "$D/tele.jsonl" <<'PY'
+hashes=$(python3 - "$D/tele.jsonl" <<'PY' | tr -d '\r'
 import hashlib, json, sys
 want = {"task": "write the parser ZQXJTOKEN77", "code": "def parse(): return GOOD",
         "passed": True, "errors": [], "published": True}
@@ -678,7 +678,7 @@ TWICE='main {
     }
 }'
 cdd_rows() {  # handle-config CDD_TURN rows: "turn signals" per analysed row of gen
-    python3 - "$D/tele.jsonl" <<'PY'
+    python3 - "$D/tele.jsonl" <<'PY' | tr -d '\r'
 import json, sys
 for l in open(sys.argv[1], "rb"):
     e = json.loads(l)
@@ -798,6 +798,128 @@ if [ "$RC" = 3 ] && [ "$(called gen)" = 0 ] && grep -q "stage 'generate' message
     pass SH-22i "a tainted input reaches generate's message: refused at the sink before gen is called"
 else
     fail SH-22i "a tainted input reached an agent past the sink" "rc=$RC gen=$(called gen) $(grep -m1 -i error <<<"$OUT")"
+fi
+
+# ---- SH-R the rationale reaches the refusal ----------------------------------------------------------
+SHAPES="${BASE_SHAPES/\"level\": \"hard\"/\"level\": \"hard\", \"rationale\": \"RATIONALE-SHAPES-MARK\"}" \
+    arm shr "{\"routes\": {\"ROLE-GEN\": {\"responses\": [$GOOD_GEN]}}}" "$RUN_TESTS
+$FORGE_DRIVER"
+r_out=$OUT; r_rc=$RC
+arm shrc "{\"routes\": {\"ROLE-GEN\": {\"responses\": [$GOOD_GEN]}}}" "$RUN_TESTS
+$FORGE_DRIVER"
+if [ "$r_rc" = 3 ] && grep -q 'Why: RATIONALE-SHAPES-MARK' <<<"$r_out" && [ "$RC" = 3 ] && ! grep -q 'Why:' <<<"$OUT"; then
+    pass SH-R "shapes.rationale is the refusal's Why line; none is shown when none is written"
+else
+    fail SH-R "the rationale does not reach a shape refusal" "rc=$r_rc why=$(grep -c 'Why:' <<<"$r_out") control_why=$(grep -c 'Why:' <<<"$OUT")"
+fi
+
+# ---- SH-M naab-gov manifest infer lists a shape's agents --------------------------------------------------
+D="$TEST_TMP/shm"; mkdir -p "$D"; STUB_PORT=1
+SHAPES="$BASE_SHAPES" mkconf "$D/govern.json"
+printf 'use agent\nuse json\n%s\n%s\n' "$RUN_TESTS" "$DRIVER" > "$D/t.naab"
+printf 'use agent\nmain {\n    let n = "pi" + "pe"\n    let r = agent.run_shape(n, {"task": "x"})\n}\n' > "$D/c.naab"
+m_out=$(cd "$D" && "$NAAB_GOV" manifest infer t.naab --stdout 2>&1); m_rc=$?
+c_out=$(cd "$D" && "$NAAB_GOV" manifest infer c.naab --stdout 2>&1)
+if [ ! -x "$NAAB_GOV" ]; then unm SH-M "naab-gov not built"
+elif [ "$m_rc" = 0 ] && python3 -c '
+import json, sys
+m = json.loads(sys.argv[1][sys.argv[1].index("{"):])
+ok = set(m.get("agents", [])) == {"gen", "pub"} and "AGENT_SEND" in m.get("actions", [])
+sys.exit(0 if ok else 1)' "$m_out" 2>/dev/null && grep -q 'shape name is computed' <<<"$c_out"; then
+    pass SH-M "manifest infer lists a literal shape's agents (gen, pub) and AGENT_SEND; a computed name is a note"
+else
+    fail SH-M "manifest infer does not see the shape's agents" "rc=$m_rc $(head -c 300 <<<"$m_out")"
+fi
+
+# ---- SH-T the example and the template ------------------------------------------------------------------
+REPO="$(cd "$SCRIPT_DIR/../.." && pwd)"
+D="$TEST_TMP/sht"; mkdir -p "$D"
+same=$(python3 - "$REPO/govern-template.json" "$REPO/examples/shape_pipeline/govern.json" <<'PY' | tr -d '\r'
+import json, sys
+t = json.load(open(sys.argv[1], encoding="utf-8"))["shapes"]["_comment_example_PipelineState"]
+e = json.load(open(sys.argv[2], encoding="utf-8"))["shapes"]["PipelineState"]
+print("same" if t == e else "differ")
+PY
+)
+cat > "$D/fixture.json" <<'EOF'
+{"routes": {
+ "ROLE-PLANNER": {"responses": [{"content": "{\"parsed_spec\": {\"target\": \"sum_list\", \"constraints\": [\"integers only\"]}}"}]},
+ "ROLE-CODER": {"responses": [{"content": "{\"candidate_code\": \"def sum_list(xs):\\n    return sum(xs)\"}"}]},
+ "ROLE-PUBLISHER": {"responses": [{"content": "{\"final_artifact\": \"def sum_list(xs):\\n    \\\"\\\"\\\"Sum.\\\"\\\"\\\"\\n    return sum(xs)\"}"}]}}}
+EOF
+if start_stub "$D/fixture.json" "$D"; then
+    STUB_PORT="$STUB_PORT" python3 - "$REPO/examples/shape_pipeline/govern.json" "$D/govern.json" <<'PY'
+import json, os, sys
+c = json.load(open(sys.argv[1], encoding="utf-8"))
+for name, a in c["agents"].items():
+    a.update({"api_base": "http://127.0.0.1:" + os.environ["STUB_PORT"], "api_key_env": "FAKE_KEY_SH",
+              "model": "stub-model", "retry": {"max_attempts": 1}})
+    a["system_prompt"] = "ROLE-" + name.upper() + " " + a["system_prompt"]
+c["telemetry"]["output_file"] = "tele.jsonl"
+json.dump(c, open(sys.argv[2], "w", encoding="utf-8"), indent=1)
+PY
+    cp "$REPO/examples/shape_pipeline/main.naab" "$D/main.naab"
+    RC=0; OUT=$(cd "$D" && timeout 60s "$NAAB" run main.naab 2>&1) || RC=$?
+    stop_stub
+    if [ "$same" = same ] && [ "$RC" = 0 ] && grep -q '^status: completed' <<<"$OUT" && \
+       grep -q '^visits: parse#1 -> generate#1 -> validate#1 -> publish#1' <<<"$OUT"; then
+        pass SH-T "the example's shape is the template's, and the example runs it to completion"
+    else
+        fail SH-T "the template's example shape does not run as documented" "same=$same rc=$RC $(head -c 300 <<<"$OUT")"
+    fi
+else
+    unm SH-T "the stub did not start"
+fi
+
+# ---- SH-12b a run an exception ends still closes its trail ------------------------------------------
+run_end_status() {
+    python3 - "$D/tele.jsonl" <<'PY' | tr -d '\r'
+import json, sys
+s = [json.loads(l).get("status") for l in open(sys.argv[1], "rb") if b'"PIPELINE_RUN_END"' in l]
+print(",".join(s) or "none")
+PY
+}
+arm sh12b "{\"routes\": {\"ROLE-GEN\": {\"responses\": [$NUM_GEN]}, \"ROLE-PUB\": {\"responses\": [$PUB_OK]}}}"
+b_rc=$RC; b_end=$(run_end_status); b_line=$(grep -c '^-- Shape pipe: 1 run (1 refused) --' <<<"$OUT")
+THROW_FN='fn run_tests(r) {
+    throw "the validator broke"
+}'
+arm sh12e "{\"routes\": {\"ROLE-GEN\": {\"responses\": [$GOOD_GEN]}, \"ROLE-PUB\": {\"responses\": [$PUB_OK]}}}" "$THROW_FN
+$DRIVER"
+if [ "$b_rc" = 3 ] && [ "$b_end" = refused ] && [ "$b_line" = 1 ] && [ "$(run_end_status)" = error ] && \
+   grep -q '^-- Shape pipe: 1 run (1 error) --' <<<"$OUT"; then
+    pass SH-12b "a HARD refusal and a throwing actor each close the trail (refused / error) and are counted at the end"
+else
+    fail SH-12b "a run that ended by an exception left its trail open" "hard: rc=$b_rc end=$b_end line=$b_line; throw: end=$(run_end_status)"
+fi
+
+# ---- SH-19r agent.run() of a shape's agent ------------------------------------------------------------
+arm sh19r "{\"routes\": {\"ROLE-GEN\": {\"responses\": [$GOOD_GEN]}}}" 'main {
+    let r = agent.run("gen", "hello")
+    print("RAN")
+}'
+if [ "$RC" = 3 ] && ! grep -q '^RAN' <<<"$OUT" && [ "$(called gen)" = 0 ] && grep -qx 'shapes.pipe.exclusive' <<<"$(rules)"; then
+    pass SH-19r "agent.run() of a shape's agent is refused (it creates through agent.create's route)"
+else
+    fail SH-19r "agent.run() reached a shape's agent" "rc=$RC gen=$(called gen)"
+fi
+
+# ---- SH-04i allow_extra_fields drops an undeclared key inside a dict input --------------------------
+DICT_SHAPES='{"level": "hard", "dshape": {
+  "entry": "only", "terminal": ["only"], "allow_extra_fields": true,
+  "fields": {"spec": {"type": "dict", "keys": {"target": {"type": "string"}}}, "done": {"type": "bool"}},
+  "stages": {"only": {"actor": "fn:finish", "reads": ["spec"], "writes": ["done"]}}}}'
+DICT_PROG='fn finish(r) { return {"done": true} }
+main {
+    let res = agent.run_shape("dshape", {"spec": {"target": "t", "secret_extra": "zz"}})
+    print("STATUS=" + res["status"])
+    print("RECORD=" + json.stringify(res["record"]))
+}'
+SHAPES="$DICT_SHAPES" arm sh04i "{\"responses\": [$PUB_OK]}" "$DICT_PROG"
+if [ "$(line STATUS)" = completed ] && grep -q '"target":"t"' <<<"$(line RECORD)" && ! grep -q 'secret_extra' <<<"$(line RECORD)"; then
+    pass SH-04i "allow_extra_fields true: an undeclared key inside a dict input is dropped, never stored"
+else
+    fail SH-04i "an undeclared nested input key reached the record" "status=$(line STATUS) record=$(line RECORD) $(head -c 200 <<<"$OUT")"
 fi
 
 # ---- SH-D defaults not covered above ---------------------------------------------------------------

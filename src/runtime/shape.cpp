@@ -208,7 +208,7 @@ std::optional<std::string> parseShape(const std::string& name, const json& j, Sh
     const std::string where = "shapes." + name;
     static const std::set<std::string> kKeys = {"entry", "terminal", "allow_extra_fields",
                                                 "inject_prompt", "invalidate_downstream",
-                                                "fields", "stages", "rationale"};
+                                                "fields", "stages"};
     for (auto it = j.begin(); it != j.end(); ++it) {
         if (isAnnotation(it.key())) continue;
         if (!kKeys.count(it.key())) return where + ": unknown key \"" + it.key() + "\"";
@@ -230,8 +230,6 @@ std::optional<std::string> parseShape(const std::string& name, const json& j, Sh
             *flag = it->get<bool>();
         }
     }
-    if (auto it = j.find("rationale"); it != j.end() && !it->is_string())
-        return where + ".rationale must be text";
     auto f = j.find("fields");
     if (f == j.end() || !f->is_object() || f->empty()) return where + ".fields must declare the record's fields";
     for (auto it = f->begin(); it != f->end(); ++it) {
