@@ -65,10 +65,19 @@ TEST_TMP=$(mktemp -d "${TMPDIR:-/tmp}/naab_oclevel_XXXXXX")
 cleanup() { stop_stub 2>/dev/null; rm -rf "$TEST_TMP"; }
 trap cleanup EXIT
 
-PASS=0; FAIL=0; UNM=0
+PASS=0; FAIL=0; UNM=0; SKIPPED=0
 pass() { PASS=$((PASS+1)); echo "  PASS [$1] $2"; }
 fail() { FAIL=$((FAIL+1)); echo "  FAIL [$1] $2${3:+ -- $3}"; }
 unm()  { UNM=$((UNM+1));  echo "  UNMEASURABLE [$1] $2"; }
+skip() { SKIPPED=$((SKIPPED+1)); echo "  SKIP [$1] $2"; }
+# OC-06 starts its hook as /bin/sh writing to a /tmp/... log. Under MSYS2
+# naab-lang is a native Windows build that starts the hook itself and can open
+# neither name (build-windows, 7cc60de6: the log stayed empty), and
+# run-all-tests.sh skips test_hooks.sh there for the same reason ("fork/execv
+# hook path -- POSIX-only"). So on Windows the arm is skipped, not passed.
+IS_WINDOWS=0
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;; esac
+[ -n "${WINDIR:-}" ] && IS_WINDOWS=1
 echo "=== test_output_contract_level.sh ==="
 if [ ! -x "$NAAB" ]; then echo "  UNMEASURABLE: naab-lang not built"; exit 1; fi
 export FAKE_KEY_OCL="fake-key-oclevel"
@@ -192,12 +201,16 @@ if grep -qx "pass True -" <<<"$C"; then pass OC-05c "CONTROL: a passing turn's t
 else fail OC-05c "a passing turn's transcript is wrong" "$C"; fi
 
 # ---- OC-06 the hook: once, the contract's rule, the real level -----------------------------
-HOOKS="{\"on_violation\": {\"command\": \"/bin/sh\", \"args\": [\"-c\", \"echo \${rule_name}:\${level} >> $TEST_TMP/oc06_hook.log\"], \"timeout\": 3}}"
-rm -f "$TEST_TMP/oc06_hook.log"
-case_run oc06 "$EMPTY" ', "level": "hard"' "$SEND" "$HOOKS"
-H=$(cat "$TEST_TMP/oc06_hook.log" 2>/dev/null)
-if [ "$RC" = 3 ] && [ "$H" = "$RULE:hard" ]; then pass OC-06 "the hook fired once: $H"
-else fail OC-06 "the hook fired wrong" "rc=$RC log=[$(tr '\n' '|' <<<"$H")]"; fi
+if [ "$IS_WINDOWS" -eq 1 ]; then
+    skip OC-06 "the hook's spawn path is POSIX-only here (UNMEASURABLE on Windows; see the note above)"
+else
+    HOOKS="{\"on_violation\": {\"command\": \"/bin/sh\", \"args\": [\"-c\", \"echo \${rule_name}:\${level} >> $TEST_TMP/oc06_hook.log\"], \"timeout\": 3}}"
+    rm -f "$TEST_TMP/oc06_hook.log"
+    case_run oc06 "$EMPTY" ', "level": "hard"' "$SEND" "$HOOKS"
+    H=$(cat "$TEST_TMP/oc06_hook.log" 2>/dev/null)
+    if [ "$RC" = 3 ] && [ "$H" = "$RULE:hard" ]; then pass OC-06 "the hook fired once: $H"
+    else fail OC-06 "the hook fired wrong" "rc=$RC log=[$(tr '\n' '|' <<<"$H")]"; fi
+fi
 
 # ---- OC-07 / OC-08 propose and commit ---------------------------------------------------
 PROPOSE='{"responses": [{"content": "{}"}, {"content": "{\"a\": 2}"}]}'
@@ -232,5 +245,5 @@ if grep -q '^COMMITTED' <<<"$OUT" && grep -q '^HIST=2' <<<"$OUT"; then
     pass OC-08c "CONTROL: committing the valid candidate commits it"
 else fail OC-08c "the valid candidate was not committed" "$(grep -E 'COMMITTED|CAUGHT|HIST|rror' <<<"$OUT" | cut -c1-120 | head -3 | tr '\n' ' ')"; fi
 
-echo "Result: $PASS passed, $FAIL failed, $UNM unmeasurable"
+echo "Result: $PASS passed, $FAIL failed, $UNM unmeasurable, $SKIPPED skipped"
 [ "$FAIL" -eq 0 ] && [ "$UNM" -eq 0 ]

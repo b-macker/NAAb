@@ -51,10 +51,19 @@ TEST_TMP=$(mktemp -d "${TMPDIR:-/tmp}/naab_handlelim_XXXXXX")
 cleanup() { stop_stub 2>/dev/null; stop_swap_operators; teardown_isolated_trust; rm -rf "$TEST_TMP"; }
 trap cleanup EXIT
 
-PASS=0; FAIL=0; UNM=0
+PASS=0; FAIL=0; UNM=0; SKIPPED=0
 pass() { PASS=$((PASS+1)); echo "  PASS [$1] $2"; }
 fail() { FAIL=$((FAIL+1)); echo "  FAIL [$1] $2${3:+ -- $3}"; }
 unm()  { UNM=$((UNM+1));  echo "  UNMEASURABLE [$1] $2"; }
+skip() { SKIPPED=$((SKIPPED+1)); echo "  SKIP [$1] $2"; }
+# AH-03/AH-03c swap govern.json mid-run. On Windows the swap does not reach the
+# engine's reload (build-windows, 7cc60de6: the swap ran, no reload followed),
+# as every mid-run swap suite there finds -- 0304af3a: "requires POSIX file
+# semantics (replace-while-open)"; test_agent_addition_ratchet.sh and
+# test_reload_rejection_message.sh skip the same way. Skipped, not passed.
+IS_WINDOWS=0
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;; esac
+[ -n "${WINDIR:-}" ] && IS_WINDOWS=1
 echo "=== test_agent_handle_limit.sh ==="
 if [ ! -x "$NAAB" ]; then echo "  UNMEASURABLE: naab-lang not built"; exit 1; fi
 export FAKE_KEY_AHL="fake-key-handlelimit"
@@ -164,14 +173,24 @@ EOF
     start_swap_operator "$D"
     run_prog "$D"; stop_stub
 }
-reload_case "$TEST_TMP/ah03c" 3 "same limit, cosmetic edit"
-if [ "$RC" = 0 ] && grep -q '^swapped' <<<"$OUT" && grep -q 'reloaded mid-run' <<<"$OUT" && grep -q '^SENT=ok' <<<"$OUT"; then
-    pass AH-03c "CONTROL: an accepted reload at the same limit lets the send through"
-else fail AH-03c "the swap or the reload did not happen, or admission refused by itself; AH-03 is UNMEASURABLE" "rc=$RC $(grep -E 'swapped|reload|SENT|CAUGHT|rror' <<<"$OUT" | head -4 | cut -c1-140 | tr '\n' ' ')"; fi
-reload_case "$TEST_TMP/ah03" 2 "limit lowered to 2"
-if [ "$RC" = 3 ] && grep -q 'reloaded mid-run' <<<"$OUT" && ! grep -q '^SENT=' <<<"$OUT" && grep -qi 'admission denied' <<<"$OUT"; then
-    pass AH-03 "a reload lowers the limit below the handles made; admission refuses the next send"
-else fail AH-03 "admission let a send through with more handles than the limit" "rc=$RC $(grep -E 'reload|SENT|CAUGHT|dmission' <<<"$OUT" | head -4 | cut -c1-140 | tr '\n' ' ')"; fi
+if [ "$IS_WINDOWS" -eq 1 ]; then
+    skip AH-03c "mid-run file swap requires POSIX file semantics (UNMEASURABLE on Windows)"
+    skip AH-03 "mid-run file swap requires POSIX file semantics (UNMEASURABLE on Windows)"
+else
+    reload_case "$TEST_TMP/ah03c" 3 "same limit, cosmetic edit"
+    CONTROL_OK=0
+    if [ "$RC" = 0 ] && grep -q '^swapped' <<<"$OUT" && grep -q 'reloaded mid-run' <<<"$OUT" && grep -q '^SENT=ok' <<<"$OUT"; then
+        pass AH-03c "CONTROL: an accepted reload at the same limit lets the send through"; CONTROL_OK=1
+    else fail AH-03c "the swap or the reload did not happen, or admission refused by itself" "rc=$RC $(grep -E 'swapped|reload|SENT|CAUGHT|rror' <<<"$OUT" | head -4 | cut -c1-140 | tr '\n' ' ')"; fi
+    if [ "$CONTROL_OK" -eq 0 ]; then
+        unm AH-03 "its control AH-03c failed: no accepted reload, so a send that went through says nothing about admission"
+    else
+        reload_case "$TEST_TMP/ah03" 2 "limit lowered to 2"
+        if [ "$RC" = 3 ] && grep -q 'reloaded mid-run' <<<"$OUT" && ! grep -q '^SENT=' <<<"$OUT" && grep -qi 'admission denied' <<<"$OUT"; then
+            pass AH-03 "a reload lowers the limit below the handles made; admission refuses the next send"
+        else fail AH-03 "admission let a send through with more handles than the limit" "rc=$RC $(grep -E 'reload|SENT|CAUGHT|dmission' <<<"$OUT" | head -4 | cut -c1-140 | tr '\n' ' ')"; fi
+    fi
+fi
 
-echo "Result: $PASS passed, $FAIL failed, $UNM unmeasurable"
+echo "Result: $PASS passed, $FAIL failed, $UNM unmeasurable, $SKIPPED skipped"
 [ "$FAIL" -eq 0 ] && [ "$UNM" -eq 0 ]
