@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed -- Bundle 23 PR 2: `const` is a constant (A246; migration notes)
+- **A name declared with `const` cannot be assigned again (A246), on both engines.** `const` parsed and bound like `let`, so `const x = 1` then `x = 2` printed 2. Across modules the VM let an importer -- or, after `use m`, an unqualified assignment the importer never imported -- change a module's `export const`, and the module's own functions read the new value. The binding is constant; what it holds is not frozen (`a[0] = 9` on a `const` list still works). `const x` with no value is a parse error.
+  - **Migration:** a program that assigns to a `const` name now stops with "is a constant and cannot be reassigned"; declare it with `let` if it is meant to change. None of the tree's 1,286 `.naab` files did.
+- **`naab-lang fmt` keeps `const` and writes destructuring declarations.** It rewrote every `const` as `let`, and replaced `let [a, b] = ...` and `const {x} = ...` with `/* unknown statement */` while reporting success (A247; a nested `fn` is still dropped, recorded open).
+- Tests: `tests/vm/test_const_binding.sh` (30 arms; each subject arm red on master, with controls and a kill table).
+
 ### Fixed -- Bundle 23 PR 1: what Phase 0 of pipeline shapes found (A241-A245; migration notes)
 - **A declared function's name cannot be reassigned (A244), on both engines.** `run_tests = fake` replaced the binding `fn run_tests` declared, so every later call ran another function -- one with none of the declared function's contract clauses: a hard `ensures` passed, exit 0. The VM compiler refuses every assignment it can see to a top-level, exported or nested `fn` (an assignment in a function that is never called is refused before the program runs); at run time the VM refuses replacing a global that holds the declared function of the same name (a module's function, an async VM's copy), and the tree-walker refuses a binding its declaration made. A `let` shadow, an import alias and a variable holding any function stay assignable.
   - **Migration:** a program that assigns to a declared function's name now stops with "is a declared function and cannot be reassigned"; keep the choice in a variable (`let chosen = other_fn`). None of the tree's 1,284 `.naab` files did.

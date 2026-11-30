@@ -301,6 +301,9 @@ struct CompiledFunction {
     // at most one instruction, which an empty main never is, so the check
     // never fired on the default engine.
     bool has_main_block = false;
+    // A246: names this chunk defines as constants at top level
+    // (`export const`); OP_DEFINE_GLOBAL records them in VM::const_globals_.
+    std::unordered_set<std::string> const_globals;
     std::string source_file;
     int source_line = 0;
 
@@ -435,6 +438,9 @@ public:
     void setScriptArgs(const std::vector<std::string>& args) { script_args_ = args; }
     void setCurrentFile(const std::string& f) { current_file_ = f; }
     void setGlobals(const std::unordered_map<std::string, interpreter::NaabVal>& g) { globals_ = g; }
+    // A246: the globals that are constants travel with copies of the globals.
+    void setConstGlobals(const std::unordered_set<std::string>& c) { const_globals_ = c; }
+    const std::unordered_set<std::string>& getConstGlobals() const { return const_globals_; }
     void setGlobal(const std::string& name, interpreter::NaabVal val) { globals_[name] = std::move(val); }
     void setModuleResolver(modules::ModuleResolver* mr) { module_resolver_ = mr; }
     void setGovernanceVerbose(bool v) { governance_verbose_ = v; }
@@ -588,6 +594,9 @@ private:
 
     // Globals
     std::unordered_map<std::string, interpreter::NaabVal> globals_;
+    // A246: globals defined with `const` (a module's `export const`); an
+    // OP_SET_GLOBAL of one is refused.
+    std::unordered_set<std::string> const_globals_;
 
     // Module cache: all user-defined globals (for merging into caller scope)
     std::unordered_map<std::string, std::shared_ptr<std::unordered_map<std::string, interpreter::NaabVal>>> module_cache_;

@@ -1685,6 +1685,13 @@ interpreter::NaabVal VM::run() {
                         runtimeError("%s", naab::lang::functionRebindError(name).c_str());
                     }
                 }
+                // A246: a constant -- a module's `export const` -- is bound
+                // once; an importer's or another module's assignment by name
+                // reached the module's own copy (the importer and the
+                // module share one table), so the module read the new value.
+                if (const_globals_.count(name)) {
+                    runtimeError("%s", naab::lang::constRebindError(name).c_str());
+                }
                 it->second = peek(0);
                 if (governance_ && governance_->isActive()) {
                     if (peekTaint(0)) {
@@ -1725,6 +1732,7 @@ interpreter::NaabVal VM::run() {
                     }
                 }
                 globals_[name] = pop();
+                if (frame->function->const_globals.count(name)) const_globals_.insert(name);  // A246
                 if (governance_ && governance_->isActive()) {
                     if (t) {
                         int gov_line = CURRENT_CHUNK().getLine(
@@ -4262,6 +4270,7 @@ bool VM::callValue(interpreter::NaabVal callee, int argc) {
             for (auto& [k, v] : globals_) {
                 globals_copy[k] = v.deepCopy();
             }
+            std::unordered_set<std::string> const_globals_copy = const_globals_;  // A246
 
             auto future_val = std::make_shared<interpreter::FutureValue>();
             auto return_taint = future_val->return_tainted;
@@ -4298,7 +4307,7 @@ bool VM::callValue(interpreter::NaabVal callee, int argc) {
             // collection in this VM in that window cleared them.
             interpreter::PendingEngine async_pending;
             auto shared_future = std::async(std::launch::async,
-                [closure_copy, args, arg_taint, return_taint, async_stdlib, file, globals_copy,
+                [closure_copy, args, arg_taint, return_taint, async_stdlib, file, globals_copy, const_globals_copy,
                  private_fns_copy = module_private_functions_,
                  async_sandbox_config, async_governance, async_vm_governance,
                  owned_fns = async_owned_fns,
@@ -4326,6 +4335,7 @@ bool VM::callValue(interpreter::NaabVal callee, int argc) {
                         async_vm.setGovernance(async_vm_governance);
                         async_vm.setCurrentFile(file);
                         async_vm.setGlobals(globals_copy);
+                        async_vm.setConstGlobals(const_globals_copy);  // A246
                         async_vm.module_private_functions_ = private_fns_copy;  // A216
                         auto result = async_vm.callNaabFunction(
                             interpreter::NaabVal::makeVMClosure(closure_copy), args,
@@ -4936,6 +4946,11 @@ VM::importModule(const std::string& module_path) {
             notePrivateModuleFunction(name, {c->function, module_path});
         }
     }
+
+    // A246: the module's constants (its own `export const`, and those of the
+    // modules it imported) stay constant in the importer's table.
+    for (const auto& cname : module_vm.const_globals_)
+        if (all_globals->count(cname)) const_globals_.insert(cname);
 
     // A231: the module's own functions resolve to themselves in its code,
     // whatever another file merges into the same global names later (the

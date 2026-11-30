@@ -33,6 +33,7 @@ namespace ast {
     class BreakStmt;
     class ContinueStmt;
     class VarDeclStmt;
+    class DestructureStmt;
     class ExportStmt;
     class TryStmt;
     class ThrowStmt;
@@ -176,6 +177,7 @@ private:
     void visitBreakStmt(const ast::BreakStmt& node);
     void visitContinueStmt(const ast::ContinueStmt& node);
     void visitVarDeclStmt(const ast::VarDeclStmt& node);
+    void visitDestructureStmt(const ast::DestructureStmt& node);  // A246
     void visitExportStmt(const ast::ExportStmt& node);
     void visitTryStmt(const ast::TryStmt& node);
     void visitThrowStmt(const ast::ThrowStmt& node);

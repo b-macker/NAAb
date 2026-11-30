@@ -129,6 +129,9 @@ void Interpreter::visit(ast::BinaryExpr& node) {
             if (current_env_->isDeclaredFunctionBinding(id->getName())) {
                 throw std::runtime_error(naab::lang::functionRebindError(id->getName()));
             }
+            if (current_env_->isConstBinding(id->getName())) {  // A246
+                throw std::runtime_error(naab::lang::constRebindError(id->getName()));
+            }
             current_env_->set(id->getName(), value_to_assign);
             result_ = value_to_assign;
 

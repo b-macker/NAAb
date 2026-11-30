@@ -346,12 +346,26 @@ bool Compiler::assignsDeclaredFunction(const std::string& name) const {
     return declared_global_functions_.count(name) > 0;
 }
 
+bool Compiler::assignsConstant(const std::string& name) const {
+    for (const CompilerState* state = current_; state; state = state->enclosing) {
+        for (int i = static_cast<int>(state->locals.size()) - 1; i >= 0; i--) {
+            const auto& local = state->locals[static_cast<size_t>(i)];
+            if (local.name == name) return local.is_const;
+        }
+    }
+    return declared_global_consts_.count(name) > 0;
+}
+
 void Compiler::emitSetVariable(const std::string& name, int line) {
     // A244: the one emitter of the set opcodes, reached only by an assignment
     // (a declaration stores its closure itself), so the refusal here covers
     // every assignment the compiler can see.
     if (assignsDeclaredFunction(name)) {
         throw std::runtime_error(naab::lang::functionRebindError(name) +
+                                 "\n  At: line " + std::to_string(line) + "\n");
+    }
+    if (assignsConstant(name)) {  // A246
+        throw std::runtime_error(naab::lang::constRebindError(name) +
                                  "\n  At: line " + std::to_string(line) + "\n");
     }
     int slot = resolveLocal(current_, name);
@@ -595,6 +609,10 @@ void Compiler::visit(ast::Program& node) {
         if (exp->getKind() == ast::ExportStmt::ExportKind::Function && exp->getFunctionDecl()) {
             declared_global_functions_.insert(exp->getFunctionDecl()->getName());
         }
+        if (exp->getKind() == ast::ExportStmt::ExportKind::Variable && exp->getVarDecl() &&
+            exp->getVarDecl()->isConst()) {
+            declared_global_consts_.insert(exp->getVarDecl()->getName());  // A246
+        }
     }
     // Visit all top-level declarations in order
     for (auto& import : node.getImports()) {
@@ -753,9 +771,14 @@ void Compiler::visit(ast::VarDeclStmt& node) {
         // Local variable
         addLocal(node.getName());
         markInitialized();
+        current_->locals.back().is_const = node.isConst();  // A246
     } else {
         // Global variable
         int name_idx = identifierConstant(node.getName());
+        if (node.isConst()) {  // A246: the VM records it as constant at the define
+            declared_global_consts_.insert(node.getName());
+            if (current_->function) current_->function->const_globals.insert(node.getName());
+        }
         emitWide(OpCode::OP_DEFINE_GLOBAL, static_cast<uint32_t>(name_idx), line);
     }
     // The new variable's compile-time taint, written after addLocal() has
@@ -1617,6 +1640,7 @@ void Compiler::visit(ast::DestructureStmt& node) {
             }
             addLocal(names[i]);
             markInitialized();
+            current_->locals.back().is_const = node.isConst();  // A246
         }
     } else {
         // Dict destructuring: let {x, y} = expr
@@ -1630,6 +1654,7 @@ void Compiler::visit(ast::DestructureStmt& node) {
             emitWide(OpCode::OP_CALL_METHOD, method_arg, line);
             addLocal(name);
             markInitialized();
+            current_->locals.back().is_const = node.isConst();  // A246
         }
     }
     // Hidden local stays on stack — cleaned up when scope ends

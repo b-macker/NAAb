@@ -3489,6 +3489,19 @@ if [ -f "$FNIMM_SCRIPT" ]; then
 else
     echo "  test_function_name_immutable.sh: not found, skipping"
 fi
+CONSTB_SCRIPT="tests/vm/test_const_binding.sh"
+if [ -f "$CONSTB_SCRIPT" ]; then
+    # A246 (Bundle 23 PR 2): a `const` name cannot be reassigned, on both
+    # engines and across modules; kill table of 10 mutants in its header.
+    if run_shell_test "$CONSTB_SCRIPT" 2>&1; then
+        echo "  test_const_binding.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_const_binding.sh")
+    fi
+else
+    echo "  test_const_binding.sh: not found, skipping"
+fi
 A64UT_SCRIPT="tests/governance_v4/test_a64_untested_paths.sh"
 if [ -f "$A64UT_SCRIPT" ]; then
     # A64 (Bundle 19 PR 4): the governance functions no unit executed, each

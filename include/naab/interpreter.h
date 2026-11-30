@@ -422,6 +422,10 @@ public:
     // one under its own name); an assignment to it is refused.
     void defineFunction(const std::string& name, NaabVal value);
     bool isDeclaredFunctionBinding(const std::string& name) const;
+    // A246: a binding made by `const` (or a same-name named import of one);
+    // an assignment to it is refused.
+    void defineConst(const std::string& name, NaabVal value);
+    bool isConstBinding(const std::string& name) const;
     NaabVal get(const std::string& name);
     void set(const std::string& name, NaabVal value);
     bool has(const std::string& name) const;
@@ -438,6 +442,7 @@ public:
         auto copy = std::make_shared<Environment>();
         copy->values_ = values_;  // copy the map
         copy->function_bindings_ = function_bindings_;  // A244
+        copy->const_bindings_ = const_bindings_;        // A246
         copy->exported_structs_ = exported_structs_;  // async needs struct types
         copy->exported_enums_ = exported_enums_;       // async needs enum types
         // Don't copy parent_ — async gets a flat snapshot of globals
@@ -453,6 +458,7 @@ public:
 private:
     std::unordered_map<std::string, NaabVal> values_;
     std::unordered_set<std::string> function_bindings_;  // A244
+    std::unordered_set<std::string> const_bindings_;     // A246
     std::shared_ptr<Environment> parent_;
 };
 

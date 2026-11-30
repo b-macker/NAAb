@@ -71,6 +71,8 @@ private:
             // A244: this local is a nested `fn` declaration's name, which
             // an assignment may not replace.
             bool is_function = false;
+            // A246: declared with `const`; an assignment may not replace it.
+            bool is_const = false;
         };
         std::vector<Local> locals;
         std::vector<UpvalueDesc> upvalues;
@@ -127,6 +129,11 @@ private:
     // compiled, filled before anything is compiled, so an assignment to one
     // is refused wherever it appears (assignsDeclaredFunction()).
     std::unordered_set<std::string> declared_global_functions_;
+    // A246: the file's top-level constants (`export const`), filled the same
+    // way. The compiled function also carries them (const_globals), so the VM
+    // refuses an assignment the compiler cannot see -- another module's code,
+    // an importer, an async VM's copy.
+    std::unordered_set<std::string> declared_global_consts_;
 
     // Module import bindings (populated during visit(ImportStmt) / visit(ModuleUseStmt))
     std::unordered_set<std::string> module_import_bindings_;
@@ -182,6 +189,8 @@ private:
     // it (local, then each enclosing state, then global), reach a declared
     // function? Marks nothing captured, unlike resolveUpvalue().
     bool assignsDeclaredFunction(const std::string& name) const;
+    // A246: the same resolution, for a binding declared with `const`.
+    bool assignsConstant(const std::string& name) const;
 
     // Compile a function body (shared by FunctionDecl, LambdaExpr, FunctionDeclStmt)
     void compileFunctionBody(const std::string& name,
