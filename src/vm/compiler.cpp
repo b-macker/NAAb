@@ -521,6 +521,25 @@ void Compiler::compileFunctionBody(const std::string& name,
     }
 }
 
+CompiledFunction* Compiler::compileClauseFunction(ast::Expr& expr,
+                                                 const std::vector<std::string>& locals, int line) {
+    // A function of its own, compiled at top level so nothing can
+    // resolve to a variable of the function it checks.
+    CompilerState* saved = current_;
+    current_ = nullptr;
+    CompiledFunction* check = newFunction("");
+    check->arity = check->max_arity = static_cast<int>(locals.size());
+    check->source_file = source_file_;
+    check->source_line = line;
+    beginFunction(check);
+    for (const auto& l : locals) { addLocal(l); markInitialized(); }
+    expr.accept(*this);
+    emitOp(OpCode::OP_RETURN, line);
+    endFunction();
+    current_ = saved;
+    return check;
+}
+
 void Compiler::attachContractClauses(CompiledFunction* fn, const std::string& name,
                                      const std::vector<ast::Parameter>& params, int line) {
     if (!governance_ || !governance_->isActive() || name.empty() || name == "<lambda>") return;
@@ -572,21 +591,7 @@ void Compiler::attachContractClauses(CompiledFunction* fn, const std::string& na
                              (ensures ? " (nor result)" : "") + "; a clause can only read\n"
                              "    the function's inputs" + (ensures ? " and its returned value." : "."));
             }
-            // A function of its own, compiled at top level so nothing can
-            // resolve to a variable of the function it checks.
-            CompilerState* saved = current_;
-            current_ = nullptr;
-            CompiledFunction* check = newFunction("");
-            check->arity = check->max_arity = static_cast<int>(locals.size());
-            check->source_file = source_file_;
-            check->source_line = line;
-            beginFunction(check);
-            for (const auto& l : locals) { addLocal(l); markInitialized(); }
-            expr->accept(*this);
-            emitOp(OpCode::OP_RETURN, line);
-            endFunction();
-            current_ = saved;
-            out.push_back(ContractClause{text, check});
+            out.push_back(ContractClause{text, compileClauseFunction(*expr, locals, line)});
         }
     };
     compileClauses(contract.requires_clauses, false, fn->contract_requires);

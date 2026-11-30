@@ -5978,6 +5978,30 @@ void VM::refuseInContractClause(const char* what) {
     runtimeError("Contract clause error: a contract clause may not %s", what);
 }
 
+void VM::evaluateClause(CompiledFunction* check, const std::vector<interpreter::NaabVal>& args,
+                        interpreter::NaabVal& value, std::string& eval_error) {
+    // A clause's own return writes the engine's per-thread return-taint
+    // flag; put back what the program's code left there, so checking a
+    // contract can neither launder a taint nor invent one.
+    const bool saved_taint = governance_->lastReturnWasTainted();
+    const std::string saved_source = governance_->lastTaintSource();
+    ++contract_eval_depth_;
+    try {
+        auto closure = std::make_shared<VMClosure>(
+            check, std::vector<std::shared_ptr<ObjUpvalue>>{});
+        value = callNaabFunction(interpreter::NaabVal::makeVMClosure(std::move(closure)),
+                                 args);
+    } catch (const governance::GovernanceHardError&) {
+        --contract_eval_depth_;
+        governance_->setLastReturnTainted(saved_taint, saved_source);
+        throw;
+    } catch (const std::exception& e) {
+        eval_error = contractFirstLine(e.what());
+    }
+    --contract_eval_depth_;
+    governance_->setLastReturnTainted(saved_taint, saved_source);
+}
+
 void VM::evalContractClauses(CompiledFunction* fn, bool ensures,
                              const std::vector<interpreter::NaabVal>& args,
                              const interpreter::NaabVal* result, int line,
@@ -5989,26 +6013,7 @@ void VM::evalContractClauses(CompiledFunction* fn, bool ensures,
         if (ensures) call_args.push_back(result ? *result : interpreter::NaabVal::makeNull());
         interpreter::NaabVal value;
         std::string eval_error;
-        // A clause's own return writes the engine's per-thread return-taint
-        // flag; put back what the program's code left there, so checking a
-        // contract can neither launder a taint nor invent one.
-        const bool saved_taint = governance_->lastReturnWasTainted();
-        const std::string saved_source = governance_->lastTaintSource();
-        ++contract_eval_depth_;
-        try {
-            auto closure = std::make_shared<VMClosure>(
-                clause.check, std::vector<std::shared_ptr<ObjUpvalue>>{});
-            value = callNaabFunction(interpreter::NaabVal::makeVMClosure(std::move(closure)),
-                                     call_args);
-        } catch (const governance::GovernanceHardError&) {
-            --contract_eval_depth_;
-            governance_->setLastReturnTainted(saved_taint, saved_source);
-            throw;
-        } catch (const std::exception& e) {
-            eval_error = contractFirstLine(e.what());
-        }
-        --contract_eval_depth_;
-        governance_->setLastReturnTainted(saved_taint, saved_source);
+        evaluateClause(clause.check, call_args, value, eval_error);
         // Only true holds. A clause that is not a boolean, or that cannot be
         // evaluated, is a violation: it checked nothing.
         if (eval_error.empty() && value.isBool() && value.asBool()) continue;

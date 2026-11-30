@@ -203,6 +203,11 @@ private:
     // after the default prologue; emits OP_CONTRACT_ENTRY when a clause
     // exists. A clause naming anything that is not a parameter, or one on a
     // generator, is a config error (exit 4).
+    // One clause (contract requires/ensures, a shape stage's requires/ensures)
+    // as a closure-free function of `locals`, in order, compiled at top level.
+    // The caller has parsed the clause and checked the names it reads.
+    CompiledFunction* compileClauseFunction(ast::Expr& expr, const std::vector<std::string>& locals,
+                                            int line);
     void attachContractClauses(CompiledFunction* fn, const std::string& name,
                                const std::vector<ast::Parameter>& params, int line);
 

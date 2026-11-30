@@ -506,6 +506,12 @@ private:
     // or cannot be evaluated is a violation, enforced at the contract's level.
     // `frame_index` is the checked function's frame (the search tells its own
     // call's requires apart from a nested one).
+    // Run one compiled clause (a contract's, a shape stage's) on `args` under
+    // the clause purity guard (contract_eval_depth_), the return-taint flag
+    // saved and put back. `eval_error` is set when it did not evaluate; a
+    // GovernanceHardError is rethrown.
+    void evaluateClause(CompiledFunction* check, const std::vector<interpreter::NaabVal>& args,
+                        interpreter::NaabVal& value, std::string& eval_error);
     void evalContractClauses(CompiledFunction* fn, bool ensures,
                              const std::vector<interpreter::NaabVal>& args,
                              const interpreter::NaabVal* result, int line,
