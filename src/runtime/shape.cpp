@@ -352,7 +352,10 @@ std::string describe(const ValueError& e) {
         case ValueError::Kind::WrongType:  return at + " must be " + e.expected + ", got " + e.got;
         case ValueError::Kind::Empty:      return at + " must not be empty";
         case ValueError::Kind::MissingKey: return at + " is missing key '" + e.expected + "'";
-        case ValueError::Kind::ExtraKey:   return at + " has an undeclared key '" + e.expected + "'";
+        // The key is the actor's (or the program's) text, and a refusal's
+        // message is recorded in telemetry, where only hashes may appear (F7):
+        // its name is not shown.
+        case ValueError::Kind::ExtraKey:   return at + " has a key the shape does not declare (its name is not shown)";
     }
     return at + " is not valid";
 }

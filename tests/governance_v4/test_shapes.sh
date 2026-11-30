@@ -70,6 +70,8 @@
 #          agent.send sink (22); the record an agent wrote is tainted (22r); a
 #          tainted input reaches generate's message (22i)
 #   SH-04i allow_extra_fields: an undeclared key inside a dict input is dropped
+#   SH-12k an undeclared key in a reply is refused without its name being
+#          shown or recorded (F7: a refusal's message is in telemetry)
 #   SH-12b a HARD refusal and a throwing fn: actor each close the trail
 #          (PIPELINE_RUN_END refused / error) and are counted at the end
 #   SH-19r agent.run() of a shape's agent is refused
@@ -963,6 +965,15 @@ if [ "$(line STATUS)" = completed ] && grep -q '"target":"t"' <<<"$(line RECORD)
     pass SH-04i "allow_extra_fields true: an undeclared key inside a dict input is dropped, never stored"
 else
     fail SH-04i "an undeclared nested input key reached the record" "status=$(line STATUS) record=$(line RECORD) $(head -c 200 <<<"$OUT")"
+fi
+
+# ---- SH-12k an undeclared key is not named where it is recorded ----------------------------------------
+arm sh12k "{\"routes\": {\"ROLE-GEN\": {\"responses\": [$(reply '{"code": "x", "ZQXJKEY99": 1}')]}, \"ROLE-PUB\": {\"responses\": [$PUB_OK]}}}"
+if [ "$RC" = 3 ] && grep -q 'has a key the shape does not declare' <<<"$OUT" && ! grep -q ZQXJKEY99 <<<"$OUT" && \
+   ! grep -q ZQXJKEY99 "$D/tele.jsonl" && grep -qx 'shapes.pipe.output' <<<"$(rules)"; then
+    pass SH-12k "an undeclared key in a reply is refused without its name reaching the terminal or telemetry"
+else
+    fail SH-12k "a model-written key name reached the refusal" "rc=$RC tele=$(grep -c ZQXJKEY99 "$D/tele.jsonl")"
 fi
 
 # ---- SH-D defaults not covered above ---------------------------------------------------------------
