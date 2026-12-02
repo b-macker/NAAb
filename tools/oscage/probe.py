@@ -44,6 +44,7 @@ import select
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -90,9 +91,12 @@ class RulesetAttr(ctypes.Structure):
                 ("handled_access_net", ctypes.c_uint64)]
 
 
-class PathBeneathAttr(ctypes.Structure):
-    _pack_ = 1
-    _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
+def path_beneath(rights, fd):
+    """struct landlock_path_beneath_attr is PACKED: u64 allowed_access, then
+    s32 parent_fd, 12 bytes. Built with struct, not a ctypes Structure with
+    _pack_: CPython 3.14 deprecates _pack_ without _layout_ (observed on the CI
+    runner) and a later version refuses it. A char array is passed by pointer."""
+    return ctypes.create_string_buffer(struct.pack("=Qi", rights, fd), 12)
 
 
 class NetPortAttr(ctypes.Structure):
@@ -172,8 +176,7 @@ def restrict(abi, handled_fs=0, path_rules=(), handled_net=0, port_rules=()):
                 continue
             fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
             try:
-                pb = PathBeneathAttr(rights, fd)
-                r, e = _sys(SYS_ADD_RULE, rs, RULE_PATH_BENEATH, ctypes.byref(pb), 0)
+                r, e = _sys(SYS_ADD_RULE, rs, RULE_PATH_BENEATH, path_beneath(rights, fd), 0)
                 if r < 0:
                     raise Restriction("add_rule %s: %s" % (path, errno.errorcode.get(e, e)))
             finally:
@@ -239,33 +242,6 @@ def try_connect(port):
 
 def refused(answer):
     return answer in ("EACCES", "EPERM")
-
-
-def read_to_eof(fd):
-    """Everything until the writer closes, as subprocess.py reads its error
-    pipe: the child writes its exec-failure report in pieces ("OSError:", the
-    hex errno, ":"), and one read under load returned only the first (observed,
-    5 of 60 runs as nobody, four probes at once)."""
-    data = b""
-    while True:
-        chunk = os.read(fd, 256)
-        if not chunk:
-            return data
-        data += chunk
-
-
-def errpipe_errno(data):
-    """_posixsubprocess reports an exec failure as b"OSError:<hex errno>:...":
-    observed b"OSError:d:" for EACCES (13)."""
-    text = data.decode(errors="replace")
-    parts = text.split(":")
-    if len(parts) >= 2 and parts[0] == "OSError":
-        try:
-            n = int(parts[1], 16)
-            return errno.errorcode.get(n, str(n))
-        except ValueError:
-            pass
-    return "error: " + text[:60]
 
 
 def judge(subject_answers, control_answers):
@@ -583,36 +559,57 @@ def arm_l6(p):
 
 
 def arm_l7(p):
+    """Exec refused on a restricted thread, by both routes CPython's subprocess
+    takes: os.posix_spawn and _posixsubprocess.fork_exec (A249's route, which
+    raises no audit event). fork_exec is a private interface whose argument
+    list changes between versions (22 arguments on 3.14, 23 on 3.13: the first
+    version of this arm called it directly and broke on the CI runner), so the
+    arm goes through subprocess and COUNTS which route ran. A set cwd keeps
+    Popen off posix_spawn (CPython 3.13 Popen._execute_child: posix_spawn only
+    when cwd is None); a subject whose route did not run is not a measurement."""
     t = "exec refused on a restricted thread; dlopen still works"
     if not p.need("L7", t):
         return
     import ctypes.util
-    import _posixsubprocess
     libm = ctypes.util.find_library("m") or "libm.so.6"
 
     def body(_w):
         out = {}
+        route = {"fork_exec": 0, "posix_spawn": 0}
+
+        def counting(name, fn):
+            def wrapper(*a, **k):
+                route[name] += 1
+                return fn(*a, **k)
+            return wrapper
+        # Pass-through wrappers, in this forked child only: no argument list.
+        if hasattr(subprocess, "_fork_exec"):
+            subprocess._fork_exec = counting("fork_exec", subprocess._fork_exec)
+        try:
+            import _posixsubprocess
+            _posixsubprocess.fork_exec = counting("fork_exec", _posixsubprocess.fork_exec)
+        except ImportError:
+            pass
+        if hasattr(os, "posix_spawn"):
+            os.posix_spawn = counting("posix_spawn", os.posix_spawn)
+
+        def run_exec(**kw):
+            before = dict(route)
+            try:
+                subprocess.run(["/bin/true"], check=False, **kw)
+                answer = "allowed"
+            except OSError as ex:
+                answer = errno.errorcode.get(ex.errno, str(ex.errno))
+            used = [k for k in route if route[k] > before[k]]
+            return answer, (used[0] if len(used) == 1 else "unknown route")
 
         def caged():
             restrict(p.abi, FS["EXECUTE"], [])           # EXECUTE handled, granted nowhere
-            try:
-                subprocess.run(["/bin/true"], check=False)
-                out["subprocess_run"] = "allowed"
-            except OSError as ex:
-                out["subprocess_run"] = errno.errorcode.get(ex.errno, str(ex.errno))
-            r, w = os.pipe()
-            try:
-                pid = _posixsubprocess.fork_exec(
-                    ["/bin/true"], [b"/bin/true"], True, (w,), None, None,
-                    -1, -1, -1, -1, -1, -1, r, w, False, False, -1, None, None, -1, -1, None, False)
-                os.close(w)
-                err = read_to_eof(r)
-                os.waitpid(pid, 0)
-                out["fork_exec"] = "allowed" if not err else errpipe_errno(err)
-            except (OSError, TypeError) as ex:
-                out["fork_exec"] = "UNMEASURABLE (%s)" % ex
-            finally:
-                os.close(r)
+            out["subprocess_run"], out["subprocess_run_route"] = run_exec()
+            answer, used = run_exec(cwd="/")
+            out["fork_exec_route"] = used
+            out["fork_exec"] = answer if used == "fork_exec" else \
+                "route not taken (%s ran)" % used
             try:
                 ctypes.CDLL(libm).cos
                 out["dlopen"] = "allowed"
@@ -621,17 +618,14 @@ def arm_l7(p):
         th = threading.Thread(target=caged)
         th.start()
         th.join()
-        try:
-            subprocess.run(["/bin/true"], check=False)
-            out["main_thread_exec"] = "allowed"
-        except OSError as ex:
-            out["main_thread_exec"] = errno.errorcode.get(ex.errno, str(ex.errno))
+        out["main_thread_exec"], _r = run_exec()
         return out
     res = in_child(body)
     p.enforcement("L7", t, res, ["subprocess_run", "fork_exec"], ["dlopen", "main_thread_exec"],
-                  lambda r: "subprocess.run %s, _posixsubprocess.fork_exec %s; dlopen %s; "
-                            "main thread exec %s" % (r.get("subprocess_run"), r.get("fork_exec"),
-                                                     r.get("dlopen"), r.get("main_thread_exec")))
+                  lambda r: "subprocess.run %s (via %s), _posixsubprocess.fork_exec %s; dlopen %s; "
+                            "main thread exec %s" % (r.get("subprocess_run"), r.get("subprocess_run_route"),
+                                                     r.get("fork_exec"), r.get("dlopen"),
+                                                     r.get("main_thread_exec")))
 
 
 def arm_l8(p):
@@ -810,8 +804,7 @@ def arm_l13(p):
         attr = RulesetAttr(FS["READ_FILE"] | FS["READ_DIR"], 0)
         rs, _e = _sys(SYS_CREATE_RULESET, ctypes.byref(attr), 8, 0)
         fd = os.open(os.path.join(root, "a", "f.txt"), os.O_PATH | os.O_CLOEXEC)
-        pb = PathBeneathAttr(FS["READ_DIR"], fd)
-        r, e = _sys(SYS_ADD_RULE, rs, RULE_PATH_BENEATH, ctypes.byref(pb), 0)
+        r, e = _sys(SYS_ADD_RULE, rs, RULE_PATH_BENEATH, path_beneath(FS["READ_DIR"], fd), 0)
         out["dir_right_on_file_rule"] = "accepted" if r == 0 else errno.errorcode.get(e, str(e))
         os.close(fd)
         os.close(rs)
@@ -1026,30 +1019,15 @@ def selftest():
         count[0] += 1
         if got != want:
             bad.append("%s: got %r, want %r" % (name, got, want))
-    check("errpipe hex EACCES", errpipe_errno(b"OSError:d:"), "EACCES")
-    check("errpipe hex ENOENT", errpipe_errno(b"OSError:2:noexec"), "ENOENT")
-    check("errpipe garbage", errpipe_errno(b"weird").startswith("error:"), True)
     check("all refused, controls held", classify([True], [True, True]), "PASS")
     check("subject allowed, controls held", classify([False], [True, True]), "FAIL")
     check("partly refused", classify([True, False], [True]), "FAIL")
     check("a control failed", classify([True], [True, False]), "UNMEASURABLE")
     check("no controls", classify([True], []), "UNMEASURABLE")
-    check("errpipe truncated", errpipe_errno(b"OSError:").startswith("error:"), True)
-    if hasattr(os, "pipe"):
-        r, w = os.pipe()
-
-        def pieces():
-            for part in (b"OSError:", b"d", b":"):
-                os.write(w, part)
-                time.sleep(0.05)
-            os.close(w)
-        th = threading.Thread(target=pieces)
-        th.start()
-        got = errpipe_errno(read_to_eof(r))
-        th.join()
-        os.close(r)
-        check("a report written in three pieces", got, "EACCES")
     check("an unreadable subject answer", judge(["error: OSError:"], ["allowed"]), "UNMEASURABLE")
+    check("a route that did not run", judge(["route not taken (posix_spawn ran)"], ["allowed"]), "UNMEASURABLE")
+    check("path_beneath is 12 packed bytes: rights at 0, fd at 8",
+          struct.unpack("=Qi", path_beneath(FS["READ_FILE"], 7).raw), (FS["READ_FILE"], 7))
     check("a subject that timed out", judge(["timeout"], ["allowed"]), "UNMEASURABLE")
     check("refused, controls held", judge(["EACCES", "EPERM"], ["allowed"]), "PASS")
     check("allowed, controls held", judge(["allowed"], ["allowed"]), "FAIL")

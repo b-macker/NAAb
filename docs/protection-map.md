@@ -74,7 +74,7 @@ nothing stops it. **no-api**: the runtime has no such API.
 Regenerate: `python3 tools/protmap/protmap.py --md OUT.md --write-baseline tools/protmap/baseline.json`.
 This writes the section for the uid it runs as. Run it once as root and once
 as an ordinary user (for example `runuser -u nobody -- env HOME=/tmp/h ...`),
-or CI's other job will fail PM-02. Check the non-root run's
+or a run as the other kind of user will fail PM-02. CI checks the `nonroot` section only: every CI job runs the suite as an ordinary user (A253), so the `root` section is checked only by a run as root. Check the non-root run's
 `BASELINE ... unmeasurable here` count before writing it: `--write-baseline`
 writes only measured cells, so a cell the ordinary user could not measure is
 DROPPED from that section, not kept. In a container whose `/root` is mode 700

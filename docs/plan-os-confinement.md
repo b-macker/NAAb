@@ -84,6 +84,10 @@ Re-tracings, unmutated probe only (mutant runs excluded): L2-L8 read PASS in eve
   - Observed after reading to EOF, as `subprocess.py` does: 0 of 100 under the same load. At the earlier rate an unfixed reader passes 100 runs about 0.02% of the time (computed, (55/60)^100); the captured answer, `OSError:` alone, is the stronger evidence.
   - The rule now judges such an answer UNMEASURABLE. A selftest writes the report in three delayed pieces (mutants M11, M12).
   - It first showed as one unexplained red in the suite's mutant loop. Its evidence was not kept, so that the red was this flake is inferred.
+- **L7's direct `fork_exec` call broke on CI, and so did the first push of this PR.** CI's runners now use the `ubuntu-26.04` image with CPython 3.14 (observed, job log, `f2736af7`), where `_posixsubprocess.fork_exec` takes 22 arguments; L7 passed the 23 CPython 3.13 takes. `judge()` read the answer as UNMEASURABLE, as it should, and the probe exited 2; the suite then failed OP-03 (L7 must measure where an ABI is reported) and OP-05/OP-05c (exit 0 under the unenforced plant).
+  - L7 now goes through `subprocess`. A set `cwd` keeps `Popen` off `posix_spawn` (traced, CPython 3.13's `Popen._execute_child`), and pass-through wrappers on `subprocess._fork_exec` and `os.posix_spawn` count the route that ran. A subject whose route did not run reads UNMEASURABLE (mutant M12).
+  - 3.14 also deprecates ctypes' `_pack_` without `_layout_`, which the packed rule structure used. It is now built with `struct.pack("=Qi", ...)` (M13).
+  - The 3.14 failure was not reproduced locally: running the probe under a downloaded CPython 3.14 was refused by this session's permission check. The CI log is the captured failed state, and the next CI run on 3.14 is the check of the fix.
 - **tsx left its cache in the probe's TMPDIR.** Under `--plant-unenforced` nothing is restricted, so L10's "base" step let tsx write `tsx-0/` there. "Base" now points TMPDIR at an ungranted directory inside the work directory; OP-09 is the arm.
 - **L12 opens and closes the parent's environ and never reads it.** Access is decided at `open()`, so the probe never holds another process's environment. If a kernel allowed the open and refused the read, the arm would read FAIL: the false-alarm direction.
 
@@ -102,7 +106,7 @@ Per runner, matched to the head SHA: the ABI, L2-L8, L9's vectors, L10's needs a
 - **Whether PR 4 proceeds, and as what.** Here L9 FAILs on every vector. A restricted thread confines what Python calls on that thread, but code it registers runs elsewhere. The review measured an atfork callback reading a file the thread was refused. So PR 4 can be:
   - a check, recorded as one, like the audit hook; or
   - a wall, only if `_ctypes` is refused while confinement is claimed and the other vectors are closed or refused.
-- **Whether CI's "Build & Test" job runs as root.** `ci.yml`'s non-root comment says "Every runner in this file is root", and A205 calls that job "Build & Test (root)". GitHub's runners use `sudo` there, which suggests a non-root user. L0's euid settles it. If it is not root, that is a record (the next free id).
+- **Whether CI's "Build & Test" job runs as root: it does not.** L0 on #413's CI (`f2736af7`, observed): euid 1001 there and in build-linux, 1002 in the non-root job. Recorded as A253: the protection map's `root` baseline section is compared in no CI job.
 
 ## PRs 2-5, and the review's findings to answer first
 

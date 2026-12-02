@@ -207,7 +207,9 @@ jobs:
   # that tree on an ordinary Linux box. The suite then went green because it was
   # privileged, while a normal user got hard failures -- and the phantom
   # directory went on to flip libnaab-governance from SHARED to STATIC at the
-  # next configure. Every runner in this file is root, so nothing caught it.
+  # next configure. Nothing caught it then. (This comment used to say every runner
+  # in this file is root; the other jobs run as the runner's own user, euid 1001,
+  # with passwordless sudo -- observed by the Landlock probe's L0, A253.)
   #
   # This job is the missing control. It does not need to run everything: the
   # failure mode is "a script cannot create its work directory", which surfaces

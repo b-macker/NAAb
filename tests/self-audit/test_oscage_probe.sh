@@ -56,12 +56,17 @@
 #   M10 --json writes nothing                        -> OP-00, OP-02, OP-04, OP-08
 #   M11 judge() reads an unreadable answer as "not
 #       refused" (a FAIL)                            -> OP-01
-#   M12 read_to_eof() reads once                     -> OP-01
+#   M12 L7's route counter counts nothing            -> OP-03, OP-05, OP-05c
+#   M13 path_beneath() packs fd before rights        -> OP-01, OP-03, OP-05,
+#                                                       OP-05c, OP-06
 #
-# M11 and M12 are the probe's one observed flake: L7 read its error pipe once,
-# CPython's child writes the report in pieces, and under load (four probes at
-# once, as nobody) L7 read "OSError:" alone and reported FAIL -- 5 of 60 runs;
-# 0 of 100 after the fix. A broken measurement must read UNMEASURABLE.
+# M11 is why judge() exists: L7 first called _posixsubprocess.fork_exec
+# directly and read its error pipe once; CPython's child writes the report in
+# pieces, and under load (four probes at once, as nobody) L7 read "OSError:"
+# alone and reported FAIL -- 5 of 60 runs. A broken measurement must read
+# UNMEASURABLE. That direct call then broke on CI (CPython 3.14 on
+# ubuntu-26.04: "fork_exec expected 22 arguments, got 23"; 3.13 takes 23), so
+# L7 now goes through subprocess and counts the route (M12).
 #
 # OSCAGE_PROBE overrides the probe's path, for the kill table only.
 #
