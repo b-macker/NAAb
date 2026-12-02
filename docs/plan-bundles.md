@@ -565,5 +565,5 @@ Added to the plan by the owner (2026-11-29), from a proposal for declarative pip
   - (done 2026-11-15, A58: the nine unrun test programs and `naab_testing` deleted, three folded into `naab_unit_tests`; `test_composition_validator.cpp` left, commented out of CMake.)
   - A170: `naab-lang blocks search <text>` finds nothing (found folding the search test); A169's remaining half, the cache HMAC keyed from public inputs.
   - (done 2026-11-21, Bundle 19 PR 2: A177, the check-result cap compacts in batches.)
-- **Open:** A76(e), A70(b)(c), A16/F11/F12. (A66, A67, D18, A170 and the A64 test debt are in Bundle 19's later PRs; B1, A53 and A33(b) were in its PR 1, A75 and A177 in its PR 2.)
+- **Open:** A76(e), A70(b)(c), A16/F11/F12; and, recorded 2026-12-02 and waiting on the owner's decisions: A248 (HTTPS edges), A249 (embedded Python's hook walked around), A250 (CONTRA-013's scope; Landlock available here), A251 (a time limit does not stop what a block started), A252 (children outlive a stopped run). (A66, A67, D18, A170 and the A64 test debt are in Bundle 19's later PRs; B1, A53 and A33(b) were in its PR 1, A75 and A177 in its PR 2.)
 - **Paused:** the guidance bypass filter.
