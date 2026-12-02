@@ -5821,6 +5821,24 @@ else
     echo "  test_dead_interpreter_gate.sh: not found, skipping"
 fi
 
+OSCAGE_SCRIPT="tests/self-audit/test_oscage_probe.sh"
+if [ -f "$OSCAGE_SCRIPT" ]; then
+    # tools/oscage/probe.py (Bundle 24 PR 1) measures what Linux Landlock gives
+    # this kernel, report-only, before any OS-level confinement is built. This
+    # checks the INSTRUMENT: a reading it cannot make says UNMEASURABLE, and a
+    # restriction that restricts nothing reads FAIL. A kernel without Landlock
+    # prints UNMEASURABLE arms and exits 0 (parallel.py reads any other exit
+    # status as a failure); only a FAIL exits 1.
+    if run_shell_test "$OSCAGE_SCRIPT" 2>&1; then
+        echo "  test_oscage_probe.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_oscage_probe.sh")
+    fi
+else
+    echo "  test_oscage_probe.sh: not found, skipping"
+fi
+
 SDROP_SCRIPT="tests/security/test_setting_drop_compiled_out.sh"
 if [ -f "$SDROP_SCRIPT" ]; then
     # A TEST build (-DNAAB_CONFIG_MUTATION=ON) lets NAAB_DROP_SETTING delete a

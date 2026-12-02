@@ -98,6 +98,28 @@ jobs:
           ninja -C build naab_governance test_governance_c_api -j$(nproc)
           ./build/test_governance_c_api
 
+      # Report-only (Bundle 24 PR 1, docs/plan-os-confinement.md): what Linux
+      # Landlock gives this runner's kernel, measured before any OS-level
+      # confinement of polyglot code is built. The table goes to the job
+      # summary and the evidence to an artifact, for the owner's decision gate.
+      # Never fails the job: an old kernel is a result, and the probe's own test
+      # is tests/self-audit/test_oscage_probe.sh in the suite.
+      - name: Landlock probe (report-only)
+        if: always()
+        run: |
+          rc=0
+          python3 tools/oscage/probe.py --json landlock-probe-linux.json --md "$GITHUB_STEP_SUMMARY" || rc=$?
+          echo "probe exit status: $rc (0 a report; 2 an arm whose controls did not hold -- reported, not a job failure)"
+
+      - name: Upload the Landlock probe's evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: landlock-probe-linux
+          path: landlock-probe-linux.json
+          if-no-files-found: ignore
+          retention-days: 30
+
       # Report-only timing: run_timed.sh runs run-all-tests.sh unchanged and
       # returns its exit status, so the verdict is the suite's own. A shim in
       # front of `timeout` records how long each suite and .naab test took; the
@@ -285,6 +307,34 @@ jobs:
           # the wrong reason, which is the failure mode this whole PR is about.
           test "$(sudo -u naabtest id -u)" -ne 0
           echo "OK: test user is uid $(sudo -u naabtest id -u)"
+
+      # The Landlock probe again, as the unprivileged test user: whether a
+      # confined child reads its parent's environment (L12) and what the
+      # runtimes need (L10) differ by privilege (docs/plan-os-confinement.md).
+      - name: Landlock probe as the test user (report-only)
+        if: always()
+        run: |
+          if ! id naabtest >/dev/null 2>&1; then
+            echo "UNMEASURABLE: no test user (an earlier step failed); not measured"
+            exit 0
+          fi
+          rc=0
+          sudo -u naabtest env "PATH=$PATH" HOME=/home/naabtest TMPDIR=/tmp \
+            python3 /home/naabtest/naab/tools/oscage/probe.py \
+            --json /tmp/landlock-probe-nonroot.json > /tmp/landlock-probe-nonroot.md || rc=$?
+          cat /tmp/landlock-probe-nonroot.md >> "$GITHUB_STEP_SUMMARY"
+          cat /tmp/landlock-probe-nonroot.md
+          cp /tmp/landlock-probe-nonroot.json . 2>/dev/null || true
+          echo "probe exit status: $rc (0 a report; 2 an arm whose controls did not hold -- reported, not a job failure)"
+
+      - name: Upload the Landlock probe's evidence (test user)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: landlock-probe-nonroot
+          path: landlock-probe-nonroot.json
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Assert the suite still did not create it
         if: always()

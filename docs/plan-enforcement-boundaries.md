@@ -129,6 +129,10 @@ it protects so that it starts red.
    below is narrower than "held" -- embedded Python's hook does not see
    `_posixsubprocess.fork_exec` or `ctypes` (A249) -- and CONTRA-013 says
    nothing about `filesystem.mode` or `network.enabled: false` (A250).
+   Reopened the same day as Bundle 24, by the owner's decisions:
+   `docs/plan-os-confinement.md` holds the design, the probe that measures
+   each CI kernel first (`tools/oscage/probe.py`), and what is still not
+   covered.
 
    What the bypass actually looks like, measured per level — note that TWO
    mechanisms shape it, and that the default enforce posture leaks:

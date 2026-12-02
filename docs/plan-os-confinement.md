@@ -1,0 +1,186 @@
+# Plan: OS-level confinement for polyglot code (Bundle 24)
+
+Status (2026-12-02): PR 1, the probe, is built in this branch. PRs 2-5 are not started. PRs 3 and 4 wait on the decision gate below.
+
+## Why
+
+NAAb's path, network and exec rules are checked inside NAAb: in the standard library, in embedded Python's audit hook, and in the language gate. A separate-process language (shell, PHP, Ruby, Node, Go, Rust, C++, TypeScript) is outside all of them once it runs. CONTRA-013 says so as an ADVISORY. The 2026-12-02 investigation (`docs/open-investigations.md` A249-A252) found three things:
+
+- **A249.** Embedded Python's hook is a check, not a wall. `_posixsubprocess.fork_exec` raises no audit event, and `ctypes`, `os.chmod`, `utime`, `listdir` and `mkdir` are not handled.
+- **A250.**
+  - CONTRA-013 warns only for path lists.
+  - The decision not to build OS enforcement (`docs/plan-enforcement-boundaries.md`, stage 4) rested on `landlock_create_ruleset` returning ENOSYS. On the 2026-12-02 container kernel it answers ABI 7.
+- **A251.** A block's time limit kills one pid, so work the block started finishes afterwards.
+
+## The owner's decisions (2026-12-02)
+
+1. **Scope:** Landlock, A251 (process groups), and A249/A250's in-process fixes. A252 stays open, except the signal case in decision 5.
+2. **No Landlock** (an old kernel, macOS, Windows): warn as CONTRA-013 does. `security.os_confinement: "required"` refuses instead. The key only tightens.
+3. **A blocked path inside an allowed tree fails closed.** Each sibling gets rights; an ancestor of a blocked or engine-protected path gets none. The load line reports the side effect.
+4. **Embedded Python** runs on one dedicated Landlock-restricted thread, if the probe supports it (see the gate).
+5. **Signals:** naab-lang kills every registered child group on SIGINT, SIGTERM and SIGHUP, then dies of the signal.
+
+Order: PR 1 the probe; PR 2 the in-process fixes; the decision gate; PR 3 Landlock for child processes and the key; PR 4 embedded Python's thread; PR 5 process groups. Each PR is made from master after the previous one merges.
+
+## PR 1 -- the probe (report-only)
+
+`tools/oscage/probe.py` is stdlib Python. It calls Landlock through ctypes, using syscalls 444-446, the same numbers on every architecture.
+
+- **Isolation:** every arm runs in a forked child, so the probe itself is never restricted.
+- **Outcomes:** each arm reports PASS, FAIL, UNMEASURABLE or INFO, with its evidence. One rule decides every enforcement arm (`judge()`):
+  - no PASS without every control holding;
+  - an answer that is neither a refusal nor `allowed` (a truncated report, a timeout, an interface this Python lacks) is UNMEASURABLE, never FAIL.
+- **Exit status:** 0 is a report, whatever the kernel supports. 2 means an arm's controls did not hold. It never exits 1.
+
+| Arm | Measures |
+|---|---|
+| L0 | kernel, architecture, euid, OS, Python, CI image (INFO) |
+| L1 | the ABI. ENOSYS, EOPNOTSUPP (not enabled at boot) and EPERM (a seccomp filter) are results |
+| L2, L3 | read; write and new files: refused outside the rules, allowed inside (controls) |
+| L4 | decision 3's shape: a blocked directory refused, its siblings writable, a new file in the ancestor refused (the side effect) |
+| L5 | TCP connect refused without a granted port, a granted port accepted; the listener's accept count is the observable (ABI 4+) |
+| L6 | thread scope: the restricted thread and a thread it starts are refused; a sibling and main are not |
+| L7 | exec refused on a restricted thread (`subprocess.run` and `_posixsubprocess.fork_exec`); `dlopen` still works |
+| L8 | a child exec'd from a restricted thread inherits the domain; a child of main does not |
+| L9 | CPython code a restricted thread registers that runs elsewhere: a ctypes signal handler, a finalizer, a C atfork handler, `os.register_at_fork`, `atexit` |
+| L10 | what bash, php, node, ruby, python3, tsx and compiled go/rust/c++ need under a minimal ruleset, as a ladder: base, then +TMPDIR, then /proc and /dev, then HOME (report-only) |
+| L11 | seccomp and user namespaces (INFO) |
+| L12 | a confined child that may read `/` opening its parent's `/proc/<pid>/environ` (opened, never read) |
+| L13 | rule semantics the compiler must respect (INFO): a directory right on a file rule, a rename across directories without REFER, O_TRUNC without TRUNCATE |
+
+**Its test** is `tests/self-audit/test_oscage_probe.sh`, OP-00..OP-09, registered in `run-all-tests.sh`.
+
+- **Plants:**
+  - `--plant-enosys` gives no PASS or FAIL from any Landlock arm, exit 0.
+  - `--plant-unenforced` (restrict_self "succeeds" and restricts nothing) gives L2 FAIL, exit 0.
+  - `--plant-control-fail` gives L2 UNMEASURABLE, exit 2.
+- **Other arms:** a misspelt plant is refused; a non-Linux, no-libc run reads UNMEASURABLE; nothing is left in TMPDIR.
+- **Kill table:** 12 mutants, each red as root and as nobody.
+
+**CI:** report-only steps in four jobs write the table to the job summary and the evidence to an artifact, and never fail the job. The jobs are `ci.yml` Build & Test and Build & Test (non-root, as the test user), `windows.yml` build-linux, and `sanitizers.yml` ThreadSanitizer.
+
+### Measured here (observed, 2026-12-02)
+
+The container runs kernel `6.18.44-fc-v1098`, x86_64, Landlock ABI 7, CPython 3.13. One run each as root and as nobody, plus the loops below.
+
+- **Both users:**
+  - L2-L8: PASS.
+  - L9: FAIL. All five vectors ran on MainThread outside the domain: the ctypes signal handler, the finalizer, the C atfork handler, `os.register_at_fork` and `atexit`.
+  - L13: a directory right on a file rule is EINVAL; a rename across directories without REFER is EXDEV; O_TRUNC without TRUNCATE is EACCES.
+- **Root only:**
+  - L12 FAIL: a confined child opened its parent's environ.
+  - L10: tsx needs +TMPDIR. go and rust compile with +TMPDIR, /proc, /dev and HOME. C++ compiles with +TMPDIR. Every built binary and every interpreter starts with the base ruleset.
+- **nobody only:**
+  - L12 PASS (EACCES).
+  - L10: go, rust and tsx were not on that user's PATH (UNMEASURABLE).
+  - Why root differs is inferred, not traced: Landlock refuses a domain's ptrace-mode access to a process outside it, which CAP_SYS_PTRACE overrides.
+
+Re-tracings, unmutated probe only (mutant runs excluded): L2-L8 read PASS in every run except L7's five pre-fix FAILs below. The runs were single runs as root and as nobody (not counted), 25 suite runs as nobody, and 190 looped runs as nobody: 30 one at a time and 60 four at a time before the fix, 100 four at a time after it. L9, L10 and L12 were read in the single runs, once per user as reported above.
+
+### Found while building it
+
+- **L7 reported a false FAIL under load.** It read its error pipe once. CPython's child writes the exec-failure report in pieces (`"OSError:"`, the hex errno, `":"`), so the parent can see the first piece alone.
+  - Observed, four concurrent probes as nobody: 5 of 60 runs read `OSError:` alone and reported FAIL.
+  - Observed after reading to EOF, as `subprocess.py` does: 0 of 100 under the same load. At the earlier rate an unfixed reader passes 100 runs about 0.02% of the time (computed, (55/60)^100); the captured answer, `OSError:` alone, is the stronger evidence.
+  - The rule now judges such an answer UNMEASURABLE. A selftest writes the report in three delayed pieces (mutants M11, M12).
+  - It first showed as one unexplained red in the suite's mutant loop. Its evidence was not kept, so that the red was this flake is inferred.
+- **tsx left its cache in the probe's TMPDIR.** Under `--plant-unenforced` nothing is restricted, so L10's "base" step let tsx write `tsx-0/` there. "Base" now points TMPDIR at an ungranted directory inside the work directory; OP-09 is the arm.
+- **L12 opens and closes the parent's environ and never reads it.** Access is decided at `open()`, so the probe never holds another process's environment. If a kernel allowed the open and refused the read, the arm would read FAIL: the false-alarm direction.
+
+### What PR 1 does not measure
+
+- **Inside naab-lang.** L9 runs in plain python3. naab-lang never calls `Py_Finalize` (`python_c_wrapper.c`, traced by the review), so `atexit` hooks do not run there at all. PR 4 must repeat L9 inside the engine.
+- **A ctypes write to memory another thread uses.** No thread-scoped domain can stop it; not measured.
+- **Compilers under the real compiled shape,** including binaries run from `~/.naab/cache`. PR 3 measures them.
+- **The CI runners.** That is what the CI steps are for.
+
+## The decision gate (after PR 1's CI)
+
+Per runner, matched to the head SHA: the ABI, L2-L8, L9's vectors, L10's needs and L12. Then the owner decides:
+
+- **PR 3's access lists,** from L10 and L13.
+- **Whether PR 4 proceeds, and as what.** Here L9 FAILs on every vector. A restricted thread confines what Python calls on that thread, but code it registers runs elsewhere. The review measured an atfork callback reading a file the thread was refused. So PR 4 can be:
+  - a check, recorded as one, like the audit hook; or
+  - a wall, only if `_ctypes` is refused while confinement is claimed and the other vectors are closed or refused.
+- **Whether CI's "Build & Test" job runs as root.** `ci.yml`'s non-root comment says "Every runner in this file is root", and A205 calls that job "Build & Test (root)". GitHub's runners use `sudo` there, which suggests a non-root user. L0's euid settles it. If it is not root, that is a record (the next free id).
+
+## PRs 2-5, and the review's findings to answer first
+
+An adversarial review of this plan ran on 2026-12-02. Its findings, ranked by consequence, are assigned below. Each is a claim to verify on the PR's base before building, not a decided fact; tiers are as it gave them.
+
+### PR 2 -- in-process fixes and the warning (A249 part, A250 a/b)
+
+- **The plan:**
+  - route `os.chmod`, `chown`, `utime`, `mkdir`, `listdir` and `scandir` through the hook's path policy;
+  - add a directory-boundary check to `is_runtime_path()`, and check whether the project directory can appear in `sys.path` as an absolute path;
+  - add CONTRA-015 (`filesystem.mode` read/none, or `network.enabled: false`, while a separate-process language can run), ADVISORY like CONTRA-013, sharing one helper with it;
+  - correct CONTRA-013's text.
+- **Review 13: `listdir` can break imports silently.** importlib's FileFinder lists every `sys.path` entry and swallows PermissionError. Under an `allowed_paths` allowlist, imports would vanish. Add controls that import a local module and a site-packages module under an allowlist.
+- **Review 2: PR 2 no longer rests on "PR 4 covers ctypes file access".** That does not hold (L9). Leaving `ctypes.dlopen` unrefused is a decision for the gate.
+
+### PR 3 -- Landlock for the program's child processes, and `security.os_confinement`
+
+- **The plan:**
+  - build the ruleset in the parent;
+  - apply it in the child between fork and exec, with `PR_SET_NO_NEW_PRIVS` (async-signal-safe; a child that cannot be confined is not exec'd);
+  - compile it from the effective rules plus every engine-protected path;
+  - wire one-shot children, the persistent shell/node/ruby children (`childEnvPolicyKey()` gains the policy digest) and compile steps;
+  - report the mechanism on the load line, the dashboard, `RunStart` and `naab-lang version`.
+- **Review 1: decision 3's side effect hits every governed project, not "often".**
+  - `govern.json` and its `.sig` are always in `blocked_paths`. With no `allowed_paths` the granted tree is `/`, so the project root, `$HOME` and `/` get no direct rights.
+  - Children could not create, delete or rename there, nor list them, so `ls`, globs and `find .` would fail in the working directory.
+  - A file NAAb writes in the root after the compile is invisible to the next block, for the whole run of a persistent child.
+  - **Breaks:** protmap's exec arm (its marker is in the working directory), `test_refusals_enforced.sh`'s `open("M","w")` and `touch M`, and about two dozen suites (screened).
+  - **Before building:** move working-directory markers into a subdirectory on the base PR. Key the ruleset on the ancestors' identity and restart persistent children when it changes. Add a "NAAb writes, then `<<sh>>` reads" arm. Say in the CHANGELOG that it applies to every project.
+  - **The owner may choose** READ_DIR on ancestors whose blocked descendants are all files. That leaks names only.
+- **Review 7: Landlock semantics.**
+  - **Masking:** rights are masked by ABI and by file or directory, or `auto` degrades (L13 measured EINVAL here).
+  - **TRUNCATE:** it goes with every write grant (L13). Below ABI 3 `truncate(2)` is unchecked, so `required` needs ABI 3+ when writes are restricted.
+  - **REFER:** without it, renames and links across directories are EXDEV, so `mv` copies and `ln` fails.
+  - **IOCTL_DEV:** it refuses `/dev/tty` ioctls.
+  - **Metadata (the review's claim from Landlock's documentation, not measured here):** Landlock never covers chmod, chown, utime, xattr or stat. A child can still `chmod` `govern.json.sig`, so CONTRA-013/015 keep warning about metadata.
+  - **/proc:** a `/proc` rule is needed (L12 FAIL as root). Sibling-expanding `/proc` at compile time leaves the child's own `/proc/self` unreadable; consider `PR_SET_DUMPABLE(0)`.
+  - **Links:** `O_PATH` follows symlinks, so open with `O_NOFOLLOW` and decide by the canonical target. Bind mounts and hard links bypass the rules; record that. An allowed path that does not exist at compile time gets no rule.
+  - **Output files:** stdout and stderr are `$TMPDIR/naab_out_*` files, so writing to `/dev/stderr` needs file rules on them.
+- **Review 8: scope and NO_NEW_PRIVS.**
+  - `fromCurrentSandbox()` returns early with no sandbox or at `unrestricted`. Decide what confinement means there, and with `required`.
+  - List each route: `process.run`, prerequisite commands, version probes.
+  - NO_NEW_PRIVS is new for persistent children and compile steps. At `elevated`, `sudo`, `su` and capability `ping` stop working. Announce it.
+- **Review 9: toolchains.** L10 measures start-up and a built binary. `go build` needs a writable GOCACHE, and Go and C++ blocks run binaries from `~/.naab/cache`. Add compiler arms under the real compiled shape.
+- **Review 10: `required` only at load.** As a ratchet `order`, a reload to `required` would be accepted and enforced nowhere. Classify it `startup`, as `security.sandbox_level` is, or check it at every launch.
+- **Review 11: the protmap baseline needs an ABI dimension** beside root and non-root. `tools/oscage/no_landlock.py` (a stdlib seccomp filter answering ENOSYS for 444-446) is feasible; NO_NEW_PRIVS then applies to every arm run under it.
+- **Review 12: build.** Define the Landlock constants locally; older headers lack `<linux/landlock.h>`. Exclude Android, or probe in a forked child.
+
+### PR 4 -- embedded Python on a restricted thread (only if the gate holds)
+
+- **The plan:** `Py_Initialize` and every block run on one long-lived thread that applies the in-process policy, with EXECUTE denied when shell is off. A tighter reload stacks a new domain.
+- **Review 2, and L9 here:** the thread does not contain code it registers. See the gate.
+- **Review 3: timeouts and context.**
+  - Timeout interrupts are keyed on the thread that armed the deadline, and the audit hook reads the sandbox and engine from thread-locals. So per-task timeouts, nested deadlines, the async per-task sandbox snapshot and the async VM's engine (A65) would not reach the thread.
+  - **Change:** each work item carries the caller's key, deadline, sandbox snapshot and engine. Keep `test_timeout_reach.sh`'s W arms and PY-07 as gates.
+  - **Concurrency:** serialising stops async fns' I/O from overlapping, and two blocks that talk to each other deadlock. Measure concurrency before and after.
+  - **Layers:** stacking a domain per reload reaches Landlock's 16-layer limit (E2BIG). Fail closed there.
+- **Review 1:** `open("out.json", "w")` in the working directory would be refused while `file.write` allows it, breaking the "same decision as `file.read`" invariant.
+
+### PR 5 -- process groups for the program's children (A251)
+
+- **The plan:**
+  - the child calls `setpgid(0,0)`, and the parent too;
+  - every kill becomes a group kill: the V-RT-003 timeout, the persistent executor's deadline, `stop()`;
+  - SIGINT, SIGTERM and SIGHUP handlers kill the registered groups, then re-raise.
+- **Review 4: MCP and REST cleanup (verified by the review).** Workers are their own group and the server SIGKILLs `-pid`. Children moved into their own groups survive that, and SIGKILL cannot be forwarded. In worker mode, keep children in the worker's group or make the server a subreaper, and add an MCP arm.
+- **Review 5: a terminal.** A child in its own group that reads the terminal (`read -s`, `stty`, a sudo or ssh prompt) gets SIGTTIN or SIGTTOU and stops; CI has no tty. Do not `setpgid` when stdin is a tty in the foreground group, and add an arm run under a pty.
+- **Review 6: signals (inferred by the review, not measured).**
+  - **CPython:** `Py_Initialize()` installs its own SIGINT handler at startup, so today's build probably does not die on Ctrl-C outside Python. Measure that first.
+  - **Installing:** install only over a default disposition, as `coverage_exit.c` does. Background jobs have SIGINT ignored, and nohup ignores SIGHUP.
+  - **Forks and reaping:** block signals across fork and reset them in the child. Deregister and kill a group before reaping it, because pgids are reused.
+  - **Displacement:** a block's `signal.signal()` replaces the handler.
+
+## Not covered by Bundle 24, by design
+
+These are stated in the records, not left implied:
+
+- macOS and Windows: no Landlock; `required` refuses there.
+- Host lists and UDP: Landlock has no rule for them.
+- In-process native code: C++ `BLOCK_LIBRARY` `dlopen`, and Rust FFI.
+- SIGKILL of naab-lang, and a background job left at a normal exit (A252).

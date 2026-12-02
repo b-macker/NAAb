@@ -33,6 +33,7 @@ tests/self-audit/test_test_timing.sh	tool	tests tools/testtiming against a stand
 tests/self-audit/test_parallel_runner.sh	tool	tests tools/testrunner/parallel.py against a stand-in repo
 tests/self-audit/test_dead_interpreter_gate.sh	tool	tests this gate's classification on authored results
 tests/self-audit/test_state_field_screen.sh	tool	tests tools/screen_state_fields.py, a static source screen
+tests/self-audit/test_oscage_probe.sh	tool	tests tools/oscage/probe.py, the Landlock probe (Python); never runs naab-lang
 
 tests/embedding/test_libnaab_build.sh	structural	public headers exist and compile, libnaab is built
 tests/platform/test_platform_posix.sh	structural	platform files exist, platform.h compiles, the binary file exists

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added -- Bundle 24 PR 1: the Landlock probe (report-only; nothing in NAAb changes)
+- **`tools/oscage/probe.py` measures what Linux Landlock gives a kernel before any OS-level confinement of polyglot code is built** (`docs/plan-os-confinement.md`). Each arm runs in a forked child and carries controls: the ABI, read, write and TCP refusal, thread scope, exec on a restricted thread, CPython code a restricted thread registers that runs outside it, what each runtime needs to start, and a confined child opening its parent's environ (opened, never read). Exit 0 is a report whatever the kernel supports; 2 means an arm's controls did not hold.
+- CI's four Linux jobs (Build & Test, Build & Test as the non-root user, build-linux, ThreadSanitizer) run it report-only: the table goes to the job summary and the evidence to an artifact, and the step never fails the job.
+- Tests: `tests/self-audit/test_oscage_probe.sh` (OP-00..OP-09; planted ENOSYS, a restriction that restricts nothing, and a control that does not hold; a kill table of 12 mutants in its header).
+
 ### Added -- Bundle 23 PR 2: pipeline shapes, `agent.run_shape()`
 - **govern.json `shapes` declares the line multi-step agent work runs on** -- a typed record, stages bound to an agent (`agent:NAME`) or a declared function of the program (`fn:NAME`), each stage's reads, writes, `next`, `max_visits` and `requires`/`ensures` clauses -- and **`agent.run_shape(name, inputs)` runs it, with the engine holding the record**. A field is written only from the validated output of the stage that owns it; inputs set entry fields only; the next stage is the first eligible one; a changed value clears what was built from the old one; agents are sent their reads and the schema of their writes, never the clauses. A bad output, a forged input, a broken `ensures` is refused at `shapes.level` (default hard), and the refused write never enters the record. See `examples/shape_pipeline/`.
   - **Exclusive actors (default):** an agent a shape names can be created and driven only by `run_shape`; `agent.create()` of it is refused. Set `shapes.exclusive_actors: false` to allow it (the loader says the shape can then be bypassed).

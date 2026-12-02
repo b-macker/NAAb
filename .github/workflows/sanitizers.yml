@@ -120,6 +120,28 @@ jobs:
           cmake -S . -B build -DENABLE_TSAN=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo -G Ninja
           ninja -C build naab-lang naab_unit_tests -j$(nproc)
 
+      # Report-only (Bundle 24 PR 1, docs/plan-os-confinement.md): what Linux
+      # Landlock gives this runner's kernel, measured before any OS-level
+      # confinement of polyglot code is built. The table goes to the job
+      # summary and the evidence to an artifact, for the owner's decision gate.
+      # Never fails the job: an old kernel is a result, and the probe's own test
+      # is tests/self-audit/test_oscage_probe.sh in the suite.
+      - name: Landlock probe (report-only)
+        if: always()
+        run: |
+          rc=0
+          python3 tools/oscage/probe.py --json landlock-probe-tsan.json --md "$GITHUB_STEP_SUMMARY" || rc=$?
+          echo "probe exit status: $rc (0 a report; 2 an arm whose controls did not hold -- reported, not a job failure)"
+
+      - name: Upload the Landlock probe's evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: landlock-probe-tsan
+          path: landlock-probe-tsan.json
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Let ThreadSanitizer map its shadow memory
         run: |
           # Ubuntu 24.04 runners randomise mmap with 32 bits, where TSan cannot
