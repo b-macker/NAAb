@@ -390,7 +390,8 @@ def arm_l0(p):
           "ci_image": "%s %s" % (os.environ.get("ImageOS", ""), os.environ.get("ImageVersion", "")),
           "ci_job": os.environ.get("GITHUB_JOB", "")}
     p.add("L0", "environment", "INFO",
-          "kernel %s %s, euid %s, %s" % (ev["kernel"], ev["machine"], ev["euid"], osr or "?"), ev)
+          "kernel %s %s, euid %s, %s, CPython %s" % (ev["kernel"], ev["machine"], ev["euid"],
+                                                     osr or "?", ev["python"]), ev)
 
 
 def arm_l1(p):

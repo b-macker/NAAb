@@ -124,7 +124,9 @@ it protects so that it starts red.
    *2026-12-02:* the premise changed. On the current container kernel
    (`6.18.44-fc-v1098`) Landlock answers ABI 7 and refuses a read outside its
    rules (open-investigations A250, verified with a control), so the enforcing
-   path could now be executed here. The CI kernels are unmeasured. Reopening
+   path could now be executed here. The CI kernels were unmeasured then; Bundle 24
+   PR 1's probe read Landlock ABI 8 on every Linux CI job later that day
+   (`docs/plan-os-confinement.md`). Reopening
    this half is the owner's decision. Also recorded then: the in-process half
    below is narrower than "held" -- embedded Python's hook does not see
    `_posixsubprocess.fork_exec` or `ctypes` (A249) -- and CONTRA-013 says

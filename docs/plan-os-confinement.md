@@ -1,6 +1,6 @@
 # Plan: OS-level confinement for polyglot code (Bundle 24)
 
-Status (2026-12-02): PR 1, the probe, is built in this branch. PRs 2-5 are not started. PRs 3 and 4 wait on the decision gate below.
+Status (2026-12-02): PR 1, the probe, is built in this branch. Its CI measured the four Linux runners at `f0f752e1`, and the owner decided the gate the same day (decisions 6 and 7). PRs 2-5 are not started.
 
 ## Why
 
@@ -19,6 +19,8 @@ NAAb's path, network and exec rules are checked inside NAAb: in the standard lib
 3. **A blocked path inside an allowed tree fails closed.** Each sibling gets rights; an ancestor of a blocked or engine-protected path gets none. The load line reports the side effect.
 4. **Embedded Python** runs on one dedicated Landlock-restricted thread, if the probe supports it (see the gate).
 5. **Signals:** naab-lang kills every registered child group on SIGINT, SIGTERM and SIGHUP, then dies of the signal.
+6. **PR 4 is a wall, not a check** (the gate, 2026-12-02). While OS confinement applies, a Python block may not load ctypes. That closes the two L9 vectors that escape any thread-scoped domain: a C signal handler and a C fork handler. Finalizers, `os.register_at_fork` and `atexit` are measured inside the engine before anything is called a wall. A project that uses ctypes in a Python block is refused under confinement.
+7. **Compile steps get the toolchain's own directories, never the whole home directory** (the gate, 2026-12-02). They get TMPDIR, /proc, /dev, Go's build and module caches, and Rust's `CARGO_HOME` and `RUSTUP_HOME`. The home directory holds `~/.naab/trusted-keys`. PR 3 measures that Go and Rust still compile that way, and refuses rather than widens if they do not.
 
 Order: PR 1 the probe; PR 2 the in-process fixes; the decision gate; PR 3 Landlock for child processes and the key; PR 4 embedded Python's thread; PR 5 process groups. Each PR is made from master after the previous one merges.
 
@@ -97,7 +99,7 @@ Re-tracings, unmutated probe only (mutant runs excluded): L2-L8 read PASS in eve
 - **Inside naab-lang.** L9 runs in plain python3. naab-lang never calls `Py_Finalize` (`python_c_wrapper.c`, traced by the review), so `atexit` hooks do not run there at all. PR 4 must repeat L9 inside the engine.
 - **A ctypes write to memory another thread uses.** No thread-scoped domain can stop it; not measured.
 - **Compilers under the real compiled shape,** including binaries run from `~/.naab/cache`. PR 3 measures them.
-- **The CI runners.** That is what the CI steps are for.
+- **The CI runners.** They were measured at `f0f752e1` (the gate, below). Root is still unmeasured there (A253), so L12's root case is local only.
 
 ## The decision gate (after PR 1's CI)
 
@@ -108,6 +110,45 @@ Per runner, matched to the head SHA: the ABI, L2-L8, L9's vectors, L10's needs a
   - a check, recorded as one, like the audit hook; or
   - a wall, only if `_ctypes` is refused while confinement is claimed and the other vectors are closed or refused.
 - **Whether CI's "Build & Test" job runs as root: it does not.** L0 on #413's CI (`f2736af7`, observed): euid 1001 there and in build-linux, 1002 in the non-root job. Recorded as A253: the protection map's `root` baseline section is compared in no CI job.
+
+### Measured on CI (observed, #413 at `f0f752e1`, one run per job, read from the job logs)
+
+| Job | Kernel | euid | ABI | L2-L8 | L9 | L12 | L10 |
+|---|---|---|---|---|---|---|---|
+| Build & Test | 7.0.0-1020-azure | 1001 | 8 | all PASS | FAIL | PASS | every interpreter and built binary starts with base; tsx +TMPDIR; cpp compiles +TMPDIR; go and rust compile +TMPDIR,/proc,/dev,HOME |
+| Build & Test (non-root) | same | 1002 | 8 | all PASS | FAIL | PASS | the same, except rust UNMEASURABLE (rustc not installed) |
+| build-linux | same | 1001 | 8 | all PASS | FAIL | PASS | the same, except tsx UNMEASURABLE (not installed) |
+| ThreadSanitizer | same | 1001 | 8 | all PASS | FAIL | PASS | the same as build-linux |
+
+- **Image and kernel.** All four jobs ran image `ubuntu-26.04` (version 20261111.635) on kernel 7.0.0-1020-azure. That is one kernel build read four times, not four kernels. The failed first run (`f2736af7`) also had a 7.0.0-1018-aws runner (the non-root job): L2-L6 and L8 PASS there, L7 UNMEASURABLE from the probe defect fixed since.
+- **L9, the same five vectors on every runner:** `ctypes_signal`, `finalizer`, `c_atfork`, `py_at_fork` and `atexit` ran on MainThread, outside the domain. `signal.signal` from the restricted thread was refused, as CPython refuses it off the main thread.
+- **L7 passes on CPython 3.14** with the `fork_exec` route taken and refused. That checks the CI fix on the version that broke it.
+  - The probe's own Python version is in the JSON artifact only, which this session could not download.
+  - The jobs' embedded interpreter is 3.14.4 (observed in the same logs: CMake's configure line and RP-10).
+  - That the probe's `python3` is the same build is inferred from the image, not observed. L0's table line now prints it.
+- **L13, the same on every runner:**
+  - a directory right on a file rule gives EINVAL;
+  - a rename across directories without REFER gives EXDEV;
+  - `O_TRUNC` without TRUNCATE gives EACCES.
+- **The suite** `test_oscage_probe.sh` passed in the three jobs that run the full suite; the ThreadSanitizer job runs the probe only. Every probe exited 0.
+- **Doubt, checked.**
+  - **Re-tracings:** one reading per job, four jobs on one kernel build, read once from the logs. This sentence and the table were then checked against the logs a second time.
+  - **The check found two errors.** A first draft said the earlier AWS runner "read the same", but its L7 was UNMEASURABLE. It also said the probe ran on CPython 3.14, which is inferred, not observed. Both are corrected above.
+  - **Direction of error:** the readings err toward reassurance only where the instrument does. L2-L8 PASS needs every control holding, `--plant-unenforced` turns L2 red (OP-05), and an unreadable answer reads UNMEASURABLE.
+  - **What would show them wrong:** a runner kernel without ABI 4+ (L5 would read UNMEASURABLE), or a root job (L12 would read FAIL, as it does as root here).
+
+### Decided (the owner, 2026-12-02)
+
+- **PR 4: a wall** (decision 6). The two ctypes vectors escape by construction:
+  - the kernel delivers a process-directed signal to any thread that does not block it;
+  - glibc runs fork handlers on whichever thread forks. naab-lang forks each subprocess block from the thread that runs it: main or an async fn's worker, never the Python thread (traced).
+
+  So ctypes is refused while confinement applies. The three pure-Python vectors ran outside only because the probe's unrestricted main thread ran Python. In PR 4's design all Python runs on the restricted thread, which is CPython's main thread. That they then stay inside is inferred from the design, not measured; PR 4 measures it inside naab-lang, which never calls `Py_Finalize`.
+- **PR 3's compile grants** (decision 7): the toolchain's own directories, not the home directory. L10 granted the whole home directory in one step, so which of its directories Go and Rust need is unmeasured. PR 3 measures it, and refuses rather than widens.
+- **The rest of PR 3's lists follow L10 and L13** as measured:
+  - base read and execute on the system directories;
+  - TMPDIR for tsx and every compiler;
+  - masking and TRUNCATE and REFER as Review 7 says.
 
 ## PRs 2-5, and the review's findings to answer first
 
@@ -151,15 +192,17 @@ An adversarial review of this plan ran on 2026-12-02. Its findings, ranked by co
   - `fromCurrentSandbox()` returns early with no sandbox or at `unrestricted`. Decide what confinement means there, and with `required`.
   - List each route: `process.run`, prerequisite commands, version probes.
   - NO_NEW_PRIVS is new for persistent children and compile steps. At `elevated`, `sudo`, `su` and capability `ping` stop working. Announce it.
+- **Decision 7: compile steps get TMPDIR, /proc, /dev and the toolchain's own directories, never the home directory.** Measure Go and Rust compiling with exactly those grants, and refuse rather than widen when they do not.
 - **Review 9: toolchains.** L10 measures start-up and a built binary. `go build` needs a writable GOCACHE, and Go and C++ blocks run binaries from `~/.naab/cache`. Add compiler arms under the real compiled shape.
 - **Review 10: `required` only at load.** As a ratchet `order`, a reload to `required` would be accepted and enforced nowhere. Classify it `startup`, as `security.sandbox_level` is, or check it at every launch.
 - **Review 11: the protmap baseline needs an ABI dimension** beside root and non-root. `tools/oscage/no_landlock.py` (a stdlib seccomp filter answering ENOSYS for 444-446) is feasible; NO_NEW_PRIVS then applies to every arm run under it.
 - **Review 12: build.** Define the Landlock constants locally; older headers lack `<linux/landlock.h>`. Exclude Android, or probe in a forked child.
 
-### PR 4 -- embedded Python on a restricted thread (only if the gate holds)
+### PR 4 -- embedded Python on a restricted thread (a wall, by decision 6)
 
 - **The plan:** `Py_Initialize` and every block run on one long-lived thread that applies the in-process policy, with EXECUTE denied when shell is off. A tighter reload stacks a new domain.
 - **Review 2, and L9 here:** the thread does not contain code it registers. See the gate.
+- **Decision 6:** refuse loading ctypes in a Python block while confinement applies, beside a control that it loads without confinement. Repeat L9 inside naab-lang (finalizer, `os.register_at_fork`, `atexit`, and a signal handler installed with `signal.signal`) before calling the thread a wall. A vector that runs outside the domain there is closed or refused, never recorded as covered.
 - **Review 3: timeouts and context.**
   - Timeout interrupts are keyed on the thread that armed the deadline, and the audit hook reads the sandbox and engine from thread-locals. So per-task timeouts, nested deadlines, the async per-task sandbox snapshot and the async VM's engine (A65) would not reach the thread.
   - **Change:** each work item carries the caller's key, deadline, sandbox snapshot and engine. Keep `test_timeout_reach.sh`'s W arms and PY-07 as gates.
