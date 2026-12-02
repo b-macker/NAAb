@@ -121,6 +121,15 @@ it protects so that it starts red.
    in the source and in `govern.json` while never having run. The measured
    table below is what a future implementation has to beat.
 
+   *2026-12-02:* the premise changed. On the current container kernel
+   (`6.18.44-fc-v1098`) Landlock answers ABI 7 and refuses a read outside its
+   rules (open-investigations A250, verified with a control), so the enforcing
+   path could now be executed here. The CI kernels are unmeasured. Reopening
+   this half is the owner's decision. Also recorded then: the in-process half
+   below is narrower than "held" -- embedded Python's hook does not see
+   `_posixsubprocess.fork_exec` or `ctypes` (A249) -- and CONTRA-013 says
+   nothing about `filesystem.mode` or `network.enabled: false` (A250).
+
    What the bypass actually looks like, measured per level — note that TWO
    mechanisms shape it, and that the default enforce posture leaks:
 
