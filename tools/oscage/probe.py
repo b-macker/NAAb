@@ -135,22 +135,30 @@ def _sys(nr, *args):
     return r, (ctypes.get_errno() if r < 0 else 0)
 
 
-def landlock_abi():
-    """(abi or None, reason). ENOSYS = no Landlock syscalls; EOPNOTSUPP = built
-    in but not enabled at boot."""
-    if not sys.platform.startswith("linux"):
-        return None, "not Linux"
-    r, e = _sys(SYS_CREATE_RULESET, None, 0, CREATE_RULESET_VERSION)
+def read_abi_answer(r, e):
+    """(abi or None, reason) from create_ruleset(NULL, 0, VERSION)'s answer.
+    Pure, so the selftest checks it on every platform. ENOSYS = no Landlock
+    syscalls; EOPNOTSUPP = built in but not enabled at boot; EPERM = a seccomp
+    filter refused the call."""
     if r >= 1:
         return int(r), "ABI %d" % r
     if e == errno.ENOSYS:
-        return None, "not available (ENOSYS: the kernel has no Landlock syscalls)" + (
-            " [planted]" if "enosys" in PLANT else "")
+        return None, "not available (ENOSYS: the kernel has no Landlock syscalls)"
     if e == errno.EOPNOTSUPP:
         return None, "disabled at boot (EOPNOTSUPP: not in the lsm= list)"
     if e == errno.EPERM:
         return None, "refused by a seccomp filter (EPERM: a container runtime's default profile)"
     return None, "unexpected answer r=%d errno=%s" % (r, errno.errorcode.get(e, e))
+
+
+def landlock_abi():
+    """(abi or None, reason) for this process."""
+    if not sys.platform.startswith("linux"):
+        return None, "not Linux"
+    abi, reason = read_abi_answer(*_sys(SYS_CREATE_RULESET, None, 0, CREATE_RULESET_VERSION))
+    if abi is None and "enosys" in PLANT:
+        reason += " [planted]"
+    return abi, reason
 
 
 class Restriction(Exception):
@@ -1038,11 +1046,18 @@ def selftest():
     check("ABI 1 rights", fs_rights_for_abi(1), (1 << 13) - 1)
     check("ABI 3 has TRUNCATE", bool(fs_rights_for_abi(3) & FS["TRUNCATE"]), True)
     check("ABI 4 has no IOCTL_DEV", bool(fs_rights_for_abi(4) & FS["IOCTL_DEV"]), False)
+    check("answer ABI 7", read_abi_answer(7, 0), (7, "ABI 7"))
+    check("answer ENOSYS", (read_abi_answer(-1, errno.ENOSYS)[0], "ENOSYS" in read_abi_answer(-1, errno.ENOSYS)[1]),
+          (None, True))
+    check("answer EOPNOTSUPP", "EOPNOTSUPP" in read_abi_answer(-1, errno.EOPNOTSUPP)[1], True)
+    check("answer EPERM", "EPERM" in read_abi_answer(-1, errno.EPERM)[1], True)
+    check("answer unexpected", read_abi_answer(-1, errno.EINVAL)[0], None)
     saved = set(PLANT)
     PLANT.clear()
     PLANT.add("enosys")
-    abi, reason = landlock_abi()
-    check("planted ENOSYS reads not available", (abi, "ENOSYS" in reason), (None, True))
+    if sys.platform.startswith("linux"):        # the syscall path exists only there
+        abi, reason = landlock_abi()
+        check("planted ENOSYS reads not available", (abi, "ENOSYS" in reason), (None, True))
     PLANT.clear()
     PLANT.add("unenforced")
     r, _e = _sys(SYS_RESTRICT_SELF, 0, 0)

@@ -15,6 +15,9 @@
 #   OP-00  the probe runs and writes a report; exit 0, or 2 only when it names
 #          the arms whose controls did not hold (then UNMEASURABLE, loudly)
 #   OP-01  --selftest: the classifier and the ABI reading on authored inputs
+#   OP-01w the selftest passes on a simulated non-Linux, no-libc platform too
+#          (build-windows runs this suite; its first run there failed a
+#          Linux-only selftest check, at f2736af7)
 #   OP-02  the report's shape: L0..L13 each exactly once, in order, each with
 #          one outcome of PASS/FAIL/UNMEASURABLE/INFO; exit 2 if and only if
 #          instrument_broken is non-empty; a markdown row per arm
@@ -43,8 +46,8 @@
 #
 # Kill table (each mutant of probe.py run through OSCAGE_PROBE=<copy>; the arms
 # it turned red, observed on a Landlock ABI 7 kernel as root and as nobody):
-#   M1  classify() ignores the controls              -> OP-01, OP-06
-#   M2  ENOSYS read as ABI 1                         -> OP-01, OP-04
+#   M1  classify() ignores the controls              -> OP-01, OP-01w, OP-06
+#   M2  ENOSYS read as ABI 1                         -> OP-01, OP-01w, OP-04
 #   M3  main() returns 1 when no ABI                 -> OP-04, OP-08
 #   M4  in_child() runs the arm in the probe itself  -> OP-00, OP-02, OP-09
 #   M5  L6 reads the sibling thread as the subject   -> OP-03
@@ -55,10 +58,12 @@
 #       restriction that restricts nothing           -> OP-05, OP-05c
 #   M10 --json writes nothing                        -> OP-00, OP-02, OP-04, OP-08
 #   M11 judge() reads an unreadable answer as "not
-#       refused" (a FAIL)                            -> OP-01
+#       refused" (a FAIL)                            -> OP-01, OP-01w
 #   M12 L7's route counter counts nothing            -> OP-03, OP-05, OP-05c
-#   M13 path_beneath() packs fd before rights        -> OP-01, OP-03, OP-05,
-#                                                       OP-05c, OP-06
+#   M13 path_beneath() packs fd before rights        -> OP-01, OP-01w, OP-03,
+#                                                       OP-05, OP-05c, OP-06
+#   M14 the planted-ENOSYS selftest check runs off
+#       Linux too                                    -> OP-01w
 #
 # M11 is why judge() exists: L7 first called _posixsubprocess.fork_exec
 # directly and read its error pipe once; CPython's child writes the report in
@@ -84,7 +89,7 @@ ok()   { PASS=$((PASS+1)); echo "  PASS [$1] $2"; }
 bad()  { FAIL=$((FAIL+1)); echo "  FAIL [$1] $2"; [ -n "${3:-}" ] && echo "       -> $3"; }
 skip() { SKIP=$((SKIP+1)); echo "  UNMEASURABLE [$1] $2"; }
 
-ALL_ARMS="OP-00 OP-01 OP-02 OP-03 OP-04 OP-05 OP-05c OP-06 OP-07 OP-08 OP-09"
+ALL_ARMS="OP-00 OP-01 OP-01w OP-02 OP-03 OP-04 OP-05 OP-05c OP-06 OP-07 OP-08 OP-09"
 finish() {
     echo ""
     echo "Results: $PASS passed, $FAIL failed, $SKIP unmeasurable"
@@ -228,6 +233,23 @@ case "$st" in
     *"checks, 0 failed"*) [ "$st_rc" -eq 0 ] && ok "OP-01" "selftest: ${st##*selftest: }" \
                               || bad "OP-01" "selftest printed 0 failed but exited $st_rc" ;;
     *) bad "OP-01" "selftest failed (exit $st_rc)" "$(printf '%s' "$st" | tail -n 5)" ;;
+esac
+
+# --- OP-01w: the selftest off Linux --------------------------------------------
+# The same simulation as OP-08: sys.platform changed after import, no libc.
+stw="$(python3 -c '
+import ctypes, runpy, sys
+def no_libc(*a, **k):
+    raise TypeError("expected str, bytes or os.PathLike object, not NoneType")
+ctypes.CDLL = no_libc
+g = runpy.run_path(sys.argv[1], run_name="oscage_probe")
+sys.platform = "win32"
+sys.exit(g["selftest"]())
+' "$PROBE" 2>&1)"; stw_rc=$?
+case "$stw" in
+    *"checks, 0 failed"*) [ "$stw_rc" -eq 0 ] && ok "OP-01w" "selftest off Linux: ${stw##*selftest: }" \
+                              || bad "OP-01w" "selftest off Linux printed 0 failed but exited $stw_rc" ;;
+    *) bad "OP-01w" "selftest off Linux failed (exit $stw_rc)" "$(printf '%s' "$stw" | tail -n 5)" ;;
 esac
 
 # --- OP-03: the enforcement arms can pass ------------------------------------
