@@ -1,6 +1,6 @@
 # Plan: OS-level confinement for polyglot code (Bundle 24)
 
-Status (2026-12-02): PR 1, the probe, is built in this branch. Its CI measured the four Linux runners at `f0f752e1`, and the owner decided the gate the same day (decisions 6 and 7). PRs 2-5 are not started.
+Status (2026-12-03): PR 1, the probe, merged as `8b6904ee` (#413); its CI measured the four Linux runners and the owner decided the gate (decisions 6 and 7). PR 2 is built in this branch, with decisions 8-10 on what it found. PRs 3-5 are not started.
 
 ## Why
 
@@ -21,6 +21,9 @@ NAAb's path, network and exec rules are checked inside NAAb: in the standard lib
 5. **Signals:** naab-lang kills every registered child group on SIGINT, SIGTERM and SIGHUP, then dies of the signal.
 6. **PR 4 is a wall, not a check** (the gate, 2026-12-02). While OS confinement applies, a Python block may not load ctypes. That closes the two L9 vectors that escape any thread-scoped domain: a C signal handler and a C fork handler. Finalizers, `os.register_at_fork` and `atexit` are measured inside the engine before anything is called a wall. A project that uses ctypes in a Python block is refused under confinement.
 7. **Compile steps get the toolchain's own directories, never the whole home directory** (the gate, 2026-12-02). They get TMPDIR, /proc, /dev, Go's build and module caches, and Rust's `CARGO_HOME` and `RUSTUP_HOME`. The home directory holds `~/.naab/trusted-keys`. PR 3 measures that Go and Rust still compile that way, and refuses rather than widens if they do not.
+8. **A254 is fixed in PR 2** (2026-12-03): every audit event that carries a `dir_fd` is judged at the descriptor's directory, and a descriptor that cannot be read back is refused. `os.open(..., dir_fd=)` stays for PR 4: its event carries no `dir_fd`.
+9. **A255 is fixed in PR 2** (2026-12-03): `os.link`'s source is judged as a write too.
+10. **A256 is fixed in PR 2** (2026-12-03): a `bytes` path, or a name that is not UTF-8, is read as the bytes the OS is given and judged; one the hook cannot read is refused.
 
 Order: PR 1 the probe; PR 2 the in-process fixes; the decision gate; PR 3 Landlock for child processes and the key; PR 4 embedded Python's thread; PR 5 process groups. Each PR is made from master after the previous one merges.
 
@@ -125,7 +128,7 @@ Per runner, matched to the head SHA: the ABI, L2-L8, L9's vectors, L10's needs a
 - **L7 passes on CPython 3.14** with the `fork_exec` route taken and refused. That checks the CI fix on the version that broke it.
   - The probe's own Python version is in the JSON artifact only, which this session could not download.
   - The jobs' embedded interpreter is 3.14.4 (observed in the same logs: CMake's configure line and RP-10).
-  - That the probe's `python3` is the same build is inferred from the image, not observed. L0's table line now prints it.
+  - The probe's own `python3` was inferred to be the same build at `f0f752e1`. At `73f06fd9` L0's table line printed it: CPython 3.14.4 on all four jobs (observed).
 - **L13, the same on every runner:**
   - a directory right on a file rule gives EINVAL;
   - a rename across directories without REFER gives EXDEV;
@@ -155,6 +158,33 @@ Per runner, matched to the head SHA: the ABI, L2-L8, L9's vectors, L10's needs a
 An adversarial review of this plan ran on 2026-12-02. Its findings, ranked by consequence, are assigned below. Each is a claim to verify on the PR's base before building, not a decided fact; tiers are as it gave them.
 
 ### PR 2 -- in-process fixes and the warning (A249 part, A250 a/b)
+
+**Built (2026-12-03).** What it does, and what it found:
+
+- **The hook judges every path call it sees** (one table, `kPathEvents` in `python_c_wrapper.c`):
+  - chmod, chown, utime, mkdir, listdir, scandir;
+  - and, by enumerating CPython's audit table rather than the plan's list, chflags and the four xattr calls.
+
+  Each took effect on a blocked path on master (observed).
+- **It judges them at the path the OS uses.** Four findings, all observed on master's build:
+  - **A254:** a `dir_fd` path read against its descriptor.
+  - **A255:** a hard link's source.
+  - **A256:** a `bytes` path, or a name that is not UTF-8.
+  - **A257:** the runtime-root carve-out. It skips the allowlists only. The root match has a directory boundary, so an operator's `PYTHONPATH` naming the project no longer exempts its blocked files.
+- **CONTRA-015, and CONTRA-013's corrected text,** share one reachability helper, `separateProcessLanguageReachable()`.
+- **Found while building it:** the first version of A257's fix let an allowlist answer before the blocked entries, so a blocked file under a root still read whenever `allowed_paths` was set. Two mutants survived the first suite (K9, K11); chasing why found it before any push. HR-01b pins it.
+- **The carve-out's remaining limit:** under a module root the allowlist does not apply. A project on `PYTHONPATH` lets Python read its files outside `allowed_paths` that no entry blocks, as before.
+- **#311's reason for leaving `os.mkdir` out was measured.** A refused mkdir under mode `"read"` is what importlib (it skips the bytecode write) and `makedirs(exist_ok)` already handle. On master an unjudged mkdir created `data/__pycache__` under mode `"read"`.
+- **Not closed, and moved to PR 4:**
+  - `os.open(..., dir_fd=)` reads and writes a blocked file: the open event carries no `dir_fd`. The same route refuses `shutil.rmtree` inside an allowed directory under `allowed_paths`, as on master.
+  - `os.stat`, `access`, `mkfifo` and `mknod` raise no audit event.
+  - `ctypes` and `_posixsubprocess`.
+- **Tests:**
+  - `tests/governance_v4/test_python_hook_metadata.sh`: 52 arms, red on master for every subject; kill table in its header.
+  - `test_contra013_reach.sh`: CT-07 and CF-00c..CF-07.
+
+**The plan as written:**
+
 
 - **The plan:**
   - route `os.chmod`, `chown`, `utime`, `mkdir`, `listdir` and `scandir` through the hook's path policy;
@@ -202,6 +232,7 @@ An adversarial review of this plan ran on 2026-12-02. Its findings, ranked by co
 
 - **The plan:** `Py_Initialize` and every block run on one long-lived thread that applies the in-process policy, with EXECUTE denied when shell is off. A tighter reload stacks a new domain.
 - **Review 2, and L9 here:** the thread does not contain code it registers. See the gate.
+- **From PR 2:** the thread must also close `os.open(..., dir_fd=)` (A254: the open event carries no `dir_fd`, so the hook judges it against the working directory), which also ends the `shutil.rmtree` refusal under `allowed_paths`; and `os.stat`/`access`/`mkfifo`/`mknod`, which raise no audit event. `test_python_hook_metadata.sh` HF-P1 and HF-P2 pin both directions of the open route today.
 - **Decision 6:** refuse loading ctypes in a Python block while confinement applies, beside a control that it loads without confinement. Repeat L9 inside naab-lang (finalizer, `os.register_at_fork`, `atexit`, and a signal handler installed with `signal.signal`) before calling the thread a wall. A vector that runs outside the domain there is closed or refused, never recorded as covered.
 - **Review 3: timeouts and context.**
   - Timeout interrupts are keyed on the thread that armed the deadline, and the audit hook reads the sandbox and engine from thread-locals. So per-task timeouts, nested deadlines, the async per-task sandbox snapshot and the async VM's engine (A65) would not reach the thread.

@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed -- Bundle 24 PR 2: embedded Python's path check sees more calls, at the path the OS uses (A249 part, A254-A257); CONTRA-015 (A250)
+- **A `<<python>>` block may no longer change or list a path the project blocks through calls the audit hook used to ignore.** That covers `os.chmod`, `chown`, `utime`, `chflags`, `mkdir`, the xattr calls, and `os.listdir` and `os.scandir`. Each took effect on a `blocked_paths` file at `standard` and `elevated` under `Governance: PASS` (A249).
+- **The hook judges a call at the path the OS uses:**
+  - **A254:** a `dir_fd=` path is judged against its directory descriptor. `os.remove("../vault/s.txt", dir_fd=…)` used to delete a blocked file.
+  - **A255:** `os.link`'s source is judged too. A hard link from an allowed directory used to read and overwrite a blocked file.
+  - **A256:** a `bytes` path, or a file name that is not UTF-8, is judged. `open(b"vault/s.txt")` used to read a blocked file.
+  - **A257:** a read under the interpreter's own module directories still skips the allowlists, but not a blocked entry. An operator's `PYTHONPATH` naming the project used to exempt its blocked files.
+- **Still not seen, and left for Bundle 24 PR 4:**
+  - `os.open(path, dir_fd=fd)`, whose audit event carries no `dir_fd`. The same route refuses `shutil.rmtree` inside an allowed directory under `allowed_paths`, as before.
+  - `os.stat`, `access`, `mkfifo` and `mknod`.
+  - `ctypes` and `_posixsubprocess`.
+- **New advisory, CONTRA-015:** `filesystem.mode` `"read"`/`"none"` and `network.enabled: false` bind NAAb's standard library and the in-process languages, not a polyglot block that runs as a separate process.
+  - It fires when such a language can run, which includes a default `naab-lang init` project.
+  - CONTRA-013's text now names what the embedded Python check does not see.
+- **Migration:** a Python block under a path policy may now be refused where it used to succeed:
+  - chmod, mkdir, listing or xattr calls on a blocked path or outside `allowed_paths`;
+  - a hard link to a file it may not write;
+  - a `dir_fd` call that resolves into a blocked directory;
+  - a read of a blocked file under a directory on `PYTHONPATH`;
+  - `mkdir` under `filesystem.mode` `"read"`. Importing a module and `os.makedirs(..., exist_ok=True)` of an existing directory still work.
+
+  Each refusal is a `PermissionError` at the call.
+- Tests: `tests/governance_v4/test_python_hook_metadata.sh` (52 arms, kill table in its header), `tests/governance_v4/test_contra013_reach.sh` (CT-07, CF-00c..CF-07).
+
 ### Added -- Bundle 24 PR 1: the Landlock probe (report-only; nothing in NAAb changes)
 - **`tools/oscage/probe.py` measures what Linux Landlock gives a kernel before any OS-level confinement of polyglot code is built** (`docs/plan-os-confinement.md`). Each arm runs in a forked child and carries controls: the ABI, read, write and TCP refusal, thread scope, exec on a restricted thread, CPython code a restricted thread registers that runs outside it, what each runtime needs to start, and a confined child opening its parent's environ (opened, never read). Exit 0 is a report whatever the kernel supports; 2 means an arm's controls did not hold.
 - CI's four Linux jobs (Build & Test, Build & Test as the non-root user, build-linux, ThreadSanitizer) run it report-only: the table goes to the job summary and the evidence to an artifact, and the step never fails the job.

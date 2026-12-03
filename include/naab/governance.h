@@ -3576,6 +3576,13 @@ public:
     // PROGRAM touches, not what the operator's governance reads.
     std::string pathPolicyDenial(const std::string& filepath, bool write,
                                  bool program_access = true);
+    // The embedded interpreter reading its own runtime: a read of `filepath`
+    // under one of its module-search roots (`root`). The allowlists do not
+    // apply (loading its modules is what "you may run Python" means); a
+    // blocked entry -- the project's or the agent role's, the auto-protected
+    // files included -- still refuses it, unless the entry is a strict
+    // ancestor of `root`. "" when allowed, else a short reason. Never throws.
+    std::string runtimeReadDenial(const std::string& filepath, const std::string& root);
     std::string checkPathAccessImpl(const std::string& filepath, const std::string& mode,
                                     bool decide_only, bool program_access = true);
 

@@ -72,6 +72,18 @@ typedef int (*NaabPyAuditPolicyFn)(const char* event, const char* target, int is
 void python_c_set_audit_policy(NaabPyAuditPolicyFn fn);
 
 /**
+ * The interpreter reading its own runtime (Bundle 24 PR 2): a read of `path`
+ * under one of its module-search roots (`root`, as sys.path, sys.prefix or
+ * sys.base_prefix held it when the hook first looked). Such a read skips the
+ * allowlists -- the interpreter loading its modules is what "you may run
+ * Python" means -- but not the deny side: a blocked path under a root (the
+ * operator's PYTHONPATH naming the project, observed) is still refused.
+ * Return 1 to allow, 0 to deny. Unset: allowed, as before.
+ */
+typedef int (*NaabPyRuntimeReadFn)(const char* event, const char* path, const char* root);
+void python_c_set_runtime_read_policy(NaabPyRuntimeReadFn fn);
+
+/**
  * Network policy for the socket audit events (A35): a lookup
  * (socket.getaddrinfo, gethostbyname, gethostbyname_ex), a reverse lookup
  * (gethostbyaddr, getnameinfo), or a send to an address (socket.connect --

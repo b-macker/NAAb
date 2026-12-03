@@ -9,6 +9,7 @@
 // Defined in python_c_executor.cpp — the sandbox policy the audit hook calls.
 extern "C" int naabPythonAuditPolicy(const char* event, const char* target, int is_write);
 extern "C" int naabPythonNetPolicy(const char* event, int kind, int address, const char* host, int port);
+extern "C" int naabPythonRuntimeReadPolicy(const char* event, const char* path, const char* root);
 
 namespace naab {
 namespace runtime {
@@ -44,6 +45,7 @@ PythonInterpreterManager::PythonInterpreterManager()
     // reassign builtins.__import__.
     python_c_set_audit_policy(&naabPythonAuditPolicy);
     python_c_set_net_policy(&naabPythonNetPolicy);   // A35: host lists for sockets
+    python_c_set_runtime_read_policy(&naabPythonRuntimeReadPolicy);  // the deny side for runtime reads
 
     if (python_c_init() != 0) {
         throw std::runtime_error("Failed to initialize Python interpreter");

@@ -97,48 +97,33 @@ extern "C" int naabPythonAuditPolicy(const char* event, const char* target, int 
     const std::string ev = event ? event : "";
     const std::string tgt = target ? target : "";
 
-    if (ev == "open") {
+    // Every path event the hook judges: open, and the calls in the hook's
+    // path-event table (python_c_wrapper.c) -- one list, kept there, so the
+    // two sides cannot disagree about which events are paths. Exec and socket
+    // events are the only others the hook passes here.
+    const bool exec_event = ev == "os.system" || ev == "subprocess.Popen" ||
+                            ev == "os.posix_spawn" || ev.rfind("os.exec", 0) == 0;
+    if (!exec_event && ev != "socket.connect") {
         if (tgt.empty()) return 1;            // bare fd: no path to adjudicate
+        // The sandbox allowlist, then the project path policy
+        // (capabilities.filesystem.allowed_paths / blocked_paths, the
+        // auto-protected govern.json/.sig and trusted keys, guidance sources,
+        // evidence and state files, the agent-role overlay). The sandbox has
+        // no notion of blocked_paths, so asking only it let a <<python>> block
+        // read -- and WRITE -- files NAAb's own file.* is HARD-blocked on
+        // (measured at sandbox standard). This is the decision file.read /
+        // file.write get, from the same function, so the two cannot disagree.
+        // pathPolicyDenial() never throws: a C++ exception must not cross
+        // CPython's frames, so a denial is returned and surfaces as
+        // PermissionError. Writes include the calls that change a path without
+        // open(): rename, link (both names), symlink, remove, rmdir, truncate
+        // (#311), and chmod, chown, utime, chflags, the xattr writes and mkdir
+        // (Bundle 24 PR 2). The interpreter reading its own modules does not
+        // come here: the hook asks naabPythonRuntimeReadPolicy for those.
         if (sandbox && !(is_write ? sandbox->canWrite(tgt) : sandbox->canRead(tgt))) return 0;
-        // The project path policy (capabilities.filesystem.allowed_paths /
-        // blocked_paths, the auto-protected govern.json/.sig/trusted keys, and
-        // the agent-role overlay). The sandbox above is an allowlist with no
-        // notion of blocked_paths, so asking only it let a <<python>> block read
-        // -- and WRITE -- files NAAb's own file.* is HARD-blocked on (measured:
-        // a blocked path read back under Governance: PASS at sandbox standard).
-        // This is the same decision file.read/file.write get, from the same
-        // function, so the two cannot disagree. pathPolicyDenial() never
-        // throws: a C++ exception must not cross CPython's frames, so a denial
-        // is returned and surfaces as PermissionError, like a sandbox denial.
-        // Interpreter self-loads never get here (runtime-path carve-out in the
-        // C hook), so allowed_paths does not break imports.
         auto* gov = governance::GovernanceEngine::getCurrent();
         if (!gov) gov = governance::GovernanceEngine::getProcessCurrent();
         if (gov && gov->isActive() && !gov->pathPolicyDenial(tgt, is_write != 0).empty()) return 0;
-        return 1;
-    }
-
-    // The filesystem-mutation family that does not go through open(): rename
-    // (os.replace and same-filesystem shutil.move audit here too), link,
-    // symlink -- which create or overwrite a destination -- and remove
-    // (os.unlink audits here), rmdir, truncate -- which destroy or empty an
-    // existing path. The open branch above never saw any of them, so a
-    // <<python>> block could replace a blocked file with os.rename / os.link /
-    // shutil.move, or DELETE govern.json / a guidance source with os.remove,
-    // under Governance: PASS -- while NAAb's own file.delete is path-checked.
-    // The wrapper forwards each write-intent path here one at a time; judge it
-    // exactly as a write open: the sandbox allowlist, then the project path
-    // policy (blocked_paths, the auto-protected govern.json/.sig and trusted
-    // keys, guidance sources, via pathPolicyDenial). os.mkdir is deliberately
-    // NOT forwarded: it fires on makedirs(exist_ok) and __pycache__ creation,
-    // and path creation is already covered by rename/link/open.
-    if (ev == "os.rename" || ev == "os.link" || ev == "os.symlink" ||
-        ev == "os.remove" || ev == "os.rmdir" || ev == "os.truncate") {
-        if (tgt.empty()) return 1;            // no path to adjudicate
-        if (sandbox && !sandbox->canWrite(tgt)) return 0;
-        auto* gov = governance::GovernanceEngine::getCurrent();
-        if (!gov) gov = governance::GovernanceEngine::getProcessCurrent();
-        if (gov && gov->isActive() && !gov->pathPolicyDenial(tgt, /*write=*/true).empty()) return 0;
         return 1;
     }
 
@@ -156,6 +141,24 @@ extern "C" int naabPythonAuditPolicy(const char* event, const char* target, int 
     }
 
     return 1;
+}
+
+// The interpreter reading its own runtime: a read under one of its
+// module-search roots. It skips the allowlists -- the sandbox's (which refuses
+// absolute paths at `standard`), allowed_paths, a role's and the manifest's --
+// because loading its modules is what "you may run Python" means; it is still
+// refused where a blocked entry covers the file, unless that entry is a strict
+// ancestor of the root (`blocked_paths: ["/"]` beside an allowed `./data`, a
+// shape real configs use). Before this the hook skipped every check for such
+// a read, so the operator's PYTHONPATH naming the project exempted its
+// blocked files (observed, Bundle 24 PR 2). Never throws.
+extern "C" int naabPythonRuntimeReadPolicy(const char* event, const char* path, const char* root) {
+    (void)event;
+    if (!path || !root) return 1;
+    auto* gov = governance::GovernanceEngine::getCurrent();
+    if (!gov) gov = governance::GovernanceEngine::getProcessCurrent();
+    if (!gov || !gov->isActive()) return 1;
+    return gov->runtimeReadDenial(path, root).empty() ? 1 : 0;
 }
 
 // --- Network policy for the socket audit events (A35) ----------------------
