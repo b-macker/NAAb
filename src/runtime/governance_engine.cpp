@@ -3436,6 +3436,74 @@ std::string GovernanceEngine::pathPolicyDenial(const std::string& filepath, bool
                                program_access);
 }
 
+// Bundle 24 PR 2: the embedded interpreter reading its own runtime -- a file
+// under one of its module-search roots (sys.path, sys.prefix, sys.base_prefix
+// as the audit hook found them). The hook used to skip every check for such a
+// read, so the operator's PYTHONPATH naming the project exempted the project's
+// blocked files from Python (observed), and a root's raw-prefix match covered
+// a sibling directory sharing its name's prefix (observed). The allowlists
+// still do not apply: the sandbox refuses absolute paths at `standard`, and an
+// allowed_paths list would otherwise refuse every import. A blocked entry does,
+// except one that is a strict ancestor of the root -- `blocked_paths: ["/"]`
+// beside an allowed `./data` is a shape real configs use, and it must not
+// refuse the interpreter its own library. An entry naming the root itself
+// still applies: a project root that is both blocked and on PYTHONPATH fails
+// closed.
+std::string GovernanceEngine::runtimeReadDenial(const std::string& filepath,
+                                                const std::string& root) {
+    auto canonical = [](const std::string& p) {
+        std::string c;
+        try {
+            std::filesystem::path t(p);
+            if (!p.empty() && t.is_relative()) t = std::filesystem::absolute(t);
+            c = std::filesystem::weakly_canonical(t).string();
+        } catch (...) {
+            c = p;
+        }
+        std::replace(c.begin(), c.end(), '\\', '/');
+        while (c.size() > 1 && c.back() == '/') c.pop_back();
+        return c;
+    };
+    const std::string canon_n = canonical(filepath);
+    const std::string root_n = canonical(root);
+    auto canonAndNorm = [this](const std::string& p) { return resolvePolicyPath(p); };
+    // The blocked entries that apply: all but a strict ancestor of the root.
+    auto applicable = [&](const std::vector<std::string>& blocked) {
+        std::vector<std::string> kept;
+        for (const auto& b : blocked) {
+            std::string rb = canonAndNorm(b);
+            while (rb.size() > 1 && rb.back() == '/') rb.pop_back();
+            if (rb != root_n && pathPrefixMatch(root_n, rb)) continue;
+            kept.push_back(b);
+        }
+        return kept;
+    };
+
+    // The deny side only. decidePathAccess() is not used for the verdict: under
+    // LongestPrefixWins a non-empty allowlist answers NotAllowlisted before it
+    // looks at a blocked entry, so a runtime read outside allowed_paths would
+    // never meet one (the first version did exactly that: with allowed_paths
+    // set, a blocked file under a module root read -- found by a surviving
+    // mutant). The project's rule is decidePathAccess()'s own block step: an
+    // equally or more specific allow entry is an exception inside a block.
+    const auto& fs_paths = rules().capabilities.filesystem;
+    const PathMatch allow_match = longestPathMatch(canon_n, fs_paths.allowed_paths, canonAndNorm);
+    const PathMatch block_match =
+        longestPathMatch(canon_n, applicable(fs_paths.blocked_paths), canonAndNorm);
+    if (block_match.matched &&
+        (!allow_match.matched || block_match.specificity >= allow_match.specificity))
+        return "blocked by governance: " + filepath;
+
+    // A role narrows the project policy deny-first: a block it names refuses.
+    for (const auto& role : rules().agents) {
+        if (role.name != effectiveAgentId()) continue;
+        if (longestPathMatch(canon_n, applicable(role.blocked_paths), canonAndNorm).matched)
+            return "blocked for this agent role: " + filepath;
+        break;
+    }
+    return "";
+}
+
 std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                                                   const std::string& mode,
                                                   bool decide_only,
@@ -8588,6 +8656,40 @@ std::vector<AttestationResult> GovernanceEngine::runAttestation() {
 // Contradiction Detection
 // ============================================================================
 
+// Can a polyglot block that runs as a separate process run under these rules?
+// CONTRA-013 and CONTRA-015 both ask, because both name what such a block is
+// outside of; one copy so they cannot disagree. Judged by the gates' own
+// rules: `restricted` refuses every polyglot block (#222); shell disabled
+// refuses every separate-process executor (#298); otherwise a runtime runs
+// when the language lists admit it (languageListBlocks/Admits). In-process:
+// QuickJS, SQLite, and Python where this build embeds it -- without pybind11
+// a <<python>> block is a separate process. Written as a lambda inside
+// CONTRA-013 (Bundle 17, F-03) and moved here unchanged (Bundle 24 PR 2).
+static bool separateProcessLanguageReachable(const GovernanceRules& r) {
+    if (r.sandbox_level_config == "restricted") return false;
+    if (!r.shell_allowed || !r.capabilities.shell.enabled) return false;
+    auto inProcess = [](const std::string& rt) {
+        if (rt == "javascript" || rt == "sql") return true;
+#ifdef HAVE_PYBIND11
+        if (rt == "python") return true;
+#endif
+        return false;
+    };
+    for (const auto& d : naab::lang::allLanguages()) {
+        if (d.governance_only) continue;
+        std::vector<std::string> runtimes{d.canonical};
+        for (const auto& v : d.runtime_variants) runtimes.push_back(v);
+        for (const auto& rt : runtimes) {
+            if (inProcess(rt)) continue;
+            if (naab::lang::languageListBlocks(r.languages.blocked, rt)) continue;
+            if (!r.languages.allowed.empty() &&
+                !naab::lang::languageListAdmits(r.languages.allowed, rt)) continue;
+            return true;
+        }
+    }
+    return false;
+}
+
 std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     std::vector<ContradictionResult> results;
     if (!rules().contradiction_detection.enabled) return results;
@@ -8804,12 +8906,16 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     // readable from inside a polyglot block in the SAME program, and governance
     // reports PASS.
     //
-    // The embedded Python executor is now the exception: its audit hook asks
-    // pathPolicyDenial() -- the same decision file.read() gets -- on every
-    // open(), so in-process Python is held at every level
-    // (tests/governance_v4/test_python_path_policy.sh). JavaScript (QuickJS)
-    // has no filesystem API at all. What is left is the SUBPROCESS languages,
-    // which open files in a child process no in-process check can see.
+    // The embedded Python executor's audit hook asks pathPolicyDenial() -- the
+    // same decision file.read() gets -- at every call it sees: open(), the
+    // rename/remove family (#311) and, since Bundle 24 PR 2, chmod, chown,
+    // utime, mkdir, the xattr calls and directory listings
+    // (tests/governance_v4/test_python_path_policy.sh,
+    // test_python_hook_metadata.sh). It is a check, not a wall (A249): it does
+    // not see os.open(..., dir_fd=), a stat, ctypes or _posixsubprocess, and
+    // the text below says so. JavaScript (QuickJS) has no filesystem API at
+    // all. The SUBPROCESS languages open files in a child process no
+    // in-process check can see.
     // Re-measured per sandbox level after that change:
     //
     //     restricted    every language refused (#222 registry gate)
@@ -8846,43 +8952,23 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
         // language lists admit it (languageListBlocks/Admits). In-process:
         // QuickJS, SQLite, and Python where this build embeds it -- without
         // pybind11 a <<python>> block is a separate process.
-        auto subprocessLanguageRunnable = [&]() -> bool {
-            const auto& r = rules();
-            if (!r.shell_allowed || !r.capabilities.shell.enabled) return false;
-            auto inProcess = [](const std::string& rt) {
-                if (rt == "javascript" || rt == "sql") return true;
-#ifdef HAVE_PYBIND11
-                if (rt == "python") return true;
-#endif
-                return false;
-            };
-            for (const auto& d : naab::lang::allLanguages()) {
-                if (d.governance_only) continue;
-                std::vector<std::string> runtimes{d.canonical};
-                for (const auto& v : d.runtime_variants) runtimes.push_back(v);
-                for (const auto& rt : runtimes) {
-                    if (inProcess(rt)) continue;
-                    if (naab::lang::languageListBlocks(r.languages.blocked, rt)) continue;
-                    if (!r.languages.allowed.empty() &&
-                        !naab::lang::languageListAdmits(r.languages.allowed, rt)) continue;
-                    return true;
-                }
-            }
-            return false;
-        };
-        const bool polyglot_reachable = rules().sandbox_level_config != "restricted" &&
-                                        subprocessLanguageRunnable();
+        const bool polyglot_reachable = separateProcessLanguageReachable(rules());
 
         if (has_path_policy && polyglot_reachable) {
             ContradictionResult c;
             c.pattern_id = "CONTRA-013";
+            // A250(b): the text said the rules held in the embedded Python
+            // executor; its audit hook is a check, not a wall (A249).
             c.description =
                 "capabilities.filesystem path rules are enforced inside NAAb's "
-                "standard library and the embedded Python executor only. A "
-                "polyglot block that runs as a separate process (shell, ruby, "
-                "node, php and similar) reaches the filesystem through its own "
-                "runtime, so it can read and write paths that file.read() and "
-                "file.write() are blocked on. No operating-system path "
+                "standard library, and checked in the embedded Python executor "
+                "at each call it sees. A polyglot block that runs as a separate "
+                "process (shell, ruby, node, php and similar) reaches the "
+                "filesystem through its own runtime, so it can read and write "
+                "paths that file.read() and file.write() are blocked on. The "
+                "embedded Python check does not see a file opened relative to a "
+                "directory descriptor (os.open with dir_fd), a stat of a file, or "
+                "what ctypes or _posixsubprocess do. No operating-system path "
                 "enforcement is implemented";
             c.level = governance::EnforcementLevel::ADVISORY;
             c.resolution =
@@ -8890,6 +8976,52 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
                 "only, block the subprocess languages in languages.blocked, or "
                 "set security.sandbox_level to \"restricted\", which refuses "
                 "polyglot execution outright";
+            results.push_back(c);
+        }
+    }
+
+    // CONTRA-015 (Bundle 24 PR 2, A250(a)): filesystem.mode "read"/"none" and
+    // network.enabled false do not reach a separate-process language either.
+    // CONTRA-013 fired only for path lists. Observed on master f36344e6 at
+    // `elevated` with shell on: under mode "read" and "none" a <<sh>> block
+    // wrote a file while file.write was refused in the same config; under
+    // network.enabled false a bash block connected to a local listener while
+    // embedded Python was refused; at `standard` a PHP block wrote under
+    // "read". Every subject run read Governance: PASS with no warning.
+    // ADVISORY, hardcoded, for CONTRA-013's reason: it names a limit of the
+    // engine, which no edit of these keys removes. Silent whenever no
+    // separate-process language can run (the helper CONTRA-013 shares).
+    {
+        const auto& r = rules();
+        const std::string& fs_mode = r.capabilities.filesystem.mode;
+        const bool fs_narrowed = fs_mode == "read" || fs_mode == "none";
+        const bool net_off = !r.network_allowed || !r.capabilities.network.enabled;
+        if ((fs_narrowed || net_off) && separateProcessLanguageReachable(r)) {
+            std::string what;
+            if (fs_narrowed)
+                what = "capabilities.filesystem.mode \"" + fs_mode + "\" refuses writes";
+            if (net_off) {
+                if (!what.empty()) what += " and ";
+                what += "capabilities.network.enabled false refuses connections";
+            }
+            const std::string outside = (fs_narrowed && net_off) ? "both settings" : "this setting";
+            const std::string can = (fs_narrowed && net_off)
+                                        ? "write files and open network connections"
+                                        : (fs_narrowed ? "write files" : "open network connections");
+            ContradictionResult c;
+            c.pattern_id = "CONTRA-015";
+            c.description =
+                what + " for NAAb's standard library and the in-process languages "
+                "(embedded Python, JavaScript, SQL). A polyglot block that runs as a "
+                "separate process (shell, ruby, node, php and similar) is outside " +
+                outside + ": it can " + can + " through its own runtime. No "
+                "operating-system confinement is implemented";
+            c.level = governance::EnforcementLevel::ADVISORY;
+            c.resolution =
+                "Disable shell (capabilities.shell.enabled: false), which refuses "
+                "every separate-process language, block those languages in "
+                "languages.blocked, or set security.sandbox_level to "
+                "\"restricted\", which refuses polyglot execution outright";
             results.push_back(c);
         }
     }
