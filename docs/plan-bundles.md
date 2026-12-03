@@ -27,6 +27,7 @@ A **bundle** is one branch, one pull request and one validated push. **Confirm a
 | 21: what governs this -- govern.json, CLAUDE.md and the setup files, read honestly | merged, three PRs; scope confirmed by the owner (2026-11-23). PR 1 #400 (`0bfa212c`), PR 2 #404 (`d55ddbf8`), PR 3 and `naab-gov context` as one PR by the owner's decision (2026-11-28), #406 (`4cdfa5ee`): A236 and A237 fixed. The MCP `naab_guidance` tool moved to Bundle 22 (the owner's decision, 2026-11-28) | Bundle 21 below |
 | 22: nothing sits unused -- governance tools used at the moment they matter | investigation first; added by the owner (2026-11-28), the MCP `naab_guidance` tool folded in the same day; plan entry #407 (`62ed81e8`); PR 1 (init's history source, A238, A239, A240, A203, A204 as one PR by the owner's decision of 2026-11-29) open | Bundle 22 below |
 | 23: pipeline shapes -- the engine holds a multi-step agent pipeline's record and decides its transitions | added by the owner (2026-11-29); Phase 0 done (A241-A245 recorded); four PRs, scope confirmed the same day: PR 1 fixes A241-A245, PR 2 shapes, PR 3 the trail checked, PR 4 measured; PR 1 merged, #409 (`0bea36cf`); PR 2 in progress, with A246 and the JSON-shape consolidation folded in by the owner (2026-11-30) | Bundle 23 below |
+| 24: OS-level confinement for polyglot code (Linux Landlock), and process groups | added by the owner (2026-12-02) after the CONTRA-013 investigation (A249-A252, #412); five PRs and a decision gate; scope by the owner's decisions 1-5; the gate decided 2026-12-02 (decisions 6-7) from PR 1's CI readings. PR 1 (the Landlock probe, report-only) in progress | Bundle 24 below, `docs/plan-os-confinement.md` |
 
 Outside the bundles: A92 (the cycle collector cleared lists another engine was using) was fixed in #350 (`96a129b1`). A145 and A146 (node 24: the child memory budget, TypeScript's flags, and the runtime-pin message) were fixed in #366 (`97dab417`). The bundle plan itself was recorded in #351 (`86fc33c9`). Release 2.0.2 (CHANGELOG `[2.0.2]`) carries everything merged from #350 to #387; like 2.0.1, its tag is put on the merged release commit.
 
@@ -559,11 +560,38 @@ Added to the plan by the owner (2026-11-29), from a proposal for declarative pip
 - Polyglot code in an fn actor is bounded by the sandbox only (CONTRA-013).
 - Runs need the VM.
 
+## Bundle 24 -- OS-level confinement for polyglot code (Linux Landlock), and process groups
+
+Added to the plan by the owner (2026-12-02), after the CONTRA-013 investigation (`docs/open-investigations.md` A249-A252, #412). NAAb's path, network and exec rules are checked inside NAAb; a separate-process language is outside them once it runs, and embedded Python's audit hook is a check that `_posixsubprocess` and `ctypes` walk around. Stage 4 of `docs/plan-enforcement-boundaries.md` left OS enforcement unbuilt because Landlock answered ENOSYS; the 2026-12-02 container kernel answers ABI 7. The design, the measurements and the review's findings per PR are in `docs/plan-os-confinement.md`.
+
+**Decisions (the owner, 2026-12-02):**
+1. Scope: Landlock, A251 (process groups) and A249/A250's in-process fixes. A252 stays open except the signal case in 5.
+2. No Landlock (an old kernel, macOS, Windows): warn as CONTRA-013 does; `security.os_confinement: "required"` refuses instead; the key only tightens.
+3. A blocked path inside an allowed tree fails closed: siblings granted, ancestors of a blocked or engine-protected path get no direct rights; the load line reports the side effect.
+4. Embedded Python on one dedicated Landlock-restricted thread, conditional on the probe.
+5. naab-lang kills every registered child group on SIGINT, SIGTERM and SIGHUP, then dies of the signal.
+6. (the gate, 2026-12-02) PR 4 is a wall: while OS confinement applies, a Python block may not load ctypes; finalizers, `os.register_at_fork` and `atexit` are measured inside naab-lang before anything is called a wall.
+7. (the gate, 2026-12-02) Compile steps get TMPDIR, /proc, /dev and the toolchain's own directories (Go's caches, Rust's `CARGO_HOME`/`RUSTUP_HOME`), never the whole home directory; PR 3 refuses rather than widens if Go or Rust do not compile that way.
+
+**PRs, in order:**
+- **PR 1 -- the probe** (`tools/oscage/probe.py`, report-only; `tests/self-audit/test_oscage_probe.sh`): what Landlock gives each CI runner, before any enforcement is built.
+- **PR 2 -- in-process fixes and the warning:** the hook routes chmod/chown/utime/mkdir/listdir/scandir through the path policy; CONTRA-015 for `filesystem.mode` and `network.enabled: false`; CONTRA-013's text corrected.
+- **Decision gate (decided 2026-12-02, decisions 6-7):** PR 1's readings at #413's head `f0f752e1` (observed, one run per job): all four Linux jobs ran kernel 7.0.0-1020-azure with Landlock ABI 8, L2-L8 PASS, L12 PASS (none is root, A253), L9 FAIL on the same five vectors. Go and Rust compiled only with the home directory granted. Table in `docs/plan-os-confinement.md`.
+- **PR 3 -- Landlock for the program's child processes, and `security.os_confinement`.**
+- **PR 4 -- embedded Python on a restricted thread,** a wall by decision 6 (ctypes refused while confinement applies).
+- **PR 5 -- process groups for the program's children** (A251), with the signal handlers of decision 5.
+
+**Changed from the plan while building PR 1 (2026-12-02):**
+- **The suite reports a missing ABI with exit 0, not 2.** A kernel without Landlock prints UNMEASURABLE arms and exits 0, because `parallel.py` reads any other exit status as a failure; only a FAIL exits 1.
+- **L12 opens its parent's environ and never reads it,** so the probe never holds another process's environment; access is decided at `open()`.
+- **L7's false FAIL under load, found and fixed:** a single read of the error pipe saw `OSError:` alone (5 of 60 runs, four probes at once, as nobody; 0 of 100 after). An answer that is neither a refusal nor `allowed` now reads UNMEASURABLE.
+- **A250's "per process" is corrected by L6:** a Landlock domain binds the calling thread and the threads it starts, not the process; that is what makes decision 4 possible at all.
+
 ## Not bundled (open, the owner's call)
 
 - **Waiting on the owner:**
   - (done 2026-11-15, A58: the nine unrun test programs and `naab_testing` deleted, three folded into `naab_unit_tests`; `test_composition_validator.cpp` left, commented out of CMake.)
   - A170: `naab-lang blocks search <text>` finds nothing (found folding the search test); A169's remaining half, the cache HMAC keyed from public inputs.
   - (done 2026-11-21, Bundle 19 PR 2: A177, the check-result cap compacts in batches.)
-- **Open:** A76(e), A70(b)(c), A16/F11/F12; and, recorded 2026-12-02 and waiting on the owner's decisions: A248 (HTTPS edges), A249 (embedded Python's hook walked around), A250 (CONTRA-013's scope; Landlock available here), A251 (a time limit does not stop what a block started), A252 (children outlive a stopped run). (A66, A67, D18, A170 and the A64 test debt are in Bundle 19's later PRs; B1, A53 and A33(b) were in its PR 1, A75 and A177 in its PR 2.)
+- **Open:** A76(e), A70(b)(c), A16/F11/F12; and, recorded 2026-12-02 and waiting on the owner's decisions: A248 (HTTPS edges), A252 (children outlive a stopped run; its signal case is in Bundle 24 PR 5), A253 (no CI job checks the protection map's root section; found by Bundle 24 PR 1). A249, A250 and A251 are in Bundle 24 by the owner's decision of 2026-12-02. (A66, A67, D18, A170 and the A64 test debt are in Bundle 19's later PRs; B1, A53 and A33(b) were in its PR 1, A75 and A177 in its PR 2.)
 - **Paused:** the guidance bypass filter.
