@@ -348,8 +348,10 @@ column where the project has **enabled** shell; the four are Python's env read
    (mode 700) here, a `chmod` of `/root` for the run was refused by this
    session's permission check and not worked around, and the October root and
    non-root sections agreed on all 32 Rust cells while Landlock does not
-   depend on the uid. CI's non-root job, where rustc is installed for its
-   user, measures them: a wrong inference fails PM-02 there. Below ABI 4 the
+   depend on the uid. No CI job measures them either: the non-root job's user
+   has no Rust toolchain it can run (traced from `ci.yml`), so PM-02 reads its
+   32 Rust cells UNMEASURABLE there
+   and passes whatever they hold (A261). Below ABI 4 the
    network cells would not be contained (Landlock has no TCP rules there), so
    PM-02 reads UNMEASURABLE on such a kernel, and PM-03L checks the OPEN
    cells of a no-Landlock run instead. Still open by design: UDP and host
