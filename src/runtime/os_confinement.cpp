@@ -378,8 +378,12 @@ std::string GovernanceEngine::osConfinementStatus() const {
     if (!separateProcessLanguageReachable(rules())) return "";
     const auto& sup = ol::support();
     if (sup.abi < 1) {
+        // No advisory ID here: CONTRA-013 prints only for a config with path
+        // rules, and this line prints whatever the rules are. Citing it named
+        // a warning the run might not give, and suites that count CONTRA-013
+        // lines read this line as the advisory (build-windows, 2026-12-04).
         return "OS confinement: not available (" + sup.reason +
-               "); a polyglot block that runs as a separate process is not confined (CONTRA-013)";
+               "); a polyglot block that runs as a separate process is not confined";
     }
     std::string what = "files";
     if (sup.abi >= 4) what += ", TCP";

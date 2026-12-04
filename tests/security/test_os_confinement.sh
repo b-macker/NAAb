@@ -50,6 +50,8 @@
 #   OC-18   RunStart records "confinement"; the load line names Landlock;
 #           control: "not available"
 #   OC-19   CONTRA-013 says Landlock applies; control: the old text
+#   OC-19n  without Landlock or path rules no line names CONTRA-013 (the
+#           load line used to; build-windows read it as the advisory)
 #   OC-R1   a role's allowed_actions without FS_WRITE: process.run's child cannot
 #           write; controls: without Landlock it writes, with FS_WRITE it writes
 #   OC-R2   the same for a function's allowed_actions (capabilities.functions)
@@ -95,6 +97,7 @@
 #   K16 a write need not readable -> OC-LR-*-allow (3); survived until OC-LR
 #   K17 no private TMPDIR for a one-shot child -> OC-T
 #   K18 CONTRA-013 keeps its no-Landlock text -> OC-19
+#   K25 the no-Landlock load line names CONTRA-013 again -> OC-19n
 #   K19 exitProcess() leaves the private TMPDIR -> OC-T, OC-Tc
 #   K20 CONTRA-015's file half ignores the ABI -> test_contra013_reach.sh
 #         CF-01L, CF-01bL
@@ -578,6 +581,22 @@ if [ "$HAVE_CTL" = 1 ]; then
     runnl "$D" p.naab
     if has "No operating-system confinement applies here"; then ok "OC-19c" "CONTROL: without Landlock, CONTRA-013 says no OS confinement applies"
     else bad "OC-19c" "without Landlock, CONTRA-013 does not say no OS confinement applies" "$OUT"; fi
+fi
+
+# --- OC-19n no CONTRA-013 line without path rules, Landlock or not ------------------------------------------------
+# The "not available" load line used to end "(CONTRA-013)", so on a host without
+# Landlock every enforce run printed a CONTRA-013 line, path rules or not, and
+# suites that count those lines read it as the advisory (build-windows at
+# 49308906: PR-06, RC-15, T22/T23). OC-19c above is the control that the same
+# run without Landlock does print it when there are path rules.
+if [ "$HAVE_CTL" = 1 ]; then
+    D="$W/o19n"; proj "$D" '{"mode": "read"}'
+    printf 'main {\n    print("RAN-o19n")\n}\n' > "$D/p.naab"
+    runnl "$D" p.naab
+    if ! has "RAN-o19n"; then bad "OC-19n" "the program did not run" "$OUT"
+    elif ! has "OS confinement: not available"; then unm "OC-19n" "the no-Landlock load line is absent, so this run is not the case under test"
+    elif grep -q 'CONTRA-013' <<<"$OUT"; then bad "OC-19n" "without Landlock or path rules, a CONTRA-013 line was printed" "$(grep 'CONTRA-013' <<<"$OUT")"
+    else ok "OC-19n" "without Landlock or path rules, no line names CONTRA-013"; fi
 fi
 
 # --- OC-R a role's and a function's FS_WRITE grant reach the child ----------------------------------------------
