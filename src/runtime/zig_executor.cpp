@@ -148,8 +148,10 @@ bool ZigExecutor::execute(const std::string& code) {
             "build-exe", temp_zig.string(), "-femit-bin=" + temp_bin.string()
         };
 
+        // Bundle 24 PR 3: confined like the block (decisions 7, 14).
+        auto compile_step_151 = compileStepFor(temp_bin.parent_path().string(), "zig");
         int compile_exit = execute_subprocess_with_pipes(
-            "zig", compile_args, compile_stdout, compile_stderr, nullptr
+            "zig", compile_args, compile_stdout, compile_stderr, &compile_step_151.env, &compile_step_151.containment
         );
 
         if (compile_exit != 0) {
@@ -163,6 +165,7 @@ bool ZigExecutor::execute(const std::string& code) {
         std::vector<std::string> exec_args = {};
 
         auto containment = SubprocessContainment::fromCurrentSandbox(temp_bin.string());
+        containment.confine_read.push_back(temp_bin.string());  // Bundle 24 PR 3
         int exec_exit = execute_subprocess_with_pipes(
             temp_bin.string(), exec_args, exec_stdout, exec_stderr, nullptr, &containment
         );
@@ -221,9 +224,11 @@ interpreter::NaabVal ZigExecutor::executeWithReturn(
 
         // Compile
         std::string compile_stdout, compile_stderr;
+        // Bundle 24 PR 3: confined like the block (decisions 7, 14).
+        auto compile_step_224 = compileStepFor(temp_bin.parent_path().string(), "zig");
         int compile_exit = execute_subprocess_with_pipes(
             "zig", {"build-exe", temp_zig.string(), "-femit-bin=" + temp_bin.string()},
-            compile_stdout, compile_stderr, nullptr
+            compile_stdout, compile_stderr, &compile_step_224.env, &compile_step_224.containment
         );
 
         if (compile_exit != 0) {
@@ -262,6 +267,7 @@ interpreter::NaabVal ZigExecutor::executeWithReturn(
         // Execute
         std::string exec_stdout, exec_stderr;
         auto containment = SubprocessContainment::fromCurrentSandbox(temp_bin.string());
+        containment.confine_read.push_back(temp_bin.string());  // Bundle 24 PR 3
         execute_subprocess_with_pipes(
             temp_bin.string(), {},
             exec_stdout, exec_stderr, nullptr, &containment

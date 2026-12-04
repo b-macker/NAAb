@@ -443,6 +443,8 @@ add_library(naab_security
     src/runtime/curl_egress.cpp            # Shared curl proxy/CA/SSRF settings for every outbound connection
     src/runtime/project_context.cpp          # Project context awareness (LLM files, linters, manifests)
     src/runtime/governance_guidance.cpp      # Live guidance (docs/plan-live-guidance.md)
+    src/runtime/os_confinement.cpp           # OS confinement of child processes: the policy (Bundle 24 PR 3)
+    src/runtime/landlock.cpp                 # Linux Landlock mechanics (naab/landlock.h)
     src/runtime/run_history.cpp              # Run history (Bundle 20): what earlier runs refused
     src/runtime/guidance_efficacy.cpp        # Guidance efficacy (Bundle 20 PR 4), read after the run
     src/runtime/utf8_text.cpp                # Evidence text is valid UTF-8 (A207)

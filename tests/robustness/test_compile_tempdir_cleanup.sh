@@ -164,7 +164,11 @@ shape_info() {
 #                    to stub; tests/governance_v4/test_contract_search.sh CS-12.
 #   naab_heal_       naab-gov heal's candidate config for the ratchet: not an
 #                    executor; tests/governance_v4/test_gov_heal.sh HL-10.
-UNCOVERED_PREFIXES="naab_contracts_ naab_heal_"
+#   naab_ctmp_       a confined child's private TMPDIR, made when the child
+#                    could not create files in TMPDIR (Bundle 24 PR 3): not a
+#                    compile directory; tests/security/test_os_confinement.sh
+#                    OC-T (one-shot and persistent children, made and removed).
+UNCOVERED_PREFIXES="naab_contracts_ naab_heal_ naab_ctmp_"
 
 # ---- the probe -----------------------------------------------------------
 leftovers() {  # $1 = TMPDIR of the run -> every naab_* directory still in it
@@ -195,10 +199,12 @@ new_arm() {  # $1 = arm id -> prints the arm directory, freshly made
 make_stub() {  # $1 = arm dir, $2 = tool, $3 = fail|hang
     local tail='exit 1'
     [ "$3" = hang ] && tail='exec sleep 60'
-    mkdir -p "$1/stub"
+    # The record goes in out/, not the arm directory: under Landlock (Bundle 24
+    # PR 3, decision 3) a child cannot create a file directly beside govern.json.
+    mkdir -p "$1/stub" "$1/out"
     cat > "$1/stub/$2" <<EOF
 #!/bin/sh
-printf '%s\n' "\$@" > "$1/rec"
+printf '%s\n' "\$@" > "$1/out/rec"
 $tail
 EOF
     chmod +x "$1/stub/$2"
@@ -274,7 +280,7 @@ for mode in fail hang; do
         else
             run_naab "$arm" "$arm/p.naab" "$arm/stub" $engine
         fi
-        made="$(grep -o -m1 "$arm/tmp/${prefix}[A-Za-z0-9]\{6\}" "$arm/rec" 2>/dev/null)"
+        made="$(grep -o -m1 "$arm/tmp/${prefix}[A-Za-z0-9]\{6\}" "$arm/out/rec" 2>/dev/null)"
         # The stub is the arm's only dependency on the machine, so a stub
         # that was never called means the harness is broken, not that the
         # toolchain is missing -- and a broken harness reporting SKIP is how

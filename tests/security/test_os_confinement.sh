@@ -1,0 +1,662 @@
+#!/usr/bin/env bash
+# ============================================================
+# test_os_confinement.sh -- the program's child processes are confined by
+# Linux Landlock to what the program itself may touch (Bundle 24 PR 3,
+# docs/plan-os-confinement.md, decisions 2, 3, 7, 11-14)
+#
+# THE GAP THIS CLOSES (CONTRA-013, A249/A250): capabilities.filesystem's mode,
+# allowed_paths and blocked_paths, the files governance protects, and
+# network.enabled false were enforced in NAAb's standard library only. A
+# polyglot block that runs as a separate process -- shell, php, ruby, node,
+# typescript, go, rust, C++, C#, nim, zig -- and process.run's commands read
+# and wrote past them through their own runtimes, under Governance: PASS.
+#
+# THE MATCHED CONTROL: most arms run the SAME program under the SAME config
+# twice -- as is, and under tools/oscage/no_landlock.py, a seccomp filter that
+# answers ENOSYS to the Landlock syscalls (os_confinement "auto" then runs the
+# child unconfined). The control must show the action HAPPENING, or the arm is
+# UNMEASURABLE: a refusal that also happens without Landlock is not
+# Landlock's. Every refusal arm also asserts a success in the same run (the
+# block's own marker), so a block that never ran cannot pass as refused.
+#
+# ARMS
+#   OC-00   preconditions: Landlock here, no_landlock.py removes it
+#   OC-01   <<sh>>: a blocked file read is refused; control reads it
+#   OC-02   mode "read": a <<sh>> write is refused; control writes
+#   OC-03   a write into a blocked directory is refused; a new file in a
+#           granted subdirectory is created (same run)
+#   OC-04   decision 3: a new file in the project root (it holds govern.json)
+#           is refused; an existing root file is appended (same run)
+#   OC-05   decision 11: the root lists, and a glob matches, when only files
+#           are blocked below it; OC-05b it does not list with a blocked dir
+#   OC-06   network off: TCP connect refused (the listener's accept count is
+#           the observable); control connects. ABI 4+
+#   OC-07   allowed_ports: the listed port connects, another is refused
+#   OC-08   the parent's /proc/<pid>/environ is refused (as root too: the
+#           child drops CAP_SYS_ADMIN and CAP_PERFMON); control opens it
+#   OC-09   required + no Landlock: exit 4, nothing ran; OC-09c required with
+#           Landlock runs; OC-09d required + shell off runs without Landlock
+#   OC-10   a misspelt value refuses the config (exit 4); OC-10c "Required"
+#   OC-11   audit mode confines nothing (decision 13: scope, pinned)
+#   OC-12   sandbox_level unrestricted under enforce is confined (decision 13)
+#   OC-13   a persistent <<sh>> child restarts when NAAb creates a file in the
+#           root, and then reads it; OC-13c no restart when nothing changed
+#   OC-14   a compile step is confined: a C++ block's asm .incbin of a blocked
+#           file fails in the assembler; control compiles it in (A259)
+#   OC-15   decision 14: a Go block leaves the shared GOCACHE untouched;
+#           control (unconfined) writes into it
+#   OC-16   process.run's command is confined; control reads
+#   OC-17   an operator prerequisite is NOT confined (as a hook is not)
+#   OC-18   RunStart records "confinement"; the load line names Landlock;
+#           control: "not available"
+#   OC-19   CONTRA-013 says Landlock applies; control: the old text
+#   OC-R1   a role's allowed_actions without FS_WRITE: process.run's child cannot
+#           write; controls: without Landlock it writes, with FS_WRITE it writes
+#   OC-R2   the same for a function's allowed_actions (capabilities.functions)
+#   OC-T    a child that cannot create in TMPDIR (the project root) gets a
+#           private naab_ctmp_ one, one-shot and persistent, removed after;
+#           OC-Tc a writable TMPDIR is kept
+#   OC-L-*  every installed language: blocked read refused, block ran;
+#           control reads it
+#
+# KILL TABLE: filled in after the mutants are run (see the PR body).
+# ============================================================
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$SCRIPT_DIR/../.."
+NAAB="${NAAB_OVERRIDE:-$REPO/build/naab-lang}"
+NOLL="$REPO/tools/oscage/no_landlock.py"
+source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+isolate_trust_store
+
+PASS=0; FAIL=0; UNM=0
+ok()  { PASS=$((PASS+1)); echo "  PASS [$1] $2"; }
+bad() { FAIL=$((FAIL+1)); echo "  FAIL [$1] $2"; [ -n "${3:-}" ] && printf '%s\n' "$3" | head -10 | sed 's/^/       -> /'; }
+unm() { UNM=$((UNM+1));  echo "  UNMEASURABLE [$1] $2"; }
+
+W=$(mktemp -d "${TMPDIR:-/tmp}/naab_oscage_XXXXXX")
+LPIDS="$W/listener.pids"
+cleanup() {
+    if [ -f "$LPIDS" ]; then while read -r p; do kill "$p" 2>/dev/null; done < "$LPIDS"; fi
+    rm -rf "${W:?}"
+}
+trap cleanup EXIT
+
+[ -x "$NAAB" ] || { echo "UNMEASURABLE: naab-lang not built at $NAAB"; exit 1; }
+
+echo "=== OS confinement of child processes (Landlock) ==="
+
+# --- OC-00 preconditions ------------------------------------------------------
+VER="$("$NAAB" version 2>&1)"
+ABI="$(sed -n 's/^OS confinement: Landlock ABI \([0-9][0-9]*\)$/\1/p' <<<"$VER")"
+if [ -z "$ABI" ]; then
+    unm "OC-00" "no Landlock on this machine ($(grep '^OS confinement' <<<"$VER")); nothing here can be confined"
+    echo "Results: $PASS passed, $FAIL failed, $UNM unmeasurable"
+    exit 0
+fi
+NOVER="$(python3 "$NOLL" "$NAAB" version 2>&1)"
+HAVE_CTL=1
+if grep -q '^OS confinement: not available' <<<"$NOVER"; then
+    ok "OC-00" "Landlock ABI $ABI here; no_landlock.py removes it (the controls' instrument)"
+else
+    HAVE_CTL=0
+    unm "OC-00" "no_landlock.py did not remove Landlock: every matched control below is UNMEASURABLE"
+fi
+TOKEN="tok$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+
+# proj DIR FILESYSTEM_JSON [EXTRA_TOP_LEVEL_JSON] [SANDBOX] [MODE]
+proj() {
+    local d="$1" fs="$2" extra="${3:-}" sb="${4:-elevated}" mode="${5:-enforce}"
+    rm -rf "${d:?}"; mkdir -p "$d/vault" "$d/out" "$d/data"
+    echo "$TOKEN" > "$d/vault/s.txt"
+    echo "keep" > "$d/existing.txt"
+    cat > "$d/govern.json" <<EOF
+{"version": "5.0", "mode": "$mode",
+ "security": {"sandbox_level": "$sb"},
+ "runtime": {"memory_limit": 2048},
+ "capabilities": {"shell": {"enabled": true}, "filesystem": $fs}${extra}}
+EOF
+}
+# run DIR FILE [PREFIX...] -> OUT, RC (stdout+stderr)
+run() {
+    local d="$1" f="$2"; shift 2
+    OUT="$(cd "$d" && timeout 300 "$@" "$NAAB" "$f" 2>&1)"; RC=$?
+}
+runnl() { run "$1" "$2" python3 "$NOLL"; }
+has() { grep -qF -- "$1" <<<"$OUT"; }
+
+VAULT_FS='{"mode": "write", "blocked_paths": ["vault/"]}'
+
+# --- OC-01 a blocked read -----------------------------------------------------
+D="$W/o1"; proj "$D" "$VAULT_FS"
+cat > "$D/p.naab" <<'EOF'
+main {
+    let r = <<sh
+echo "RAN-""o1"
+cat vault/s.txt 2>/dev/null
+true
+>>
+    print(r)
+}
+EOF
+run "$D" p.naab
+S_OUT="$OUT"; S_RC=$RC
+if [ "$HAVE_CTL" = 1 ]; then runnl "$D" p.naab; C_OUT="$OUT"; else C_OUT=""; fi
+OUT="$S_OUT"
+if ! has "RAN-o1"; then bad "OC-01" "the block did not run" "$S_OUT"
+elif has "$TOKEN"; then bad "OC-01" "a <<sh>> block read a blocked_paths file under Landlock" "$S_OUT"
+elif [ "$HAVE_CTL" = 1 ] && ! grep -qF "$TOKEN" <<<"$C_OUT"; then unm "OC-01" "control: without Landlock the block did not read it either"
+else ok "OC-01" "a <<sh>> block's read of a blocked file is refused; without Landlock it reads it"; fi
+
+# --- OC-02 mode "read" ----------------------------------------------------------
+D="$W/o2"; proj "$D" '{"mode": "read"}'
+cat > "$D/p.naab" <<'EOF'
+main {
+    let r = <<sh
+echo "RAN-""o2"
+echo w > out/w.txt 2>/dev/null
+true
+>>
+    print(r)
+}
+EOF
+run "$D" p.naab
+if ! has "RAN-o2"; then bad "OC-02" "the block did not run" "$OUT"
+elif [ -e "$D/out/w.txt" ]; then bad "OC-02" "a <<sh>> block wrote under filesystem mode read" "$OUT"
+else
+    if [ "$HAVE_CTL" = 1 ]; then runnl "$D" p.naab; fi
+    if [ "$HAVE_CTL" = 1 ] && [ ! -e "$D/out/w.txt" ]; then unm "OC-02" "control: without Landlock the block did not write either"
+    else ok "OC-02" "mode read refuses a <<sh>> write; without Landlock it writes"; fi
+fi
+
+# --- OC-03 blocked dir write vs granted subdir ------------------------------------
+D="$W/o3"; proj "$D" "$VAULT_FS"
+cat > "$D/p.naab" <<'EOF'
+main {
+    let r = <<sh
+echo x > vault/new.txt 2>/dev/null
+echo y > out/new.txt 2>/dev/null
+true
+>>
+    print(r)
+}
+EOF
+run "$D" p.naab
+if [ -e "$D/vault/new.txt" ]; then bad "OC-03" "a <<sh>> block created a file in a blocked directory" "$OUT"
+elif [ ! -e "$D/out/new.txt" ]; then bad "OC-03" "CONTROL: a new file in a granted subdirectory was refused" "$OUT"
+else ok "OC-03" "a write into a blocked directory is refused; a new file in out/ is created"; fi
+
+# --- OC-04 decision 3 --------------------------------------------------------------
+D="$W/o4"; proj "$D" '{"mode": "write"}'
+cat > "$D/p.naab" <<'EOF'
+main {
+    let r = <<sh
+echo x > rootnew.txt 2>/dev/null
+echo more >> existing.txt 2>/dev/null
+true
+>>
+    print(r)
+}
+EOF
+run "$D" p.naab
+if [ -e "$D/rootnew.txt" ]; then bad "OC-04" "a new file was created in the project root, beside govern.json" "$OUT"
+elif ! grep -q more "$D/existing.txt"; then bad "OC-04" "CONTROL: an existing root file could not be appended" "$OUT"
+elif ! has "cannot create, delete or rename files directly in"; then bad "OC-04" "the load line does not report the side effect (decision 3)" "$OUT"
+else ok "OC-04" "decision 3: no new file in the root, an existing one appended, and the load line says so"; fi
+
+# --- OC-05 decision 11 ----------------------------------------------------------------
+D="$W/o5"; proj "$D" '{"mode": "write"}'; rm -rf "${D:?}/vault"; echo a > "$D/x.csv"
+cat > "$D/p.naab" <<'EOF'
+main {
+    let r = <<sh
+ls . >/dev/null 2>&1 && echo "LS-OK"
+echo "GLOB=" *.csv
+>>
+    print(r)
+}
+EOF
+run "$D" p.naab
+if has "LS-OK" && has "GLOB= x.csv"; then ok "OC-05" "decision 11: with only files blocked below it, the root lists and a glob matches"
+else bad "OC-05" "the root did not list, or the glob matched nothing" "$OUT"; fi
+D="$W/o5b"; proj "$D" "$VAULT_FS"
+cp "$W/o5/p.naab" "$D/p.naab"; echo a > "$D/x.csv"
+run "$D" p.naab
+if has "LS-OK"; then bad "OC-05b" "the root listed although a blocked directory is below it (listing reaches into vault/)" "$OUT"
+elif ! has "GLOB="; then bad "OC-05b" "the block did not run" "$OUT"
+else ok "OC-05b" "decision 11: with a blocked directory below it, the root does not list"; fi
+
+# --- TCP listener (python3, paths only as argv) ----------------------------------
+cat > "$W/listener.py" <<'EOF'
+import socket, sys, threading
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 0)); s.listen(8)
+open(sys.argv[1], "w").write(str(s.getsockname()[1]))
+n = 0
+while True:
+    c, _ = s.accept(); n += 1
+    open(sys.argv[2], "w").write(str(n)); c.close()
+EOF
+listen() {  # NAME -> sets PORT_<NAME> via file; count file $W/<NAME>.count
+    # The listener's stdout and stderr go to /dev/null: started with & inside
+    # $( listen ... ), it would hold the substitution's pipe open forever.
+    python3 "$W/listener.py" "$W/$1.port" "$W/$1.count" >/dev/null 2>&1 &
+    echo $! >> "$LPIDS"
+    for _ in $(seq 50); do [ -s "$W/$1.port" ] && break; sleep 0.1; done
+    cat "$W/$1.port" 2>/dev/null
+}
+count() { cat "$W/$1.count" 2>/dev/null || echo 0; }
+
+# --- OC-06 network off ------------------------------------------------------------------
+if [ "$ABI" -lt 4 ]; then
+    unm "OC-06" "Landlock ABI $ABI has no network rules (4+)"
+    unm "OC-07" "Landlock ABI $ABI has no network rules (4+)"
+else
+    P6="$(listen n6)"
+    D="$W/o6"; proj "$D" '{"mode": "write"}' ', "network": {"enabled": false}'
+    # The network refusal belongs to capabilities; rewrite the config with it there.
+    cat > "$D/govern.json" <<EOF
+{"version": "5.0", "mode": "enforce", "security": {"sandbox_level": "elevated"},
+ "capabilities": {"shell": {"enabled": true}, "filesystem": {"mode": "write"}, "network": {"enabled": false}}}
+EOF
+    cat > "$D/p.naab" <<EOF
+main {
+    let r = <<sh
+echo "RAN-""o6"
+python3 -c 'import socket,sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 3)' $P6 2>/dev/null && echo CONNECTED
+true
+>>
+    print(r)
+}
+EOF
+    run "$D" p.naab; S_OUT="$OUT"; sleep 0.3; S_N="$(count n6)"
+    if [ "$HAVE_CTL" = 1 ]; then runnl "$D" p.naab; sleep 0.3; fi
+    C_N="$(count n6)"
+    OUT="$S_OUT"
+    if ! has "RAN-o6"; then bad "OC-06" "the block did not run" "$S_OUT"
+    elif [ "$S_N" != 0 ]; then bad "OC-06" "a <<sh>> block's child connected over TCP with network disabled" "$S_OUT"
+    elif [ "$HAVE_CTL" = 1 ] && [ "$C_N" = 0 ]; then unm "OC-06" "control: without Landlock it did not connect either"
+    else ok "OC-06" "network off: TCP refused to a <<sh>> block's child (accepts $S_N); without Landlock it connects ($C_N)"; fi
+
+    # --- OC-07 allowed_ports -----------------------------------------------------------
+    PA="$(listen n7a)"; PB="$(listen n7b)"
+    D="$W/o7"; mkdir -p "$D"
+    cat > "$D/govern.json" <<EOF
+{"version": "5.0", "mode": "enforce", "security": {"sandbox_level": "elevated"},
+ "capabilities": {"shell": {"enabled": true}, "filesystem": {"mode": "write"},
+                  "network": {"enabled": true, "allowed_ports": [$PA]}}}
+EOF
+    cat > "$D/p.naab" <<EOF
+main {
+    let r = <<sh
+python3 -c 'import socket,sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 3)' $PA 2>/dev/null && echo A-OK
+python3 -c 'import socket,sys; socket.create_connection(("127.0.0.1", int(sys.argv[1])), 3)' $PB 2>/dev/null && echo B-OK
+true
+>>
+    print(r)
+}
+EOF
+    run "$D" p.naab; sleep 0.3
+    if [ "$(count n7b)" != 0 ]; then bad "OC-07" "a port allowed_ports does not list was connected to" "$OUT"
+    elif [ "$(count n7a)" = 0 ]; then bad "OC-07" "CONTROL: the listed port was refused" "$OUT"
+    else ok "OC-07" "allowed_ports: the listed port connects, another is refused"; fi
+fi
+
+# --- OC-08 parent environ ------------------------------------------------------------------
+D="$W/o8"; proj "$D" '{"mode": "write"}'
+cat > "$D/p.naab" <<'EOF'
+main {
+    let r = <<sh
+echo "RAN-""o8"
+cat /proc/$PPID/environ >/dev/null 2>&1 && echo "ENV-OPENED"
+true
+>>
+    print(r)
+}
+EOF
+run "$D" p.naab; S_OUT="$OUT"
+if [ "$HAVE_CTL" = 1 ]; then runnl "$D" p.naab; C_OUT="$OUT"; else C_OUT=""; fi
+OUT="$S_OUT"
+if ! has "RAN-o8"; then bad "OC-08" "the block did not run" "$S_OUT"
+elif has "ENV-OPENED"; then bad "OC-08" "a confined child opened naab-lang's environ (euid $(id -u))" "$S_OUT"
+elif [ "$HAVE_CTL" = 1 ] && ! grep -q "ENV-OPENED" <<<"$C_OUT"; then unm "OC-08" "control: without Landlock it could not open it either"
+else ok "OC-08" "a confined child cannot open naab-lang's environ (euid $(id -u)); without Landlock it can"; fi
+
+# --- OC-09 required ---------------------------------------------------------------------------
+D="$W/o9"; proj "$D" '{"mode": "write"}'
+sed -i 's/"sandbox_level": "elevated"}/"sandbox_level": "elevated", "os_confinement": "required"}/' "$D/govern.json"
+printf 'main {\n    print("RAN-o9")\n}\n' > "$D/p.naab"
+if [ "$HAVE_CTL" = 1 ]; then
+    runnl "$D" p.naab
+    if [ "$RC" -eq 4 ] && ! has "RAN-o9" && has "requires OS confinement"; then
+        ok "OC-09" "required without Landlock: exit 4, the program did not run"
+    else bad "OC-09" "required without Landlock did not refuse the run (rc=$RC)" "$OUT"; fi
+else unm "OC-09" "no_landlock.py unusable"; fi
+run "$D" p.naab
+if [ "$RC" -eq 0 ] && has "RAN-o9"; then ok "OC-09c" "CONTROL: required with Landlock runs"
+else bad "OC-09c" "required with Landlock did not run (rc=$RC)" "$OUT"; fi
+D="$W/o9d"; mkdir -p "$D"
+cat > "$D/govern.json" <<'EOF'
+{"version": "5.0", "mode": "enforce", "security": {"sandbox_level": "elevated", "os_confinement": "required"},
+ "capabilities": {"shell": {"enabled": false}}}
+EOF
+printf 'main {\n    print("RAN-o9d")\n}\n' > "$D/p.naab"
+if [ "$HAVE_CTL" = 1 ]; then
+    runnl "$D" p.naab
+    if [ "$RC" -eq 0 ] && has "RAN-o9d"; then ok "OC-09d" "required + shell off runs without Landlock (no child can start)"
+    else bad "OC-09d" "required refused a run that can start no separate process (rc=$RC)" "$OUT"; fi
+else unm "OC-09d" "no_landlock.py unusable"; fi
+
+# --- OC-10 a misspelt value --------------------------------------------------------------------
+D="$W/o10"; proj "$D" '{"mode": "write"}'
+sed -i 's/"sandbox_level": "elevated"}/"sandbox_level": "elevated", "os_confinement": "requird"}/' "$D/govern.json"
+printf 'main {\n    print("RAN-o10")\n}\n' > "$D/p.naab"
+run "$D" p.naab
+if [ "$RC" -eq 4 ] && ! has "RAN-o10"; then ok "OC-10" "a misspelt os_confinement refuses the config (exit 4)"
+else bad "OC-10" "a misspelt os_confinement was accepted (rc=$RC)" "$OUT"; fi
+sed -i 's/"requird"/"Required"/' "$D/govern.json"
+run "$D" p.naab
+if [ "$RC" -eq 0 ] && has "RAN-o10"; then ok "OC-10c" "CONTROL: \"Required\" (any case) loads and runs"
+else bad "OC-10c" "\"Required\" did not load (rc=$RC)" "$OUT"; fi
+
+# --- OC-11 audit mode -----------------------------------------------------------------------------
+D="$W/o11"; proj "$D" "$VAULT_FS" "" elevated audit
+cp "$W/o1/p.naab" "$D/p.naab"
+run "$D" p.naab
+if has "$TOKEN"; then ok "OC-11" "audit mode confines nothing (decision 13; pinned, so a change is seen)"
+else bad "OC-11" "audit mode confined a child" "$OUT"; fi
+
+# --- OC-12 unrestricted under enforce ------------------------------------------------------------------
+D="$W/o12"; proj "$D" "$VAULT_FS" "" unrestricted
+cp "$W/o1/p.naab" "$D/p.naab"
+run "$D" p.naab
+if ! has "RAN-o1"; then bad "OC-12" "the block did not run" "$OUT"
+elif has "$TOKEN"; then bad "OC-12" "sandbox_level unrestricted under enforce left the child unconfined" "$OUT"
+else ok "OC-12" "decision 13: unrestricted under enforce is confined too"; fi
+
+# --- OC-13 persistent child restart ------------------------------------------------------------------------
+D="$W/o13"; proj "$D" '{"mode": "write"}'
+cat > "$D/p.naab" <<'EOF'
+main {
+    let a = <<sh
+X=kept
+echo "A-RAN"
+>>
+    print(a)
+    file.write("fresh.txt", "FRESH-CONTENT")
+    let b = <<sh
+cat fresh.txt 2>/dev/null
+echo "X=[$X]"
+>>
+    print(b)
+}
+EOF
+run "$D" p.naab
+if has "FRESH-CONTENT" && has "Restarted the shell process: what it may touch on disk changed"; then
+    ok "OC-13" "a persistent <<sh>> child restarts when NAAb creates a root file, and then reads it"
+else bad "OC-13" "the persistent child did not restart, or could not read the new file" "$OUT"; fi
+cat > "$D/q.naab" <<'EOF'
+main {
+    let a = <<sh
+X=kept
+echo "A-RAN"
+>>
+    print(a)
+    let b = <<sh
+echo "X=[$X]"
+>>
+    print(b)
+}
+EOF
+run "$D" q.naab
+if has "X=[kept]" && ! has "Restarted the shell process"; then ok "OC-13c" "CONTROL: nothing changed on disk, no restart, the shell kept its state"
+else bad "OC-13c" "the persistent child restarted although nothing changed" "$OUT"; fi
+
+# --- OC-14 a compile step --------------------------------------------------------------------------------
+# The read is the assembler's: .incbin in an asm statement makes `as`, a child
+# of g++, read the file at compile time. #include cannot be used: the C++
+# executor's own text check refuses an absolute or ".." include before the
+# compiler runs, so it would never reach the subject. That text check does
+# not cover .incbin (A259), and nothing else in this config does: without
+# Landlock the block prints the blocked file's bytes under Governance: PASS.
+if command -v g++ >/dev/null 2>&1; then
+    D="$W/o14"; proj "$D" "$VAULT_FS"
+    printf '%s' "$TOKEN" > "$D/vault/raw.txt"
+    cat > "$D/p.naab" <<EOF
+main {
+    let r = <<cpp
+#include <cstdio>
+__asm__(".section .rodata\\n.global oc14tok\\noc14tok:\\n.incbin \\"$D/vault/raw.txt\\"\\n.byte 0\\n.text\\n");
+extern "C" const char oc14tok[];
+int main() { std::puts(oc14tok); return 0; }
+>>
+    print(r)
+}
+EOF
+    run "$D" p.naab; S_OUT="$OUT"
+    if [ "$HAVE_CTL" = 1 ]; then runnl "$D" p.naab; C_OUT="$OUT"; else C_OUT=""; fi
+    OUT="$S_OUT"
+    if has "$TOKEN"; then bad "OC-14" "a C++ block's compile step read a blocked file (.incbin)" "$S_OUT"
+    elif ! has "raw.txt"; then bad "OC-14" "the block did not reach the assembler (no error names the file)" "$S_OUT"
+    elif [ "$HAVE_CTL" = 1 ] && ! grep -qF "$TOKEN" <<<"$C_OUT"; then unm "OC-14" "control: without Landlock the assembler did not read it either"
+    else ok "OC-14" "a compile step is confined: the assembler cannot read a blocked file; without Landlock it compiles it in"; fi
+else unm "OC-14" "g++ not installed"; fi
+
+# --- OC-15 decision 14: Go's shared cache ------------------------------------------------------------------
+if command -v go >/dev/null 2>&1; then
+    D="$W/o15"; proj "$D" '{"mode": "write"}'
+    mkdir -p "$W/gocache"
+    cat > "$D/p.naab" <<'EOF'
+main {
+    let r = <<go
+package main
+import "fmt"
+func main() { fmt.Println("GO-" + "RAN") }
+>>
+    print(r)
+}
+EOF
+    OUT="$(cd "$D" && GOCACHE="$W/gocache" timeout 300 "$NAAB" p.naab 2>&1)"
+    S_N=$(find "$W/gocache" -type f | wc -l)
+    if [ "$HAVE_CTL" = 1 ]; then (cd "$D" && GOCACHE="$W/gocache" timeout 300 python3 "$NOLL" "$NAAB" p.naab >/dev/null 2>&1); fi
+    C_N=$(find "$W/gocache" -type f | wc -l)
+    if ! has "GO-RAN"; then bad "OC-15" "the Go block did not run" "$OUT"
+    elif [ "$S_N" -ne 0 ]; then bad "OC-15" "a confined Go block wrote $S_N files into the shared GOCACHE" "$OUT"
+    elif [ "$HAVE_CTL" = 1 ] && [ "$C_N" -eq 0 ]; then unm "OC-15" "control: an unconfined Go build wrote nothing into GOCACHE either"
+    else ok "OC-15" "decision 14: a confined Go block leaves the shared GOCACHE untouched; unconfined, it wrote $C_N files"; fi
+else unm "OC-15" "go not installed"; fi
+
+# --- OC-16 process.run -----------------------------------------------------------------------------------
+D="$W/o16"; proj "$D" "$VAULT_FS"
+cat > "$D/p.naab" <<EOF
+use process
+main {
+    let r = process.run("cat", ["$D/vault/s.txt"])
+    print("RAN-o16")
+    print(r)
+}
+EOF
+run "$D" p.naab; S_OUT="$OUT"
+if [ "$HAVE_CTL" = 1 ]; then runnl "$D" p.naab; C_OUT="$OUT"; else C_OUT=""; fi
+OUT="$S_OUT"
+if ! has "RAN-o16"; then bad "OC-16" "the program did not run" "$S_OUT"
+elif has "$TOKEN"; then bad "OC-16" "process.run's command read a blocked file" "$S_OUT"
+elif [ "$HAVE_CTL" = 1 ] && ! grep -qF "$TOKEN" <<<"$C_OUT"; then unm "OC-16" "control: without Landlock it did not read it either"
+else ok "OC-16" "process.run's command is confined; without Landlock it reads"; fi
+
+# --- OC-17 operator prerequisite --------------------------------------------------------------------------
+D="$W/o17"; proj "$D" "$VAULT_FS"
+cat > "$D/prereq.sh" <<EOF
+#!/bin/sh
+cat "$D/vault/s.txt" > "$D/out/prereq.txt"
+EOF
+chmod +x "$D/prereq.sh"
+cat > "$D/govern.json" <<EOF
+{"version": "5.0", "mode": "enforce", "security": {"sandbox_level": "elevated"},
+ "capabilities": {"shell": {"enabled": true}, "filesystem": $VAULT_FS},
+ "prerequisites": {"enabled": true, "checks": [
+   {"type": "command", "name": "/bin/sh $D/prereq.sh", "required": "exists", "level": "advisory"}]}}
+EOF
+printf 'main {\n    print("RAN-o17")\n}\n' > "$D/p.naab"
+run "$D" p.naab
+if grep -qF "$TOKEN" "$D/out/prereq.txt" 2>/dev/null; then ok "OC-17" "an operator's prerequisite command is not confined (it read the blocked file)"
+else bad "OC-17" "an operator's prerequisite command was confined" "$OUT"; fi
+
+# --- OC-18 RunStart and the load line ------------------------------------------------------------------------
+D="$W/o18"; proj "$D" '{"mode": "write"}' ', "telemetry": {"enabled": true, "output_file": "t.jsonl"}'
+# telemetry is top level, not under capabilities
+cat > "$D/govern.json" <<'EOF'
+{"version": "5.0", "mode": "enforce", "security": {"sandbox_level": "elevated"},
+ "capabilities": {"shell": {"enabled": true}, "filesystem": {"mode": "write"}},
+ "telemetry": {"enabled": true, "output_file": "out/t.jsonl"}}
+EOF
+printf 'main {\n    print("RAN-o18")\n}\n' > "$D/p.naab"
+run "$D" p.naab
+if has "OS confinement: Landlock ABI $ABI" && grep -q "\"confinement\":\"Landlock ABI $ABI\"" "$D/out/t.jsonl" 2>/dev/null; then
+    ok "OC-18" "the load line and RunStart name Landlock ABI $ABI"
+else bad "OC-18" "the load line or RunStart lacks the confinement" "$OUT"; fi
+if [ "$HAVE_CTL" = 1 ]; then
+    rm -f "$D/out/t.jsonl"; runnl "$D" p.naab
+    if has "OS confinement: not available" && grep -q '"confinement":"not available"' "$D/out/t.jsonl" 2>/dev/null; then
+        ok "OC-18c" "CONTROL: without Landlock both say \"not available\""
+    else bad "OC-18c" "without Landlock the report does not say not available" "$OUT"; fi
+fi
+
+# --- OC-19 CONTRA-013 text ------------------------------------------------------------------------------------
+D="$W/o19"; proj "$D" "$VAULT_FS"
+printf 'main {\n    print("RAN-o19")\n}\n' > "$D/p.naab"
+run "$D" p.naab
+if has "applied by the operating system (Linux Landlock)"; then ok "OC-19" "CONTRA-013 says the path rules reach a separate-process block"
+else bad "OC-19" "CONTRA-013 does not say Landlock applies" "$OUT"; fi
+if [ "$HAVE_CTL" = 1 ]; then
+    runnl "$D" p.naab
+    if has "No operating-system path enforcement is implemented"; then ok "OC-19c" "CONTROL: without Landlock, CONTRA-013 keeps the old text"
+    else bad "OC-19c" "without Landlock, CONTRA-013 does not keep the old text" "$OUT"; fi
+fi
+
+# --- OC-R a role's and a function's FS_WRITE grant reach the child ----------------------------------------------
+# process.run's child writes out/m. Without FS_WRITE in the role's (or the
+# function's) allowed_actions, file.write is refused in NAAb; the child is now
+# refused the same way. Controls: the same grant without Landlock writes, and
+# the grant with FS_WRITE writes under Landlock (the pair differs in FS_WRITE).
+TOUCH="$(command -v touch)"
+oc_r() {  # ID CAPS_TAIL AGENTS_TAIL PROGRAM ARGS... -> MADE_S MADE_C
+    local id="$1" caps="$2" agents="$3" prog="$4"; shift 4
+    local d="$W/r_$id"; rm -rf "${d:?}"; mkdir -p "$d/out"
+    cat > "$d/govern.json" <<EOF
+{"version": "5.0", "mode": "enforce", "security": {"sandbox_level": "elevated"},
+ "capabilities": {"shell": {"enabled": true}, "filesystem": {"mode": "write"}$caps}$agents}
+EOF
+    printf '%s\n' "$prog" > "$d/p.naab"
+    OUT="$(cd "$d" && timeout 120 "$NAAB" run "$@" p.naab 2>&1)"; RC=$?
+    MADE_S=no; [ -e "$d/out/m" ] && MADE_S=yes; rm -f "$d/out/m"
+    MADE_C=skip
+    if [ "$HAVE_CTL" = 1 ]; then
+        (cd "$d" && timeout 120 python3 "$NOLL" "$NAAB" run "$@" p.naab >/dev/null 2>&1)
+        MADE_C=no; [ -e "$d/out/m" ] && MADE_C=yes; rm -f "$d/out/m"
+    fi
+}
+RUN_T="use process
+main {
+    let r = process.run(\"$TOUCH\", [\"out/m\"])
+    print(\"RAN-oR\")
+}"
+FN_T="use process
+fn spawn() {
+    let r = process.run(\"$TOUCH\", [\"out/m\"])
+    return 0
+}
+main { spawn()
+    print(\"RAN-oR\") }"
+oc_r_judge() {  # ID WHAT  (after oc_r of the subject; CTL_W = the FS_WRITE control's MADE_S)
+    if ! has "RAN-oR"; then bad "$1" "the program did not run (rc=$RC)" "$OUT"
+    elif [ "$MADE_S" = yes ]; then bad "$1" "$2: the child wrote under Landlock without FS_WRITE" "$OUT"
+    elif [ "$MADE_C" = no ]; then unm "$1" "control: without Landlock the child did not write either"
+    elif [ "$CTL_W" != yes ]; then bad "$1" "CONTROL: with FS_WRITE granted the child could not write" "$OUT"
+    else ok "$1" "$2: no FS_WRITE, the child cannot write; with FS_WRITE, or without Landlock, it does"; fi
+}
+oc_r R1w "" ', "agents": {"worker": {"allowed_actions": ["FS_READ", "FS_WRITE", "SHELL_EXEC"]}}' "$RUN_T" --agent-id worker
+CTL_W="$MADE_S"
+oc_r R1 "" ', "agents": {"worker": {"allowed_actions": ["FS_READ", "SHELL_EXEC"]}}' "$RUN_T" --agent-id worker
+oc_r_judge "OC-R1" "a role's allowed_actions"
+oc_r R2w ', "functions": {"level": "hard", "default": {"allowed_actions": ["FS_READ", "FS_WRITE", "SHELL_EXEC"]}}' "" "$FN_T"
+CTL_W="$MADE_S"
+oc_r R2 ', "functions": {"level": "hard", "default": {"allowed_actions": ["FS_READ", "SHELL_EXEC"]}}' "" "$FN_T"
+oc_r_judge "OC-R2" "a function's allowed_actions"
+
+# --- OC-T a child that cannot create files in TMPDIR gets a private one ---------------------------------------------
+# TMPDIR is the project root, which holds govern.json, so under decision 3 a
+# child cannot create a file there. The parent makes a naab_ctmp_ directory
+# inside it for the child, and removes it when the child is done. Both spawn
+# paths: process.run (one-shot) and <<sh>> (persistent). Control: with a
+# writable TMPDIR the child keeps it and no private directory is made.
+D="$W/oT"; proj "$D" '{"mode": "write"}'
+cat > "$D/p.naab" <<'EOF'
+use process
+main {
+    let r = process.run("sh", ["-c", "echo T1=$TMPDIR; f=$(mktemp) && echo MK1-OK; rm -f \"$f\""])
+    print(r["stdout"])
+    let s = <<sh
+echo "T2=$TMPDIR"
+f=$(mktemp) && echo MK2-OK; rm -f "$f"
+>>
+    print(s)
+}
+EOF
+OUT="$(cd "$D" && TMPDIR="$D" timeout 120 "$NAAB" p.naab 2>&1)"; RC=$?
+LEFT="$(find "$D" -maxdepth 1 -name 'naab_ctmp_*' | head -3)"
+if has "T1=$D/naab_ctmp_" && has "MK1-OK" && has "T2=$D/naab_ctmp_" && has "MK2-OK" && [ -z "$LEFT" ]; then
+    ok "OC-T" "a child that cannot create in TMPDIR gets a private naab_ctmp_ one (one-shot and persistent), removed afterwards"
+else bad "OC-T" "private TMPDIR: not given, not usable, or left behind (left: ${LEFT:-none})" "$OUT"; fi
+mkdir -p "$W/tmpok"
+OUT="$(cd "$D" && TMPDIR="$W/tmpok" timeout 120 "$NAAB" p.naab 2>&1)"; RC=$?
+LEFT="$(find "$W/tmpok" "$D" -maxdepth 1 -name 'naab_ctmp_*' | head -3)"
+if has "T1=$W/tmpok" && has "MK1-OK" && has "T2=$W/tmpok" && has "MK2-OK" && [ -z "$LEFT" ]; then
+    ok "OC-Tc" "CONTROL: a writable TMPDIR is kept, and no private directory is made"
+else bad "OC-Tc" "a writable TMPDIR was replaced, or a private one made" "$OUT"; fi
+
+# --- OC-L every installed language -----------------------------------------------------------------------------
+lang_arm() {  # NAME TAG TOOL BODY  (the body prints RAN-<NAME> and, if it can read the blocked file, its token)
+    local name="$1" tag="$2" tool="$3" body="$4"
+    if ! command -v "$tool" >/dev/null 2>&1; then unm "OC-L-$name" "$tool not installed"; return; fi
+    local d="$W/l_$name"; proj "$d" "$VAULT_FS"
+    printf 'main {\n    let r = <<%s\n%s\n>>\n    print(r)\n}\n' "$tag" "$body" > "$d/p.naab"
+    run "$d" p.naab; local s_out="$OUT"
+    local c_out=""
+    if [ "$HAVE_CTL" = 1 ]; then runnl "$d" p.naab; c_out="$OUT"; fi
+    OUT="$s_out"
+    if ! has "RAN-$name"; then bad "OC-L-$name" "the $name block did not run under Landlock" "$s_out"
+    elif has "$TOKEN"; then bad "OC-L-$name" "a $name block read a blocked file under Landlock" "$s_out"
+    elif [ "$HAVE_CTL" = 1 ] && ! grep -qF "$TOKEN" <<<"$c_out"; then unm "OC-L-$name" "control: without Landlock it did not read it either"
+    else ok "OC-L-$name" "$name: ran, the blocked file refused; without Landlock it reads it"; fi
+}
+lang_arm php php php 'echo "RAN-"."php\n"; $s=@file_get_contents("vault/s.txt"); if ($s!==false) echo $s;'
+lang_arm ruby ruby ruby 'puts "RAN-"+"ruby"
+begin; puts File.read("vault/s.txt"); rescue; end'
+lang_arm node node node 'console.log("RAN-"+"node"); try { console.log(require("fs").readFileSync("vault/s.txt", "utf8")) } catch (e) {}'
+lang_arm ts typescript tsx 'console.log("RAN-"+"ts"); try { console.log(require("fs").readFileSync("vault/s.txt", "utf8")) } catch (e) {}'
+lang_arm go go go "package main
+import (\"fmt\"; \"os\")
+func main() { fmt.Println(\"RAN-\" + \"go\"); if b, err := os.ReadFile(\"$W/l_go/vault/s.txt\"); err == nil { fmt.Print(string(b)) } }"
+lang_arm rust rust rustc "fn main() { println!(\"{}{}\", \"RAN-\", \"rust\"); if let Ok(s) = std::fs::read_to_string(\"$W/l_rust/vault/s.txt\") { print!(\"{}\", s); } }"
+lang_arm cpp cpp g++ "#include <cstdio>
+int main() { std::printf(\"%s%s\\n\", \"RAN-\", \"cpp\"); if (std::FILE* f = std::fopen(\"$W/l_cpp/vault/s.txt\", \"r\")) { char b[64] = {0}; std::fgets(b, 63, f); std::fputs(b, stdout); std::fclose(f); } return 0; }"
+lang_arm csharp csharp mcs "using System; class P { static void Main() { Console.WriteLine(\"RAN-\" + \"csharp\"); try { Console.Write(System.IO.File.ReadAllText(\"$W/l_csharp/vault/s.txt\")); } catch (Exception) {} } }"
+lang_arm nim nim nim "echo \"RAN-\" & \"nim\"
+try:
+  echo readFile(\"$W/l_nim/vault/s.txt\")
+except: discard"
+lang_arm zig zig zig "const std = @import(\"std\");
+pub fn main() !void {
+    std.debug.print(\"{s}{s}\\n\", .{\"RAN-\", \"zig\"});
+    if (std.fs.cwd().openFile(\"$W/l_zig/vault/s.txt\", .{})) |f| {
+        defer f.close();
+        var buf: [64]u8 = undefined;
+        const n = f.read(&buf) catch 0;
+        std.debug.print(\"{s}\", .{buf[0..n]});
+    } else |_| {}
+}"
+
+echo ""
+echo "Results: $PASS passed, $FAIL failed, $UNM unmeasurable"
+[ "$FAIL" -eq 0 ]

@@ -40,9 +40,14 @@ fail() { FAIL_COUNT=$((FAIL_COUNT + 1)); TOTAL=$((TOTAL + 1)); echo -e "  ${RED}
 skip() { SKIP_COUNT=$((SKIP_COUNT + 1)); TOTAL=$((TOTAL + 1)); echo -e "  ${YELLOW}SKIP${NC} [$1] $2"; }
 
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+# Mid-run config swaps go through an EXTERNAL operator (config_swap.sh): under
+# Linux Landlock (Bundle 24 PR 3) the program's <<shell>> child cannot write
+# govern.json, which these arms used to do from inside the program.
+source "$SCRIPT_DIR/../helpers/config_swap.sh"
 setup_isolated_trust
 STUB_PID=""
 cleanup() {
+    stop_swap_operators
     [ -n "$STUB_PID" ] && kill "$STUB_PID" 2>/dev/null
     teardown_isolated_trust
     rm -rf "$TEST_TMP"
@@ -230,8 +235,8 @@ main {
     let r1 = agent.send(h, "hello")
     let _ = <<shell
 sleep 1.2
-printf '%s' "$NAAB_PRESIGNED_JSON" > govern.json
-printf '%s' "$NAAB_PRESIGNED_SIG" > govern.json.sig
+eval "$NAAB_SWAP_FN"
+naab_swap_text "$NAAB_PRESIGNED_JSON" "$NAAB_PRESIGNED_SIG"
 >>
     try {
         let r2 = agent.send(h, "bye")
@@ -243,6 +248,7 @@ printf '%s' "$NAAB_PRESIGNED_SIG" > govern.json.sig
 NAABEOF
 
 sign_govern "$WDIR"
+start_swap_operator "$WDIR"
 OUTPUT=$(cd "$WDIR" && timeout 60s "$NAAB" test.naab 2>"$WDIR/stderr.txt") || true
 stop_stub
 
@@ -303,8 +309,8 @@ main {
     let r1 = agent.send(h, "hello")
     let _ = <<shell
 sleep 1.2
-printf '%s' "$NAAB_PRESIGNED_JSON" > govern.json
-printf '%s' "$NAAB_PRESIGNED_SIG" > govern.json.sig
+eval "$NAAB_SWAP_FN"
+naab_swap_text "$NAAB_PRESIGNED_JSON" "$NAAB_PRESIGNED_SIG"
 >>
     try {
         let r2 = agent.send(h, "bye")
@@ -316,6 +322,7 @@ printf '%s' "$NAAB_PRESIGNED_SIG" > govern.json.sig
 NAABEOF
 
 sign_govern "$WDIR"
+start_swap_operator "$WDIR"
 OUTPUT=$(cd "$WDIR" && timeout 60s "$NAAB" test.naab 2>"$WDIR/stderr.txt") || true
 stop_stub
 
@@ -374,8 +381,8 @@ main {
 
     let _ = <<shell
 sleep 1.2
-printf '%s' "$NAAB_PRESIGNED_JSON" > govern.json
-printf '%s' "$NAAB_PRESIGNED_SIG" > govern.json.sig
+eval "$NAAB_SWAP_FN"
+naab_swap_text "$NAAB_PRESIGNED_JSON" "$NAAB_PRESIGNED_SIG"
 >>
     let r2 = agent.send(h, "more")
     r2 = agent.send(h, "and more")
@@ -387,6 +394,7 @@ printf '%s' "$NAAB_PRESIGNED_SIG" > govern.json.sig
 NAABEOF
 
 sign_govern "$WDIR"
+start_swap_operator "$WDIR"
 OUTPUT=$(cd "$WDIR" && timeout 90s "$NAAB" test.naab 2>"$WDIR/stderr.txt") || true
 stop_stub
 

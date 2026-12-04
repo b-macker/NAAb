@@ -34,8 +34,11 @@
 #   RC-10   CONTROL: the program can still READ a cache entry
 #   RC-11   CONTROL: a .naab_cache/ that is not beside govern.json is an
 #           ordinary directory (the protection is the engine's directory only)
-#   RC-12   PINNED, not endorsed: a <<sh>> block's write lands -- subprocess
-#           languages are outside path policy (CONTRA-013)
+#   RC-12   a <<sh>> block's write into the cache: refused where Landlock
+#           confines the child (Bundle 24 PR 3); the block itself ran
+#   RC-12n  PINNED, not endorsed: without Landlock (tools/oscage/no_landlock.py)
+#           the same write lands -- a subprocess language is outside path
+#           policy there (CONTRA-013). Also RC-12's matched control.
 #
 # Kill table (each mutant rebuilt, suite re-run; observed 2026-11-15):
 #   the write check removed                        -> RC-01 .. RC-09 red
@@ -59,6 +62,7 @@ unm()  { UNM=$((UNM+1));  echo "  UNMEASURABLE [$1] $2"; }
 
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
 source "$SCRIPT_DIR/../helpers/native_path.sh"   # RC-04 hands the binary an absolute path
+source "$SCRIPT_DIR/../helpers/landlock.sh"      # RC-12 is measured with and without Landlock
 setup_isolated_trust          # unsigned configs; exit 3 must mean the gate
 cleanup() { teardown_isolated_trust; [ -n "${RC_KEEP:-}" ] || rm -rf "$TEST_TMP"; }
 trap cleanup EXIT
@@ -213,13 +217,38 @@ if [ "$SHELL_OK" = 1 ]; then
  "security": {"sandbox_level": "unrestricted"},
  "capabilities": {"filesystem": {"mode": "write"}, "shell": {"enabled": true}}}
 EOF
-    run "$d" 'main { <<sh
-echo SH_WROTE > .naab_cache/sh.review.json
->> }'
-    if [ -e "$d/.naab_cache/sh.review.json" ]; then
-        pass RC-12 "PINNED, not endorsed: a <<sh>> write lands (subprocess languages are outside path policy, CONTRA-013)"
+    run "$d" 'main {
+    let r = <<sh
+echo SH_WROTE > .naab_cache/sh.review.json 2>/dev/null
+echo "RAN-""12"
+>>
+    print(r)
+}'
+    S_RAN=no; grep -q RAN-12 <<<"$OUT" && S_RAN=yes
+    S_WROTE=no; [ -e "$d/.naab_cache/sh.review.json" ] && S_WROTE=yes; rm -f "$d/.naab_cache/sh.review.json"
+    S_OUT="$OUT"
+    C_WROTE=skip
+    if ll_control_usable "$NAAB"; then
+        OUT="$(cd "$d" && python3 "$LL_NOLL" "$NAAB" run p.naab 2>&1)"; RC=$?
+        C_WROTE=no; [ -e "$d/.naab_cache/sh.review.json" ] && C_WROTE=yes
+    fi
+    if [ "$C_WROTE" = yes ]; then
+        pass RC-12n "PINNED, not endorsed: without Landlock a <<sh>> write lands (CONTRA-013)"
+    elif [ "$C_WROTE" = no ]; then
+        fail RC-12n "the pinned limit changed: without Landlock a <<sh>> write no longer lands -- confirm and update this arm" "rc=$RC"
     else
-        fail RC-12 "the pinned limit changed: a <<sh>> write no longer lands -- confirm and update this arm" "rc=$RC"
+        unm RC-12n "no_landlock.py cannot remove Landlock here"
+    fi
+    if [ -z "$(ll_abi "$NAAB")" ]; then
+        unm RC-12 "no Landlock on this machine: the write lands, as RC-12n pins"
+    elif [ "$S_RAN" != yes ]; then
+        fail RC-12 "the <<sh>> block did not run" "$(tail -3 <<<"$S_OUT" | tr '\n' ' ' | cut -c1-240)"
+    elif [ "$S_WROTE" = yes ]; then
+        fail RC-12 "a <<sh>> block wrote into the governance cache under Landlock"
+    elif [ "$C_WROTE" != yes ]; then
+        unm RC-12 "the refusal is not shown to be Landlock's: the control did not write either"
+    else
+        pass RC-12 "a <<sh>> block's write into the cache is refused under Landlock (it ran); without it the write lands"
     fi
 else
     unm RC-12 "no shell executor here"

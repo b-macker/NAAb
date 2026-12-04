@@ -74,6 +74,10 @@ source "$SCRIPT_DIR/../helpers/stub_platform.sh"
 skip_if_no_stub_support "test_bounded_healing.sh"
 source "$SCRIPT_DIR/../helpers/stub_launch.sh"
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+# Mid-run config swaps go through an EXTERNAL operator (config_swap.sh): under
+# Linux Landlock (Bundle 24 PR 3) the program's <<shell>> child cannot write
+# govern.json, which these arms used to do from inside the program.
+source "$SCRIPT_DIR/../helpers/config_swap.sh"
 setup_isolated_trust
 
 NAAB="$SCRIPT_DIR/../../build/naab-lang"
@@ -89,7 +93,7 @@ fi
 # so consulting it needs no Termux-specific branch at all.
 _SYSTMP="${TMPDIR:-/tmp}"
 W="${_SYSTMP}/bounded-heal-$$"
-trap 'stop_stub; teardown_isolated_trust; [ -n "${KEEP_TMP:-}" ] || rm -rf "$W"' EXIT
+trap 'stop_stub; stop_swap_operators; teardown_isolated_trust; [ -n "${KEEP_TMP:-}" ] || rm -rf "$W"' EXIT
 mkdir -p "$W"
 
 "$NAAB" --keygen "$W/key.pem" >/dev/null 2>&1
@@ -357,12 +361,13 @@ main {
     let r1 = agent.send(h, "hello")
     let _ = <<shell
 sleep 1.2
-printf '%s' "$NAAB_PRESIGNED_JSON" > govern.json
-printf '%s' "$NAAB_PRESIGNED_SIG" > govern.json.sig
+eval "$NAAB_SWAP_FN"
+naab_swap_text "$NAAB_PRESIGNED_JSON" "$NAAB_PRESIGNED_SIG"
 >>
     try { let r2 = agent.send(h, "bye") } catch (e) { print("BLOCKED") }
 }
 NEOF
+    start_swap_operator "$dir"
     (cd "$dir" && timeout 90s "$NAAB" t.naab >/dev/null 2>"$dir/stderr.txt") || true
     cat "$dir/stderr.txt" 2>/dev/null
 }

@@ -308,7 +308,11 @@ fi
 export NAAB_SIGNING_KEY="$WDIR/k.pem"
 sign_dir() { (cd "$1" && "$NAAB" --sign-governance >/dev/null 2>&1); }
 reload_prog() {  # $1 = dir, $2 = do_swap (1/0)
-    local d="$1" marker="$1/marker_reload.txt" swap_line=""
+    # The marker goes in out/: the signed audit config is raised to enforce (F3),
+    # and under Landlock (Bundle 24 PR 3, decision 3) a child cannot create a
+    # file beside govern.json, which would read the control as refused.
+    local d="$1" marker="$1/out/marker_reload.txt" swap_line=""
+    mkdir -p "$d/out"
     rm -f "$marker"
     [ "$2" = 1 ] && swap_line="_swap(\"$WDIR/rl_next/govern.json.sig\", \"$d/govern.json.sig\")
 _swap(\"$WDIR/rl_next/govern.json\", \"$d/govern.json\")"

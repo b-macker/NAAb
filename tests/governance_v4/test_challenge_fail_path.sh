@@ -53,9 +53,14 @@ skip() { SKIP_COUNT=$((SKIP_COUNT + 1)); echo -e "  ${YELLOW}SKIP${NC} [$1] $2";
 source "$SCRIPT_DIR/../helpers/stub_platform.sh"
 skip_if_no_stub_support "test_challenge_fail_path.sh"
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+# Mid-run config swaps go through an EXTERNAL operator (config_swap.sh): under
+# Linux Landlock (Bundle 24 PR 3) the program's <<shell>> child cannot write
+# govern.json, which these arms used to do from inside the program.
+source "$SCRIPT_DIR/../helpers/config_swap.sh"
 setup_isolated_trust
 STUB_PID=""
 cleanup() {
+    stop_swap_operators
     [ -n "$STUB_PID" ] && kill "$STUB_PID" 2>/dev/null
     teardown_isolated_trust
     rm -rf "$TEST_TMP"
@@ -379,13 +384,14 @@ main {
     let r1 = agent.send(h, "implement add")
     let _ = <<shell
 sleep 1.2
-printf '%s' "$NAAB_LOOSE_E_JSON" > govern.json
-printf '%s' "$NAAB_LOOSE_E_SIG" > govern.json.sig
+eval "$NAAB_SWAP_FN"
+naab_swap_text "$NAAB_LOOSE_E_JSON" "$NAAB_LOOSE_E_SIG"
 >>
     let r2 = agent.send(h, "implement subtract")
     print("DONE")
 }
 EOF
+start_swap_operator "$WDIR"
 OUT=$(cd "$WDIR" && timeout 40s "$NAAB" test.naab 2>"$WDIR/stderr.txt") || true
 stop_stub
 if grep -q "ratchet violation" "$WDIR/stderr.txt" 2>/dev/null && grep -q "max_challenge_failures" "$WDIR/stderr.txt" 2>/dev/null; then
@@ -566,13 +572,14 @@ main {
     let r1 = agent.send(h, "implement divide")
     let _ = <<shell
 sleep 1.2
-printf '%s' "$NAAB_LOOSE_G_JSON" > govern.json
-printf '%s' "$NAAB_LOOSE_G_SIG" > govern.json.sig
+eval "$NAAB_SWAP_FN"
+naab_swap_text "$NAAB_LOOSE_G_JSON" "$NAAB_LOOSE_G_SIG"
 >>
     let r2 = agent.send(h, "fix the divide operation")
     print("DONE")
 }
 EOF
+start_swap_operator "$WDIR"
 OUT=$(cd "$WDIR" && timeout 40s "$NAAB" test.naab 2>"$WDIR/stderr.txt") || true
 stop_stub
 if grep -q "ratchet violation" "$WDIR/stderr.txt" 2>/dev/null && grep -q "step_up_on_inadmissible" "$WDIR/stderr.txt" 2>/dev/null; then

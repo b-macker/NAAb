@@ -5,7 +5,14 @@
 #include "naab/interpreter.h"  // For Value definition
 #include "naab/sandbox.h"      // For security sandbox
 #include "naab/resource_limits.h"
-#include "naab/subprocess_helpers.h"  // buildChildEnvironment(), execCandidates(), currentEnvScrubPolicy()
+#include "naab/subprocess_helpers.h"
+#include <memory>
+#include <map>
+#include <filesystem>
+#include "naab/scoped_temp_dir.h"
+#include "naab/exit_cleanup.h"  // the private TMPDIR outlives this object at _exit()
+#include "naab/paths.h"
+#include "naab/governance.h"  // buildChildEnvironment(), execCandidates(), currentEnvScrubPolicy()
 #include <cstring>       // For strerror
 #include <cerrno>        // For errno
 #include <climits>       // For INT_MIN, INT_MAX
@@ -37,6 +44,7 @@ PersistentProcessExecutor::PersistentProcessExecutor(
 }
 
 PersistentProcessExecutor::~PersistentProcessExecutor() {
+    naab::forgetDirAtExit(child_tmp_dir_);  // child_tmp_'s destructor removes it
     // NOTE: Do NOT call stop() here — it calls getExitCommand() which is
     // pure virtual. By the time the base destructor runs, the derived class
     // is already destroyed. Derived classes must call stop() in their own
@@ -63,6 +71,34 @@ bool PersistentProcessExecutor::start() {
         return true;
     }
 
+    // OS confinement (Bundle 24 PR 3): built here, applied in the child below.
+    // This child serves every block of the run, and Landlock cannot change a
+    // running process's rules: its digest is kept, and the child restarted
+    // when a later block's rules differ (a file NAAb created where the child
+    // holds no right of its own). Built before the pipes exist: a refusal throws
+    // with nothing to clean up, and the child is never started.
+    naab::forgetDirAtExit(child_tmp_dir_);  // removed by the reset below
+    child_tmp_.reset();
+    child_tmp_dir_.clear();
+    SubprocessContainment confine_spec;
+    if (childConfinementApplies()) {
+        auto* engine = governance::GovernanceEngine::getCurrent();
+        const std::string base_tmp = naab::paths::temp_dir();
+        if (engine && !engine->childMayCreateIn(base_tmp)) {
+            child_tmp_ = std::make_unique<ScopedTempDir>(std::filesystem::path(base_tmp), "naab_ctmp_");
+            if (child_tmp_->valid()) {
+                child_tmp_dir_ = child_tmp_->path().string();
+                confine_spec.confine_write.push_back(child_tmp_dir_);
+                // This executor serves the whole run, so it is never destroyed
+                // before the CLI's _exit(): the exit path removes the directory.
+                naab::removeDirAtExit(child_tmp_dir_);
+            }
+        }
+    }
+    PreparedConfinement confinement = prepareChildConfinement(&confine_spec);
+    confine_digest_ = confinement.digest;
+    const int confine_fd = confinement.ruleset.fd();
+
     // Create 3 pipes: stdin, stdout, stderr
     int stdin_pipe[2];   // [0]=read (child), [1]=write (parent)
     int stdout_pipe[2];  // [0]=read (parent), [1]=write (child)
@@ -87,7 +123,13 @@ bool PersistentProcessExecutor::start() {
     const SubprocessContainment env_containment =
         SubprocessContainment::fromCurrentSandbox(command_);
     const EnvScrubPolicy env_policy = currentEnvScrubPolicy(EnvScrubScope::Program);
-    const std::vector<std::string> env_strings = buildChildEnvironment(env_policy, &env_containment);
+    // Bundle 24 PR 3: as for a one-shot child, a confined child that cannot
+    // create files directly in its TMPDIR (a project inside TMPDIR) gets a
+    // private one, which lives as long as the child.
+    std::map<std::string, std::string> tmp_override;
+    if (!child_tmp_dir_.empty()) tmp_override["TMPDIR"] = child_tmp_dir_;
+    const std::vector<std::string> env_strings = buildChildEnvironment(
+        env_policy, &env_containment, tmp_override.empty() ? nullptr : &tmp_override);
     // Recorded from the same policy the environment was built from, so a
     // reload landing between the two cannot make them disagree.
     env_policy_key_ = childEnvPolicyKey(env_policy, &env_containment);
@@ -131,6 +173,11 @@ bool PersistentProcessExecutor::start() {
         close(stdin_pipe[0]);
         close(stdout_pipe[1]);
         close(stderr_pipe[1]);
+
+        if (confine_fd >= 0) {
+            const int lerr = naab::oscage::applyInChild(confine_fd);
+            if (lerr != 0) naab::oscage::exitUnconfined(lerr);
+        }
 
         // As execvp() would, but with the environment built above: try each
         // PATH candidate in turn (argv/envp were prepared before fork()).
@@ -344,6 +391,15 @@ interpreter::NaabVal PersistentProcessExecutor::executeWithReturn(
                        "during the run, so state kept from earlier {} blocks is gone\n",
                        language_id_, language_id_);
             restart();
+        } else if (!now_key.empty()) {
+            const std::string now_digest = prepareChildConfinement(nullptr, /*build=*/false).digest;
+            if (now_digest != confine_digest_) {
+                fmt::print(stderr,
+                           "[governance] Restarted the {} process: what it may touch on disk "
+                           "changed during the run, so state kept from earlier {} blocks is gone\n",
+                           language_id_, language_id_);
+                restart();
+            }
         }
     }
 

@@ -25,7 +25,25 @@
 #                                        # convention the .sig goes first
 #
 # The request travels through marker files in the program's cwd (the run dir),
-# which every fixture's path policy permits.
+# which every fixture's path policy permits -- for NAAb and embedded Python.
+#
+# A <<shell>> block (or any separate-process language) asks through .swapq/
+# instead, a subdirectory the operator makes: under Linux Landlock (Bundle 24
+# PR 3, decision 3) a confined child cannot create a file in a directory that
+# holds govern.json, so it cannot write the run dir's own marker files. The
+# block defines the request function from $NAAB_SWAP_FN (exported below, so a
+# quoted heredoc can use it) and calls it:
+#
+#   <<shell
+#   eval "$NAAB_SWAP_FN"
+#   naab_swap /abs/next/govern.json.sig govern.json.sig /abs/next/govern.json govern.json
+#   >>
+#
+# Each SRC is absolute; each DST is relative to the block's cwd (the run dir).
+# naab_swap returns non-zero if the operator did not answer within 60 s.
+# naab_swap_text JSON SIG stages the text of a config and its signature in
+# .swapq/ and installs both the same way (for a config the test presigned and
+# handed to the program through the environment).
 
 # Operators are tracked in FILES, not a shell variable: callers commonly start
 # one inside $( ... ), a subshell whose variables die with it, and an operator
@@ -59,10 +77,12 @@ start_swap_operator() {  # $1 = directory the program runs in
         read -r old < "$d/.swap_operator.pid" && _swap_kill "$old"
     fi
     rm -f "$d/.swap_req" "$d/.swap_req.ready" "$d/.swap_done"
+    rm -rf "${d:?}/.swapq"; mkdir -p "$d/.swapq"
     (
         end=$((SECONDS + 180))
         while [ "$SECONDS" -lt "$end" ]; do
-            if [ -f "$d/.swap_req.ready" ]; then
+            for q in "$d" "$d/.swapq"; do
+            if [ -f "$q/.swap_req.ready" ]; then
                 # Precaution, not a measured fix. A reload that fires between
                 # the two files sees new content under the old .sig and is
                 # rejected; that rejection is NOT cached (cd70a29b: the mtime is
@@ -72,16 +92,36 @@ start_swap_operator() {  # $1 = directory the program runs in
                 # lands last, by rename (atomic within a directory).
                 while IFS=$'\t' read -r s t; do
                     case "$t" in */govern.json|govern.json) ;; *) [ -n "$s" ] && cp "$s" "$t" ;; esac
-                done < "$d/.swap_req"
+                done < "$q/.swap_req"
                 while IFS=$'\t' read -r s t; do
                     case "$t" in */govern.json|govern.json) cp "$s" "$t.swaptmp" && mv -f "$t.swaptmp" "$t" ;; esac
-                done < "$d/.swap_req"
-                rm -f "$d/.swap_req" "$d/.swap_req.ready"
-                touch "$d/.swap_done"
+                done < "$q/.swap_req"
+                rm -f "$q/.swap_req" "$q/.swap_req.ready"
+                touch "$q/.swap_done"
             fi
+            done
             sleep 0.05
         done
     ) >/dev/null 2>&1 &
     echo "$!" > "$d/.swap_operator.pid"
     echo "$!" >> "$(_swap_registry)"
 }
+
+# The shell side of the .swapq/ protocol (see the header). DST is made absolute
+# here because the operator does not run in the program's directory.
+NAAB_SWAP_FN='naab_swap() {
+    rm -f .swapq/.swap_done .swapq/.swap_req.tmp
+    while [ "$#" -ge 2 ]; do
+        printf "%s\t%s\n" "$1" "$PWD/$2" >> .swapq/.swap_req.tmp
+        shift 2
+    done
+    mv .swapq/.swap_req.tmp .swapq/.swap_req && : > .swapq/.swap_req.ready
+    _i=0
+    while [ ! -f .swapq/.swap_done ] && [ "$_i" -lt 1200 ]; do sleep 0.05; _i=$((_i + 1)); done
+    [ -f .swapq/.swap_done ]
+}
+naab_swap_text() {
+    printf "%s" "$1" > .swapq/next.json && printf "%s" "$2" > .swapq/next.sig &&
+        naab_swap "$PWD/.swapq/next.sig" govern.json.sig "$PWD/.swapq/next.json" govern.json
+}'
+export NAAB_SWAP_FN

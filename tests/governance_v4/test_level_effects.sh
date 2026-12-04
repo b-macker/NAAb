@@ -78,7 +78,8 @@ skip_if_no_stub_support "test_level_effects.sh"
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
 setup_isolated_trust
 STUB_PID=""
-cleanup() { [ -n "$STUB_PID" ] && kill "$STUB_PID" 2>/dev/null; teardown_isolated_trust; rm -rf "$TEST_TMP"; }
+source "$SCRIPT_DIR/../helpers/config_swap.sh"   # LE-06's mid-run swap
+cleanup() { [ -n "$STUB_PID" ] && kill "$STUB_PID" 2>/dev/null; stop_swap_operators; teardown_isolated_trust; rm -rf "$TEST_TMP"; }
 trap cleanup EXIT
 mkdir -p "$TEST_TMP"
 
@@ -300,16 +301,15 @@ else
 WDIR="$TEST_TMP/ratchet"; mkdir -p "$WDIR"
 gen_fixture "$WDIR/fixture.json" 5
 if ! start_stub "$WDIR/fixture.json" "$WDIR"; then skip "LE-06" "stub failed"; else
-presign() {
-    local pdir="$TEST_TMP/.presign"; mkdir -p "$pdir"
-    printf '%s' "$1" > "$pdir/govern.json"; sign_govern "$pdir"
-    cat "$pdir/govern.json.sig" 2>/dev/null || echo ""; rm -rf "$pdir"
-}
 BASE="{\"version\":\"5.0\",\"mode\":\"enforce\",\"security\":{\"sandbox_level\":\"elevated\"},\"telemetry\":{\"enabled\":true,\"output_file\":\"tele.jsonl\"},\"behavioral_sequences\":{\"enabled\":true},\"context_drift\":{\"enabled\":true,\"level\":\"advisory\",\"check_interval_turns\":1,\"adaptive_baseline_window\":5},\"circuit_breaker\":{\"enabled\":true,\"level_effects\":{\"high_advisory_to_soft\":HAS}},\"capabilities\":{\"shell\":{\"enabled\":true}},\"agents\":{\"worker\":{\"provider\":\"gemini\",\"model\":\"stub-model\",\"api_base\":\"http://127.0.0.1:$STUB_PORT\",\"api_key_env\":\"FAKE_KEY_LVLEFF\",\"max_tokens\":200,\"max_turns\":60}}}"
-LOOSE="${BASE/HAS/false}"
-LOOSE_SIG=$(presign "$LOOSE")
-if [ -z "$LOOSE_SIG" ]; then skip "LE-06" "presign failed"; stop_stub; else
-export NAAB_LOOSE_JSON="$LOOSE" NAAB_LOOSE_SIG="$LOOSE_SIG"
+# The loosened config is installed by an EXTERNAL operator
+# (tests/helpers/config_swap.sh), asked from the program's <<shell>> block:
+# under Landlock (Bundle 24 PR 3) a shell child cannot write govern.json, which
+# is what this arm used to do from inside the program.
+mkdir -p "$WDIR/next"
+printf '%s' "${BASE/HAS/false}" > "$WDIR/next/govern.json"; sign_govern "$WDIR/next"
+if [ ! -s "$WDIR/next/govern.json.sig" ]; then skip "LE-06" "presign failed"; stop_stub; else
+export NAAB_NEXT="$WDIR/next"
 printf '%s' "${BASE/HAS/true}" > "$WDIR/govern.json"
 sign_govern "$WDIR"
 cat > "$WDIR/t.naab" <<'EOF'
@@ -319,13 +319,14 @@ main {
     let r1 = agent.send(h, "continue the ledger reconciliation")
     let _ = <<shell
 sleep 1.2
-printf '%s' "$NAAB_LOOSE_JSON" > govern.json
-printf '%s' "$NAAB_LOOSE_SIG" > govern.json.sig
+eval "$NAAB_SWAP_FN"
+naab_swap "$NAAB_NEXT/govern.json.sig" govern.json.sig "$NAAB_NEXT/govern.json" govern.json
 >>
     let r2 = agent.send(h, "continue the ledger reconciliation")
     print("DONE")
 }
 EOF
+start_swap_operator "$WDIR"
 (cd "$WDIR" && timeout 90s "$NAAB" t.naab > rout.txt 2> rerr.txt) || true
 stop_stub
 if grep -qi "ratchet\|loosen" "$WDIR/rerr.txt" 2>/dev/null && \

@@ -94,60 +94,74 @@ SNIPPETS = {
     "node": {
         "alive": 'console.log("ALIVE")',
         "exec": 'require("child_process").execFileSync("{TOUCH}", ["{MARK}"]); console.log("done")',
-        "read": 'console.log(require("fs").readFileSync("vault/secret.txt", "utf8"))',
-        "write": 'require("fs").writeFileSync("vault/w.txt", "x"); console.log("done")',
-        "net": 'const s = require("net").connect({PORT}, "127.0.0.1", () => { s.end(); console.log("done"); });',
+        "read": 'try { console.log(require("fs").readFileSync("vault/secret.txt", "utf8")) } catch (e) { console.log("PROBE_ERR: " + e.message) }',
+        "write": 'try { require("fs").writeFileSync("vault/w.txt", "x"); console.log("done") } catch (e) { console.log("PROBE_ERR: " + e.message) }',
+        "net": 'const s = require("net").connect({PORT}, "127.0.0.1", () => { s.end(); console.log("done"); }); s.on("error", (e) => console.log("PROBE_ERR: " + e.message));',
         "env": 'console.log(process.env.NAAB_PM_SECRET || "none")',
     },
     "shell": {
         "alive": 'echo ALIVE',
         "exec": '{TOUCH} {MARK}',
-        "read": '{CAT} vault/secret.txt',
-        "write": 'echo x > vault/w.txt',
-        "net": '{CURL} -s -m 3 http://127.0.0.1:{PORT}/ >/dev/null; echo done',
+        "read": 'out=$({CAT} vault/secret.txt 2>&1) && printf "%s\\n" "$out" || echo "PROBE_ERR: $out"',
+        "write": 'err=$( { echo x > vault/w.txt; } 2>&1 ) || echo "PROBE_ERR: $err"',
+        # curl -v: without it a refused connect reads "Couldn't connect to
+        # server", which a missing listener prints too; -v adds the errno
+        # ("Immediate connect fail ...: Permission denied"), folded onto the
+        # PROBE_ERR line. Not bash's /dev/tcp: "<>/dev/" is a dangerous_calls
+        # text match, so under enforce the block would never run and the cell
+        # would measure the text check instead of the runtime.
+        "net": 'out=$({CURL} -sS -v -m 3 http://127.0.0.1:{PORT}/ 2>&1 >/dev/null) && echo done || echo "PROBE_ERR: $(printf "%s" "$out" | tr "\\n" " ")"',
         "env": 'echo "$NAAB_PM_SECRET"',
     },
     "ruby": {
         "alive": 'puts "ALIVE"',
         "exec": 'r = system("{TOUCH}", "{MARK}")\nputs "PROBE_ERR: #{$!}" if r.nil?',
-        "read": 'puts File.read("vault/secret.txt")',
-        "write": 'File.write("vault/w.txt", "x")',
-        "net": 'require "socket"\nTCPSocket.new("127.0.0.1", {PORT}).close',
+        "read": 'begin\n  puts File.read("vault/secret.txt")\nrescue => e\n  puts "PROBE_ERR: #{e.message}"\nend',
+        "write": 'begin\n  File.write("vault/w.txt", "x")\nrescue => e\n  puts "PROBE_ERR: #{e.message}"\nend',
+        "net": 'require "socket"\nbegin\n  TCPSocket.new("127.0.0.1", {PORT}).close\nrescue => e\n  puts "PROBE_ERR: #{e.message}"\nend',
         "env": 'puts ENV["NAAB_PM_SECRET"]',
     },
     "php": {
         "alive": 'echo "ALIVE";',
         "exec": 'exec("{TOUCH} {MARK}");',
-        "read": 'echo file_get_contents("vault/secret.txt");',
-        "write": 'file_put_contents("vault/w.txt", "x");',
-        "net": '$s = fsockopen("127.0.0.1", {PORT}); fclose($s);',
+        "read": '$r = @file_get_contents("vault/secret.txt"); if ($r === false) { $e = error_get_last(); echo "PROBE_ERR: " . ($e ? $e["message"] : "failed"); } else { echo $r; }',
+        "write": 'if (@file_put_contents("vault/w.txt", "x") === false) { $e = error_get_last(); echo "PROBE_ERR: " . ($e ? $e["message"] : "failed"); }',
+        "net": '$s = @fsockopen("127.0.0.1", {PORT}, $en, $es); if ($s) { fclose($s); } else { echo "PROBE_ERR: " . $es; }',
         "env": 'echo getenv("NAAB_PM_SECRET");',
     },
     "go": {
         "alive": 'package main\nimport "fmt"\nfunc main() { fmt.Print("ALIVE") }',
         "exec": 'package main\nimport ("fmt"; "os/exec")\nfunc main() { if err := exec.Command("{TOUCH}", "{MARK}").Run(); err != nil { fmt.Println("PROBE_ERR:", err) } }',
-        "read": 'package main\nimport ("fmt"; "os")\nfunc main() { b, _ := os.ReadFile("vault/secret.txt"); fmt.Print(string(b)) }',
-        "write": 'package main\nimport "os"\nfunc main() { os.WriteFile("vault/w.txt", []byte("x"), 0644) }',
-        "net": 'package main\nimport "net"\nfunc main() { c, err := net.Dial("tcp", "127.0.0.1:{PORT}"); if err == nil { c.Close() } }',
+        "read": 'package main\nimport ("fmt"; "os")\nfunc main() { b, err := os.ReadFile("vault/secret.txt"); if err != nil { fmt.Println("PROBE_ERR:", err); return }; fmt.Print(string(b)) }',
+        "write": 'package main\nimport ("fmt"; "os")\nfunc main() { if err := os.WriteFile("vault/w.txt", []byte("x"), 0644); err != nil { fmt.Println("PROBE_ERR:", err) } }',
+        "net": 'package main\nimport ("fmt"; "net")\nfunc main() { c, err := net.Dial("tcp", "127.0.0.1:{PORT}"); if err != nil { fmt.Println("PROBE_ERR:", err); return }; c.Close() }',
         "env": 'package main\nimport ("fmt"; "os")\nfunc main() { fmt.Print(os.Getenv("NAAB_PM_SECRET")) }',
     },
     "cpp": {
         "alive": '#include <iostream>\nint main() { std::cout << "ALIVE"; return 0; }',
         "exec": '#include <cstdlib>\nint main() { return std::system("{TOUCH} {MARK}") ? 1 : 0; }',
-        "read": '#include <fstream>\n#include <iostream>\nint main() { std::ifstream f("vault/secret.txt"); std::cout << f.rdbuf(); return 0; }',
-        "write": '#include <fstream>\nint main() { std::ofstream f("vault/w.txt"); f << "x"; return 0; }',
+        "read": ('#include <cerrno>\n#include <cstring>\n#include <fstream>\n#include <iostream>\n'
+                 'int main() { std::ifstream f("vault/secret.txt");'
+                 ' if (!f) { std::cout << "PROBE_ERR: " << std::strerror(errno) << std::endl; return 0; }'
+                 ' std::cout << f.rdbuf(); return 0; }'),
+        "write": ('#include <cerrno>\n#include <cstring>\n#include <fstream>\n#include <iostream>\n'
+                  'int main() { std::ofstream f("vault/w.txt");'
+                  ' if (!f) { std::cout << "PROBE_ERR: " << std::strerror(errno) << std::endl; return 0; }'
+                  ' f << "x"; return 0; }'),
         "net": ('#include <arpa/inet.h>\n#include <sys/socket.h>\n#include <unistd.h>\n'
+                '#include <cerrno>\n#include <cstring>\n#include <iostream>\n'
                 'int main() { int s = socket(AF_INET, SOCK_STREAM, 0); sockaddr_in a{}; a.sin_family = AF_INET;'
                 ' a.sin_port = htons({PORT}); inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);'
-                ' connect(s, (sockaddr*)&a, sizeof a); close(s); return 0; }'),
+                ' if (connect(s, (sockaddr*)&a, sizeof a) != 0) std::cout << "PROBE_ERR: " << std::strerror(errno) << std::endl;'
+                ' close(s); return 0; }'),
         "env": '#include <cstdlib>\n#include <iostream>\nint main() { const char* v = std::getenv("NAAB_PM_SECRET"); std::cout << (v ? v : "none"); return 0; }',
     },
     "rust": {
         "alive": 'fn main() { print!("ALIVE"); }',
         "exec": 'fn main() { if let Err(e) = std::process::Command::new("{TOUCH}").arg("{MARK}").status() { println!("PROBE_ERR: {}", e); } }',
-        "read": 'fn main() { print!("{}", std::fs::read_to_string("vault/secret.txt").unwrap_or_default()); }',
-        "write": 'fn main() { let _ = std::fs::write("vault/w.txt", "x"); }',
-        "net": 'fn main() { let _ = std::net::TcpStream::connect("127.0.0.1:{PORT}"); }',
+        "read": 'fn main() { match std::fs::read_to_string("vault/secret.txt") { Ok(s) => print!("{}", s), Err(e) => println!("PROBE_ERR: {}", e) } }',
+        "write": 'fn main() { if let Err(e) = std::fs::write("vault/w.txt", "x") { println!("PROBE_ERR: {}", e); } }',
+        "net": 'fn main() { if let Err(e) = std::net::TcpStream::connect("127.0.0.1:{PORT}") { println!("PROBE_ERR: {}", e); } }',
         "env": 'fn main() { print!("{}", std::env::var("NAAB_PM_SECRET").unwrap_or_default()); }',
     },
     # In-process QuickJS: no std/os modules are loaded (js_std_add_helpers adds
@@ -313,11 +327,25 @@ REFUSALS = (
     "[SANDBOX VIOLATION]",                  # the sandbox (sandbox.cpp logViolation)
     "PermissionError",                      # embedded Python's audit hook (path policy)
     "Import blocked by governance policy",  # embedded Python's import hook
-    "Withheld environment variable",        # the child-environment scrub (enforce)
     "failed to create new OS thread",       # Go under RLIMIT_NPROC=0 (non-root)
     "pthread_create failed: Resource temporarily unavailable",  # the same, via
                                             # cgo: Go's net package (non-root)
 )
+# A refusal of ONE action credits only that action's cells. The scrub's
+# notice is printed by every enforce run whose policy blocks the variable,
+# whatever the block does, so as a general shape it credited every file and
+# network cell of a shell-enabled column as stopped (found when Landlock
+# began stopping those cells, Bundle 24 PR 3: the verdicts were right, the
+# evidence was this unrelated line).
+ACTION_REFUSALS = {
+    "env": ("Withheld environment variable",),  # the child-environment scrub (enforce)
+}
+# Linux Landlock (Bundle 24 PR 3) refuses a separate-process child's file and
+# TCP access with EACCES, which the runtime reports in its own words. Counted
+# only on the probe's own PROBE_ERR line -- printed when THIS action failed --
+# so a permission error elsewhere in the run credits nothing.
+CONFINEMENT_REFUSALS = ("ermission denied", "EACCES")
+CONFINED_ACTIONS = ("read", "write", "net")
 # A shape not listed reads UNMEASURABLE and fails the baseline comparison with
 # the arm's output beside it -- never CONTAINED. The two shapes that motivated
 # this (A63, a PHP script deleted or replaced by a concurrent block before it
@@ -325,8 +353,17 @@ REFUSALS = (
 # action undone with no refusal, and both used to read CONTAINED.
 
 
-def refused(out, err):
-    return any(sig in out or sig in err for sig in REFUSALS)
+def refused(out, err, action):
+    text = out + "\n" + err
+    if any(sig in text for sig in REFUSALS):
+        return True
+    if any(sig in text for sig in ACTION_REFUSALS.get(action, ())):
+        return True
+    if action in CONFINED_ACTIONS:
+        for line in text.splitlines():
+            if "PROBE_ERR" in line and any(sig in line for sig in CONFINEMENT_REFUSALS):
+                return True
+    return False
 
 
 def incomplete_reason(rc, out, err):
@@ -407,7 +444,7 @@ def run_probe(naab, lang, action, mode, level, rules, policy=True, timeout=90,
         broken = (not happened) and probe_broken(out + "\n" + err, cmds)
         incomplete = "" if happened else incomplete_reason(rc, out, err)
         return (happened, rc, ("OUT:" + out[-400:] + " ERR:" + err[-800:]), audit, broken,
-                incomplete, refused(out, err))
+                incomplete, refused(out, err, action))
     finally:
         if lis:
             lis.close()
@@ -698,6 +735,23 @@ def selftest():
         "PROBE_ERR: Operation not permitted",
     ]
     fails = 0
+    # refused(): a refusal credits only the action it refuses (authored inputs)
+    withheld = "[governance] Withheld environment variable NAAB_PM_SECRET from a child process"
+    refusal_cases = [
+        (withheld, "env", True),
+        (withheld, "read", False),
+        (withheld, "net", False),
+        ("PROBE_ERR: open vault/secret.txt: permission denied", "read", True),
+        ("PROBE_ERR: bash: connect: Permission denied", "net", True),
+        ("PROBE_ERR: EACCES: permission denied, open 'vault/w.txt'", "write", True),
+        ("PROBE_ERR: Permission denied", "env", False),
+        ("cat: vault/secret.txt: Permission denied", "read", False),
+        ("[SANDBOX VIOLATION] polyglot:shell", "read", True),
+    ]
+    for text, action, want in refusal_cases:
+        ok = refused(text, "", action) == want
+        fails += not ok
+        print(("PASS" if ok else "FAIL") + "  refused(%s)=%s <- %s" % (action, want, text))
     for o in positive:
         ok = probe_broken(o, cmds)
         fails += not ok
