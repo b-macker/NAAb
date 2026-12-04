@@ -10,10 +10,13 @@
 # denied -- correctly -- and a <<shell>> cp is no substitute either, because
 # several of these suites test LOOSENING shell, so their base config has it off.
 #
-# The established IN-program route is examples/living-script's operator:
-# process.run("mv", ...) then re-sign, through the governed SYS_EXEC path
-# (cd70a29b records the stale-.sig race it has to step around). It needs
-# capabilities.shell, which these bases switch off, so the swap moves outside.
+# There used to be an IN-program route, examples/living-script's operator:
+# process.run("mv", ...) then re-sign, through the governed SYS_EXEC path. It
+# needed capabilities.shell, which these bases switch off, and under Linux
+# Landlock (Bundle 24 PR 3) a child of the program cannot touch govern.json at
+# all, so living-script's operator moved outside the program too (decision 15,
+# examples/living-script/operator/config_operator.py). cd70a29b records the
+# stale-.sig race every swap steps around: install the .sig first.
 #
 # What these tests model is an operator editing the config of a running
 # program, so that is what this is: a background process outside the program.

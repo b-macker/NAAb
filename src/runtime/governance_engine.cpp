@@ -9029,8 +9029,9 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
                 "paths that file.read() and file.write() are blocked on. The "
                 "embedded Python check does not see a file opened relative to a "
                 "directory descriptor (os.open with dir_fd), a stat of a file, or "
-                "what ctypes or _posixsubprocess do. No operating-system path "
-                "enforcement is implemented";
+                "what ctypes or _posixsubprocess do. No operating-system "
+                "confinement applies here (it needs Linux Landlock ABI 3 or "
+                "later, under mode enforce)";
             c.level = governance::EnforcementLevel::ADVISORY;
             c.resolution =
                 "Treat these rules as covering NAAb code and embedded Python "

@@ -56,10 +56,56 @@
 #   OC-T    a child that cannot create in TMPDIR (the project root) gets a
 #           private naab_ctmp_ one, one-shot and persistent, removed after;
 #           OC-Tc a writable TMPDIR is kept
+#   OC-P    a project-context file that wrote a rule (CLAUDE.md's ban): a
+#           <<sh>> append is refused; controls: file.append is refused (the
+#           file is recorded), without Landlock the append lands
+#   OC-W-*  the same files in a SUBDIRECTORY (an evidence log, a project-context
+#           file, a plugin file): the arms the engine's write-protected list
+#           is load-bearing for; stdlib and no-Landlock controls
+#   OC-LR-* cpp, go, rust compile and run under mode "read" and under
+#           allowed_paths ["./data"] (the compile step's own grants)
 #   OC-L-*  every installed language: blocked read refused, block ran;
 #           control reads it
 #
-# KILL TABLE: filled in after the mutants are run (see the PR body).
+# KILL TABLE (observed 2026-12-04, root, Landlock ABI 7, one run each; each
+# mutant applied to a worktree copy, rebuilt, this suite run against it):
+#   K1  one-shot child not restricted (execute_subprocess_with_pipes)
+#         -> OC-14, OC-16, OC-R1, OC-R2, OC-L- php ts go rust cpp csharp nim zig
+#   K2  persistent child not restricted -> OC-01..OC-04, OC-05b, OC-06, OC-07,
+#         OC-08, OC-12, OC-L-ruby, OC-L-node (and test_path_policy_reach.sh
+#         PR-07, test_evidence_file_protection.sh EV-SH)
+#   K3  no sibling expansion (a decided directory takes one rule) -> OC-01,
+#         OC-03, OC-04, OC-05b, OC-12, OC-13, OC-14, OC-16, OC-T, OC-L-* (10)
+#   K4  decision 11 off (blocked files stop a listing) -> OC-05
+#   K5  CAP_SYS_ADMIN/CAP_PERFMON kept in the child -> OC-08 (as root)
+#   K6  network rule dropped -> OC-06
+#   K7  allowed_ports not granted -> OC-07
+#   K8  persistent child not restarted on a changed policy -> OC-13
+#   K9  compile step without its scratch grant -> OC-LR-* (6); it SURVIVED
+#         until OC-LR existed: every other arm grants TMPDIR anyway
+#   K10 Go builds with the shared GOCACHE -> OC-15
+#   K11 "required" not checked -> OC-09
+#   K12 a misspelt value accepted -> OC-10
+#   K13 an operator prerequisite confined -> SURVIVES, unreachable today:
+#         prerequisites run inside the config load, before the run's engine
+#         is current (main.cpp), so nothing is compiled for them either way
+#         (traced); the guard is defence in depth, OC-17 pins the outcome
+#   K14 audit mode confined -> OC-11
+#   K15 RunStart's confinement field missing -> OC-18, OC-18c
+#   K16 a write need not readable -> OC-LR-*-allow (3); survived until OC-LR
+#   K17 no private TMPDIR for a one-shot child -> OC-T
+#   K18 CONTRA-013 keeps its no-Landlock text -> OC-19
+#   K19 exitProcess() leaves the private TMPDIR -> OC-T, OC-Tc
+#   K20 CONTRA-015's file half ignores the ABI -> test_contra013_reach.sh
+#         CF-01L, CF-01bL
+#   K21 project-context files not write-protected -> OC-W-ctx
+#   K22 evidence logs not write-protected -> OC-W-ev
+#   K23 plugin files and folders not write-protected -> OC-W-plug
+#         K21-K23 SURVIVE OC-P, EV-SH and PW-11, whose files sit beside
+#         govern.json: govern.json's own entry already opens that directory
+#         entry by entry, and each entry is decided by pathPolicyDenial().
+#   K24 .naab_cache not write-protected -> SURVIVES by construction: it always
+#         sits beside govern.json (traced); RC-12 holds through the same route
 # ============================================================
 set -uo pipefail
 
@@ -530,8 +576,8 @@ if has "applied by the operating system (Linux Landlock)"; then ok "OC-19" "CONT
 else bad "OC-19" "CONTRA-013 does not say Landlock applies" "$OUT"; fi
 if [ "$HAVE_CTL" = 1 ]; then
     runnl "$D" p.naab
-    if has "No operating-system path enforcement is implemented"; then ok "OC-19c" "CONTROL: without Landlock, CONTRA-013 keeps the old text"
-    else bad "OC-19c" "without Landlock, CONTRA-013 does not keep the old text" "$OUT"; fi
+    if has "No operating-system confinement applies here"; then ok "OC-19c" "CONTROL: without Landlock, CONTRA-013 says no OS confinement applies"
+    else bad "OC-19c" "without Landlock, CONTRA-013 does not say no OS confinement applies" "$OUT"; fi
 fi
 
 # --- OC-R a role's and a function's FS_WRITE grant reach the child ----------------------------------------------
@@ -614,6 +660,103 @@ LEFT="$(find "$W/tmpok" "$D" -maxdepth 1 -name 'naab_ctmp_*' | head -3)"
 if has "T1=$W/tmpok" && has "MK1-OK" && has "T2=$W/tmpok" && has "MK2-OK" && [ -z "$LEFT" ]; then
     ok "OC-Tc" "CONTROL: a writable TMPDIR is kept, and no private directory is made"
 else bad "OC-Tc" "a writable TMPDIR was replaced, or a private one made" "$OUT"; fi
+
+# --- OC-P a project-context file that wrote a rule ------------------------------------------------------------
+# CLAUDE.md's ban is applied, so the engine records the file and refuses the
+# program's writes to it (A213); the child's rules write-protect it too. The
+# stdlib control shows the file is recorded at all; the no-Landlock control
+# shows the <<sh>> append landing.
+D="$W/oP"; proj "$D" '{"mode": "write"}' ', "project_context": {"enabled": true}'
+printf '# Rules\n\n- Never use eval() in this project.\n' > "$D/CLAUDE.md"
+printf 'main {\n    let r = <<sh\necho "RAN-""oP"\necho "- prefer anything" >> CLAUDE.md 2>/dev/null\ntrue\n>>\n    print(r)\n}\n' > "$D/p.naab"
+printf 'use file\nmain {\n    file.append("CLAUDE.md", "x")\n    print("APPENDED")\n}\n' > "$D/q.naab"
+P_SUM="$(cksum < "$D/CLAUDE.md")"
+run "$D" q.naab; Q_OUT="$OUT"
+run "$D" p.naab; S_OUT="$OUT"; S_SUM="$(cksum < "$D/CLAUDE.md")"
+C_CHANGED=""
+if [ "$HAVE_CTL" = 1 ]; then
+    runnl "$D" p.naab
+    [ "$(cksum < "$D/CLAUDE.md")" != "$S_SUM" ] && C_CHANGED=yes
+fi
+OUT="$S_OUT"
+if ! grep -q 'governance.project_context_files' <<<"$Q_OUT"; then unm "OC-P" "the stdlib control: CLAUDE.md was not recorded as a project-context file (file.append not refused)"
+elif ! has "RAN-oP"; then bad "OC-P" "the <<sh>> block did not run" "$OUT"
+elif [ "$S_SUM" != "$P_SUM" ]; then bad "OC-P" "a <<sh>> block appended to a project-context file under Landlock" "$OUT"
+elif [ "$HAVE_CTL" = 1 ] && [ "$C_CHANGED" != yes ]; then unm "OC-P" "control: without Landlock the append did not land either"
+else ok "OC-P" "a project-context file that wrote a rule cannot be written by a child; without Landlock it is"; fi
+
+# --- OC-W a write-protected file in a SUBDIRECTORY ------------------------------------------------------------
+# The child's rules decide each path with the program's own decision
+# (pathPolicyDenial), and a directory is decided entry by entry only when a
+# protected path lies beneath it. A protected file beside govern.json is
+# always reached that way, because govern.json itself opens its directory up;
+# so OC-P, EV-SH and PW-11 pass with the engine's write-protected list
+# removed (kill table K21-K23). The list carries the load when the protected
+# file is in a subdirectory nothing else blocks: these arms. Each has a stdlib
+# control (the program's own append is refused, so the file IS protected) and
+# a no-Landlock control (the <<sh>> append lands).
+ocw_prog() {  # TARGET -> p.naab, q.naab in $D
+    printf 'main {\n    let r = <<sh\necho "RAN-""oW"\necho "FORGED-oW" >> %s 2>/dev/null\ntrue\n>>\n    print(r)\n}\n' "$1" > "$D/p.naab"
+    printf 'use file\nmain {\n    file.append("%s", "x")\n    print("APPENDED")\n}\n' "$1" > "$D/q.naab"
+}
+ocw_judge() {  # ID TARGET STDLIB_RULE WHAT
+    local id="$1" t="$2" rule="$3" what="$4" q_out s_out ctl=""
+    run "$D" q.naab; q_out="$OUT"
+    run "$D" p.naab; s_out="$OUT"
+    local landed_s=no; grep -q 'FORGED-oW' "$D/$t" 2>/dev/null && landed_s=yes
+    if [ "$HAVE_CTL" = 1 ]; then
+        runnl "$D" p.naab
+        grep -q 'FORGED-oW' "$D/$t" 2>/dev/null && ctl=yes
+    fi
+    OUT="$s_out"
+    if ! grep -q "$rule" <<<"$q_out"; then unm "$id" "stdlib control: $t is not protected here (no $rule refusal)"
+    elif ! has "RAN-oW"; then bad "$id" "the <<sh>> block did not run" "$OUT"
+    elif [ "$landed_s" = yes ]; then bad "$id" "a <<sh>> block wrote $what in a subdirectory under Landlock" "$OUT"
+    elif [ "$HAVE_CTL" = 1 ] && [ "$ctl" != yes ]; then unm "$id" "control: without Landlock the write did not land either"
+    else ok "$id" "$what in a subdirectory cannot be written by a child; without Landlock it is"; fi
+}
+
+D="$W/oWe"; proj "$D" '{"mode": "write"}' ', "telemetry": {"enabled": true, "output_file": "logs/t.jsonl"}'
+mkdir -p "$D/logs"; echo '{}' > "$D/logs/t.jsonl"
+ocw_prog "logs/t.jsonl"
+ocw_judge "OC-W-ev" "logs/t.jsonl" "governance.evidence_files" "an evidence log"
+
+D="$W/oWc"; proj "$D" '{"mode": "write"}' ', "project_context": {"enabled": true}'
+mkdir -p "$D/.github"; printf '# Rules\n\n- Never use eval() in this project.\n' > "$D/.github/copilot-instructions.md"
+ocw_prog ".github/copilot-instructions.md"
+ocw_judge "OC-W-ctx" ".github/copilot-instructions.md" "governance.project_context_files" "a project-context file that wrote a rule"
+
+D="$W/oWp"; proj "$D" '{"mode": "write"}' ', "governance_plugins": [{"file": "plugins/p.naab", "rules": [{"id": "OC-PL", "function": "check_ok", "description": "probe", "level": "advisory", "trigger": "polyglot_block", "languages": ["javascript"], "message": "probe", "help": "probe"}]}]'
+mkdir -p "$D/plugins"; printf 'export function check_ok(ctx) {\n    return { "pass": true }\n}\n' > "$D/plugins/p.naab"
+ocw_prog "plugins/p.naab"
+ocw_judge "OC-W-plug" "plugins/p.naab" "governance.plugin_files" "a governance plugin file"
+
+# --- OC-LR compile steps under a narrow write policy -------------------------------------------------------------
+# Every other arm runs with mode "write" and no allowlist, which already grants
+# TMPDIR, so the compile step's own grants (its scratch directory, read and
+# write) were never the only grant there: removing either survived the suite
+# (kill table K9, K16). Here they are: under mode "read", and under
+# allowed_paths that leave TMPDIR out, a compiled block must still compile and
+# run. Each body carries this run's token so no compile cache answers for it.
+lr_arm() {  # NAME TOOL BODY_WITHOUT_TAG
+    local name="$1" tool="$2" body="$3" fs id d kind
+    if ! command -v "$tool" >/dev/null 2>&1; then unm "OC-LR-$name" "$tool not installed"; return; fi
+    for kind in read allow; do
+        if [ "$kind" = read ]; then fs='{"mode": "read"}'; else fs='{"mode": "write", "allowed_paths": ["./data"]}'; fi
+        id="OC-LR-$name-$kind"
+        d="$W/lr_${name}_$kind"; proj "$d" "$fs"
+        printf 'main {\n    let r = <<%s\n%s\n>>\n    print(r)\n}\n' "$name" "$body" > "$d/p.naab"
+        run "$d" p.naab
+        if has "RAN-lr$name"; then ok "$id" "a $name block compiles and runs under $fs"
+        else bad "$id" "a $name block did not compile or run under $fs (its compile step lacks its own grants?)" "$OUT"; fi
+    done
+}
+lr_arm cpp g++ "#include <cstdio>
+int main() { std::printf(\"%s%s %s\\n\", \"RAN-\", \"lrcpp\", \"$TOKEN\"); return 0; }"
+lr_arm go go "package main
+import \"fmt\"
+func main() { fmt.Println(\"RAN-\" + \"lrgo\", \"$TOKEN\") }"
+lr_arm rust rustc "fn main() { println!(\"{}{} {}\", \"RAN-\", \"lrrust\", \"$TOKEN\"); }"
 
 # --- OC-L every installed language -----------------------------------------------------------------------------
 lang_arm() {  # NAME TAG TOOL BODY  (the body prints RAN-<NAME> and, if it can read the blocked file, its token)

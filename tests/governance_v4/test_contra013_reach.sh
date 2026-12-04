@@ -62,6 +62,10 @@
 #   CONTRA-015 ignores reachability              CF-03 CF-04 CF-05
 #   CONTRA-015's network half dropped            CF-02
 #   CONTRA-013's old text                        CT-07
+# Bundle 24 PR 3 (observed 2026-12-04, root, Landlock ABI 7, one run):
+#   CONTRA-015's file half ignores the ABI       CF-01L CF-01bL
+#   (the no-Landlock arms are measured under tools/oscage/no_landlock.py;
+#   the CONTRA-013 text under Landlock is test_os_confinement.sh OC-19)
 # Red first (observed, master 314bccfd, a build that embeds Python): CT-01,
 # CT-02, CT-03 and CT-05 fail; the controls pass.
 set -uo pipefail

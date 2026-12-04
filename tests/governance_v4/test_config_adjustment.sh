@@ -475,6 +475,7 @@ export NAAB_PRESIGNED_SIG="$ENABLE_SIG"
 
 cp "$TEST_TMP/group_d/test.naab" "$WDIR/test.naab"
 sign_govern "$WDIR"
+start_swap_operator "$WDIR"
 OUTPUT=$(cd "$WDIR" && timeout 30s "$NAAB" test.naab 2>"$WDIR/stderr.txt") || true
 stop_stub
 

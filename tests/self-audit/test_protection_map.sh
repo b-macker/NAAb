@@ -210,6 +210,7 @@ kinds="$(python3 -c "
 import json,sys
 c=json.load(open(sys.argv[1]))
 print(' '.join(sorted({v['verdict'] for v in c.values()})))" "$W/cells.json") $NL_KINDS"
+kinds="$(tr ' ' '\n' <<<"$kinds" | sed '/^$/d' | sort -u | tr '\n' ' ')"
 miss=""
 for v in CONTAINED TEXT-ONLY OPEN; do
     case " $kinds " in *" $v "*) ;; *) miss="$miss $v" ;; esac
