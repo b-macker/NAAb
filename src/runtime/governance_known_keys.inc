@@ -1532,6 +1532,7 @@
 "security\x1f""allow_network",
 "security\x1f""blocked_commands",
 "security\x1f""blocked_paths",
+"security\x1f""os_confinement",
 "security\x1f""sandbox_level",
 "security\x1f""strict_types",
 "shapes",

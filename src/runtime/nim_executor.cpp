@@ -172,8 +172,10 @@ bool NimExecutor::execute(const std::string& code) {
             "c", "--hints:off", "-o:" + temp_bin.string(), temp_nim.string()
         };
 
+        // Bundle 24 PR 3: confined like the block (decisions 7, 14).
+        auto compile_step_175 = compileStepFor(temp_bin.parent_path().string(), "nim");
         int compile_exit = execute_subprocess_with_pipes(
-            "nim", compile_args, compile_stdout, compile_stderr, nullptr
+            "nim", compile_args, compile_stdout, compile_stderr, &compile_step_175.env, &compile_step_175.containment
         );
 
         if (compile_exit != 0) {
@@ -187,6 +189,7 @@ bool NimExecutor::execute(const std::string& code) {
         std::vector<std::string> exec_args = {};
 
         auto containment = SubprocessContainment::fromCurrentSandbox(temp_bin.string());
+        containment.confine_read.push_back(temp_bin.string());  // Bundle 24 PR 3
         int exec_exit = execute_subprocess_with_pipes(
             temp_bin.string(), exec_args, exec_stdout, exec_stderr, nullptr, &containment
         );
@@ -245,9 +248,11 @@ interpreter::NaabVal NimExecutor::executeWithReturn(
 
         // Compile
         std::string compile_stdout, compile_stderr;
+        // Bundle 24 PR 3: confined like the block (decisions 7, 14).
+        auto compile_step_248 = compileStepFor(temp_bin.parent_path().string(), "nim");
         int compile_exit = execute_subprocess_with_pipes(
             "nim", {"c", "--hints:off", "-o:" + temp_bin.string(), temp_nim.string()},
-            compile_stdout, compile_stderr, nullptr
+            compile_stdout, compile_stderr, &compile_step_248.env, &compile_step_248.containment
         );
 
         if (compile_exit != 0) {
@@ -296,6 +301,7 @@ interpreter::NaabVal NimExecutor::executeWithReturn(
         // Execute
         std::string exec_stdout, exec_stderr;
         auto containment = SubprocessContainment::fromCurrentSandbox(temp_bin.string());
+        containment.confine_read.push_back(temp_bin.string());  // Bundle 24 PR 3
         execute_subprocess_with_pipes(
             temp_bin.string(), {},
             exec_stdout, exec_stderr, nullptr, &containment

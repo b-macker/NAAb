@@ -90,8 +90,16 @@ echo $val
 EOF
 
 output=$("$NAAB" --no-governance "$WORK_DIR/t3.naab" 2>&1) || true
-if echo "$output" | grep -qiE "(governance.*block|hard.*block.*taint|taint.*hard)"; then
+# A taint refusal prints in one of two formats (CLAUDE.md, governance_taint):
+# the named-variable rule and the expression path. The pattern used to be
+# "governance.*block", which any load line naming a polyglot block matches
+# (Bundle 24 PR 3's OS-confinement line did).
+if grep -qiE "(taint_tracking\.sink_violation|taint tracking violation)" <<<"$output"; then
     fail "T3: governance fired despite --no-governance: ${output:0:120}"
+elif grep -qiE "denied by sandbox|SANDBOX VIOLATION" <<<"$output"; then
+    # The sandbox refuses the shell block before the program reaches
+    # shell_exec, so the absence of a taint refusal says nothing here.
+    skip "T3: UNMEASURABLE -- the shell block was refused by the sandbox before shell_exec ran: ${output:0:80}"
 else
     pass "T3: --no-governance: no taint enforcement applied"
 fi

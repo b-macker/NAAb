@@ -273,12 +273,14 @@ bool CppExecutorAdapter::execute(const std::string& code, CppExecutionMode mode)
 
         // Compile as executable
         std::string compile_stdout, compile_stderr;
+        // Bundle 24 PR 3: confined like the block (decisions 7, 14).
+        auto compile_step_276 = compileStepFor(temp_bin.parent_path().string(), "cpp");
         int compile_exit = execute_subprocess_with_pipes(
             "g++",
             {temp_cpp.string(), "-o", temp_bin.string(), "-std=c++17"},
             compile_stdout,
             compile_stderr,
-            nullptr
+            &compile_step_276.env, &compile_step_276.containment
         );
 
         if (compile_exit != 0) {
@@ -288,6 +290,7 @@ bool CppExecutorAdapter::execute(const std::string& code, CppExecutionMode mode)
         // Execute the binary
         std::string exec_stdout, exec_stderr;
         auto containment = SubprocessContainment::fromCurrentSandbox(temp_bin.string());
+        containment.confine_read.push_back(temp_bin.string());  // Bundle 24 PR 3
         int exec_exit = execute_subprocess_with_pipes(
             temp_bin.string(),
             {},
@@ -373,12 +376,14 @@ bool CppExecutorAdapter::execute(const std::string& code, CppExecutionMode mode)
 
     // Compile as executable
     std::string compile_stdout, compile_stderr;
+    // Bundle 24 PR 3: confined like the block (decisions 7, 14).
+    auto compile_step_376 = compileStepFor(temp_bin.parent_path().string(), "cpp");
     int compile_exit = execute_subprocess_with_pipes(
         "g++",
         {temp_cpp.string(), "-o", temp_bin.string(), "-std=c++17"},
         compile_stdout,
         compile_stderr,
-        nullptr
+        &compile_step_376.env, &compile_step_376.containment
     );
 
     if (compile_exit != 0) {
@@ -388,6 +393,7 @@ bool CppExecutorAdapter::execute(const std::string& code, CppExecutionMode mode)
     // Execute the binary
     std::string exec_stdout, exec_stderr;
     auto containment = SubprocessContainment::fromCurrentSandbox(temp_bin.string());
+    containment.confine_read.push_back(temp_bin.string());  // Bundle 24 PR 3
     int exec_exit = execute_subprocess_with_pipes(
         temp_bin.string(),
         {},
@@ -460,10 +466,12 @@ interpreter::NaabVal CppExecutorAdapter::executeWithReturn(
 
             // Compile
             std::string compile_stdout, compile_stderr;
+            // Bundle 24 PR 3: confined like the block (decisions 7, 14).
+            auto compile_step_463 = compileStepFor(temp_bin_main.parent_path().string(), "cpp");
             int compile_exit = execute_subprocess_with_pipes(
                 "g++",
                 {temp_cpp.string(), "-o", temp_bin_main.string(), "-std=c++17"},
-                compile_stdout, compile_stderr, nullptr
+                compile_stdout, compile_stderr, &compile_step_463.env, &compile_step_463.containment
             );
 
             if (compile_exit != 0) {
@@ -477,6 +485,7 @@ interpreter::NaabVal CppExecutorAdapter::executeWithReturn(
         // Execute
         std::string exec_stdout, exec_stderr;
         auto containment = SubprocessContainment::fromCurrentSandbox(temp_bin_main.string());
+        containment.confine_read.push_back(temp_bin_main.string());  // Bundle 24 PR 3
         int exec_exit = execute_subprocess_with_pipes(
             temp_bin_main.string(), {}, exec_stdout, exec_stderr, nullptr, &containment
         );
@@ -746,10 +755,12 @@ interpreter::NaabVal CppExecutorAdapter::executeWithReturn(
 
         // Compile
         std::string compile_stdout, compile_stderr;
+        // Bundle 24 PR 3: confined like the block (decisions 7, 14).
+        auto compile_step_749 = compileStepFor(temp_bin.parent_path().string(), "cpp");
         int compile_exit = execute_subprocess_with_pipes(
             "g++",
             {temp_cpp.string(), "-o", temp_bin.string(), "-std=c++17"},
-            compile_stdout, compile_stderr, nullptr
+            compile_stdout, compile_stderr, &compile_step_749.env, &compile_step_749.containment
         );
 
         if (compile_exit != 0) {
@@ -763,6 +774,7 @@ interpreter::NaabVal CppExecutorAdapter::executeWithReturn(
     // Execute
     std::string exec_stdout, exec_stderr;
     auto containment = SubprocessContainment::fromCurrentSandbox(temp_bin.string());
+    containment.confine_read.push_back(temp_bin.string());  // Bundle 24 PR 3
     int exec_exit = execute_subprocess_with_pipes(
         temp_bin.string(), {}, exec_stdout, exec_stderr, nullptr, &containment
     );

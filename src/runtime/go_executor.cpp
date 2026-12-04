@@ -146,8 +146,10 @@ bool GoExecutor::execute(const std::string& code) {
             "build", "-o", temp_bin.string(), temp_go.string()
         };
 
+        // Bundle 24 PR 3: confined like the block (decisions 7, 14).
+        auto compile_step_149 = compileStepFor(temp_bin.parent_path().string(), "go");
         int compile_exit = execute_subprocess_with_pipes(
-            "go", compile_args, compile_stdout, compile_stderr, nullptr
+            "go", compile_args, compile_stdout, compile_stderr, &compile_step_149.env, &compile_step_149.containment
         );
 
         if (compile_exit != 0) {
@@ -161,6 +163,7 @@ bool GoExecutor::execute(const std::string& code) {
         std::vector<std::string> exec_args = {};
 
         auto containment = SubprocessContainment::fromCurrentSandbox(temp_bin.string());
+        containment.confine_read.push_back(temp_bin.string());  // Bundle 24 PR 3
         int exec_exit = execute_subprocess_with_pipes(
             temp_bin.string(), exec_args, exec_stdout, exec_stderr, nullptr, &containment
         );
@@ -206,9 +209,11 @@ interpreter::NaabVal GoExecutor::executeWithReturn(
 
         // Compile
         std::string compile_stdout, compile_stderr;
+        // Bundle 24 PR 3: confined like the block (decisions 7, 14).
+        auto compile_step_209 = compileStepFor(temp_bin.parent_path().string(), "go");
         int compile_exit = execute_subprocess_with_pipes(
             "go", {"build", "-o", temp_bin.string(), temp_go.string()},
-            compile_stdout, compile_stderr, nullptr
+            compile_stdout, compile_stderr, &compile_step_209.env, &compile_step_209.containment
         );
 
         if (compile_exit != 0) {
@@ -221,6 +226,7 @@ interpreter::NaabVal GoExecutor::executeWithReturn(
         // Execute
         std::string exec_stdout, exec_stderr;
         auto containment = SubprocessContainment::fromCurrentSandbox(temp_bin.string());
+        containment.confine_read.push_back(temp_bin.string());  // Bundle 24 PR 3
         execute_subprocess_with_pipes(
             temp_bin.string(), {},
             exec_stdout, exec_stderr, nullptr, &containment

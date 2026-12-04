@@ -285,11 +285,20 @@ bool CppExecutor::compileToSharedLibrary(
         // Compiler needs to fork (e.g., cc1plus) and access system paths
         containment.block_fork = false;
         containment.restrict_path = false;
+        // Bundle 24 PR 3: confined like the block (decision 7): the output's
+        // directory writable, the source and the include directories read.
+        auto lib_step = compileStepFor(std::filesystem::path(so_path).parent_path().string(), "cpp");
+        containment.confine_write = lib_step.containment.confine_write;
+        if (!containment.confine_write.empty()) {
+            containment.confine_read.push_back(std::filesystem::path(source_path).parent_path().string());
+            containment.confine_read.push_back(naab_include);
+            containment.confine_read.push_back(python_include);
+        }
 
         exit_code = execute_subprocess_with_pipes(
             compiler, compile_args,
             compile_stdout, compile_stderr,
-            nullptr, &containment);
+            lib_step.env.empty() ? nullptr : &lib_step.env, &containment);
 
         compiler_output = compile_stdout;
         if (!compile_stderr.empty()) {

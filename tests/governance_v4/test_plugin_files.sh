@@ -56,8 +56,11 @@
 #   PW-08   embedded Python open(..., "w") over it: refused
 #   PW-09   CONTROL: the program can read the plugin
 #   PW-10   after the refused writes, the next run still refuses the eval
-#   PW-11   PINNED, not endorsed: a <<sh>> write lands -- subprocess
-#           languages are outside path policy (CONTRA-013)
+#   PW-11   a <<sh>> append to the plugin: refused where Landlock confines the
+#           child (Bundle 24 PR 3); the block itself ran
+#   PW-11n  PINNED, not endorsed: without Landlock (tools/oscage/no_landlock.py)
+#           the same append lands -- a subprocess language is outside path
+#           policy there (CONTRA-013). Also PW-11's matched control.
 #
 # Decision 25 (A192(a), Bundle 19 PR 2, the owner's decision of 2026-11-21):
 # what a plugin load reads and where its imports look is recorded, and the
@@ -145,6 +148,7 @@ unm()  { UNM=$((UNM+1));  echo "  UNMEASURABLE [$1] $2"; }
 
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
 source "$SCRIPT_DIR/../helpers/native_path.sh"   # PW-04 hands the binary an absolute path
+source "$SCRIPT_DIR/../helpers/landlock.sh"      # PW-11 is measured with and without Landlock
 setup_isolated_trust          # unsigned configs; exit 3 must mean the gate
 cleanup() { teardown_isolated_trust; [ -n "${PF_KEEP:-}" ] || rm -rf "$TEST_TMP"; }
 trap cleanup EXIT
@@ -435,13 +439,40 @@ else fail PW-10 "the plugin's rule should still refuse the eval block" "rc=$RC: 
 
 if [ "$SHELL_OK" = 1 ]; then
     d="$TEST_TMP/w11"; mk "$d" plugin.naab '{"filesystem": {"mode": "write"}, "shell": {"enabled": true}}' unrestricted
-    run "$d" 'main { <<sh
-echo "# sh" >> plugin.naab
->> }'
-    if ! intact "$d"; then
-        pass PW-11 "PINNED, not endorsed: a <<sh>> write lands (subprocess languages are outside path policy, CONTRA-013)"
+    run "$d" 'main {
+    let r = <<sh
+echo "# sh" >> plugin.naab 2>/dev/null
+echo "RAN-""11"
+>>
+    print(r)
+}'
+    S_RAN=no; grep -q RAN-11 <<<"$OUT" && S_RAN=yes
+    S_INTACT=no; intact "$d" && S_INTACT=yes
+    S_OUT="$OUT"
+    cp "$d/plugin.orig" "$d/plugin.naab"
+    C_WROTE=skip
+    if ll_control_usable "$NAAB"; then
+        OUT="$(cd "$d" && python3 "$LL_NOLL" "$NAAB" run p.naab 2>&1)"; RC=$?
+        C_WROTE=no; intact "$d" || C_WROTE=yes
+        cp "$d/plugin.orig" "$d/plugin.naab"
+    fi
+    if [ "$C_WROTE" = yes ]; then
+        pass PW-11n "PINNED, not endorsed: without Landlock a <<sh>> write lands (CONTRA-013)"
+    elif [ "$C_WROTE" = no ]; then
+        fail PW-11n "the pinned limit changed: without Landlock a <<sh>> write no longer lands -- confirm and update this arm" "rc=$RC"
     else
-        fail PW-11 "the pinned limit changed: a <<sh>> write no longer lands -- confirm and update this arm" "rc=$RC"
+        unm PW-11n "no_landlock.py cannot remove Landlock here"
+    fi
+    if [ -z "$(ll_abi "$NAAB")" ]; then
+        unm PW-11 "no Landlock on this machine: the write lands, as PW-11n pins"
+    elif [ "$S_RAN" != yes ]; then
+        fail PW-11 "the <<sh>> block did not run" "$(tail -3 <<<"$S_OUT" | tr '\n' ' ' | cut -c1-240)"
+    elif [ "$S_INTACT" != yes ]; then
+        fail PW-11 "a <<sh>> block appended to the plugin under Landlock"
+    elif [ "$C_WROTE" != yes ]; then
+        unm PW-11 "the refusal is not shown to be Landlock's: the control did not write either"
+    else
+        pass PW-11 "a <<sh>> append to the plugin is refused under Landlock (it ran); without it the write lands"
     fi
 else
     unm PW-11 "no shell executor here"

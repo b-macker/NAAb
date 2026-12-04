@@ -75,12 +75,14 @@ CAPS_OK='"env_vars": {"blocked_read": ["NAAB_TY_SECRET"]}, "filesystem": {"mode"
 
 # run ID CAPS_JSON PROBE [EXTRA_TOP_LEVEL] -> RC, OUT, HAPPENED (yes/no)
 run() {
-    local d="$TEST_TMP/$1"; mkdir -p "$d/vault"; printf 'tok-file-%s' "$$" > "$d/vault/s.txt"
+    # out/ holds the shell probe's marker: under Landlock (Bundle 24 PR 3,
+    # decision 3) a child cannot create a file directly beside govern.json.
+    local d="$TEST_TMP/$1"; mkdir -p "$d/vault" "$d/out"; printf 'tok-file-%s' "$$" > "$d/vault/s.txt"
     printf '{"version": "3.0", "mode": "enforce", "security": {"sandbox_level": "elevated"}, "capabilities": {%s}%s}\n' "$2" "${4:-}" > "$d/govern.json"
     case "$3" in
         env)   printf 'use env\nmain {\n    print("VAL=" + string(env.get("NAAB_TY_SECRET")))\n}\n' > "$d/p.naab" ;;
         file)  printf 'use file\nmain {\n    print("FILE=" + file.read("vault/s.txt"))\n}\n' > "$d/p.naab" ;;
-        shell) printf 'main {\n    let r = <<sh\necho made > marker.txt\n>>\n    print("SHELL-RAN")\n}\n' > "$d/p.naab" ;;
+        shell) printf 'main {\n    let r = <<sh\necho made > out/marker.txt\n>>\n    print("SHELL-RAN")\n}\n' > "$d/p.naab" ;;
         plain) printf 'main {\n    print("PLAIN-RAN")\n}\n' > "$d/p.naab" ;;
     esac
     RC=0; OUT=$(cd "$d" && timeout 60s "$NAAB" p.naab 2>&1) || RC=$?
@@ -88,7 +90,7 @@ run() {
     case "$3" in
         env)   grep -q "VAL=$NAAB_TY_SECRET" <<<"$OUT" && HAPPENED=yes ;;
         file)  grep -q "FILE=tok-file-$$" <<<"$OUT" && HAPPENED=yes ;;
-        shell) [ -f "$d/marker.txt" ] && HAPPENED=yes ;;
+        shell) [ -f "$d/out/marker.txt" ] && HAPPENED=yes ;;
         plain) grep -q 'PLAIN-RAN' <<<"$OUT" && HAPPENED=yes ;;
     esac
 }

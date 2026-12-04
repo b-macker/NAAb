@@ -342,6 +342,12 @@ std::string GovernanceEngine::chainPrevLocked(FILE* fp) const {
             ? std::string("unset") : config_fingerprint_;
         rs["mandate_digest"] = mandate_digest_.empty()
             ? std::string("unset") : mandate_digest_;
+        // Bundle 24 PR 3: what confined this run's child processes. In the
+        // hashed payload with the identity above.
+        {
+            const std::string oc = osConfinementShort();
+            rs["confinement"] = oc.empty() ? std::string("none") : oc;
+        }
 #ifndef _WIN32
         rs["pid"] = static_cast<long>(getpid());
 #endif

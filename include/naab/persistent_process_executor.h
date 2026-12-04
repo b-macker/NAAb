@@ -1,4 +1,6 @@
 #pragma once
+#include "naab/scoped_temp_dir.h"
+#include <memory>
 
 // NAAb Persistent Process Executor
 // Keeps interpreter processes alive via stdin/stdout pipes with a sentinel protocol.
@@ -84,6 +86,11 @@ private:
     // childEnvPolicyKey() of the environment this child was started with
     // (empty when no governance engine was bound to the starting thread).
     std::string env_policy_key_;
+    // The OS confinement digest this child was started with (Bundle 24 PR 3).
+    std::string confine_digest_;
+    // A private TMPDIR, when the child cannot create files in its own (Bundle 24 PR 3).
+    std::unique_ptr<ScopedTempDir> child_tmp_;
+    std::string child_tmp_dir_;
 
     // Thread safety — one block at a time per process
     std::mutex process_mutex_;
