@@ -34,6 +34,20 @@
 //                  or the transcript records; and with --transcript the claim
 //                  reader, re-run on the reply's text, reads the claims
 //                  recorded (Bundle 20 PR 5)
+//   shape          each agent.run_shape run, re-derived from its own trail
+//                  through the engine's Record (naab/shape.h): the structure
+//                  PIPELINE_RUN_START records is a shape that loads; the first
+//                  visit is the entry and each later one a stage the one
+//                  before lists in `next`, with no earlier candidate provably
+//                  eligible; visit numbers count up and stay under the cap;
+//                  each visit read its required fields set and recorded the
+//                  versions the record holds; it wrote exactly its fields, each
+//                  one version up, an immutable field once; its cleared (or
+//                  stale) list is the one Record::commit() derives; and the
+//                  run's end agrees with its visits, its last stage and the
+//                  caps (Bundle 23 PR 3). Where a requires clause would decide
+//                  -- the trail records how many a stage has, not their text --
+//                  the verdict is UNMEASURABLE
 //
 // Each is MATCH, DIVERGED or UNMEASURABLE. A decision whose evidence is not in
 // the files given -- no snapshot and no CDD_TURN, no transcript, a chain sealed
@@ -58,13 +72,16 @@
 #include "naab/crypto_utils.h"
 #include "naab/governance.h"
 #include "naab/guidance_efficacy.h"
+#include "naab/shape.h"
 #include <nlohmann/json.hpp>
 
 #include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <algorithm>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -119,6 +136,22 @@ bool field(const json& ev, const char* key, std::string& out) {
     const std::string& s = it->get_ref<const std::string&>();
     if (s.size() > 256) return false;
     out = s;
+    return true;
+}
+
+// A JSON-text field (the structure, reads, writes, inputs of a shape run):
+// a string of at most 1 MiB, parsed with nesting at most 16. False when
+// absent, longer, of another type, nested deeper or not JSON.
+bool jsonField(const json& ev, const char* key, json& out) {
+    auto it = ev.find(key);
+    if (it == ev.end() || !it->is_string()) return false;
+    const std::string& s = it->get_ref<const std::string&>();
+    if (s.size() > (1u << 20) || !naab::evidence::jsonNestingWithin(s, 16)) return false;
+    try {
+        out = json::parse(s);
+    } catch (const json::exception&) {
+        return false;
+    }
     return true;
 }
 
@@ -202,6 +235,23 @@ struct RunState {
     // claims (Bundle 20 PR 5)
     std::unordered_map<std::string, ClaimRec> claims;               // claim id -> claim
     std::map<std::string, std::vector<std::string>> reply_claims;   // handle|turn -> ids, file order
+    // shapes (Bundle 23 PR 3): the agent.run_shape run now open in this process
+    struct ShapeRun {
+        bool open = false;
+        bool judged = false;     // false: the trail lacks a structure; the run is UNMEASURABLE
+        bool broken = false;     // a check diverged; what follows is not judged
+        bool inputs = false;
+        long long start_line = 0;
+        long long unjudged_visits = 0;
+        std::string shape;
+        std::unique_ptr<naab::shape::ShapeDecl> decl;   // the Record below refers to it
+        std::unique_ptr<naab::shape::Record> record;
+        std::map<std::string, int> visits;
+        int total = 0;
+        std::string last;
+        void reset() { record.reset(); decl.reset(); *this = ShapeRun{}; }
+    };
+    ShapeRun shape_run;
 };
 
 std::string replyKey(const std::string& content, const std::string& request,
@@ -588,6 +638,346 @@ public:
         else if (type == "CODEGEN_EXEC" || type == "POLYGLOT_EXEC") execEvent(ev, st, run, line);
         else if (type == "AGENT_CLAIM") agentClaim(ev, st, run, line);
         else if (type == "VALIDATION_RECORDED") validationRecorded(ev, st, run, line);
+        else if (type == "PIPELINE_RUN_START") shapeStart(ev, st, run, line);
+        else if (type == "PIPELINE_INPUTS") shapeInputs(ev, st, run, line);
+        else if (type == "PIPELINE_VISIT") shapeVisit(ev, st, run, line);
+        else if (type == "PIPELINE_RUN_END") shapeEnd(ev, st, run, line);
+    }
+
+    // --- shapes (Bundle 23 PR 3) ----------------------------------------
+    using ShapeRun = RunState::ShapeRun;
+
+    // A line the chain pass could not read may be the missing event.
+    Verdict shapeDivergence() const { return lines_skipped ? Verdict::Unmeasurable : Verdict::Diverged; }
+
+    void shapeDiverge(ShapeRun& s, const std::string& run, long long line, const std::string& d) {
+        note("shape", shapeDivergence(), run, line, "shape " + plain(s.shape) + ": " + d);
+        s.broken = true;
+    }
+
+    void shapeStart(const json& ev, RunState& st, const std::string& run, long long line) {
+        ShapeRun& s = st.shape_run;
+        if (s.open) {
+            note("shape", shapeDivergence(), run, line,
+                 "a shape run started before shape " + plain(s.shape) + " recorded its end");
+        }
+        s.reset();
+        s.open = true;
+        s.start_line = line;
+        field(ev, "shape", s.shape);
+        auto it = ev.find("structure");
+        if (it == ev.end()) return;   // a writer before Bundle 23 PR 3: judged UNMEASURABLE at its end
+        json structure;
+        auto decl = std::make_unique<naab::shape::ShapeDecl>();
+        std::optional<std::string> why;
+        if (!it->is_string() || it->get_ref<const std::string&>().size() > (1u << 20)) {
+            why = "the recorded structure is not readable";
+        } else {
+            why = naab::shape::parseStructure(it->get_ref<const std::string&>(), *decl);
+        }
+        if (!why && decl->name != s.shape) why = "the recorded structure is another shape's";
+        if (!why) {
+            std::string fp;
+            field(ev, "fingerprint", fp);
+            bool hex = fp.size() == 64;
+            for (char ch : fp) hex = hex && ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'));
+            if (!hex) why = "the run start records a structure but no fingerprint";
+        }
+        if (why) {   // fixed text from parseStructure(), never the file's
+            s.judged = true;
+            shapeDiverge(s, run, line, *why);
+            return;
+        }
+        s.decl = std::move(decl);
+        s.record = std::make_unique<naab::shape::Record>(*s.decl);
+        s.judged = true;
+    }
+
+    void shapeInputs(const json& ev, RunState& st, const std::string& run, long long line) {
+        ShapeRun& s = st.shape_run;
+        if (!s.open) {
+            note("shape", shapeDivergence(), run, line, "inputs recorded outside a shape run");
+            return;
+        }
+        if (!s.judged || s.broken) return;
+        if (s.inputs) return shapeDiverge(s, run, line, "the run's inputs are recorded twice");
+        json in;
+        if (!jsonField(ev, "inputs", in) || !in.is_object())
+            return shapeDiverge(s, run, line, "the inputs event is not readable");
+        std::map<std::string, std::string> values;
+        for (auto it = in.begin(); it != in.end(); ++it) {
+            const auto* fd = s.decl->field(it.key());
+            if (!fd || !fd->owner.empty())
+                return shapeDiverge(s, run, line, "input " + plain(it.key()) + " is not an entry field");
+            if (!it.value().is_string() || it.value().get_ref<const std::string&>().size() > 256)
+                return shapeDiverge(s, run, line, "input " + plain(it.key()) + " has no hash");
+            values[it.key()] = it.value().get<std::string>();
+        }
+        for (const auto& f : s.decl->fields)
+            if (f.required_at_entry && !values.count(f.name))
+                return shapeDiverge(s, run, line, "required input " + plain(f.name) + " is not recorded");
+        s.record->setInputs(values);
+        s.inputs = true;
+        note("shape", Verdict::Match, run, line, "");
+    }
+
+    enum class Cand { UnsetRead, AtCap, Open };
+
+    Cand candidate(const ShapeRun& s, const naab::shape::StageDecl& c) const {
+        for (const auto& r : c.reads)
+            if (!s.record->isSet(r)) return Cand::UnsetRead;
+        auto it = s.visits.find(c.name);
+        const int done = it == s.visits.end() ? 0 : it->second;
+        if (c.max_visits > 0 && done >= c.max_visits) return Cand::AtCap;
+        return Cand::Open;
+    }
+
+    void shapeVisit(const json& ev, RunState& st, const std::string& run, long long line) {
+        ShapeRun& s = st.shape_run;
+        if (!s.open) {
+            note("shape", shapeDivergence(), run, line, "a visit recorded outside a shape run");
+            return;
+        }
+        if (!s.judged) { ++s.unjudged_visits; return; }
+        if (s.broken) {
+            note("shape", Verdict::Unmeasurable, run, line,
+                 "shape " + plain(s.shape) + ": not judged after an earlier divergence in this run");
+            return;
+        }
+        std::string stage, visit_s, actor;
+        field(ev, "stage", stage);
+        field(ev, "visit", visit_s);
+        field(ev, "actor", actor);
+        const std::string at = "visit of " + plain(stage);
+        auto diverge = [&](const std::string& d) { shapeDiverge(s, run, line, at + ": " + d); };
+        if (!s.inputs) return diverge("it is recorded before the run's inputs");
+        const naab::shape::StageDecl* sd = s.decl->stage(stage);
+        if (!sd) return diverge("the stage is not in the shape");
+        if (actor != naab::shape::actorLabel(*sd)) return diverge("the actor recorded is not the stage's");
+
+        // Order: the entry first; then a stage the one before lists in `next`,
+        // with every candidate ahead of it ineligible.
+        bool unknown_before = false;
+        std::string unknown_name;
+        if (s.total == 0) {
+            if (stage != s.decl->entry) return diverge("the first visit is not the entry stage");
+        } else {
+            if (s.decl->isTerminal(s.last)) return diverge("it follows the terminal stage " + plain(s.last));
+            const auto& nx = s.decl->stage(s.last)->next;
+            auto pos = std::find(nx.begin(), nx.end(), stage);
+            if (pos == nx.end()) return diverge("it is not in the `next` of " + plain(s.last));
+            for (auto it = nx.begin(); it != pos; ++it) {
+                const naab::shape::StageDecl* c = s.decl->stage(*it);
+                if (!c || candidate(s, *c) != Cand::Open) continue;
+                if (c->requires_clauses.empty())
+                    return diverge("stage " + plain(*it) + " comes first in `next` and was eligible");
+                unknown_before = true;
+                unknown_name = *it;
+            }
+        }
+        long long v = 0;
+        auto vit = s.visits.find(stage);
+        const int done = vit == s.visits.end() ? 0 : vit->second;
+        if (!count(visit_s, v) || v != done + 1)
+            return diverge("visit number " + plain(visit_s) + "; the trail gives " + std::to_string(done + 1));
+        if (sd->max_visits > 0 && v > sd->max_visits)
+            return diverge("visit " + std::to_string(v) + " is past the stage's cap of " +
+                           std::to_string(sd->max_visits));
+        for (const auto& r : sd->reads)
+            if (!s.record->isSet(r)) return diverge("it ran while its read " + plain(r) + " was unset");
+
+        // What it read: each required read, and each optional read then set, at
+        // the version the record holds.
+        json reads;
+        if (!jsonField(ev, "reads", reads) || !reads.is_object())
+            return diverge("its reads are not readable");
+        std::map<std::string, long long> want;
+        for (const auto& r : sd->reads) want[r] = s.record->get(r)->version;
+        for (const auto& r : sd->optional_reads)
+            if (s.record->isSet(r)) want[r] = s.record->get(r)->version;
+        std::map<std::string, long long> got;
+        for (auto it = reads.begin(); it != reads.end(); ++it) {
+            if (!it.value().is_number_integer()) return diverge("a read's version is not a number");
+            got[it.key()] = it.value().get<long long>();
+        }
+        if (got != want) return diverge("its recorded reads are not the fields it read at their versions");
+
+        // What it wrote: exactly its fields, each one version up.
+        json writes;
+        if (!jsonField(ev, "writes", writes) || !writes.is_object())
+            return diverge("its writes are not readable");
+        std::map<std::string, std::string> values;
+        for (auto it = writes.begin(); it != writes.end(); ++it) {
+            if (std::find(sd->writes.begin(), sd->writes.end(), it.key()) == sd->writes.end())
+                return diverge("it wrote " + plain(it.key()) + ", which the stage does not own");
+            const json& w = it.value();
+            auto ver = w.is_object() ? w.find("version") : w.end();
+            auto sha = w.is_object() ? w.find("sha256") : w.end();
+            if (ver == w.end() || !ver->is_number_integer() || sha == w.end() || !sha->is_string() ||
+                sha->get_ref<const std::string&>().size() > 256)
+                return diverge("a write lacks its version or hash");
+            const auto* fs = s.record->get(it.key());
+            const int before = fs ? fs->version : 0;
+            const auto* fd = s.decl->field(it.key());
+            if (fd && fd->immutable && before > 0)
+                return diverge("it wrote immutable field " + plain(it.key()) + " a second time");
+            if (ver->get<long long>() != before + 1)
+                return diverge("write of " + plain(it.key()) + " is version " + std::to_string(ver->get<long long>()) +
+                               "; the trail gives " + std::to_string(before + 1));
+            values[it.key()] = sha->get<std::string>();
+        }
+        if (values.size() != sd->writes.size()) return diverge("it did not record every field the stage writes");
+
+        // What the write invalidated: the record's own rule, re-run.
+        const char* inv_key = s.decl->invalidate_downstream ? "cleared" : "stale";
+        const char* other_key = s.decl->invalidate_downstream ? "stale" : "cleared";
+        if (ev.contains(other_key))
+            return diverge(std::string("it records `") + other_key + "`, which this shape does not keep");
+        json recorded;
+        if (!jsonField(ev, inv_key, recorded) || !recorded.is_array())
+            return diverge(std::string("its `") + inv_key + "` list is not readable");
+        const auto derived = s.record->commit(*sd, static_cast<int>(v), values);
+        bool same = recorded.size() == derived.size();
+        for (size_t i = 0; same && i < derived.size(); ++i) {
+            const json& r = recorded[i];
+            same = r.is_object() && r.value("field", std::string()) == derived[i].field &&
+                   r.value("version", -1) == derived[i].version &&
+                   r.value("because", std::string()) == derived[i].because &&
+                   r.value("because_version", -1) == derived[i].because_version;
+        }
+        s.visits[stage] = static_cast<int>(v);
+        ++s.total;
+        s.last = stage;
+        if (!same)
+            return diverge(std::string("its `") + inv_key + "` list is not what the record's rule derives (" +
+                           std::to_string(recorded.size()) + " recorded, " + std::to_string(derived.size()) +
+                           " derived)");
+        if (unknown_before) {
+            note("shape", Verdict::Unmeasurable, run, line,
+                 "shape " + plain(s.shape) + " " + at + ": stage " + plain(unknown_name) +
+                 " comes first in `next` with its reads set; whether its requires clause held is not recorded");
+        } else {
+            note("shape", Verdict::Match, run, line, "");
+        }
+    }
+
+    void shapeEnd(const json& ev, RunState& st, const std::string& run, long long line) {
+        ShapeRun& s = st.shape_run;
+        if (!s.open) {
+            note("shape", shapeDivergence(), run, line, "a run end recorded outside a shape run");
+            return;
+        }
+        s.open = false;
+        if (!s.judged) {
+            note("shape", Verdict::Unmeasurable, run, line,
+                 "shape " + plain(s.shape) + ": the run start records no structure (a writer before "
+                 "Bundle 23 PR 3); " + std::to_string(s.unjudged_visits) + " visit(s) not judged");
+            return;
+        }
+        if (s.broken) {
+            note("shape", Verdict::Unmeasurable, run, line,
+                 "shape " + plain(s.shape) + ": the run's end is not judged after an earlier divergence");
+            return;
+        }
+        std::string status, visits_s, last;
+        field(ev, "status", status);
+        field(ev, "visits", visits_s);
+        field(ev, "last_stage", last);
+        auto diverge = [&](const std::string& d) { shapeDiverge(s, run, line, "end (" + plain(status) + "): " + d); };
+        long long n = 0;
+        if (!count(visits_s, n)) return diverge("the visit count is not a number");
+        const bool early = status == "refused" || status == "error";
+        if (!early && status != "completed" && status != "exhausted" && status != "stuck")
+            return diverge("the status is not one a run ends with");
+        // The engine records the inputs once they are validated, before the
+        // first visit, so only a run refused (or ended) before that has none.
+        if (!s.inputs && (!early || n > 0)) return diverge("the run's inputs are not recorded");
+        // A refusal or error inside a visit counts the visit it stopped and names
+        // its stage; nothing for it is in the trail.
+        if (early && n == s.total + 1) {
+            const std::vector<std::string> cands =
+                s.total == 0 ? std::vector<std::string>{s.decl->entry}
+                             : (s.decl->isTerminal(s.last) ? std::vector<std::string>{}
+                                                           : s.decl->stage(s.last)->next);
+            auto pos = std::find(cands.begin(), cands.end(), last);
+            if (pos == cands.end())
+                return diverge("the stage it stopped in, " + plain(last) + ", could not follow " +
+                               (s.total ? plain(s.last) : std::string("the start")));
+            // The routing that started the stopped visit: its stage eligible,
+            // every candidate ahead of it not (as for a recorded visit).
+            const naab::shape::StageDecl* ls = s.decl->stage(last);
+            if (!ls) return diverge("the stage it stopped in is not in the shape");
+            for (const auto& r : ls->reads)
+                if (!s.record->isSet(r))
+                    return diverge("it stopped in " + plain(last) + ", whose read " + plain(r) + " was unset");
+            if (candidate(s, *ls) == Cand::AtCap)
+                return diverge("it stopped in " + plain(last) + ", which had reached its cap");
+            std::string unknown_name;
+            for (auto it = cands.begin(); it != pos; ++it) {
+                const naab::shape::StageDecl* c = s.decl->stage(*it);
+                if (!c || candidate(s, *c) != Cand::Open) continue;
+                if (c->requires_clauses.empty())
+                    return diverge("stage " + plain(*it) + " comes first in `next` and was eligible");
+                if (unknown_name.empty()) unknown_name = *it;
+            }
+            if (!unknown_name.empty()) {
+                note("shape", Verdict::Unmeasurable, run, line,
+                     "shape " + plain(s.shape) + " end (" + plain(status) + "): stage " + plain(unknown_name) +
+                     " comes first in `next` with its reads set; whether its requires clause held is not recorded");
+                return;
+            }
+            note("shape", Verdict::Match, run, line, "");
+            return;
+        }
+        if (n != s.total)
+            return diverge(std::to_string(n) + " visits; the trail records " + std::to_string(s.total));
+        if (last != s.last) return diverge("its last stage is not the trail's last visit");
+        if (early) { note("shape", Verdict::Match, run, line, ""); return; }
+
+        const bool terminal_last = s.total > 0 && s.decl->isTerminal(s.last);
+        if (status == "completed") {
+            if (!terminal_last) return diverge("its last visit is not a terminal stage");
+            note("shape", Verdict::Match, run, line, "");
+            return;
+        }
+        if (terminal_last) return diverge("its last visit is a terminal stage, so the run completed");
+        // stuck or exhausted: no candidate was eligible; exhausted when one was
+        // ineligible only by its cap.
+        const std::vector<std::string> cands =
+            s.total == 0 ? std::vector<std::string>{s.decl->entry} : s.decl->stage(s.last)->next;
+        bool capped_certain = false, capped_maybe = false, eligible_maybe = false;
+        for (const auto& name : cands) {
+            const naab::shape::StageDecl* c = s.decl->stage(name);
+            if (!c) continue;
+            const Cand k = candidate(s, *c);
+            if (k == Cand::UnsetRead) continue;
+            const bool clauses = !c->requires_clauses.empty();
+            if (k == Cand::Open) {
+                if (!clauses) return diverge("stage " + plain(name) + " was eligible, so the run would have gone on");
+                eligible_maybe = true;
+            } else {
+                (clauses ? capped_maybe : capped_certain) = true;
+            }
+        }
+        if (status == "exhausted" && !capped_certain && !capped_maybe)
+            return diverge("no candidate had reached its cap");
+        if (status == "stuck" && capped_certain)
+            return diverge("a candidate was stopped only by its cap, so the run is exhausted");
+        if (eligible_maybe || (status == "exhausted" && !capped_certain) || (status == "stuck" && capped_maybe)) {
+            note("shape", Verdict::Unmeasurable, run, line,
+                 "shape " + plain(s.shape) + " end (" + plain(status) + "): a candidate's requires clause "
+                 "decides it, and the trail does not record whether it held");
+            return;
+        }
+        note("shape", Verdict::Match, run, line, "");
+    }
+
+    void finishShapes() {
+        for (auto& [run, st] : runs) {
+            if (!st.shape_run.open) continue;
+            note("shape", Verdict::Unmeasurable, run, st.shape_run.start_line,
+                 "shape " + plain(st.shape_run.shape) + ": the run recorded no end (the process stopped mid-run)");
+        }
     }
 
     // --- claims (Bundle 20 PR 5) ---------------------------------------
@@ -1074,6 +1464,7 @@ int cmdReplay(const std::vector<std::string>& args) {
 
     rp.finishGuidance();
     rp.finishClaims();
+    rp.finishShapes();
 
     long long matched = 0, diverged = 0, unmeasurable = 0;
     for (const auto& kv : rp.totals.match) matched += kv.second;
@@ -1085,15 +1476,17 @@ int cmdReplay(const std::vector<std::string>& args) {
     const char* overall = rc == 1 ? "DIVERGED" : rc == 2 ? "UNMEASURABLE" : "MATCH";
 
     static const char* kChecks[] = {"chain", "admissibility", "coherence", "transcript",
-                                    "provenance", "guidance", "claims"};
+                                    "provenance", "guidance", "claims", "shape"};
     static const char* kNotChecked =
         "Not checked: the scorer is not re-run, so a penalty that should not have been "
         "charged, or one that was never listed, is not seen; governance level changes, "
         "step-up challenges, contracts, sequence matches and every other event type; which "
         "section guidance selection should have chosen, and what followed a delivery after "
         "the reply's own turn (naab-gov efficacy reports that); whether S24 charged a "
-        "contradiction (whether it is on is not recorded); whether the files are the "
-        "ones the run wrote, beyond the chain.";
+        "contradiction (whether it is on is not recorded); for a shape run, whether a "
+        "requires or ensures clause held (the trail records how many a stage has, not "
+        "their text) and the values themselves (only their hashes are recorded); whether "
+        "the files are the ones the run wrote, beyond the chain.";
 
     if (as_json) {
         json out;

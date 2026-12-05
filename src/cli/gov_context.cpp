@@ -15,6 +15,13 @@
 //                    for the language or role: source and heading only
 //   history          the run history's refusals and repairs for the rule or
 //                    file (the reader `naab-gov history` uses)
+//   shape            for shape:NAME (Bundle 23 PR 3): the declaration's
+//                    fingerprint -- the one PIPELINE_RUN_START records, so a
+//                    trail can be matched to the config -- and its structure
+//                    (naab::shape::structureJson(), the text the trail
+//                    records): fields with owner and flags, stages with actor,
+//                    reads, writes, next, cap and how many requires/ensures
+//                    clauses. Never a clause's text and never a field's type.
 //
 // Report only, by the bundle's rule: it runs none of the program, fires no
 // hook, writes no telemetry and changes no verdict. It reads the decide-only
@@ -39,6 +46,7 @@
 #include "naab/parser.h"
 #include "naab/project_context.h"
 #include "naab/run_history.h"
+#include "naab/shape.h"
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -328,7 +336,7 @@ const std::vector<std::string>& notShown() {
     static const std::vector<std::string> v = {
         "values: detection patterns and list entries, thresholds, weights and limits",
         "the names of variables that hold keys, and sanitizer lists",
-        "contract clauses and golden cases",
+        "contract clauses and golden cases, and a shape's requires/ensures clauses (counted only)",
         "guidance text (a program's governance.guidance() returns it) and stored refused code",
     };
     return v;
@@ -398,6 +406,40 @@ void printReport(const json& out) {
         for (auto it = a.begin(); it != a.end(); ++it) {
             if (it.key() == "name") continue;
             std::cout << "  " << it.key() << ": " << it.value().dump() << "\n";
+        }
+    }
+    if (out.contains("shape")) {
+        const auto& sh = out["shape"];
+        const auto& st = sh["structure"];
+        std::cout << "\nShape " << sh["name"].get<std::string>() << ":\n";
+        std::cout << "  fingerprint: " << sh["fingerprint"].get<std::string>() << "\n";
+        std::cout << "  entry: " << st["entry"].get<std::string>() << "  terminal:";
+        for (const auto& t : st["terminal"]) std::cout << " " << t.get<std::string>();
+        std::cout << "\n  invalidate_downstream: " << (st["invalidate_downstream"].get<bool>() ? "true" : "false")
+                  << "  allow_extra_fields: " << (sh["allow_extra_fields"].get<bool>() ? "true" : "false")
+                  << "  inject_prompt: " << (sh["inject_prompt"].get<bool>() ? "true" : "false")
+                  << "  exclusive_actors: " << (sh["exclusive_actors"].get<bool>() ? "true" : "false") << "\n";
+        for (const auto& f : st["fields"]) {
+            std::cout << "  field " << f["name"].get<std::string>() << ": "
+                      << (f["owner"].get<std::string>().empty() ? std::string("entry field")
+                                                                 : "written by " + f["owner"].get<std::string>());
+            if (f["required_at_entry"].get<bool>()) std::cout << ", required at entry";
+            if (f["immutable"].get<bool>()) std::cout << ", immutable";
+            std::cout << "\n";
+        }
+        auto list = [](const json& a) {
+            std::string o;
+            for (const auto& x : a) o += (o.empty() ? "" : ", ") + x.get<std::string>();
+            return o.empty() ? std::string("-") : o;
+        };
+        for (const auto& g : st["stages"]) {
+            std::cout << "  stage " << g["name"].get<std::string>() << " (" << g["actor"].get<std::string>() << ")\n"
+                      << "    reads " << list(g["reads"]);
+            if (!g["optional_reads"].empty()) std::cout << "; optional " << list(g["optional_reads"]);
+            std::cout << "; writes " << list(g["writes"]) << "; next " << list(g["next"]) << "\n    cap "
+                      << (g["max_visits"].get<int>() > 0 ? std::to_string(g["max_visits"].get<int>()) : "none")
+                      << "; requires clauses " << g["requires"].get<int>() << "; ensures clauses "
+                      << g["ensures"].get<int>() << "\n";
         }
     }
     if (out.contains("file")) {
@@ -500,8 +542,9 @@ void usage() {
         "chain each is set, their rationale, what the project's files add, the\n"
         "guidance a refusal would show, and the run history's refusals and repairs.\n"
         "Report only: it runs nothing and writes nothing.\n\n"
-        "  TARGET  rule:NAME, lang:NAME, agent:NAME or file:PATH; a bare name is a\n"
-        "          file when one exists, else an agent role, a language or a rule\n"
+        "  TARGET  rule:NAME, lang:NAME, agent:NAME, shape:NAME or file:PATH; a bare\n"
+        "          name is a file when one exists, else an agent role, a language or\n"
+        "          a rule\n"
         "  --config PATH     the govern.json to read (else the one a run would find)\n"
         "  --telemetry FILE  the run history's telemetry file (else govern.json's)\n"
         "  --env NAME        the environment (else governance.default_env)\n"
@@ -543,7 +586,7 @@ int cmdContext(const std::vector<std::string>& args) {
     std::string kind, name = target;
     for (const auto& [prefix, k] : std::vector<std::pair<std::string, std::string>>{
              {"rule:", "rule"}, {"lang:", "language"}, {"language:", "language"},
-             {"agent:", "agent"}, {"file:", "file"}}) {
+             {"agent:", "agent"}, {"shape:", "shape"}, {"file:", "file"}}) {
         if (target.rfind(prefix, 0) == 0) { kind = k; name = target.substr(prefix.size()); break; }
     }
     if (name.empty()) { usage(); return 4; }
@@ -721,6 +764,42 @@ int cmdContext(const std::vector<std::string>& args) {
             addRule(r);
         if (!guidance.contains("off"))
             guidance = guidanceList(engine.guidancePull(name, "", 5, false), 0);
+        out["project_context"] = projectContext(c, c.config_dir.string(),
+                                                [](const auto&) { return false; });
+    } else if (kind == "shape") {
+        const auto* sd = rules.shapes.find(name);
+        if (!sd) return unmeasurable(as_json, "govern.json declares no shape named " + plain(name, 200));
+        json sh;
+        sh["name"] = plain(sd->name, 200);
+        sh["fingerprint"] = naab::shape::fingerprint(*sd);
+        // The structure the trail records, one copy (no clause text, no type);
+        // every name in it goes through plain() for the terminal.
+        std::function<json(const json&)> clean = [&](const json& v) -> json {
+            if (v.is_string()) return v.get_ref<const std::string&>().empty() ? json("") : json(plain(v.get<std::string>(), 200));
+            if (v.is_array()) { json a = json::array(); for (const auto& x : v) a.push_back(clean(x)); return a; }
+            if (v.is_object()) { json o = json::object(); for (auto it = v.begin(); it != v.end(); ++it) o[it.key()] = clean(it.value()); return o; }
+            return v;
+        };
+        sh["structure"] = clean(json::parse(naab::shape::structureJson(*sd)));
+        sh["allow_extra_fields"] = sd->allow_extra_fields;
+        sh["inject_prompt"] = sd->inject_prompt;
+        sh["exclusive_actors"] = rules.shapes.exclusive_actors;
+        out["shape"] = sh;
+        // The rules a run of the shape refuses under (refuseShape()).
+        for (const char* what : {"inputs", "output", "ensures", "program", "exclusive", "separation"})
+            addRule("shapes." + name + "." + what);
+        if (!guidance.contains("off")) {
+            json all = json::array();
+            size_t withheld_total = 0;
+            for (const auto& r : rule_names) {
+                size_t w = 0;
+                for (const auto& d : engine.guidanceForRefusal(r, &w))
+                    all.push_back({{"source", plain(d.source)}, {"heading", plain(d.heading)}});
+                withheld_total += w;
+            }
+            guidance["sections"] = all;
+            if (withheld_total > 0) guidance["withheld"] = withheld_total;
+        }
         out["project_context"] = projectContext(c, c.config_dir.string(),
                                                 [](const auto&) { return false; });
     } else {  // file

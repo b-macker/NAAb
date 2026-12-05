@@ -8051,9 +8051,7 @@ std::string firstLineOf(const std::string& s) {
     return nl == std::string::npos ? s : s.substr(0, nl);
 }
 
-std::string actorLabel(const naab::shape::StageDecl& st) {
-    return (st.actor_kind == naab::shape::StageDecl::ActorKind::Agent ? "agent:" : "fn:") + st.actor;
-}
+using naab::shape::actorLabel;  // one copy, in the shape core (the trail records it)
 
 NaabVal jsonTextToValue(const std::string& text) {
     try {
@@ -8214,11 +8212,16 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
             run_guard.held = true;
         }
     }
+    // The fingerprint names the declaration this run used (naab-gov context
+    // shape:NAME prints it for a govern.json); the structure is what
+    // naab-gov replay re-derives the run from -- no clause text, no values.
     ge->writeAgentTelemetry("PIPELINE_RUN_START", {
         {"shape", shape.name},
         {"entry", shape.entry},
         {"stages", std::to_string(shape.stages.size())},
         {"fields", std::to_string(shape.fields.size())},
+        {"fingerprint", sh::fingerprint(shape)},
+        {"structure", sh::structureJson(shape)},
     });
     // A run an exception ends -- a HARD block inside a send, a throw in an
     // fn: actor -- closes its trail as "error" on the way out.
