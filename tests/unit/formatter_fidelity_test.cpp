@@ -99,3 +99,21 @@ TEST(FF, RereadAcceptsCanonical) {
     const std::string out = "main {\n    print(1)\n}\n";
     EXPECT_EQ(refusalReason(src, out, FormatterOptions::defaults(), "t.naab"), "");
 }
+
+// A dict key keeps its spelling: the parser reads a bare name before ':' as
+// the string key, so {k: 1} and {"k": 1} are one program, and the formatter
+// prints each as written (FM-13 in the shell suite drives the CLI).
+TEST(FF, BareDictKeyKept) {
+    const std::string src = "main {\n    let d = {k: 4, \"q\": 1, type: 2}\n    print(d.get(\"k\"))\n}\n";
+    naab::formatter::Formatter f;
+    const std::string out = f.format(src);
+    EXPECT_FALSE(f.hasError()) << f.getLastError();
+    EXPECT_EQ(out, src);
+}
+
+TEST(FF, QuotedKeyNotWrittenBare) {
+    // A quoted key is a STRING token; the formatter never drops its quotes,
+    // and the check refuses an output that does.
+    EXPECT_FALSE(same("main {\n    let d = {\"k\": 1}\n}\n", "main {\n    let d = {k: 1}\n}\n"));
+    EXPECT_FALSE(same("main {\n    let d = {k: 1}\n}\n", "main {\n    let d = {\"k\": 1}\n}\n"));
+}

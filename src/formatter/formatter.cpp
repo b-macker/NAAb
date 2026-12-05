@@ -192,6 +192,7 @@ std::string refusalReason(const std::string& source, const std::string& output,
         reparser.setSource(output, filename);
         auto reparsed = reparser.parseProgram();
         Formatter again(options);
+        again.noteSourceTokens(out_tokens);
         if (again.formatProgram(*reparsed) != output) {
             return "The formatted text reads as a different program "
                    "(formatting it again changes it).";
@@ -293,6 +294,8 @@ std::string Formatter::format(const std::string& source_code, const std::string&
         auto tokens = lexer.tokenize();
 
         // Parse
+        noteSourceTokens(tokens);
+
         parser::Parser parser(tokens);
         parser.setSource(source_code, filename);
         auto program = parser.parseProgram();
@@ -1093,7 +1096,7 @@ void Formatter::visitDictExpr(const ast::DictExpr& node) {
 
         for (size_t i = 0; i < entries.size(); ++i) {
             writeIndent();
-            visitExpressionNode(entries[i].first.get());  // Key expression
+            visitDictKey(entries[i].first.get());
             write(": ");
 
             visitExpressionNode(entries[i].second.get());  // Value expression
@@ -1114,7 +1117,7 @@ void Formatter::visitDictExpr(const ast::DictExpr& node) {
         // Single-line
         write("{");
         for (size_t i = 0; i < entries.size(); ++i) {
-            visitExpressionNode(entries[i].first.get());  // Key expression
+            visitDictKey(entries[i].first.get());
             write(": ");
 
             visitExpressionNode(entries[i].second.get());  // Value expression
@@ -1125,6 +1128,29 @@ void Formatter::visitDictExpr(const ast::DictExpr& node) {
         }
         write("}");
     }
+}
+
+void Formatter::noteSourceTokens(const std::vector<lexer::Token>& tokens) {
+    bare_key_positions_.clear();
+    for (size_t i = 0; i + 1 < tokens.size(); ++i) {
+        if (tokens[i].type != lexer::TokenType::STRING && tokens[i + 1].type == lexer::TokenType::COLON)
+            bare_key_positions_.insert({tokens[i].line, tokens[i].column});
+    }
+}
+
+void Formatter::visitDictKey(const ast::Expr* key) {
+    // The parser makes a bare name before ':' a string key (parser.cpp, the
+    // dict literal); a string key at such a position was written bare.
+    if (key && key->getKind() == ast::NodeKind::LiteralExpr) {
+        const auto* lit = static_cast<const ast::LiteralExpr*>(key);
+        const auto loc = lit->getLocation();
+        if (lit->getLiteralKind() == ast::LiteralKind::String &&
+            bare_key_positions_.count({loc.line, loc.column})) {
+            write(lit->getValue());
+            return;
+        }
+    }
+    visitExpressionNode(const_cast<ast::Expr*>(key));
 }
 
 void Formatter::visitListExpr(const ast::ListExpr& node) {

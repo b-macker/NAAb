@@ -36,6 +36,8 @@
 #   FM-11  the tokens match but the formatted text does not parse (the
 #          printer wraps a 3-field struct literal, which NAAb does not accept
 #          across lines): refused by the re-read, file unchanged
+#   FM-13  bare and quoted dict keys keep their spelling, and the program runs
+#          the same (FM-13b reads the spelling in the file)
 #   FM-12  several files (A262): every one is checked or formatted, and the
 #          exit is 1 when any needs formatting or is refused -- the command
 #          kept only the last name, so `fmt --check bad.naab good.naab` was 0
@@ -55,6 +57,10 @@
 #   K9  the CLI ignores hasError() (writes "") -> FM-02 FM-02c FM-03 FM-04 FM-05 FM-06 FM-10 FM-11 FM-11b
 #   K10 the re-read (parse) step removed      -> FM-11 FM-11b; FF.RereadRefusesUnparseable
 #   K11 only the last file name used (A262)   -> FM-12 FM-12b
+#   K12 every dict key printed quoted          -> FM-13; FF.BareDictKeyKept; test_const_binding.sh CB-13
+#   K13 the re-read not given its own tokens   -> FM-13; FF.BareDictKeyKept; test_const_binding.sh CB-13
+#   (FM-13b stays green under both: a refused file keeps its spelling. It is
+#   there for a formatter that writes a key's spelling differently and passes.)
 # Red before the fix: 13 of 14 arms (FM-00 is the control that passes either
 # way); FM-11 was added after.
 
@@ -310,6 +316,21 @@ EOF
 refused c11 "FM-11 wrapped struct literal (does not parse) refused, file unchanged"
 if grep -q 'does not parse' <<<"$OUT"; then pass "FM-11b refused by the re-read, not the token comparison"
 else fail "FM-11b reason"; printf '%s\n' "$OUT" | head -4 | sed 's/^/      /'; fi
+
+# ---- FM-13 dict keys keep their spelling ----------------------------------
+# A bare key ({k: 4}, a keyword name too) and a quoted one ("q": 1) are the
+# same string key to the parser; the printer kept neither spelling apart, so
+# a bare key read as a changed token and the file was refused (test_const_
+# binding.sh CB-13 on build-linux and Build & Test at cdd0f258).
+fmt_case c13 <<'EOF'
+main {
+    let d = {k: 4, "q": 1, type: 2}
+    print("FM13 " + string(d.get("k") + d.get("q") + d.get("type")))
+}
+EOF
+formatted_same c13 "FM-13 bare and quoted dict keys keep their spelling" "FM13 7"
+if grep -qF '{k: 4, "q": 1, type: 2}' c13.naab; then pass "FM-13b the formatted file writes k and type bare, q quoted"
+else fail "FM-13b spelling"; sed 's/^/      /' c13.naab | head -4; fi
 
 # ---- FM-12 several files (A262) -------------------------------------------
 printf 'main {\n  print("FM12")\n}\n' > d12bad.naab

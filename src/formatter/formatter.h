@@ -3,6 +3,7 @@
 // NAAb Auto-Formatter - AST-based code formatter
 // Implements consistent code style across all NAAb code
 
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -10,6 +11,9 @@
 
 // Forward declarations for AST types
 namespace naab {
+namespace lexer {
+    struct Token;
+}
 namespace ast {
     // Base classes
     class Expr;
@@ -168,6 +172,10 @@ public:
     std::string format(const std::string& source_code);
     std::string format(const std::string& source_code, const std::string& filename);
     std::string formatProgram(const ast::Program& program);
+    // The tokens the program was parsed from: a dict key written bare there
+    // is printed bare (see bare_key_positions_). format() calls it; a caller
+    // of formatProgram() with tokens of its own calls it first.
+    void noteSourceTokens(const std::vector<lexer::Token>& tokens);
 
     // Get last error
     const std::string& getLastError() const { return last_error_; }
@@ -236,6 +244,14 @@ private:
     // Comma-separated lists
     template<typename T, typename Func>
     void writeCommaSeparatedList(const std::vector<T>& items, Func visitor, bool multiline = false);
+
+    // A dict key written bare in the source ({k: 1}) is printed bare: the
+    // parser reads it as the string key "k", but printing it quoted would be a
+    // different token, which A247's comparison refuses. Filled by format() from
+    // the source's tokens: the (line, column) of every bare name followed by
+    // ':' -- consulted only for a string key at that position.
+    std::set<std::pair<int, int>> bare_key_positions_;
+    void visitDictKey(const ast::Expr* key);
 
     FormatterOptions options_;
     FormatterContext context_;
