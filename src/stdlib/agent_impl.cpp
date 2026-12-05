@@ -8024,6 +8024,12 @@ struct ShapeHandle {
 std::mutex s_shape_mutex;  // guards the two below
 std::map<std::pair<std::string, std::string>, ShapeHandle> s_shape_handles;
 std::set<std::string> s_running_shapes;
+// Numbers every agent.run_shape call in this process, refused ones included.
+// Each PIPELINE_* event carries its run's number: a run refused for being
+// started inside another (from an fn: actor, a tool or an async fn) writes
+// its start and end among the other run's events, and naab-gov replay
+// tells the two apart by it.
+std::atomic<long long> s_shape_run_seq{0};
 // How deep this thread is inside run_shape: an fn: actor or anything it calls
 // runs at depth 1, and a run started there is refused (a nested run could
 // reach the outer run's handles through its own stages).
@@ -8051,9 +8057,7 @@ std::string firstLineOf(const std::string& s) {
     return nl == std::string::npos ? s : s.substr(0, nl);
 }
 
-std::string actorLabel(const naab::shape::StageDecl& st) {
-    return (st.actor_kind == naab::shape::StageDecl::ActorKind::Agent ? "agent:" : "fn:") + st.actor;
-}
+using naab::shape::actorLabel;  // one copy, in the shape core (the trail records it)
 
 NaabVal jsonTextToValue(const std::string& text) {
     try {
@@ -8132,11 +8136,13 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
                            title, shape.name, body, help);
     };
 
+    const std::string run_no = std::to_string(++s_shape_run_seq);
     bool run_closed = false;
     auto finish = [&]() -> NaabVal {
         run_closed = true;
         ge->writeAgentTelemetry("PIPELINE_RUN_END", {
             {"shape", shape.name},
+            {"shape_run", run_no},
             {"status", status},
             {"visits", std::to_string(total_visits)},
             {"last_stage", last_stage},
@@ -8214,11 +8220,17 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
             run_guard.held = true;
         }
     }
+    // The fingerprint names the declaration this run used (naab-gov context
+    // shape:NAME prints it for a govern.json); the structure is what
+    // naab-gov replay re-derives the run from -- no clause text, no values.
     ge->writeAgentTelemetry("PIPELINE_RUN_START", {
         {"shape", shape.name},
+        {"shape_run", run_no},
         {"entry", shape.entry},
         {"stages", std::to_string(shape.stages.size())},
         {"fields", std::to_string(shape.fields.size())},
+        {"fingerprint", sh::fingerprint(shape)},
+        {"structure", sh::structureJson(shape)},
     });
     // A run an exception ends -- a HARD block inside a send, a throw in an
     // fn: actor -- closes its trail as "error" on the way out.
@@ -8231,7 +8243,8 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
         }
     } run_closer{[&]() {
         ge->writeAgentTelemetry("PIPELINE_RUN_END", {
-            {"shape", shape.name}, {"status", status.empty() ? std::string("error") : status},
+            {"shape", shape.name}, {"shape_run", run_no},
+            {"status", status.empty() ? std::string("error") : status},
             {"visits", std::to_string(total_visits)}, {"last_stage", last_stage},
             {"reasons", std::to_string(reasons.size())},
         });
@@ -8337,6 +8350,7 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
         }
         ge->writeAgentTelemetry("PIPELINE_INPUTS", {
             {"shape", shape.name},
+            {"shape_run", run_no},
             {"inputs", naab::text::dumpEvidence(ih)},
         });
     }
@@ -8542,6 +8556,7 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
         for (const auto& [r, ver] : read_versions) rj[r] = ver;
         ge->writeAgentTelemetry("PIPELINE_VISIT", {
             {"shape", shape.name},
+            {"shape_run", run_no},
             {"stage", st->name},
             {"visit", std::to_string(v)},
             {"actor", actorLabel(*st)},

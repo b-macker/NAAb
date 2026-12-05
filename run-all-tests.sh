@@ -968,6 +968,20 @@ else
     echo "  test_timeout_config.sh: not found, skipping"
 fi
 
+# naab-lang fmt writes the same program or leaves the file alone (A247). It
+# was the formatter's only test and was registered nowhere.
+FMT_SCRIPT="tests/formatter/idempotence_test.sh"
+if [ -f "$FMT_SCRIPT" ]; then
+    if run_shell_test "$FMT_SCRIPT" 2>&1; then
+        echo "  idempotence_test.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("idempotence_test.sh")
+    fi
+else
+    echo "  idempotence_test.sh: not found, skipping"
+fi
+
 # Run options work before the file name as well as after it (A70(a)).
 FLAGPOS_SCRIPT="tests/cli/test_flag_position.sh"
 if [ -f "$FLAGPOS_SCRIPT" ]; then

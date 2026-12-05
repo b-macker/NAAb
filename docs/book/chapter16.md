@@ -101,7 +101,7 @@ The REPL supports special commands prefixed with a colon:
 
 ## 16.3 Code Formatter
 
-NAAb includes an auto-formatter that enforces consistent style across projects. The formatter is idempotent, semantically preserving, and never modifies code inside polyglot `<<>>` blocks.
+NAAb includes an auto-formatter that prints a program in one consistent style. It never changes what a program means: before writing a file it compares what it printed with what it read, and when they differ it leaves the file unchanged and exits 1, naming the line. It does not yet print comments, grouping parentheses, top-level `import`/`export`, lambdas or several other expression kinds, and it re-wraps polyglot `<<>>` block text, so a file holding any of these is refused rather than reformatted.
 
 ### 16.3.1 Basic Usage
 
@@ -128,7 +128,9 @@ The formatter reads settings from `.naabfmt.toml` in your project root:
 indent_width = 4              # 2 or 4 spaces (default: 4)
 max_line_length = 100         # Maximum line length before wrapping (default: 100)
 semicolons = "never"          # "always", "never", or "as-needed" (default: "never")
-trailing_commas = true        # Trailing commas in multi-line lists (default: true)
+trailing_commas = true        # Trailing commas when wrapping (default: true); NAAb accepts one only
+                              # between struct and enum fields, so a wrapped list, call or parameter
+                              # list with one is refused
 
 [braces]
 function_brace_style = "same_line"        # "same_line" (K&R) or "next_line" (Allman)
@@ -162,7 +164,7 @@ align_wrapped_params = true
 **Vim/Neovim** — Format on save:
 
 ```vim
-autocmd BufWritePre *.naab !naab-fmt %
+autocmd BufWritePre *.naab !naab-lang fmt %
 ```
 
 ### 16.3.4 CI Integration
@@ -178,7 +180,7 @@ autocmd BufWritePre *.naab !naab-fmt %
 
 ```bash
 #!/bin/bash
-naab-fmt --check $(git diff --cached --name-only --diff-filter=ACM | grep '\.naab$')
+naab-lang fmt --check $(git diff --cached --name-only --diff-filter=ACM | grep '\.naab$')
 ```
 
 ## 16.4 Interactive Debugger

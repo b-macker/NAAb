@@ -61,6 +61,7 @@ governance_plugins[].rules[]|governance_plugins.p1
 guidance|guidance.sources
 manifest|manifest
 pipeline_separation|pipeline_separation
+pipeline_separation|shapes.pipe.separation
 requirements.error_handling|requirements.error_handling
 requirements.main_block|requirements.main_block
 restrictions.code_injection|restrictions.code_injection

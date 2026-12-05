@@ -1632,8 +1632,16 @@ GovernanceEngine::RuleSectionInfo GovernanceEngine::ruleSectionInfo(const Govern
         return none;
     }
     // Pipeline shapes (Bundle 23): every shape's refusals, shapes.<S>.<what>,
-    // are under the one section; its level is shapes.level.
+    // are under the one section; its level is shapes.level -- except
+    // shapes.<S>.separation, which agent.run_shape refuses at
+    // pipeline_separation.level, so it reads that section.
     if (ruleUnderPath(rule_name, "shapes")) {
+        // The last segment is always the refusal kind (a fixed word); a shape
+        // name may hold dots of its own.
+        const std::string suffix = ".separation";
+        if (rule_name.size() > std::string("shapes.").size() + suffix.size() &&
+            rule_name.compare(rule_name.size() - suffix.size(), suffix.size(), suffix) == 0)
+            return ruleSectionInfo(r, "pipeline_separation");
         RuleSectionInfo i;
         i.section = "shapes";
         i.rationale = r.shapes.rationale;
