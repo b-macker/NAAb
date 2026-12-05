@@ -118,6 +118,21 @@ struct FormatterOptions {
     static FormatterOptions fromToml(const std::string& toml_content);
 };
 
+// A247: "" when `output` carries the same program as `source`, judged by the
+// lexer: the same tokens in the same order (a /// doc comment included),
+// ignoring only newlines, semicolons and a comma before a closing bracket, and
+// the same number of ordinary comments. Otherwise one sentence naming the
+// source line where they part. Formatter::format() refuses (returns "", with
+// getLastError()) whenever this is not "", so a caller never writes a file
+// that means something else.
+std::string unfaithfulPoint(const std::string& source, const std::string& output);
+
+// Everything Formatter::format() checks before it returns text: "" when
+// unfaithfulPoint() is "" and `output`, read again, parses and prints as
+// itself; else the reason, one sentence.
+std::string refusalReason(const std::string& source, const std::string& output,
+                          const FormatterOptions& options, const std::string& filename);
+
 // Formatting context - tracks current state during formatting
 class FormatterContext {
 public:

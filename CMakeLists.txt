@@ -1494,6 +1494,7 @@ if(HAVE_GOOGLETEST)
     add_executable(naab_unit_tests
         # FIRST: the block registry is a singleton other tests can initialise
         # lazily; its test asserts it runs before them (A58).
+        tests/unit/formatter_fidelity_test.cpp  # A247: naab-lang fmt's fidelity check
         tests/unit/block_library_test.cpp       # BlockRegistry and BlockSearchIndex on the fixture (A58)
         tests/unit/lexer_test.cpp
         tests/unit/parser_test.cpp
@@ -1557,6 +1558,7 @@ if(HAVE_GOOGLETEST)
         naab_manifest  # For manifest loader
         naab_block_enricher  # BlockEnricher library detection: cpp_executor_test
         naab_profiling       # profiler_test
+        naab_formatter       # formatter_fidelity_test (A247)
         fmt::fmt
         spdlog::spdlog
     )

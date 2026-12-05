@@ -3692,7 +3692,10 @@ int main(int argc, char** argv) {
         bool check_only = false;
         bool show_diff = false;
         std::string config_file;
-        std::string filename;
+        // A262: every file named is formatted (or checked). The loop kept only
+        // the last name, so `fmt --check src/*.naab` checked one file and
+        // exited 0 whatever the others held.
+        std::vector<std::string> filenames;
 
         for (int i = 2; i < argc; ++i) {
             std::string arg(argv[i]);
@@ -3709,7 +3712,7 @@ int main(int argc, char** argv) {
             } else if (arg.substr(0, 9) == "--config=") {
                 config_file = arg.substr(9);
             } else {
-                filename = arg;
+                filenames.push_back(arg);
             }
         }
 
@@ -3718,11 +3721,12 @@ int main(int argc, char** argv) {
             check_only = true;
         }
 
-        if (filename.empty()) {
+        if (filenames.empty()) {
             fmt::print("Error: No file specified\n");
             return 1;
         }
 
+        auto formatOne = [&](const std::string& filename) -> int {
         try {
             // Read source file
             std::string source = read_file(filename);
@@ -3816,6 +3820,12 @@ int main(int argc, char** argv) {
             fmt::print("Error: {}\n", e.what());
             return 1;
         }
+        };
+        int fmt_rc = 0;
+        for (const auto& f : filenames) {
+            if (formatOne(f) != 0) fmt_rc = 1;
+        }
+        return fmt_rc;
 
     } else if (command == "validate") {
         if (argc < 3) {

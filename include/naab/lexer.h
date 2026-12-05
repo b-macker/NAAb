@@ -129,12 +129,18 @@ public:
     int getLine() const { return line_; }
     int getColumn() const { return column_; }
 
+    // The line of each ordinary comment (#, //, /* */) tokenize() skipped, in
+    // order. /// doc comments are tokens (COMMENT) and are not listed here.
+    // The formatter compares these before it rewrites a file (A247).
+    const std::vector<int>& skippedCommentLines() const { return skipped_comment_lines_; }
+
 private:
     std::string source_;
     size_t pos_;
     int line_;
     int column_;
     std::vector<Token> tokens_;
+    std::vector<int> skipped_comment_lines_;
 
     // Character navigation
     std::optional<char> currentChar() const;
