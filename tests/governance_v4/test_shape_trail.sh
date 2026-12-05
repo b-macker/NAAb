@@ -36,7 +36,7 @@
 #   SR-E11 an owned field added to the inputs     -> DIVERGED (entry field)
 #   SR-E12 a visit's stage edited                 -> DIVERGED
 #   SR-E13 the last run's end deleted             -> UNMEASURABLE (no end)
-#   SR-E14 a run's end deleted, another following -> DIVERGED (started before)
+#   SR-E14 a run's end deleted, another following -> DIVERGED (started while run)
 #   SR-E15 an entry input added that routes to pub -> DIVERGED (came first, eligible)
 #   SR-E16 stuck edited to exhausted              -> DIVERGED (no cap reached)
 #   SR-E17 a rewritten field marked immutable     -> DIVERGED (immutable, second write)
@@ -54,6 +54,15 @@
 #   SR-E27 a stuck run's inputs deleted           -> DIVERGED (inputs not recorded)
 #   SR-E29 a refusal edited in, behind an eligible -> DIVERGED (came first)
 #   SR-E28 the fingerprint removed                -> DIVERGED (no fingerprint)
+#   SR-05  two runs refused inside a run (an fn actor starts one; advisory)
+#          replay MATCH beside it: each event carries its run's number
+#   SR-05h the same at hard: the outer run ends "error", all MATCH
+#   SR-E30 an inner run's number edited to the outer's -> DIVERGED (started twice)
+#   SR-E31 inputs edited into the inner run       -> DIVERGED (started while run)
+#   SR-E32 the inner run's end edited to stuck    -> DIVERGED (does not end refused)
+#   SR-E33 a visit's run number removed           -> DIVERGED (outside a shape run)
+#   SR-E34 a start's run number removed           -> DIVERGED (no run number)
+#   SR-E35 every run number and structure removed -> UNMEASURABLE, never DIVERGED
 #   SR-K   a trail with no shape run: the shape check counts nothing
 #   CX-01  naab-gov context shape:NAME prints the fingerprint the run start
 #          recorded, and the structure
@@ -62,7 +71,8 @@
 #
 # Kill table (2026-12-05; each mutant applied alone, the binaries rebuilt, this
 # suite run -- and the ShapeTrail/ShapeProperty unit tests for shape.cpp, and
-# test_rationale_sections.sh for the section table; all 39 killed):
+# test_rationale_sections.sh for the section table; all 49 killed: 39 in the
+# first round, the run-number mutants N1-N8, E1, E2 in the second):
 #   gov_replay.cpp, the shape check:
 #   R1   visit number not compared                  -> SR-E1 SR-E24
 #   R2   reads not compared                         -> SR-E2
@@ -78,7 +88,8 @@
 #   R11  the end's visit count not compared         -> SR-E8
 #   R12  a start with no structure reads MATCH      -> SR-E9
 #   R13  a run with no end not reported             -> SR-E13
-#   R14  a start inside an open run accepted        -> SR-E14
+#   R14  (the first round's "a start inside an open run accepted"; that note
+#        is gone with run numbers -- N8 is its successor)
 #   R15  exhausted with no candidate capped         -> SR-E16
 #   R16  an immutable field's second write accepted -> SR-E17
 #   R17  a visit writing fewer fields accepted      -> SR-E18
@@ -96,6 +107,16 @@
 #   T3   a refusal in a capped stage                -> SR-E25
 #   T4   a structure with no fingerprint accepted   -> SR-E28
 #   T5   a refusal behind an eligible candidate     -> SR-E29
+#   N1   the run number ignored (one key)           -> SR-05 SR-05h, SR-00.. (no run number)
+#   N2   inputs of a run started inside another     -> SR-E31
+#   N3   such a run's end not required refused/0    -> SR-E32
+#   N4   a structure with no run number accepted    -> SR-E34
+#   N5   an orphan event of numbered runs UNMEAS.   -> SR-E33
+#   N6   unnumbered overlapping runs DIVERGED       -> SR-E35
+#   N7   a run number started twice not reported    -> SR-E30
+#   N8   a run started inside another not marked    -> SR-E14 SR-E31 SR-E32
+#   E1   agent_impl.cpp: one run number for every call -> SR-05 SR-05h SR-E14 SR-E30..32
+#   E2   agent_impl.cpp: PIPELINE_VISIT without it  -> SR-00.. (every visit an orphan)
 #   gov_context.cpp, shape.cpp, governance_engine.cpp, agent_impl.cpp:
 #   C1   context prints the ensures clauses         -> CX-02
 #   C2   context's fingerprint not the run's        -> CX-01
@@ -355,7 +376,7 @@ expect SR-E12 DIVERGED "visit of pub: it is not in the \`next\`" "a visit's stag
 edit SR-E13 'del ev[nth("PIPELINE_RUN_END", 0, shape="Idle")]'
 expect SR-E13 UNMEASURABLE "recorded no end" "the last run's end deleted"
 edit SR-E14 'del ev[nth("PIPELINE_RUN_END", 1, shape="Spin")]'
-expect SR-E14 DIVERGED "started before" "a run's end deleted, another run following"
+expect SR-E14 DIVERGED "started while run" "a run's end deleted, another run following"
 
 edit SR-E15 'i = nth("PIPELINE_INPUTS", 0, shape="Spin"); setj(i, "inputs", lambda d: dict(d, gate="0" * 64))'
 expect SR-E15 DIVERGED "comes first in \`next\` and was eligible" "an entry input added that would have routed the run to pub"
@@ -441,6 +462,72 @@ i = nth("PIPELINE_RUN_END", 1, shape="Spin"); ev[i].update(status="refused", vis
 expect SR-E29 DIVERGED "pub comes first in \`next\` and was eligible" "a refusal edited in, in a stage another eligible one came before"
 edit SR-E28 'i = nth("PIPELINE_RUN_START", 0, shape="Spin"); del ev[i]["fingerprint"]'
 expect SR-E28 DIVERGED "no fingerprint" "the fingerprint removed beside the structure"
+
+# ---- SR-05 a run refused inside another -------------------------------------
+# check (an fn: actor) starts another shape run, which the engine refuses: that
+# run's start and end are written among the outer run's events. Each event
+# carries its run's number (`shape_run`), and replay keys runs by it.
+NEST_PROGRAM='use agent
+fn gen(r) { return {"code": "c-" + r["req"]} }
+fn check(r) {
+    let inner = agent.run_shape("Idle", {})
+    print("INNER=" + inner["status"])
+    return {"verdict": "seen " + r["code"]}
+}
+fn pub(r) { return {"out": "done"} }
+fn go(r) { return {"done": true} }
+main {
+    let a = agent.run_shape("Spin", {"req": "x"})
+    print("A=" + a["status"])
+}'
+D5="$W/r5"
+run_case "$D5" "{\"level\": \"advisory\", ${SPIN/INVALIDATE/true}, $IDLE}" "$NEST_PROGRAM"
+T5="$D5/tel.jsonl"
+replay "$T5"
+STARTS5="$(grep -c '"event_type":"PIPELINE_RUN_START"' "$T5" 2>/dev/null || true)"
+NUMS5="$(grep -o '"shape_run":"[0-9]*"' "$T5" 2>/dev/null | sort -u | wc -l)"
+# outer: inputs + 4 visits + end; each of the two inner runs: its end
+if grep -q '^A=exhausted' <<<"$OUT" && [ "$(grep -c '^INNER=refused' <<<"$OUT")" = 2 ] && [ "$STARTS5" = 3 ] \
+   && [ "$NUMS5" = 3 ] && [ "$RRC" = 0 ] && [ "$(count shape match)" = 8 ] && [ "$(count shape diverged)" = 0 ] \
+   && [ "$(count shape unmeasurable)" = 0 ]; then
+    pass "SR-05" "two runs refused inside a run (advisory) replay MATCH beside it (8 decisions, 3 run numbers)"
+else
+    fail "SR-05" "out=$(tr '\n' ' ' <<<"$OUT" | head -c 100) starts=$STARTS5 numbers=$NUMS5 rc=$RRC m=$(count shape match) d=$(count shape diverged) u=$(count shape unmeasurable)" "$(details shape | head -2 | tr '\n' '|')"
+fi
+D5H="$W/r5h"
+run_case "$D5H" "{${SPIN/INVALIDATE/true}, $IDLE}" "$NEST_PROGRAM"
+replay "$D5H/tel.jsonl"
+# hard: the inner refusal ends the program; the outer run closes as "error"
+# in the visit it stopped (counted, not recorded): inputs + gen + end, inner end
+if [ "$RC" = 3 ] && ! grep -q '^A=' <<<"$OUT" && grep -q '"status":"error"' "$D5H/tel.jsonl" \
+   && [ "$(count shape match)" = 4 ] && [ "$(count shape diverged)" = 0 ] && [ "$(count shape unmeasurable)" = 0 ]; then
+    pass "SR-05h" "a run refused inside a run (hard) and the run it ended replay MATCH (4 decisions)"
+else
+    fail "SR-05h" "rc=$RC m=$(count shape match) d=$(count shape diverged) u=$(count shape unmeasurable)" "$(details shape | head -2 | tr '\n' '|')"
+fi
+edit SR-E30 'i = nth("PIPELINE_RUN_START", 0, shape="Idle"); ev[i]["shape_run"] = ev[nth("PIPELINE_RUN_START", 0, shape="Spin")]["shape_run"]' "$T5"
+expect SR-E30 DIVERGED "started twice" "an inner run's number edited to the outer run's"
+edit SR-E31 '
+i = nth("PIPELINE_RUN_START", 0, shape="Idle"); j = nth("PIPELINE_INPUTS", 0, shape="Spin")
+x = dict(ev[j]); x.update(shape="Idle", shape_run=ev[i]["shape_run"], inputs="{}"); ev.insert(i + 1, x)' "$T5"
+expect SR-E31 DIVERGED "its inputs are recorded, but it started while run" "inputs edited into a run started inside another"
+edit SR-E32 'i = nth("PIPELINE_RUN_END", 0, shape="Idle"); ev[i]["status"] = "stuck"' "$T5"
+expect SR-E32 DIVERGED "does not end refused" "a run started inside another edited to end stuck"
+edit SR-E33 'i = nth("PIPELINE_VISIT", 1, shape="Spin"); del ev[i]["shape_run"]' "$T5"
+expect SR-E33 DIVERGED "a visit recorded outside a shape run" "a visit's run number removed"
+edit SR-E34 'i = nth("PIPELINE_RUN_START", 0, shape="Spin"); del ev[i]["shape_run"]' "$T5"
+expect SR-E34 DIVERGED "no run number" "the run number removed from a start that records a structure"
+# A writer that numbers no runs (and records no structure) cannot tell a run
+# refused inside another from its host: UNMEASURABLE, never DIVERGED.
+edit SR-E35 '
+for e in ev:
+    if str(e.get("event_type", "")).startswith("PIPELINE_"):
+        for k in ("shape_run", "structure", "fingerprint"): e.pop(k, None)' "$T5"
+if [ "$EDITED" = 1 ] && [ "$(count shape diverged)" = 0 ] && grep -qF "numbers no runs" <<<"$(details shape | grep '^UNMEASURABLE')"; then
+    pass "SR-E35" "a trail of unnumbered runs with a run inside another reads UNMEASURABLE, not DIVERGED"
+else
+    fail "SR-E35" "unnumbered nested runs" "d=$(count shape diverged) u=$(count shape unmeasurable); $(details shape | head -2 | tr '\n' '|')"
+fi
 
 # ---- SR-K no shape run ------------------------------------------------------
 DK="$W/rk"; mkdir -p "$DK"

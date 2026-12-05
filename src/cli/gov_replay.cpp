@@ -235,12 +235,17 @@ struct RunState {
     // claims (Bundle 20 PR 5)
     std::unordered_map<std::string, ClaimRec> claims;               // claim id -> claim
     std::map<std::string, std::vector<std::string>> reply_claims;   // handle|turn -> ids, file order
-    // shapes (Bundle 23 PR 3): the agent.run_shape run now open in this process
+    // shapes (Bundle 23 PR 3): the agent.run_shape runs of this process, by
+    // the run number each event carries (`shape_run`). A run refused for being
+    // started inside another writes its start and end among that run's events,
+    // so runs are told apart by number, never by order. "" holds the runs of a
+    // writer that numbered none.
     struct ShapeRun {
         bool open = false;
         bool judged = false;     // false: the trail lacks a structure; the run is UNMEASURABLE
         bool broken = false;     // a check diverged; what follows is not judged
         bool inputs = false;
+        std::string inside;      // the number of a run open when this one started, if any
         long long start_line = 0;
         long long unjudged_visits = 0;
         std::string shape;
@@ -251,7 +256,8 @@ struct RunState {
         std::string last;
         void reset() { record.reset(); decl.reset(); *this = ShapeRun{}; }
     };
-    ShapeRun shape_run;
+    std::map<std::string, ShapeRun> shape_runs;
+    bool numbered_runs = false;  // a run start in this process carried a run number
 };
 
 std::string replyKey(const std::string& content, const std::string& request,
@@ -655,14 +661,64 @@ public:
         s.broken = true;
     }
 
-    void shapeStart(const json& ev, RunState& st, const std::string& run, long long line) {
-        ShapeRun& s = st.shape_run;
-        if (s.open) {
-            note("shape", shapeDivergence(), run, line,
-                 "a shape run started before shape " + plain(s.shape) + " recorded its end");
+    // The run number an event names: "" when it names none (a writer before
+    // Bundle 23 PR 3); false when the field is there but not a run number.
+    static bool runNumber(const json& ev, std::string& key) {
+        key.clear();
+        auto it = ev.find("shape_run");
+        if (it == ev.end()) return true;
+        if (!it->is_string()) return false;
+        const std::string& v = it->get_ref<const std::string&>();
+        if (v.empty() || v.size() > 18) return false;
+        for (char c : v) if (c < '0' || c > '9') return false;
+        key = v;
+        return true;
+    }
+
+    // An event no open run claims. A writer that numbers no runs cannot tell
+    // a run refused inside another from its host, so there it is UNMEASURABLE.
+    void shapeOrphan(const RunState& st, const std::string& key, const std::string& run, long long line,
+                     const std::string& what) {
+        if (key.empty() && !st.numbered_runs) {
+            note("shape", Verdict::Unmeasurable, run, line,
+                 what + " (a writer before Bundle 23 PR 3 numbers no runs, so a run refused inside "
+                 "another cannot be told from it)");
+            return;
         }
+        note("shape", shapeDivergence(), run, line, what);
+    }
+
+    ShapeRun* openShapeRun(const json& ev, RunState& st, const std::string& run, long long line,
+                           const std::string& what) {
+        std::string key;
+        if (!runNumber(ev, key)) {
+            note("shape", shapeDivergence(), run, line, what + " names no readable run number");
+            return nullptr;
+        }
+        auto it = st.shape_runs.find(key);
+        if (it == st.shape_runs.end() || !it->second.open) {
+            shapeOrphan(st, key, run, line, what + " outside a shape run");
+            return nullptr;
+        }
+        return &it->second;
+    }
+
+    void shapeStart(const json& ev, RunState& st, const std::string& run, long long line) {
+        std::string key;
+        const bool key_ok = runNumber(ev, key);
+        if (!key.empty()) st.numbered_runs = true;
+        ShapeRun& s = st.shape_runs[key];
+        if (s.open) {
+            if (key.empty()) shapeOrphan(st, key, run, line,
+                                         "a shape run started before shape " + plain(s.shape) + " recorded its end");
+            else note("shape", shapeDivergence(), run, line, "run number " + key + " started twice");
+        }
+        std::string inside;
+        for (const auto& [k, o] : st.shape_runs)
+            if (o.open && &o != &s) inside = k.empty() ? std::string("(unnumbered)") : k;
         s.reset();
         s.open = true;
+        s.inside = inside;
         s.start_line = line;
         field(ev, "shape", s.shape);
         auto it = ev.find("structure");
@@ -683,6 +739,7 @@ public:
             for (char ch : fp) hex = hex && ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'));
             if (!hex) why = "the run start records a structure but no fingerprint";
         }
+        if (!why && (!key_ok || key.empty())) why = "the run start records a structure but no run number";
         if (why) {   // fixed text from parseStructure(), never the file's
             s.judged = true;
             shapeDiverge(s, run, line, *why);
@@ -693,13 +750,19 @@ public:
         s.judged = true;
     }
 
+    // The engine refuses a run started inside another (from an fn: actor, a
+    // tool or an async fn) before its inputs: such a run records no inputs
+    // and no visit, and ends refused.
+    std::string insideNote(const ShapeRun& s) const {
+        return "it started while run " + s.inside + " was open, and the engine refuses such a run before its inputs";
+    }
+
     void shapeInputs(const json& ev, RunState& st, const std::string& run, long long line) {
-        ShapeRun& s = st.shape_run;
-        if (!s.open) {
-            note("shape", shapeDivergence(), run, line, "inputs recorded outside a shape run");
-            return;
-        }
+        ShapeRun* sp = openShapeRun(ev, st, run, line, "inputs recorded");
+        if (!sp) return;
+        ShapeRun& s = *sp;
         if (!s.judged || s.broken) return;
+        if (!s.inside.empty()) return shapeDiverge(s, run, line, "its inputs are recorded, but " + insideNote(s));
         if (s.inputs) return shapeDiverge(s, run, line, "the run's inputs are recorded twice");
         json in;
         if (!jsonField(ev, "inputs", in) || !in.is_object())
@@ -733,11 +796,9 @@ public:
     }
 
     void shapeVisit(const json& ev, RunState& st, const std::string& run, long long line) {
-        ShapeRun& s = st.shape_run;
-        if (!s.open) {
-            note("shape", shapeDivergence(), run, line, "a visit recorded outside a shape run");
-            return;
-        }
+        ShapeRun* sp = openShapeRun(ev, st, run, line, "a visit recorded");
+        if (!sp) return;
+        ShapeRun& s = *sp;
         if (!s.judged) { ++s.unjudged_visits; return; }
         if (s.broken) {
             note("shape", Verdict::Unmeasurable, run, line,
@@ -750,6 +811,7 @@ public:
         field(ev, "actor", actor);
         const std::string at = "visit of " + plain(stage);
         auto diverge = [&](const std::string& d) { shapeDiverge(s, run, line, at + ": " + d); };
+        if (!s.inside.empty()) return diverge("a visit is recorded, but " + insideNote(s));
         if (!s.inputs) return diverge("it is recorded before the run's inputs");
         const naab::shape::StageDecl* sd = s.decl->stage(stage);
         if (!sd) return diverge("the stage is not in the shape");
@@ -862,11 +924,9 @@ public:
     }
 
     void shapeEnd(const json& ev, RunState& st, const std::string& run, long long line) {
-        ShapeRun& s = st.shape_run;
-        if (!s.open) {
-            note("shape", shapeDivergence(), run, line, "a run end recorded outside a shape run");
-            return;
-        }
+        ShapeRun* sp = openShapeRun(ev, st, run, line, "a run end recorded");
+        if (!sp) return;
+        ShapeRun& s = *sp;
         s.open = false;
         if (!s.judged) {
             note("shape", Verdict::Unmeasurable, run, line,
@@ -889,6 +949,8 @@ public:
         const bool early = status == "refused" || status == "error";
         if (!early && status != "completed" && status != "exhausted" && status != "stuck")
             return diverge("the status is not one a run ends with");
+        if (!s.inside.empty() && (status != "refused" || n != 0))
+            return diverge("it does not end refused with no visit, but " + insideNote(s));
         // The engine records the inputs once they are validated, before the
         // first visit, so only a run refused (or ended) before that has none.
         if (!s.inputs && (!early || n > 0)) return diverge("the run's inputs are not recorded");
@@ -974,9 +1036,11 @@ public:
 
     void finishShapes() {
         for (auto& [run, st] : runs) {
-            if (!st.shape_run.open) continue;
-            note("shape", Verdict::Unmeasurable, run, st.shape_run.start_line,
-                 "shape " + plain(st.shape_run.shape) + ": the run recorded no end (the process stopped mid-run)");
+            for (const auto& [key, s] : st.shape_runs) {
+                if (!s.open) continue;
+                note("shape", Verdict::Unmeasurable, run, s.start_line,
+                     "shape " + plain(s.shape) + ": the run recorded no end (the process stopped mid-run)");
+            }
         }
     }
 
