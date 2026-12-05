@@ -385,7 +385,13 @@ std::string schemaText(const ValueSpec& spec) {
         }
         case ValueType::Never:  base = "nothing"; break;
     }
-    if (spec.non_empty) base += ", non-empty";
+    // A list or object says "non-empty" before its contents: written after
+    // them, it read as one of the object's keys ("object with keys: goal
+    // (string), id (integer), non-empty"). Bundle 23 PR 4.
+    if (spec.non_empty) {
+        if (spec.type == ValueType::Array || spec.type == ValueType::Dict) base = "non-empty " + base;
+        else base += ", non-empty";
+    }
     return base;
 }
 

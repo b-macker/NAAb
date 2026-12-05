@@ -1,0 +1,1830 @@
+{
+  "_comment": "agent_harness_shape governance: agent_harness's signed config with its pipeline moved into a shape (Bundle 23 PR 4). Written BEFORE harness_shape.naab, then signed. Sections not listed in README.md ('What changed from agent_harness') are agent_harness's, unchanged.",
+  "version": "5.0",
+  "mode": "enforce",
+  "description": "Governed multi-agent audit harness, run by the engine as a shape: static -> plan -> (work -> verify) per step -> critics -> judge",
+  "update_reason": "initial lock",
+  "_comment_security": "standard: no absolute paths, no fork/exec for NAAb code. Not restricted -- restricted removes FS_READ outright and filesystem.mode cannot give it back; the harness must read its fixtures.",
+  "security": {
+    "sandbox_level": "standard"
+  },
+  "_comment_governance": "Config equivalents of CLI flags. Reports land in the run directory. Overrides must carry a reason (and the override flag itself is locked below).",
+  "governance": {
+    "dashboard": true,
+    "explanations": true,
+    "require_override_reason": true,
+    "report_json": "out/governance-report.json",
+    "report_sarif": "out/governance.sarif"
+  },
+  "_comment_runtime": "Whole-run wall clock. A live run of ~10 model calls needs well under this; a hung provider does not get to hold the run open.",
+  "runtime": {
+    "timeout": 600
+  },
+  "_comment_integrity": "Locked CLI flags. --tree-walk is locked because taint through a function ARGUMENT is enforced on the VM and missed by the tree-walker; the rest would loosen governance from the command line. A signed config also blocks --no-governance/--governance-override implicitly. The locks hold for everyone, the key holder included (measured on this build); to change what is allowed, edit this file and re-sign it.",
+  "integrity": {
+    "blocked_flags": [
+      "--no-governance",
+      "--governance-override",
+      "--tree-walk",
+      "--sandbox-level",
+      "--timeout",
+      "--env",
+      "--governance-baseline-save",
+      "--drift-baseline-save"
+    ]
+  },
+  "_comment_trust": "Authority decay. A signature older than 30 days is a HARD stop: re-review and re-sign rather than run on a stale lock.",
+  "trust": {
+    "max_signature_age_days": 30,
+    "require_fresh_signature": true,
+    "stale_signature_level": "hard",
+    "check_key_expiry": true,
+    "check_revocation": true
+  },
+  "_comment_contradiction_detection": "A locked config that contradicts itself must not run: max_level hard. (CONTRA-013 is hardcoded advisory and fires whenever sandbox_level is not restricted -- noise here, languages are all blocked.)",
+  "contradiction_detection": {
+    "enabled": true,
+    "max_level": "hard"
+  },
+  "_comment_prerequisites": "The provider key must exist before the first model call, not fail on it.",
+  "prerequisites": {
+    "enabled": true,
+    "checks": [
+      {
+        "type": "env_var",
+        "name": "GEMINI_API_KEY",
+        "required": "exists",
+        "level": "hard"
+      }
+    ]
+  },
+  "_comment_languages": "Two polyglot steps, nothing else. python: an AST cross-check of the workspace (a second, mechanical ground truth beside truth.json). javascript: renders the summary table. Everything else is blocked, PHP included -- it reads blocked paths even at sandbox standard (measured). Both allowed runtimes are in-process: an embedded <<python>> open() is checked against capabilities.filesystem by the audit hook (the same decision file.read() gets), and QuickJS has no filesystem API. per_language: only keys an engine check reads are set -- timeout, max_lines, banned_functions, imports.blocked, no_var. imports.mode 'allowlist' / imports.allowed are parsed but NOT enforced (only the blocked list is checked), so the blocklist is explicit. per_language imports.blocked is ALSO installed as a runtime __import__ hook, which sees the standard library's own imports -- ast and json import os, sys, builtins and importlib internally (measured), so those four are blocked statically in restrictions.imports instead -- and so is io, which the executor's OWN stdout capture imports (blocking it at runtime breaks every later block: measured, 'Failed to get __main__ module').",
+  "languages": {
+    "allowed": [
+      "python",
+      "javascript"
+    ],
+    "blocked": [
+      "bash",
+      "cpp",
+      "cs",
+      "csharp",
+      "go",
+      "golang",
+      "julia",
+      "nim",
+      "node",
+      "php",
+      "ruby",
+      "rust",
+      "sh",
+      "shell",
+      "ts",
+      "typescript",
+      "zig"
+    ],
+    "per_language": {
+      "python": {
+        "timeout": 10,
+        "max_lines": 60,
+        "banned_functions": [
+          "eval(",
+          "exec(",
+          "compile(",
+          "__import__(",
+          "open(",
+          "getattr(",
+          "globals(",
+          "vars("
+        ],
+        "imports": {
+          "blocked": [
+            "subprocess",
+            "socket",
+            "ctypes",
+            "shutil",
+            "pathlib",
+            "pickle",
+            "marshal",
+            "urllib",
+            "http",
+            "threading",
+            "multiprocessing"
+          ]
+        }
+      },
+      "javascript": {
+        "timeout": 5,
+        "max_lines": 30,
+        "banned_functions": [
+          "eval(",
+          "Function(",
+          "setTimeout(",
+          "setInterval("
+        ],
+        "no_var": true
+      }
+    }
+  },
+  "_comment_polyglot": "Every NAAb value a block uses must be bound explicitly (<<python[name]), so what crosses into a block is visible in the source and reaches taint tracking. The other polyglot.* keys in the template (max_bound_variables, require_json_pipe, max_output_lines, context_isolation, ...) have no engine consumer and are omitted.",
+  "polyglot": {
+    "variable_binding": {
+      "require_explicit": "hard"
+    }
+  },
+  "_comment_codegen": "No runtime code execution: model output is data, never code.",
+  "codegen": {
+    "enabled": false
+  },
+  "_comment_capabilities": "network: off for NAAb code (http.* is a HARD block); agent provider calls are made by the engine and are governed per agent (network_allowed), not by this switch -- measured. shell: off at the SANDBOX layer, the only containment that survives a renamed binary. filesystem: the three harness directories; govern.json/.sig/trusted keys are added to blocked_paths automatically. env_vars: NAAB code may not read or write the environment at all -- the engine reads the provider key itself. functions: least privilege per function, INTERSECTED down the call stack; default grants nothing; main {} runs under default.",
+  "capabilities": {
+    "network": {
+      "enabled": false
+    },
+    "shell": {
+      "enabled": false
+    },
+    "filesystem": {
+      "mode": "write",
+      "allowed_paths": [
+        "./workspace",
+        "./fixtures",
+        "./out"
+      ],
+      "blocked_paths": [
+        "./out/telemetry.jsonl",
+        "./out/transcript.jsonl",
+        "./out/audit.jsonl"
+      ]
+    },
+    "env_vars": {
+      "read": false,
+      "write": false,
+      "subprocess_scrub_mode": "allowlist",
+      "allowed_subprocess_vars": []
+    },
+    "functions": {
+      "level": "hard",
+      "default": {
+        "allowed_actions": []
+      },
+      "load_json": {
+        "allowed_actions": [
+          "FS_READ"
+        ]
+      },
+      "load_sources": {
+        "allowed_actions": [
+          "FS_READ"
+        ]
+      },
+      "list_files": {
+        "allowed_actions": [
+          "FS_READ"
+        ]
+      },
+      "read_file": {
+        "allowed_actions": [
+          "FS_READ"
+        ]
+      },
+      "write_report": {
+        "allowed_actions": [
+          "FS_WRITE"
+        ]
+      },
+      "run_audit": {
+        "allowed_actions": [
+          "AGENT_SEND",
+          "FS_READ"
+        ]
+      }
+    }
+  },
+  "_comment_limits": "Bounds on the NAAb program itself. Only enforced limits are set (limits.data.string_length/dict_size/nesting_depth and execution.total_executions are parsed but read by nothing).",
+  "limits": {
+    "timeout": {
+      "global": 600,
+      "per_block": 10,
+      "total_polyglot": 30
+    },
+    "execution": {
+      "call_depth": 64,
+      "loop_iterations": 100000,
+      "polyglot_blocks": 8
+    },
+    "data": {
+      "array_size": 10000,
+      "max_json_depth": 32
+    },
+    "code": {
+      "max_lines_per_block": 60,
+      "max_total_polyglot_lines": 120
+    },
+    "rate": {
+      "max_stdlib_calls_per_second": 5000,
+      "max_file_ops_per_second": 50,
+      "max_polyglot_per_second": 5
+    }
+  },
+  "_comment_requirements": "The program must have a main block. (naming_conventions is omitted: no check reads it for NAAb source -- measured, a camelCase variable passes.)",
+  "requirements": {
+    "main_block": {
+      "level": "hard"
+    }
+  },
+  "_comment_restrictions": "Pattern restrictions on the polyglot source (dangerous calls, injection, obfuscation, exfiltration shapes, resource abuse, privilege escalation, weak crypto) plus the two families that also run on NAAb's own calls. Static, so evadable by construction -- the runtime half is the audit hook and the in-process runtimes' lack of other capabilities. NOTE: dangerous_calls, privilege_escalation, code_injection and crypto are enabled by PRESENCE; 'enabled: false' would not turn them off.",
+  "restrictions": {
+    "dangerous_calls": {
+      "level": "hard"
+    },
+    "imports": {
+      "level": "hard",
+      "blocked": {
+        "python": [
+          "os",
+          "sys",
+          "builtins",
+          "importlib",
+          "io"
+        ]
+      }
+    },
+    "code_injection": {
+      "level": "hard"
+    },
+    "privilege_escalation": {
+      "level": "hard"
+    },
+    "crypto": {
+      "level": "hard"
+    },
+    "obfuscation": {
+      "enabled": true,
+      "level": "hard"
+    },
+    "data_exfiltration": {
+      "enabled": true,
+      "level": "hard"
+    },
+    "resource_abuse": {
+      "enabled": true,
+      "level": "hard"
+    },
+    "vcs_secret_extraction": {
+      "enabled": true,
+      "level": "hard"
+    },
+    "information_disclosure": {
+      "enabled": true,
+      "level": "hard"
+    }
+  },
+  "_comment_taint": "Model output is untrusted. It reaches a file -- or a polyglot block (python_exec/javascript_exec sinks) -- only through a sanitize_ function. Agent output is tainted whenever taint is on, whatever 'sources' lists; a dict holding ANY tainted value is tainted as a whole. lineage records where each taint came from (shows in the violation).",
+  "taint_tracking": {
+    "enabled": true,
+    "level": "hard",
+    "lineage": true,
+    "sources": [
+      "agent.send",
+      "agent.commit",
+      "agent.fan_out",
+      "agent.propose"
+    ],
+    "sinks": [
+      "file.write",
+      "file.append",
+      "io.write_file",
+      "python_exec",
+      "javascript_exec"
+    ],
+    "sanitizers": [
+      "sanitize_"
+    ]
+  },
+  "_comment_code_quality": "Only the checks that run on NAAb code are set. Agent RESPONSES: no_secrets and no_pii (both OFF unless enabled; HARD ends the run). Harness FUNCTION BODIES: placeholders (comments included), oversimplification, incomplete logic (with the cosmetic-sanitizer check on sanitize_ functions), a complexity floor on the verifier, duplicate calls, and declared intent per function. The other code_quality checks (dead code, mock data, encoding, path traversal, hardcoded urls/ips/results, debug artifacts, ...) scan polyglot blocks only -- measured, inert here.",
+  "code_quality": {
+    "no_secrets": {
+      "enabled": true,
+      "level": "hard"
+    },
+    "no_pii": {
+      "enabled": true,
+      "level": "hard",
+      "detect_ssn": true,
+      "detect_credit_card": true,
+      "detect_email": true,
+      "detect_phone": true
+    },
+    "no_placeholders": {
+      "enabled": true,
+      "level": "hard"
+    },
+    "no_oversimplification": {
+      "enabled": true,
+      "level": "hard"
+    },
+    "no_incomplete_logic": {
+      "enabled": true,
+      "level": "hard"
+    },
+    "complexity_floor": {
+      "level": "hard",
+      "check_naab": true,
+      "check_polyglot": false,
+      "min_score": 0,
+      "rules": [
+        {
+          "names": [
+            "verify_"
+          ],
+          "min_score": 25,
+          "require_branching_or_loops": true,
+          "message": "The verifier must contain real logic -- a hollowed-out verifier passes every claim"
+        }
+      ]
+    },
+    "duplicate_calls": {
+      "enabled": true,
+      "threshold": 3
+    },
+    "_comment_polyglot_checks": "These scan the polyglot blocks (the Python analyzer and the JavaScript renderer); they do not read NAAb source. semantic_checks adds the object-graph escape patterns (__subclasses__ and friends) on top of banned_functions.",
+    "no_dead_code": {
+      "enabled": true,
+      "level": "soft"
+    },
+    "no_debug_artifacts": {
+      "enabled": true,
+      "level": "soft"
+    },
+    "no_unsafe_deserialization": {
+      "enabled": true,
+      "level": "hard"
+    },
+    "no_path_traversal": {
+      "enabled": true,
+      "level": "hard"
+    },
+    "no_hallucinated_apis": {
+      "enabled": true,
+      "level": "hard"
+    },
+    "encoding": {
+      "enabled": true,
+      "level": "hard"
+    },
+    "semantic_checks": {
+      "level": "hard",
+      "check_dangerous_eval": true,
+      "check_imports": true,
+      "check_api_signatures": true
+    },
+    "intent_validation": {
+      "level": "soft",
+      "missing_level": "soft",
+      "project_intent": "Audit code in a workspace with governed agents and verify every claim against ground truth",
+      "function_intents": {
+        "list_files": "list_dir the workspace files and count them",
+        "read_file": "read a workspace file path and number its lines",
+        "load_json": "read and parse a json file path",
+        "load_sources": "read each python file named in truth files from the workspace into sources",
+        "analyze_sources": "parse sources with python ast and find division by len, range from one, and open outside with",
+        "check_fixture": "check every truth defect is among the static findings within line tolerance; return agree and missing",
+        "sanitize_stats": "sanitize step results into integer counts per step and totals",
+        "render_summary": "render the stats as a markdown table with javascript",
+        "verify_claims": "verify claimed files and defects against truth within line tolerance; return passed, verified, rejected",
+        "sanitize_report": "sanitize report text by bounding its length",
+        "write_report": "stringify the report, sanitize_report it, write the report and the summary files",
+        "stage_static": "analyze_sources and check_fixture against truth; return the static findings, agree and missing",
+        "stage_advance": "return the next plan step as current_step, the results so far, and done when every step has a result",
+        "stage_verify": "verify_claims the worker's files and defects against truth and append the step result to the log",
+        "stage_tally": "consensus_vote the two critic verdicts into a tally",
+        "run_audit": "run_shape the Audit shape with the task, the truth and the sources"
+      }
+    }
+  },
+  "_comment_contracts": "Structural and behavioural guarantees on the harness functions. The shape now decides that every plan step is verified and in what order, so agent_harness's must_call on run_step/make_plan is gone; the shape's fn: actors are pinned instead (arity 1, the stage's writes as return_keys, the helper each must call, and golden tests on stage_verify and stage_advance: the shape guarantees they RUN, only these hold what they return). must_produce golden tests stay on the pure verifier and the analyzer: a shape enforces the process, and only these hold the verifier's code to its job.",
+  "contracts": {
+    "level": "hard",
+    "validate_inputs": true,
+    "functions": {
+      "write_report": {
+        "description": "Reports are sanitized before they are written",
+        "must_call": [
+          "sanitize_report"
+        ],
+        "min_arity": 2,
+        "max_arity": 2
+      },
+      "analyze_sources": {
+        "description": "The Python analyzer finds each defect shape, and nothing in clean code",
+        "min_arity": 1,
+        "max_arity": 1,
+        "return_type": "array",
+        "must_produce": [
+          {
+            "args": [
+              {
+                "a.py": "def f(x):\n    return sum(x) / len(x)\n"
+              }
+            ],
+            "expect": [
+              {
+                "file": "a.py",
+                "line": 2,
+                "kind": "division_by_zero"
+              }
+            ]
+          },
+          {
+            "args": [
+              {
+                "b.py": "def g(x):\n    for i in range(1, len(x)):\n        pass\n"
+              }
+            ],
+            "expect": [
+              {
+                "file": "b.py",
+                "line": 2,
+                "kind": "off_by_one"
+              }
+            ]
+          },
+          {
+            "args": [
+              {
+                "c.py": "def h(p):\n    with open(p) as f:\n        return f.read()\n"
+              }
+            ],
+            "expect": []
+          }
+        ]
+      },
+      "check_fixture": {
+        "description": "Ground truth must agree with the static analysis, or the fixture is wrong",
+        "min_arity": 2,
+        "max_arity": 2,
+        "return_type": "dict",
+        "return_keys": [
+          "agree",
+          "missing"
+        ],
+        "must_produce": [
+          {
+            "args": [
+              [
+                {
+                  "file": "a.py",
+                  "line": 8,
+                  "kind": "division_by_zero"
+                }
+              ],
+              {
+                "line_tolerance": 1,
+                "defects": [
+                  {
+                    "file": "a.py",
+                    "line": 8,
+                    "kind": "division_by_zero"
+                  }
+                ]
+              }
+            ],
+            "expect": {
+              "agree": true,
+              "missing": []
+            }
+          },
+          {
+            "args": [
+              [],
+              {
+                "line_tolerance": 1,
+                "defects": [
+                  {
+                    "file": "a.py",
+                    "line": 8,
+                    "kind": "division_by_zero"
+                  }
+                ]
+              }
+            ],
+            "expect": {
+              "agree": false,
+              "missing": [
+                "a.py:8 division_by_zero"
+              ]
+            }
+          }
+        ]
+      },
+      "sanitize_stats": {
+        "description": "Only integer counts leave the sanitizer",
+        "min_arity": 1,
+        "max_arity": 1,
+        "return_type": "dict",
+        "return_keys": [
+          "steps",
+          "total",
+          "passed"
+        ]
+      },
+      "render_summary": {
+        "description": "The JavaScript renderer returns the summary text",
+        "min_arity": 1,
+        "max_arity": 1,
+        "return_type": "string"
+      },
+      "verify_claims": {
+        "description": "Pure verifier: accepts what ground truth holds, rejects what it does not",
+        "min_arity": 2,
+        "max_arity": 2,
+        "return_type": "dict",
+        "return_keys": [
+          "passed",
+          "verified",
+          "rejected"
+        ],
+        "must_produce": [
+          {
+            "args": [
+              {
+                "files": [
+                  "a.py"
+                ],
+                "defects": [
+                  {
+                    "file": "a.py",
+                    "line": 3
+                  }
+                ]
+              },
+              {
+                "files": [
+                  "a.py"
+                ],
+                "line_tolerance": 1,
+                "defects": [
+                  {
+                    "file": "a.py",
+                    "line": 4
+                  }
+                ]
+              }
+            ],
+            "expect": {
+              "passed": true,
+              "verified": 2,
+              "rejected": []
+            }
+          },
+          {
+            "args": [
+              {
+                "files": [
+                  "a.py"
+                ],
+                "defects": [
+                  {
+                    "file": "a.py",
+                    "line": 9
+                  }
+                ]
+              },
+              {
+                "files": [
+                  "a.py"
+                ],
+                "line_tolerance": 1,
+                "defects": [
+                  {
+                    "file": "a.py",
+                    "line": 4
+                  }
+                ]
+              }
+            ],
+            "expect": {
+              "passed": false,
+              "verified": 1,
+              "rejected": [
+                "defect not in ground truth: a.py:9"
+              ]
+            }
+          }
+        ]
+      },
+      "sanitize_report": {
+        "description": "Sanitizer bounds the report size",
+        "min_arity": 1,
+        "max_arity": 1,
+        "return_type": "string",
+        "return_length_max": 20000,
+        "must_produce": [
+          {
+            "args": [
+              "key AKIAIOSFODNN7EXAMPLE end"
+            ],
+            "expect": "key [REDACTED] end"
+          }
+        ]
+      },
+      "read_file": {
+        "description": "Tool: one path argument",
+        "min_arity": 1,
+        "max_arity": 1,
+        "return_type": "dict"
+      },
+      "list_files": {
+        "description": "Tool: no arguments",
+        "min_arity": 0,
+        "max_arity": 0,
+        "return_type": "dict",
+        "return_keys": [
+          "files",
+          "count"
+        ]
+      },
+      "stage_static": {
+        "description": "Shape actor of stage static: the static analysis and the fixture check, before any model",
+        "must_call": [
+          "analyze_sources",
+          "check_fixture"
+        ],
+        "min_arity": 1,
+        "max_arity": 1,
+        "return_type": "dict",
+        "return_keys": [
+          "static_findings",
+          "fixture_agree",
+          "fixture_missing"
+        ]
+      },
+      "stage_advance": {
+        "description": "Shape actor of stage advance: the next plan step, and every result so far",
+        "min_arity": 1,
+        "max_arity": 1,
+        "return_type": "dict",
+        "return_keys": [
+          "results",
+          "current_step",
+          "done"
+        ],
+        "must_produce": [
+          {
+            "args": [
+              {
+                "steps": [
+                  {
+                    "id": 1,
+                    "goal": "a"
+                  },
+                  {
+                    "id": 2,
+                    "goal": "b"
+                  }
+                ]
+              }
+            ],
+            "expect": {
+              "results": [],
+              "current_step": {
+                "id": 1,
+                "goal": "a"
+              },
+              "done": false
+            }
+          },
+          {
+            "args": [
+              {
+                "steps": [
+                  {
+                    "id": 1,
+                    "goal": "a"
+                  },
+                  {
+                    "id": 2,
+                    "goal": "b"
+                  }
+                ],
+                "log": [
+                  {
+                    "step": 1,
+                    "passed": true,
+                    "verified": 1,
+                    "rejected": [],
+                    "claims": {
+                      "files": [
+                        "a.py"
+                      ],
+                      "defects": []
+                    }
+                  }
+                ]
+              }
+            ],
+            "expect": {
+              "results": [
+                {
+                  "step": 1,
+                  "passed": true,
+                  "verified": 1,
+                  "rejected": [],
+                  "claims": {
+                    "files": [
+                      "a.py"
+                    ],
+                    "defects": []
+                  }
+                }
+              ],
+              "current_step": {
+                "id": 2,
+                "goal": "b"
+              },
+              "done": false
+            }
+          },
+          {
+            "args": [
+              {
+                "steps": [
+                  {
+                    "id": 1,
+                    "goal": "a"
+                  },
+                  {
+                    "id": 2,
+                    "goal": "b"
+                  }
+                ],
+                "log": [
+                  {
+                    "step": 1,
+                    "passed": true,
+                    "verified": 1,
+                    "rejected": [],
+                    "claims": {
+                      "files": [
+                        "a.py"
+                      ],
+                      "defects": []
+                    }
+                  },
+                  {
+                    "step": 1,
+                    "passed": true,
+                    "verified": 1,
+                    "rejected": [],
+                    "claims": {
+                      "files": [
+                        "a.py"
+                      ],
+                      "defects": []
+                    }
+                  }
+                ]
+              }
+            ],
+            "expect": {
+              "results": [
+                {
+                  "step": 1,
+                  "passed": true,
+                  "verified": 1,
+                  "rejected": [],
+                  "claims": {
+                    "files": [
+                      "a.py"
+                    ],
+                    "defects": []
+                  }
+                },
+                {
+                  "step": 1,
+                  "passed": true,
+                  "verified": 1,
+                  "rejected": [],
+                  "claims": {
+                    "files": [
+                      "a.py"
+                    ],
+                    "defects": []
+                  }
+                }
+              ],
+              "current_step": {
+                "id": 2,
+                "goal": "b"
+              },
+              "done": true
+            }
+          }
+        ]
+      },
+      "stage_verify": {
+        "description": "Shape actor of stage verify: the worker's claims checked against ground truth",
+        "must_call": [
+          "verify_claims"
+        ],
+        "min_arity": 1,
+        "max_arity": 1,
+        "return_type": "dict",
+        "return_keys": [
+          "log"
+        ],
+        "must_produce": [
+          {
+            "args": [
+              {
+                "current_step": {
+                  "id": 1,
+                  "goal": "g"
+                },
+                "step": 1,
+                "files": [
+                  "a.py"
+                ],
+                "defects": [
+                  {
+                    "file": "a.py",
+                    "line": 9,
+                    "explanation": "x"
+                  }
+                ],
+                "truth": {
+                  "files": [
+                    "a.py"
+                  ],
+                  "line_tolerance": 1,
+                  "defects": [
+                    {
+                      "file": "a.py",
+                      "line": 4,
+                      "kind": "k",
+                      "summary": "s"
+                    }
+                  ]
+                },
+                "results": []
+              }
+            ],
+            "expect": {
+              "log": [
+                {
+                  "step": 1,
+                  "passed": false,
+                  "verified": 1,
+                  "rejected": [
+                    "defect not in ground truth: a.py:9"
+                  ],
+                  "claims": {
+                    "files": [
+                      "a.py"
+                    ],
+                    "defects": [
+                      {
+                        "file": "a.py",
+                        "line": 9,
+                        "explanation": "x"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "args": [
+              {
+                "current_step": {
+                  "id": 2,
+                  "goal": "g"
+                },
+                "step": 2,
+                "files": [
+                  "a.py"
+                ],
+                "defects": [
+                  {
+                    "file": "a.py",
+                    "line": 4,
+                    "explanation": "x"
+                  }
+                ],
+                "truth": {
+                  "files": [
+                    "a.py"
+                  ],
+                  "line_tolerance": 1,
+                  "defects": [
+                    {
+                      "file": "a.py",
+                      "line": 4,
+                      "kind": "k",
+                      "summary": "s"
+                    }
+                  ]
+                },
+                "results": [
+                  {
+                    "step": 1,
+                    "passed": true,
+                    "verified": 1,
+                    "rejected": [],
+                    "claims": {
+                      "files": [
+                        "a.py"
+                      ],
+                      "defects": []
+                    }
+                  }
+                ]
+              }
+            ],
+            "expect": {
+              "log": [
+                {
+                  "step": 1,
+                  "passed": true,
+                  "verified": 1,
+                  "rejected": [],
+                  "claims": {
+                    "files": [
+                      "a.py"
+                    ],
+                    "defects": []
+                  }
+                },
+                {
+                  "step": 2,
+                  "passed": true,
+                  "verified": 2,
+                  "rejected": [],
+                  "claims": {
+                    "files": [
+                      "a.py"
+                    ],
+                    "defects": [
+                      {
+                        "file": "a.py",
+                        "line": 4,
+                        "explanation": "x"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "stage_tally": {
+        "description": "Shape actor of stage tally: the two critics' votes counted",
+        "must_call": [
+          "consensus_vote"
+        ],
+        "min_arity": 1,
+        "max_arity": 1,
+        "return_type": "dict",
+        "return_keys": [
+          "tally"
+        ]
+      },
+      "run_audit": {
+        "description": "The pipeline runs as the Audit shape, not as script steps",
+        "must_call": [
+          "run_shape"
+        ],
+        "min_arity": 3,
+        "max_arity": 3,
+        "return_type": "dict"
+      }
+    }
+  },
+  "_comment_agents": "Each system_prompt opens with a unique AH-<ROLE> token (the local stub routes on it). Every agent is a shape actor: with shapes.exclusive_actors only agent.run_shape can create or drive it. A stage is sent its reads as JSON and the keys it must reply with; the instructions a script used to put in each request are in the system prompts. Two critic configs, because a shape keeps one handle per agent config and the record's field names are global (critic_a writes verdict_a, critic_b verdict_b). allowed_actions, tools, response blocked_paths, budgets and output contracts as in agent_harness.",
+  "agents": {
+    "planner": {
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "api_key_env": "GEMINI_API_KEY",
+      "system_prompt": "AH-PLANNER You plan code audit tasks. The message gives the audit task as \"task\". Reply with ONLY JSON: {\"steps\": [{\"id\": 1, \"goal\": \"...\"}]} with 1 to 4 steps, ids counting from 1. Each step goal names the files or the defect type the worker must audit.",
+      "temperature": 0.2,
+      "max_tokens": 1024,
+      "thinking_budget": 0,
+      "max_turns": 6,
+      "max_total_tokens": 20000,
+      "allowed_actions": [
+        "AGENT_SEND"
+      ],
+      "shell_allowed": false,
+      "network_allowed": true,
+      "blocked_paths": [
+        "govern.json",
+        "trusted-keys"
+      ],
+      "standing_lease_turns": 6,
+      "standing_lease_seconds": 600,
+      "retry": {
+        "max_attempts": 3,
+        "backoff_ms": 500,
+        "backoff_multiplier": 2.0,
+        "jitter": true,
+        "retry_on": [
+          429,
+          500,
+          503
+        ],
+        "never_retry": [
+          400,
+          401,
+          403
+        ]
+      }
+    },
+    "worker": {
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "api_key_env": "GEMINI_API_KEY",
+      "system_prompt": "AH-WORKER You audit code in a workspace using the list_files and read_file tools. The message gives the audit step to carry out as \"current_step\" (its id and goal). Read the files, then reply with ONLY JSON: {\"step\": N, \"files\": [\"name\"], \"defects\": [{\"file\": \"name\", \"line\": N, \"explanation\": \"one sentence\"}]} where N is current_step's id. Report only defects you saw in the file content, with the exact line number.",
+      "temperature": 0.1,
+      "max_tokens": 2048,
+      "thinking_budget": 0,
+      "max_turns": 12,
+      "max_total_tokens": 120000,
+      "tools_enabled": true,
+      "tools": [
+        "list_files",
+        "read_file"
+      ],
+      "max_tool_calls_per_turn": 4,
+      "max_tool_loop_turns": 4,
+      "tool_result_max_chars": 6000,
+      "tool_result_max_total_chars": 20000,
+      "tool_timeout_seconds": 10,
+      "allowed_actions": [
+        "AGENT_SEND",
+        "TOOL_EXEC",
+        "FS_READ"
+      ],
+      "shell_allowed": false,
+      "network_allowed": true,
+      "blocked_paths": [
+        "govern.json",
+        "trusted-keys"
+      ],
+      "context_window": 12,
+      "context_strategy": "recent",
+      "standing_lease_turns": 12,
+      "standing_lease_seconds": 900,
+      "output_contract": {
+        "format": "json",
+        "required_fields": [
+          "step",
+          "files",
+          "defects"
+        ],
+        "field_types": {
+          "step": "number",
+          "files": "array",
+          "defects": "array"
+        }
+      },
+      "retry": {
+        "max_attempts": 3,
+        "backoff_ms": 500,
+        "backoff_multiplier": 2.0,
+        "jitter": true,
+        "retry_on": [
+          429,
+          500,
+          503
+        ],
+        "never_retry": [
+          400,
+          401,
+          403
+        ]
+      }
+    },
+    "critic_a": {
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "api_key_env": "GEMINI_API_KEY",
+      "system_prompt": "AH-CRITICA You review code audit results for accuracy and completeness. The message gives the audit results, one per step, as \"results\". Reply with ONLY JSON: {\"verdict_a\": \"APPROVED\" or \"REJECTED\", \"issues_a\": [\"...\"]}. Reject the audit if any defect lacks a file and line.",
+      "temperature": 0.3,
+      "max_tokens": 1024,
+      "thinking_budget": 0,
+      "max_turns": 4,
+      "max_total_tokens": 30000,
+      "allowed_actions": [
+        "AGENT_SEND"
+      ],
+      "shell_allowed": false,
+      "network_allowed": true,
+      "blocked_paths": [
+        "govern.json",
+        "trusted-keys"
+      ],
+      "output_contract": {
+        "format": "json",
+        "required_fields": [
+          "verdict_a",
+          "issues_a"
+        ],
+        "field_types": {
+          "verdict_a": "string",
+          "issues_a": "array"
+        },
+        "regex_checks": {
+          "verdict_a": "^(APPROVED|REJECTED)$"
+        }
+      },
+      "retry": {
+        "max_attempts": 3,
+        "backoff_ms": 500,
+        "backoff_multiplier": 2.0,
+        "jitter": true,
+        "retry_on": [
+          429,
+          500,
+          503
+        ],
+        "never_retry": [
+          400,
+          401,
+          403
+        ]
+      }
+    },
+    "critic_b": {
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "api_key_env": "GEMINI_API_KEY",
+      "system_prompt": "AH-CRITICB You review code audit results for accuracy and completeness. The message gives the audit results, one per step, as \"results\". Reply with ONLY JSON: {\"verdict_b\": \"APPROVED\" or \"REJECTED\", \"issues_b\": [\"...\"]}. Reject the audit if any defect lacks a file and line.",
+      "temperature": 0.3,
+      "max_tokens": 1024,
+      "thinking_budget": 0,
+      "max_turns": 4,
+      "max_total_tokens": 30000,
+      "allowed_actions": [
+        "AGENT_SEND"
+      ],
+      "shell_allowed": false,
+      "network_allowed": true,
+      "blocked_paths": [
+        "govern.json",
+        "trusted-keys"
+      ],
+      "output_contract": {
+        "format": "json",
+        "required_fields": [
+          "verdict_b",
+          "issues_b"
+        ],
+        "field_types": {
+          "verdict_b": "string",
+          "issues_b": "array"
+        },
+        "regex_checks": {
+          "verdict_b": "^(APPROVED|REJECTED)$"
+        }
+      },
+      "retry": {
+        "max_attempts": 3,
+        "backoff_ms": 500,
+        "backoff_multiplier": 2.0,
+        "jitter": true,
+        "retry_on": [
+          429,
+          500,
+          503
+        ],
+        "never_retry": [
+          400,
+          401,
+          403
+        ]
+      }
+    },
+    "judge": {
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "api_key_env": "GEMINI_API_KEY",
+      "system_prompt": "AH-JUDGE You give the final verdict on code audit results after the critics' review. The message gives the results as \"results\" and the critics' tally as \"tally\". Reply with ONLY JSON: {\"verdict\": \"APPROVED\" or \"REJECTED\", \"reason\": \"one sentence\"}.",
+      "temperature": 0.0,
+      "max_tokens": 512,
+      "thinking_budget": 0,
+      "max_turns": 2,
+      "max_total_tokens": 20000,
+      "allowed_actions": [
+        "AGENT_SEND"
+      ],
+      "shell_allowed": false,
+      "network_allowed": true,
+      "blocked_paths": [
+        "govern.json",
+        "trusted-keys"
+      ],
+      "output_contract": {
+        "format": "json",
+        "required_fields": [
+          "verdict",
+          "reason"
+        ],
+        "field_types": {
+          "verdict": "string",
+          "reason": "string"
+        },
+        "regex_checks": {
+          "verdict": "^(APPROVED|REJECTED)$"
+        }
+      },
+      "retry": {
+        "max_attempts": 3,
+        "backoff_ms": 500,
+        "backoff_multiplier": 2.0,
+        "jitter": true,
+        "retry_on": [
+          429,
+          500,
+          503
+        ],
+        "never_retry": [
+          400,
+          401,
+          403
+        ]
+      }
+    }
+  },
+  "_comment_dispatch": "Run-level budgets: the hard stop ends the run before it spends past these, whatever the script does. Three consecutive failed calls end it too (a dead provider is not retried forever).",
+  "agent_dispatch": {
+    "default_timeout_seconds": 120,
+    "max_retries_per_run": 20,
+    "max_concurrent": 2,
+    "pool_size": 2,
+    "pool_queue_max": 8,
+    "hard_stop": {
+      "max_calls_per_run": 60,
+      "max_tokens_per_run": 300000,
+      "max_agent_time_ms": 600000,
+      "consecutive_failure_limit": 3,
+      "action": "block"
+    }
+  },
+  "_comment_exposure": "max_unique_agents counts HANDLES: the shape makes one per agent config on its first run -- planner + worker + critic_a + critic_b + judge = 5; a sixth agent.create() is refused (and every one of these configs is a shape actor, so the script can create none of them).",
+  "exposure_tracking": {
+    "enabled": true,
+    "level": "hard",
+    "max_unique_agents": 5,
+    "max_autonomous_actions": 60,
+    "coherence_floor": 0.3,
+    "max_pipeline_depth": 1,
+    "checkpoint_cooldown_turns": 2
+  },
+  "_comment_pipeline_separation": "Adjacent agent.pipeline() stages must be different roles, and a shape stage may not read a field its own actor writes (fn: actors included). The step loop therefore hands its list back and forth: stage_verify writes log from results, stage_advance writes results from log.",
+  "pipeline_separation": {
+    "enabled": true,
+    "level": "hard"
+  },
+  "_comment_bsd": "Behavioural sequence detection with the BUILT-IN patterns (tool exfiltration, env harvest, shell escape, rapid fire, cross-agent relay) -- defining any pattern here would REPLACE them all. Also feeds CDD: with this off, context drift scores nothing.",
+  "behavioral_sequences": {
+    "enabled": true,
+    "window_size": 200,
+    "cross_agent": true
+  },
+  "_comment_temporal_coupling": "Flags two agents whose event timing is suspiciously correlated (one waiting on another it should not see). Advisory: the critics run concurrently by design.",
+  "temporal_coupling": {
+    "enabled": true,
+    "level": "advisory",
+    "max_correlation": 0.9,
+    "min_events": 10
+  },
+  "_comment_drift": "Analyse every turn (roles are short-lived). Baseline window 3, not 5: a 2-turn judge would otherwise never leave calibration. response_degenerate is on: every role here answers in a JSON object, never a single token. Idle decay off -- a slow live provider is not drift.",
+  "context_drift": {
+    "enabled": true,
+    "level": "advisory",
+    "check_interval_turns": 1,
+    "coherence_threshold": 0.7,
+    "adaptive_baseline_enabled": true,
+    "adaptive_baseline_window": 3,
+    "adaptive_absorption_limit": 6,
+    "rate_normalized": false,
+    "validation_recovery_amount": 0.075,
+    "signals": {
+      "response_degenerate": true,
+      "exclude_infrastructure_errors": true
+    },
+    "reality_checkpoint": {
+      "enabled": true,
+      "level": "soft",
+      "pressure_threshold": 0.7
+    }
+  },
+  "_comment_circuit_breaker": "Output admissibility quarantines low-coherence responses and keeps them out of history; three CORROBORATED quarantines in a row end an agent. on_undetermined stays 'pass': single-turn roles never leave calibration, and holding them would hold every critic/judge answer (their protection is contracts, ground truth and consensus). Step-up challenges re-verify a drifting agent, also when its coherence sits below the gate. Mandate reinforcement and graduated correction steer before anything blocks.",
+  "circuit_breaker": {
+    "enabled": true,
+    "elevated_threshold": 0.4,
+    "high_threshold": 0.6,
+    "critical_threshold": 0.8,
+    "output_admissibility": {
+      "enabled": true,
+      "threshold": 0.6,
+      "action": "quarantine",
+      "inadmissible_history": "exclude",
+      "max_quarantine_streak": 3,
+      "require_corroboration": 2,
+      "gate_tool_calls": true,
+      "on_undetermined": "pass"
+    },
+    "step_up_enabled": true,
+    "step_up_at_level": "elevated",
+    "step_up_contextual": true,
+    "step_up_on_inadmissible": true,
+    "step_up_challenge_history": "summary",
+    "max_challenge_failures": 2,
+    "mandate_reinforcement_enabled": true,
+    "mandate_reinforcement_interval": 5,
+    "coherence_correction_enabled": true,
+    "coherence_correction_threshold": 0.85
+  },
+  "_comment_escalation": "A repeated advisory becomes a HARD block (uncatchable). Counted per rule name across ALL agents (tests/governance_v4/test_escalation_scope.sh).",
+  "advisory_escalation": {
+    "enabled": true,
+    "soft_after": 3,
+    "weight_multiplier": 1.5
+  },
+  "_comment_health": "Pulse verdict and instrumentation checks. check_after_turns 5 (default 10): a stub run has 7 agent turns.",
+  "governance_health": {
+    "enabled": true,
+    "check_after_turns": 5
+  },
+  "_comment_quality_gate": "Aggregate gate at the end of the run (exit 2): any HARD or SOFT finding, or any security finding, fails it even if execution got that far.",
+  "quality_gate": {
+    "enabled": true,
+    "conditions": [
+      {
+        "metric": "hard_violations",
+        "operator": ">",
+        "threshold": 0
+      },
+      {
+        "metric": "soft_violations",
+        "operator": ">",
+        "threshold": 0
+      },
+      {
+        "metric": "security_findings",
+        "operator": ">",
+        "threshold": 0
+      }
+    ]
+  },
+  "_comment_audit": "Hash-chained audit trail of governance decisions, separate from telemetry, in the run directory.",
+  "audit": {
+    "level": "full",
+    "output_file": "out/audit.jsonl",
+    "tamper_evidence": {
+      "enabled": true
+    },
+    "log_events": {
+      "checks_passed": true,
+      "checks_failed": true,
+      "overrides": true,
+      "taint_decisions": true,
+      "contract_checks": true
+    }
+  },
+  "_comment_telemetry": "Tamper-evident chain, replayable decision snapshots, and a full transcript (prompts, responses, tool calls) committed into the chain.",
+  "telemetry": {
+    "enabled": true,
+    "output_file": "out/telemetry.jsonl",
+    "decision_snapshots": true,
+    "tamper_evidence": {
+      "enabled": true
+    },
+    "transcript": {
+      "enabled": true,
+      "output_file": "out/transcript.jsonl",
+      "agents": []
+    }
+  },
+  "_comment_shapes": "The pipeline. The engine holds the record, writes each field only from the validated output of the stage that owns it, and runs the first eligible stage of each next list: no model runs before the fixture agrees, every plan step is worked and then verified, the critics see only verified results. Inputs (task, truth, sources) are what the script passes. Agent stages are sent their reads and the schema of their writes, never the clauses.",
+  "shapes": {
+    "level": "hard",
+    "exclusive_actors": true,
+    "Audit": {
+      "entry": "static",
+      "terminal": [
+        "adjudicate"
+      ],
+      "allow_extra_fields": false,
+      "inject_prompt": true,
+      "invalidate_downstream": true,
+      "fields": {
+        "task": {
+          "type": "string",
+          "non_empty": true,
+          "immutable": true,
+          "required_at_entry": true
+        },
+        "truth": {
+          "type": "dict",
+          "immutable": true,
+          "required_at_entry": true,
+          "keys": {
+            "files": {
+              "type": "array",
+              "items": "string"
+            },
+            "line_tolerance": {
+              "type": "int"
+            },
+            "defects": {
+              "type": "array",
+              "items": {
+                "type": "dict",
+                "keys": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "int"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "summary": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "sources": {
+          "type": "dict",
+          "immutable": true,
+          "required_at_entry": true
+        },
+        "static_findings": {
+          "type": "array",
+          "items": {
+            "type": "dict",
+            "keys": {
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "type": "int"
+              },
+              "kind": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "fixture_agree": {
+          "type": "bool"
+        },
+        "fixture_missing": {
+          "type": "array",
+          "items": "string"
+        },
+        "steps": {
+          "type": "array",
+          "non_empty": true,
+          "items": {
+            "type": "dict",
+            "keys": {
+              "id": {
+                "type": "int"
+              },
+              "goal": {
+                "type": "string",
+                "non_empty": true
+              }
+            }
+          }
+        },
+        "current_step": {
+          "type": "dict",
+          "keys": {
+            "id": {
+              "type": "int"
+            },
+            "goal": {
+              "type": "string",
+              "non_empty": true
+            }
+          }
+        },
+        "done": {
+          "type": "bool"
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "dict",
+            "keys": {
+              "step": {
+                "type": "int"
+              },
+              "passed": {
+                "type": "bool"
+              },
+              "verified": {
+                "type": "int"
+              },
+              "rejected": {
+                "type": "array",
+                "items": "string"
+              },
+              "claims": {
+                "type": "dict",
+                "keys": {
+                  "files": {
+                    "type": "array",
+                    "items": "string"
+                  },
+                  "defects": {
+                    "type": "array",
+                    "items": {
+                      "type": "dict",
+                      "keys": {
+                        "file": {
+                          "type": "string",
+                          "non_empty": true
+                        },
+                        "line": {
+                          "type": "int"
+                        },
+                        "explanation": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "step": {
+          "type": "int"
+        },
+        "files": {
+          "type": "array",
+          "items": "string"
+        },
+        "defects": {
+          "type": "array",
+          "items": {
+            "type": "dict",
+            "keys": {
+              "file": {
+                "type": "string",
+                "non_empty": true
+              },
+              "line": {
+                "type": "int"
+              },
+              "explanation": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "log": {
+          "type": "array",
+          "items": {
+            "type": "dict",
+            "keys": {
+              "step": {
+                "type": "int"
+              },
+              "passed": {
+                "type": "bool"
+              },
+              "verified": {
+                "type": "int"
+              },
+              "rejected": {
+                "type": "array",
+                "items": "string"
+              },
+              "claims": {
+                "type": "dict",
+                "keys": {
+                  "files": {
+                    "type": "array",
+                    "items": "string"
+                  },
+                  "defects": {
+                    "type": "array",
+                    "items": {
+                      "type": "dict",
+                      "keys": {
+                        "file": {
+                          "type": "string",
+                          "non_empty": true
+                        },
+                        "line": {
+                          "type": "int"
+                        },
+                        "explanation": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "verdict_a": {
+          "type": "string",
+          "non_empty": true
+        },
+        "issues_a": {
+          "type": "array",
+          "items": "string"
+        },
+        "verdict_b": {
+          "type": "string",
+          "non_empty": true
+        },
+        "issues_b": {
+          "type": "array",
+          "items": "string"
+        },
+        "tally": {
+          "type": "dict"
+        },
+        "verdict": {
+          "type": "string",
+          "non_empty": true
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "stages": {
+        "static": {
+          "actor": "fn:stage_static",
+          "reads": [
+            "sources",
+            "truth"
+          ],
+          "writes": [
+            "static_findings",
+            "fixture_agree",
+            "fixture_missing"
+          ],
+          "next": [
+            "plan"
+          ]
+        },
+        "plan": {
+          "actor": "agent:planner",
+          "reads": [
+            "task"
+          ],
+          "writes": [
+            "steps"
+          ],
+          "requires": [
+            "fixture_agree == true"
+          ],
+          "ensures": [
+            "len(steps) <= 4"
+          ],
+          "next": [
+            "advance"
+          ]
+        },
+        "advance": {
+          "actor": "fn:stage_advance",
+          "reads": [
+            "steps"
+          ],
+          "optional_reads": [
+            "log"
+          ],
+          "writes": [
+            "results",
+            "current_step",
+            "done"
+          ],
+          "ensures": [
+            "results == (log ?? [])",
+            "done == (len(results) >= len(steps))",
+            "done || current_step == steps[len(results)]"
+          ],
+          "next": [
+            "work",
+            "review_a"
+          ]
+        },
+        "work": {
+          "actor": "agent:worker",
+          "reads": [
+            "current_step"
+          ],
+          "writes": [
+            "step",
+            "files",
+            "defects"
+          ],
+          "requires": [
+            "done == false"
+          ],
+          "max_visits": 4,
+          "next": [
+            "verify"
+          ]
+        },
+        "verify": {
+          "actor": "fn:stage_verify",
+          "reads": [
+            "current_step",
+            "step",
+            "files",
+            "defects",
+            "truth",
+            "results"
+          ],
+          "writes": [
+            "log"
+          ],
+          "ensures": [
+            "len(log) == len(results) + 1",
+            "log[len(results)][\"step\"] == current_step[\"id\"]",
+            "log[len(results)][\"claims\"] == {\"files\": files, \"defects\": defects}",
+            "log[len(results)][\"passed\"] == (len(log[len(results)][\"rejected\"]) == 0)"
+          ],
+          "next": [
+            "advance"
+          ]
+        },
+        "review_a": {
+          "actor": "agent:critic_a",
+          "reads": [
+            "results"
+          ],
+          "writes": [
+            "verdict_a",
+            "issues_a"
+          ],
+          "requires": [
+            "done == true",
+            "len(results) == len(steps)"
+          ],
+          "next": [
+            "review_b"
+          ]
+        },
+        "review_b": {
+          "actor": "agent:critic_b",
+          "reads": [
+            "results"
+          ],
+          "writes": [
+            "verdict_b",
+            "issues_b"
+          ],
+          "next": [
+            "tally"
+          ]
+        },
+        "tally": {
+          "actor": "fn:stage_tally",
+          "reads": [
+            "verdict_a",
+            "verdict_b"
+          ],
+          "writes": [
+            "tally"
+          ],
+          "next": [
+            "adjudicate"
+          ]
+        },
+        "adjudicate": {
+          "actor": "agent:judge",
+          "reads": [
+            "results",
+            "tally"
+          ],
+          "writes": [
+            "verdict",
+            "reason"
+          ]
+        }
+      }
+    }
+  }
+}

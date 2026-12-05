@@ -587,6 +587,51 @@ else
     fail SH-13x "the absent level is not hard" "rc=$RC $(grep -E 'CAUGHT|AFTER' <<<"$OUT" | tr '\n' ' ')"
 fi
 
+# ---- SH-OA a reply output admissibility holds is refused (A265) ---------------------------
+# Output admissibility on, and a reply it cannot judge yet (the agent is in its
+# baseline window) is held: on_undetermined "quarantine". agent.send() returns
+# such a reply marked admissible=false; the shape used to write it into the
+# record and complete. Found converting examples/agent_harness (Bundle 23 PR 4).
+# oa_events: the dispositions OUTPUT_ADMISSIBILITY_EVAL recorded, in order.
+oa_events() {
+    [ -f "$D/tele.jsonl" ] || return 0
+    python3 -c '
+import json, sys
+out = []
+for l in sys.stdin.buffer:
+    try: e = json.loads(l)
+    except Exception: continue
+    if e.get("event_type") == "OUTPUT_ADMISSIBILITY_EVAL": out.append(e.get("disposition", "?"))
+sys.stdout.buffer.write(",".join(out).encode("ascii", "replace"))' < "$D/tele.jsonl"
+}
+oa_extra() {  # $1 = on_undetermined
+    printf '{"context_drift": {"enabled": true}, "behavioral_sequences": {"enabled": true}, "circuit_breaker": {"enabled": true, "output_admissibility": {"enabled": true, "action": "quarantine", "on_undetermined": "%s"}}}' "$1"
+}
+OA_FX="{\"routes\": {\"ROLE-GEN\": {\"responses\": [$GOOD_GEN]}, \"ROLE-PUB\": {\"responses\": [$PUB_OK]}}}"
+EXTRA="$(oa_extra pass)" arm shoac "$OA_FX"
+if [ "$RC" = 0 ] && [ "$(line STATUS)" = completed ] && [ "$(called pub)" = 1 ] && \
+   grep -q '^admitted,admitted' <<<"$(oa_events)"; then
+    pass SH-OAc "control: output admissibility on, every reply admitted -- the run completes"
+else
+    fail SH-OAc "the control did not complete with admissibility on" "rc=$RC status=$(line STATUS) oa=$(oa_events)"
+fi
+EXTRA="$(oa_extra quarantine)" arm shoa "$OA_FX"
+if [ "$RC" = 3 ] && grep -q "output admissibility held the agent's reply" <<<"$OUT" && \
+   [ "$(called gen)" = 1 ] && [ "$(called pub)" = 0 ] && grep -q '^quarantined' <<<"$(oa_events)" && \
+   grep -qx 'shapes.pipe.output' <<<"$(rules)"; then
+    pass SH-OA "a held reply is refused (hard: exit 3); publish is never called"
+else
+    fail SH-OA "a reply output admissibility held was not refused" "rc=$RC gen=$(called gen) pub=$(called pub) oa=$(oa_events) $(grep -E 'STATUS|RECORD' <<<"$OUT" | tr '\n' ' ')"
+fi
+SHAPES="${BASE_SHAPES/\"level\": \"hard\"/\"level\": \"advisory\"}" EXTRA="$(oa_extra quarantine)" arm shoaa "$OA_FX" "$RUN_TESTS
+$CATCH_DRIVER"
+if [ "$RC" = 0 ] && [ "$(line STATUS)" = refused ] && ! grep -q '"code"' <<<"$(line RECORD)" && \
+   [ "$(called pub)" = 0 ] && grep -q '^quarantined' <<<"$(oa_events)"; then
+    pass SH-OAa "advisory: the run returns refused and the held reply never entered the record"
+else
+    fail SH-OAa "the held reply entered the record" "rc=$RC status=$(line STATUS) record=$(line RECORD) oa=$(oa_events)"
+fi
+
 # ---- SH-14 no VM ---------------------------------------------------------------------
 MODE=audit arm sh14 "{\"routes\": {\"ROLE-GEN\": {\"responses\": [$GOOD_GEN]}, \"ROLE-PUB\": {\"responses\": [$PUB_OK]}}}" "" --tree-walk
 # Under audit an AUDIT line carries a refusal's first line only (A83), so the
@@ -923,6 +968,16 @@ PY
         pass SH-T "the example's shape is the template's, and the example runs it to completion"
     else
         fail SH-T "the template's example shape does not run as documented" "same=$same rc=$RC $(head -c 300 <<<"$OUT")"
+    fi
+    # A264: the nested-key check knew shapes.level and shapes.exclusive_actors
+    # only, so every shape NAME was reported as a setting with no effect -- on
+    # the shipped example, while its shape ran. SH-10's unknown-key arms are the
+    # other half: a typo INSIDE a shape is still refused at load.
+    if [ "$RC" = 0 ] && grep -q '^status: completed' <<<"$OUT" && \
+       ! grep -q 'is not a setting the engine reads' <<<"$OUT"; then
+        pass SH-Tw "the example's shape is not reported as a setting with no effect (A264)"
+    else
+        fail SH-Tw "a shape that ran was reported as a setting with no effect" "$(grep -m2 'is not a setting' <<<"$OUT")"
     fi
 else
     unm SH-T "the stub did not start"

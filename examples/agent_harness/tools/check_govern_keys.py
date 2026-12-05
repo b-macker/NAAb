@@ -41,6 +41,12 @@ NAMED_MAPS = {
     ("scopes",): None,
 }
 
+# Sections parsed outside governance_config.cpp by a parser that REFUSES an
+# unknown key (the config does not load, exit 4), so a typo there cannot be
+# silent: not walked here. Measured for shapes: a misspelled stage key and a
+# misspelled shapes.level are each refused at load.
+STRICT_SECTIONS = {"shapes"}
+
 # Keys whose value is a map of user-chosen names (field -> regex, signal ->
 # bool, ...). The key itself is checked; its children are names, not keys.
 NAME_VALUED = {"regex_checks", "field_types", "rule_weights", "context_drift_signals",
@@ -90,6 +96,8 @@ def walk(obj, path, top, vocab, unread):
         if not path:
             if key not in top:
                 unread.append(".".join(here))
+                continue
+            if key in STRICT_SECTIONS:
                 continue
             walk(val, here, top, vocab, unread)
             continue

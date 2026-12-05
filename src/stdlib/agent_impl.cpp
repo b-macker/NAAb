@@ -8458,10 +8458,39 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
             std::vector<NaabVal> send_args{handles[st->actor], NaabVal::makeString(message)};
             NaabVal resp = agentSend(send_args);
             std::string content;
+            bool held = false;            // output admissibility held the reply
+            bool held_undetermined = false;
             if (resp.isDict()) {
                 auto& rd = resp.asDict();
                 auto c = rd.find("content");
                 if (c != rd.end() && c->second.isString()) content = c->second.asString();
+                // agent.send() hands a reply output admissibility quarantined or
+                // attested back marked admissible=false, for its caller to act on.
+                // Here the engine is the caller, and the record never takes such a
+                // reply: it is a bad actor output like one that does not parse
+                // (A265, the owner's decision of 2026-12-05). Without this, a held
+                // reply was written and the run completed.
+                auto a = rd.find("admissibility");
+                if (a != rd.end() && a->second.isDict()) {
+                    auto& ad = a->second.asDict();
+                    auto ok = ad.find("admissible");
+                    if (ok != ad.end() && ok->second.isBool() && !ok->second.asBool()) {
+                        held = true;
+                        auto u = ad.find("undetermined");
+                        held_undetermined = u != ad.end() && u->second.isBool() && u->second.asBool();
+                    }
+                }
+            }
+            if (held) {
+                refuse("output", shapeMessage("output admissibility held the agent's reply",
+                    visit_label + "  Reason: " + (held_undetermined
+                        ? std::string("the agent is still calibrating, so its reply could not be judged, "
+                                      "and this governance configuration holds such replies")
+                        : std::string("the agent's coherence is below the output admissibility gate")) + "\n",
+                    "  - A held reply never enters the record; the stage's fields stay unwritten\n"
+                    "  - The admissibility decision on this reply is recorded in the run's telemetry\n"),
+                    level);
+                break;
             }
             std::string why;
             auto canon = sh::parseCanonical(content, 64, why);
