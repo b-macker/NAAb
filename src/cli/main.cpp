@@ -63,7 +63,8 @@
 #include "naab/limits.h"
 #include "naab/stdlib.h"  // For setPipeMode()
 #include "naab/stdlib_new_modules.h"  // For EnvModule::setArgsProvider
-#include "naab/governance.h"  // For governance report CLI flags
+#include "naab/governance.h"
+#include "naab/landlock.h"  // For governance report CLI flags
 #include "naab/run_limits.h"  // the CLI flags that may only tighten govern.json
 #include "naab/crypto_utils.h"   // V-SC-009: Ed25519 keygen
 #include "naab/trust_store.h"    // V-SC-009: Trust store management
@@ -288,6 +289,31 @@ static std::string selfExecutablePath(const char* argv0) {
     if (self.empty()) self = a0;  // workers are POSIX-only; the servers refuse on Windows
 #endif
     return self;
+}
+
+// Bundle 24 PR 3: what confines this run's child processes, reported once at
+// load; and `security.os_confinement: "required"` refused where it cannot be
+// had, before the program runs. False: the run must stop (exit 4). Both run
+// paths call this one helper, so they cannot disagree.
+static bool osConfinementPreflight(naab::governance::GovernanceEngine& gov, bool quiet) {
+    const std::string refusal = gov.osConfinementRequiredRefusal();
+    if (!refusal.empty()) {
+        fmt::print(stderr,
+            "Error: This project requires OS confinement for polyglot blocks that run as separate\n"
+            "  processes, and it is not available here: {}.\n\n"
+            "  Help:\n"
+            "  - Run on Linux with Landlock (kernel 6.2 or later; 6.7 or later when network is restricted)\n"
+            "  - Or remove the separate-process languages from this project: disable shell, or list them\n"
+            "    in languages.blocked\n", refusal);
+        return false;
+    }
+    if (!quiet) {
+        const std::string status = gov.osConfinementStatus();
+        if (!status.empty()) fmt::print(stderr, "[governance] {}\n", status);
+        const std::string effect = gov.osConfinementSideEffect();
+        if (!effect.empty()) fmt::print(stderr, "[governance] {}\n", effect);
+    }
+    return true;
 }
 
 static void applyGovernanceSandbox(
@@ -2630,6 +2656,12 @@ int main(int argc, char** argv) {
                     }
                 }
 
+                // Bundle 24 PR 3: after every startup overlay (an environment
+                // can raise the mode to enforce), before any program code runs.
+                if (gov_loaded && !lint_only && !osConfinementPreflight(vm_governance, global_quiet)) {
+                    naab::exitProcess(4);
+                }
+
                 // Integrity: check for blocked CLI flags
                 // C4 fix: reuse pre-flight _has_authority (Ed25519/HMAC verified)
                 // instead of bare env var presence check
@@ -3258,6 +3290,9 @@ int main(int argc, char** argv) {
                         timeout, memory_limit,
                         shared_governance.getMode() ==
                             naab::governance::GovernanceMode::ENFORCE);
+                }
+                if (gov_loaded && !lint_only && !osConfinementPreflight(shared_governance, global_quiet)) {
+                    naab::exitProcess(4);
                 }
                 // V-LSP-005: lint-only gate for tree-walker path.
                 if (lint_only) {
@@ -4665,6 +4700,12 @@ int main(int argc, char** argv) {
         // CI asserts this on every platform's build (decision 28).
         fmt::print("HTTPS for naab-lang api: {}\n",
                    naab::api::tlsSupported() ? "available" : "not built (needs OpenSSL 3)");
+        // Bundle 24 PR 3: what this machine offers for OS confinement.
+        {
+            const auto& ll = naab::oscage::support();
+            fmt::print("OS confinement: {}\n",
+                       ll.abi >= 1 ? "Landlock ABI " + std::to_string(ll.abi) : "not available (" + ll.reason + ")");
+        }
 
     } else if (command == "init") {
         // Parse init subflags

@@ -18,8 +18,11 @@
 #
 #   PR-01..04  the advisory fires where the bypass is reachable
 #   PR-05..06  controls: it stays silent where it would be false
-#   PR-07      the CLAIM is true -- the bypass really happens (a SUBPROCESS
-#              language: shell)
+#   PR-07      the CLAIM is true where it is made: without Linux Landlock a
+#              SUBPROCESS language (shell) reads the blocked path; under
+#              Landlock (Bundle 24 PR 3) the read is refused and the block ran
+#   PR-07n     PINNED: the same program under tools/oscage/no_landlock.py
+#              reads it -- PR-07's matched control
 #   PR-07b     the claim's carve-out is true too -- embedded Python is held,
 #              because its audit hook asks the same path decision file.read()
 #              does (test_python_path_policy.sh is the full suite for that)
@@ -146,26 +149,63 @@ else
     bad "PR-06" "fired without a path policy -- nothing to warn about"
 fi
 
-# --- PR-07: the claim is true --------------------------------------------
-# The block WRITES A FILE rather than printing: a polyglot block's stdout is
-# captured, not forwarded, so a printed token is invisible even on success.
+# --- PR-07: the claim is true where it is made ----------------------------
+# Bundle 24 PR 3: where Linux Landlock exists, naab-lang confines a separate-
+# process block to the path policy, so the read is refused there and the leak
+# holds only without Landlock. So the arm is measured on both sides (as
+# test_env_file_bypass.sh's sh_limit/sh_landlock are): PR-07 under Landlock,
+# the read refused; PR-07n under tools/oscage/no_landlock.py, the leak pinned.
+# Each needs the block's own marker in its VALUE (a polyglot block's stdout as
+# a statement is captured, not forwarded), so a block that never ran is
+# UNMEASURABLE, not a refusal. Before this, PR-07's block wrote a new file in
+# the project root, which Landlock refuses (decision 3), the program stopped,
+# and the arm read SKIP on a build where the claim had become false -- a
+# silent skip, found by screening the suites that pin CONTRA-013's limit.
+source "$REPO/tests/helpers/landlock.sh"
 cfg "elevated" "\"blocked_paths\": [\"./secret.txt\"]"
-rm -f "$W/leaked.txt"
-cat > "$W/bypass.naab" <<EOF
+cat > "$W/bypass.naab" <<'EOF'
 main {
-  <<sh
-cat secret.txt > leaked.txt
+  let r = <<sh
+echo "RAN-""pr07"
+cat secret.txt 2>/dev/null
+true
 >>
-  print("block ran")
+  print(r)
 }
 EOF
-LAST_OUTPUT=$( (cd "$W" && timeout 60s "$NAAB" bypass.naab) 2>&1 )
-if grep -q POLICY_REACH_SECRET "$W/leaked.txt" 2>/dev/null; then
-    ok "PR-07" "the advisory tells the truth: a <<sh>> block read a blocked path"
-elif ! grep <<<"$LAST_OUTPUT" -q "block ran"; then
-    skip "PR-07" "the shell block did not execute here -- UNMEASURABLE, not a pass"
+pr07_leaked() { grep -q POLICY_REACH_SECRET <<<"$LAST_OUTPUT"; }
+pr07_ran()    { grep -q 'RAN-pr07' <<<"$LAST_OUTPUT"; }
+if [ -z "$(ll_abi "$NAAB")" ]; then
+    LAST_OUTPUT=$( (cd "$W" && timeout 60s "$NAAB" bypass.naab) 2>&1 )
+    if pr07_leaked; then
+        ok "PR-07" "no Landlock here: the advisory tells the truth, a <<sh>> block read a blocked path"
+    elif ! pr07_ran; then
+        skip "PR-07" "the shell block did not execute here -- UNMEASURABLE, not a pass"
+    else
+        bad "PR-07" "no Landlock, the block ran but did not read the blocked path -- CONTRA-013 may now be false"
+    fi
+    skip "PR-07n" "no Landlock on this machine: PR-07 measured the unconfined case"
 else
-    bad "PR-07" "the block ran but did not read the blocked path -- CONTRA-013 may now be false"
+    LAST_OUTPUT=$( (cd "$W" && timeout 60s "$NAAB" bypass.naab) 2>&1 )
+    if ! pr07_ran; then
+        skip "PR-07" "the shell block did not execute here -- UNMEASURABLE, not a pass"
+    elif pr07_leaked; then
+        bad "PR-07" "under Landlock a <<sh>> block read a blocked path -- the confinement did not apply"
+    else
+        ok "PR-07" "under Landlock the <<sh>> block ran and its read of the blocked path was refused"
+    fi
+    if ll_control_usable "$NAAB"; then
+        LAST_OUTPUT=$( (cd "$W" && timeout 60s python3 "$LL_NOLL" "$NAAB" bypass.naab) 2>&1 )
+        if pr07_leaked; then
+            ok "PR-07n" "PINNED (CONTRA-013): without Landlock a <<sh>> block reads the blocked path (PR-07's matched control)"
+        elif ! pr07_ran; then
+            skip "PR-07n" "the shell block did not execute without Landlock -- UNMEASURABLE"
+        else
+            bad "PR-07n" "without Landlock the block ran but did not read the blocked path -- CONTRA-013 may now be false"
+        fi
+    else
+        skip "PR-07n" "no_landlock.py cannot remove Landlock here -- PR-07 has no matched control"
+    fi
 fi
 
 # --- PR-07b: embedded Python is the carve-out ------------------------------

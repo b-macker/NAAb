@@ -77,10 +77,12 @@ direct() {
 OUT=""
 # Shell probe: an absolute-path command in a <<sh>> block. Returns 0 if it RAN.
 shell_ran() {
-    local d="$1"; rm -f "$d/marker"
-    printf 'main {\n    <<sh\n/usr/bin/touch %s/marker\n>>\n    print("after")\n}\n' "$d" > "$d/s.naab"
+    # The marker is not beside govern.json: under Linux Landlock a child
+    # cannot create a file in the directory that holds it (Bundle 24 PR 3).
+    local d="$1"; mkdir -p "$d/out"; rm -f "$d/out/marker"
+    printf 'main {\n    <<sh\n/usr/bin/touch %s/out/marker\n>>\n    print("after")\n}\n' "$d" > "$d/s.naab"
     OUT="$(cd "$d" && timeout 60 "$NAAB" s.naab 2>&1)"
-    [ -f "$d/marker" ]
+    [ -f "$d/out/marker" ]
 }
 # Filesystem probe: file.write relative to the program dir. Returns 0 if written.
 fs_wrote() {

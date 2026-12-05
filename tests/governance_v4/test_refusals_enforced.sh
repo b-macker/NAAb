@@ -113,7 +113,7 @@ SEC='"version":"4.0","security":{"sandbox_level":"elevated"}'
 
 # run DIR CONFIG_BODY PROGRAM [FLAG] [MODE] -> OUT RC CFG_OK SECS D
 run() {
-    D="$T/$1"; mkdir -p "$D"; rm -f "$D"/M*
+    D="$T/$1"; mkdir -p "$D/o"; rm -f "$D"/M* "$D"/o/M*
     printf '{%s,"mode":"%s"%s}\n' "$SEC" "${5:-enforce}" "$2" > "$D/govern.json"
     CFG_OK=0; python3 -c 'import json,sys; json.load(sys.stdin)' < "$D/govern.json" && CFG_OK=1
     printf '%s\n' "$3" > "$D/p.naab"
@@ -123,8 +123,10 @@ run() {
     SECS=$((SECONDS - s))
 }
 has(){ grep -qF -- "$1" <<<"$OUT"; }
-mark(){ [ -e "$D/$1" ]; }
-show(){ echo "cfg=$CFG_OK rc=$RC secs=$SECS markers=[$(cd "$D" && ls M* 2>/dev/null | tr '\n' ' ')] out=$(tail -c 300 <<<"$OUT" | tr '\n' ' ')"; }
+# A shell block writes its marker under o/: under Linux Landlock a child
+# cannot create a file beside govern.json (Bundle 24 PR 3).
+mark(){ [ -e "$D/$1" ] || [ -e "$D/o/$1" ]; }
+show(){ echo "cfg=$CFG_OK rc=$RC secs=$SECS markers=[$(cd "$D" && ls M* o/M* 2>/dev/null | tr '\n' ' ')] out=$(tail -c 300 <<<"$OUT" | tr '\n' ' ')"; }
 
 # ------------------------------------------------------------------
 echo "== codegen refusals go through the engine (A88)"
@@ -265,7 +267,7 @@ SH='main {
   try {
     let r = <<shell
 sleep 3
-touch M
+touch o/M
 echo hi
 >>
   } catch (e) { print("CAUGHT") }

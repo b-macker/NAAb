@@ -7,6 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added -- Bundle 24 PR 3: Linux Landlock confines the program's child processes; `security.os_confinement` (A250 (c), CONTRA-013)
+- **Under `mode: enforce` on Linux with Landlock, every child process the program starts runs inside the run's own policy.** That covers a polyglot block that runs as a separate process (shell, PHP, Ruby, Node, TypeScript, Go, Rust, C++, C#, Nim, Zig, Julia), the compile step of a compiled language, `process.run`'s command and a runtime-version probe. Each is restricted, between fork and exec, by a Landlock ruleset NAAb compiles from:
+  - `capabilities.filesystem`: the mode, `allowed_paths` and `blocked_paths`, an agent role's paths and action matrix, a function scope or lease that refuses `FS_WRITE`, and the capability manifest's files;
+  - the files governance keeps from the program: `govern.json`, its signature, the trusted keys, the attestation signing key, the HTTPS key, the evidence logs, engine state (the scoring calibration, the governance baseline, `.naab_cache/`), governance plugin files and their folders, project-context files that wrote a rule, and guidance sources;
+  - from ABI 4, `network.enabled: false` refuses TCP connect and bind, and `allowed_ports` admits only the listed ports;
+  - the child drops `CAP_SYS_ADMIN` and `CAP_PERFMON`, so with Landlock's ptrace scoping it cannot open its parent's `/proc/<pid>/environ`, as root too (A32's shell route).
+  Before this, a block in one of those languages read and wrote past the path rules and the protected files through its own runtime, under `Governance: PASS` (CONTRA-013). The protection map's 39 open cells (36 as an ordinary user) are all contained with Landlock ABI 7 (measured 2026-12-04; the 6 non-root Rust cells inferred from root, see `docs/protection-map.md` finding 8).
+- **Not confined, by design:** the operator's own processes (hooks, prerequisite checks, guidance command and MCP sources), the in-process languages (embedded Python is Bundle 24 PR 4; JavaScript and SQL have no such API), and native code loaded into NAAb's own process. **Landlock cannot express** UDP, host lists, a file's permissions, owner or times, or a hard link made before the run; CONTRA-013 and CONTRA-015 now say what remains.
+- **Where it applies** (the owner's decisions 12 and 13): every sandbox level under enforce, `unrestricted` included, on by default. Audit and off confine nothing.
+- **`security.os_confinement`:** `"auto"` (the default) confines where Landlock exists and otherwise runs as before, with CONTRA-013's warning. `"required"` refuses the run (exit 4) when a separate-process language can run and the kernel lacks what the policy needs: ABI 3 for files (below it `truncate()` is unchecked), ABI 4 when the network is off or `allowed_ports` is set. Any other value refuses the config. An `extends` child inherits `"required"`; a reload cannot change it (ratchet class `startup`, checked once before the program runs).
+- **Reported:** a load line (`[governance] OS confinement: Landlock ABI 7 (files, TCP) confines polyglot blocks that run as separate processes`, or `not available (...)`), the dashboard's `| OS:` field, `RunStart`'s `confinement` field and a `naab-lang version` line.
+- **Migration:**
+  - **A child can no longer create, delete or rename a file directly in a directory that holds a protected file** (decision 3) -- in practice the project root, which holds `govern.json`. Existing files there and other subdirectories are unaffected, and the load line names the directories. A block that writes new files should write them into a subdirectory. Listing the root and globs still work when only files are blocked below it (decision 11).
+  - **A program that rewrote its own `govern.json` through a child** (`mv`, `cp`, a shell script) is refused. Move that change to a process outside the program: the living-script examples now start `examples/living-script/operator/config_operator.py`, which holds the signing key and applies the program's requests (decision 15); tests use `tests/helpers/config_swap.sh`.
+  - **A role's or function scope's grant without `FS_WRITE` now binds the program's child processes too**, as it binds `file.write`.
+  - **Children run with `PR_SET_NO_NEW_PRIVS`:** `sudo`, `su`, setuid programs and file capabilities gain no privilege inside a block.
+  - **A persistent shell, Node or Ruby child restarts** when the compiled policy changes, with the usual notice, and loses its state.
+  - **A child that cannot create files in its TMPDIR** (TMPDIR inside the project root) gets a private `naab_ctmp_` directory, removed when the child or the run ends.
+  - **Go and Zig blocks build with caches of their own per block** (decisions 14 and 16), because a shared cache is a channel between runs. It costs time: about 4.1 s for a Go block against about 0.3 s with a warm shared cache, and 5.5-7 s for Zig against about 1.7 s (observed here, one run each).
+  - `examples/hivemind_governed` writes its prompt and reply files under `hive-work/`.
+- **Found while building it:** A258 (`test_polyglot_taint_gov006.sh` T1 and T3 were held by the sandbox, not taint), A259 (the C++ executor's include check does not cover the assembler's `.incbin`; closed where Landlock confines the compile step), A260 (the protection map credited the env scrub's notice to file and network cells). The persistent child's private TMPDIR was left behind on every run, because NAAb leaves through `_exit()`; `naab::exitProcess()` now removes it (`include/naab/exit_cleanup.h`).
+- Tests: `tests/security/test_os_confinement.sh` (every arm beside a matched control under `tools/oscage/no_landlock.py`, a seccomp filter that removes Landlock; kill table in its header), `tests/governance_v4/test_living_config_operator.sh`. Arms that pinned the CONTRA-013 limit now measure both sides: `test_env_file_bypass.sh` sh_landlock/sh_limit, `test_review_cache_protection.sh` RC-12/RC-12n, `test_plugin_files.sh` PW-11/PW-11n, `test_evidence_file_protection.sh` EV-SH/EV-SHn, `test_path_policy_reach.sh` PR-07/PR-07n, `test_contra013_reach.sh` CF-01L/CF-01bL/CF-06L. `test_protection_map.sh` PM-03L measures the no-Landlock case. Four suites whose control block wrote its marker beside `govern.json` had turned their arms UNMEASURABLE while staying green, found by comparing every suite's skip count with master's run; each now writes under a subdirectory: `test_polyglot_gate_coverage.sh`, `test_capability_mirrors.sh`, `test_refusals_enforced.sh` RE-34, `test_readme_claims.sh` RC-14. `tools/testrunner/parallel.py` runs the protection map in its exclusive lane: each Go block now compiles from scratch, and beside a full pool one passed Go's 30 s block limit.
+
+### Fixed -- Bundle 24 PR 2: embedded Python's path check sees more calls, at the path the OS uses (A249 part, A254-A257); CONTRA-015 (A250)
+- **A `<<python>>` block may no longer change or list a path the project blocks through calls the audit hook used to ignore.** That covers `os.chmod`, `chown`, `utime`, `chflags`, `mkdir`, the xattr calls, and `os.listdir` and `os.scandir`. Each took effect on a `blocked_paths` file at `standard` and `elevated` under `Governance: PASS` (A249).
+- **The hook judges a call at the path the OS uses:**
+  - **A254:** a `dir_fd=` path is judged against its directory descriptor. `os.remove("../vault/s.txt", dir_fd=…)` used to delete a blocked file.
+  - **A255:** `os.link`'s source is judged too. A hard link from an allowed directory used to read and overwrite a blocked file.
+  - **A256:** a `bytes` path, or a file name that is not UTF-8, is judged. `open(b"vault/s.txt")` used to read a blocked file.
+  - **A257:** a read under the interpreter's own module directories still skips the allowlists, but not a blocked entry. An operator's `PYTHONPATH` naming the project used to exempt its blocked files.
+- **Still not seen, and left for Bundle 24 PR 4:**
+  - `os.open(path, dir_fd=fd)`, whose audit event carries no `dir_fd`. The same route refuses `shutil.rmtree` inside an allowed directory under `allowed_paths`, as before.
+  - `os.stat`, `access`, `mkfifo` and `mknod`.
+  - `ctypes` and `_posixsubprocess`.
+- **New advisory, CONTRA-015:** `filesystem.mode` `"read"`/`"none"` and `network.enabled: false` bind NAAb's standard library and the in-process languages, not a polyglot block that runs as a separate process.
+  - It fires when such a language can run, which includes a default `naab-lang init` project.
+  - CONTRA-013's text now names what the embedded Python check does not see.
+- **Migration:** a Python block under a path policy may now be refused where it used to succeed:
+  - chmod, mkdir, listing or xattr calls on a blocked path or outside `allowed_paths`;
+  - a hard link to a file it may not write;
+  - a `dir_fd` call that resolves into a blocked directory;
+  - a read of a blocked file under a directory on `PYTHONPATH`;
+  - `mkdir` under `filesystem.mode` `"read"`. Importing a module and `os.makedirs(..., exist_ok=True)` of an existing directory still work.
+
+  Each refusal is a `PermissionError` at the call.
+- Tests: `tests/governance_v4/test_python_hook_metadata.sh` (52 arms, kill table in its header), `tests/governance_v4/test_contra013_reach.sh` (CT-07, CF-00c..CF-07).
+
+### Added -- Bundle 24 PR 1: the Landlock probe (report-only; nothing in NAAb changes)
+- **`tools/oscage/probe.py` measures what Linux Landlock gives a kernel before any OS-level confinement of polyglot code is built** (`docs/plan-os-confinement.md`). Each arm runs in a forked child and carries controls: the ABI, read, write and TCP refusal, thread scope, exec on a restricted thread, CPython code a restricted thread registers that runs outside it, what each runtime needs to start, and a confined child opening its parent's environ (opened, never read). Exit 0 is a report whatever the kernel supports; 2 means an arm's controls did not hold.
+- CI's four Linux jobs (Build & Test, Build & Test as the non-root user, build-linux, ThreadSanitizer) run it report-only: the table goes to the job summary and the evidence to an artifact, and the step never fails the job.
+- Tests: `tests/self-audit/test_oscage_probe.sh` (OP-00..OP-09 and OP-01w, the selftest on a simulated non-Linux platform; planted ENOSYS, a restriction that restricts nothing, and a control that does not hold; a kill table of 14 mutants in its header).
+- The decision gate: the four CI jobs' readings and the owner's decisions 6 and 7 (PR 4 refuses ctypes while confinement applies; compile steps never get the whole home directory) are in `docs/plan-os-confinement.md`.
+
 ### Added -- Bundle 23 PR 2: pipeline shapes, `agent.run_shape()`
 - **govern.json `shapes` declares the line multi-step agent work runs on** -- a typed record, stages bound to an agent (`agent:NAME`) or a declared function of the program (`fn:NAME`), each stage's reads, writes, `next`, `max_visits` and `requires`/`ensures` clauses -- and **`agent.run_shape(name, inputs)` runs it, with the engine holding the record**. A field is written only from the validated output of the stage that owns it; inputs set entry fields only; the next stage is the first eligible one; a changed value clears what was built from the old one; agents are sent their reads and the schema of their writes, never the clauses. A bad output, a forged input, a broken `ensures` is refused at `shapes.level` (default hard), and the refused write never enters the record. See `examples/shape_pipeline/`.
   - **Exclusive actors (default):** an agent a shape names can be created and driven only by `run_shape`; `agent.create()` of it is refused. Set `shapes.exclusive_actors: false` to allow it (the loader says the shape can then be bypassed).

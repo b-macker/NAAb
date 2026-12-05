@@ -233,8 +233,7 @@ external/quickjs-2021-03-27/.obj/
 examples/hivemind_governed/src/hivemind-log.jsonl
 examples/hivemind_governed/src/hivemind-result.md
 examples/hivemind_governed/src/hivemind-governed-*.jsonl
-examples/hivemind_governed/src/hive-p-*.txt
-examples/hivemind_governed/src/hive-r-*.txt
+examples/hivemind_governed/src/hive-work/
 
 # The hivemind configs name their telemetry with a relative path, so a suite run
 # (which invokes the examples from the repo root) drops these at the top level

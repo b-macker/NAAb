@@ -45,7 +45,9 @@ private:
     OutputBuffer stderr_buffer_;
 
     // Helper to run command and capture output
-    bool runCommand(const std::string& command_line);
+    // `block_dir`: the block's private directory holding its script (Bundle 24
+    // PR 3: a confined child reads it there), "" when the code is inline.
+    bool runCommand(const std::string& command_line, const std::string& block_dir = "");
     
     // Helper to create and clean up temporary files
     std::filesystem::path createTempFile(const std::string& code) const;

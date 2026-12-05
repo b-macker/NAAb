@@ -128,6 +128,7 @@ bool JuliaExecutor::execute(const std::string& code) {
         std::vector<std::string> exec_args = {temp_jl.string()};
 
         auto containment = SubprocessContainment::fromCurrentSandbox("julia");
+        containment.confine_read.push_back(temp_jl.string());  // Bundle 24 PR 3
         int exec_exit = execute_subprocess_with_pipes(
             "julia", exec_args, exec_stdout, exec_stderr, nullptr, &containment
         );
@@ -180,6 +181,7 @@ interpreter::NaabVal JuliaExecutor::executeWithReturn(
         // Execute
         std::string exec_stdout, exec_stderr;
         auto containment = SubprocessContainment::fromCurrentSandbox("julia");
+        containment.confine_read.push_back(temp_jl.string());  // Bundle 24 PR 3
         int exec_exit = execute_subprocess_with_pipes(
             "julia", {temp_jl.string()},
             exec_stdout, exec_stderr, nullptr, &containment

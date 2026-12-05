@@ -455,10 +455,15 @@ fn gravity_parallel(prompts, names, batch_size, log_file, phase) {
             timestamp: time.now_millis()
         })
 
-        // Write prompts to files — log each
+        // Write prompts to files — log each. The prompt and reply files live in
+        // hive-work/, not beside govern.json: NAAb's OS confinement (Linux
+        // Landlock) lets a child process create or delete files only in
+        // directories that hold no protected governance file, and the agents
+        // are child processes that write their replies there.
+        if !file.exists("hive-work") { file.create_dir("hive-work") }
         let wi = batch_start
         while wi < batch_end {
-            file.write("hive-p-" + string(wi) + ".txt", prompts[wi])
+            file.write("hive-work/hive-p-" + string(wi) + ".txt", prompts[wi])
             emit(log_file, {
                 event: "PROMPT_WRITTEN",
                 phase: phase,
@@ -469,7 +474,7 @@ fn gravity_parallel(prompts, names, batch_size, log_file, phase) {
                 prompt_preview: preview(prompts[wi], 300),
                 full_prompt: prompts[wi],
                 word_count: word_count(prompts[wi]),
-                file: "hive-p-" + string(wi) + ".txt"
+                file: "hive-work/hive-p-" + string(wi) + ".txt"
             })
             wi = wi + 1
         }
@@ -491,8 +496,8 @@ fn gravity_parallel(prompts, names, batch_size, log_file, phase) {
                 print("HIVE|  COMMAND REFUSED — temp index failed validation: " + string(ci))
                 return all_results
             }
-            let pf = "hive-p-" + string(ci) + ".txt"
-            let rf = "hive-r-" + string(ci) + ".txt"
+            let pf = "hive-work/hive-p-" + string(ci) + ".txt"
+            let rf = "hive-work/hive-r-" + string(ci) + ".txt"
             cmd = cmd + "proot-distro login debian -- agy -p \"$(cat " + pf + ")\" --output-format text --print-timeout 5m0s > " + rf + " 2>&1 &\n"
             ci = ci + 1
         }
@@ -517,7 +522,7 @@ fn gravity_parallel(prompts, names, batch_size, log_file, phase) {
         // Read results + check each one
         let ri = batch_start
         while ri < batch_end {
-            let rf = "hive-r-" + string(ri) + ".txt"
+            let rf = "hive-work/hive-r-" + string(ri) + ".txt"
             let raw = ""
             let read_ok = true
             try {
@@ -873,8 +878,8 @@ fn compile_brief_logged(responses, log_file, phase) {
 fn cleanup_temps(count) {
     let i = 0
     while i < count {
-        try { process.run("rm", ["-f", "hive-p-" + string(i) + ".txt"]) } catch (e) {}
-        try { process.run("rm", ["-f", "hive-r-" + string(i) + ".txt"]) } catch (e) {}
+        try { process.run("rm", ["-f", "hive-work/hive-p-" + string(i) + ".txt"]) } catch (e) {}
+        try { process.run("rm", ["-f", "hive-work/hive-r-" + string(i) + ".txt"]) } catch (e) {}
         i = i + 1
     }
 }

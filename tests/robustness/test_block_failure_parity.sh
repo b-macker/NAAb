@@ -139,9 +139,11 @@ else
     f3=""; f3c=""
     for eng in "" --tree-walk; do
         e=${eng:-vm}; e=${e#--}
-        rm -f "$W/php_ran.txt" "$W/aud/php_ran.txt"
-        run "$eng" $'main {\n    let r = <<php\necho 1 + 1;\n>>\n    print("PHP=" + r)\n    <<php\nfile_put_contents("php_ran.txt", "x");\n>>\n}'
-        { [ $RC -eq 0 ] && [[ "$OUT" == *"PHP=2"* ]] && [ -f "$RD/php_ran.txt" ]; } || f3+=" $e(rc=$RC)"
+        # The file goes in out/, not beside govern.json: under Landlock (Bundle 24
+        # PR 3, decision 3) a child cannot create a file in that directory.
+        mkdir -p "$W/out" "$W/aud/out"; rm -f "$W/out/php_ran.txt" "$W/aud/out/php_ran.txt"
+        run "$eng" $'main {\n    let r = <<php\necho 1 + 1;\n>>\n    print("PHP=" + r)\n    <<php\nfile_put_contents("out/php_ran.txt", "x");\n>>\n}'
+        { [ $RC -eq 0 ] && [[ "$OUT" == *"PHP=2"* ]] && [ -f "$RD/out/php_ran.txt" ]; } || f3+=" $e(rc=$RC)"
         run "$eng" $'main {\n    let t = <<php\nHello <?php echo "T"; ?>\n>>\n    print("TPL=" + t)\n}'
         { [ $RC -eq 0 ] && [[ "$OUT" == *"TPL=Hello T"* ]]; } || f3c+=" $e(rc=$RC)"
     done

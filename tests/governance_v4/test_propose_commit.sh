@@ -32,9 +32,11 @@ fail() { FAIL_COUNT=$((FAIL_COUNT + 1)); TOTAL=$((TOTAL + 1)); echo -e "  ${RED}
 skip() { SKIP_COUNT=$((SKIP_COUNT + 1)); TOTAL=$((TOTAL + 1)); echo -e "  ${YELLOW}SKIP${NC} [$1] $2"; }
 
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/config_swap.sh"   # Group H's mid-run reload
 setup_isolated_trust
 STUB_PID=""
 cleanup() {
+    stop_swap_operators
     [ -n "$STUB_PID" ] && kill "$STUB_PID" 2>/dev/null
     teardown_isolated_trust
     [ -n "${KEEP_TMP:-}" ] || rm -rf "$TEST_TMP"
@@ -520,8 +522,11 @@ fi
 # Two mechanics this test depends on, both verified the hard way:
 #   - reloadIfChanged() compares mtime at SECOND granularity, so the rewrite
 #     must land in a later second than the initial load or no reload occurs.
-#   - subprocess env is scrubbed, so the re-sign must be passed --signing-key
-#     explicitly; NAAB_SIGNING_KEY does not survive into the child.
+#   - the new config is installed by an EXTERNAL operator
+#     (tests/helpers/config_swap.sh), asked from the program: the program used
+#     to rename over govern.json and re-sign it through process.run, which
+#     Linux Landlock refuses (Bundle 24 PR 3) -- the operator's change, not
+#     the program's, is what this group models. The test presigns it.
 # ============================================================
 echo ""
 echo -e "${CYAN}--- Group H: proposal invalidated by a config reload ---${NC}"
@@ -555,26 +560,36 @@ run_reload_case() {  # $1=name $2=do_reload(0|1)
     cp "$WDIR/fixture.json" "$d/fixture.json"
     start_stub "$d/fixture.json" "$d" >/dev/null 2>&1 || { echo "STUB_FAIL"; return; }
     write_govern_reload "$d" "$STUB_PORT"
+    # The tightened config the operator installs: max_tokens 100 -> 80.
+    mkdir -p "$d/next"
+    sed 's/"max_tokens": 100/"max_tokens": 80/' "$d/govern.json" > "$d/next/govern.json"
+    sign_govern "$d/next"
     cat > "$d/t.naab" << 'EOF'
 use agent
-use file
-use json
-use process
 main {
     let h = agent.create("proposer")
     let p = agent.propose(h, "summarize quarterly revenue", 1)
     if env.get("DO_RELOAD", "") == "1" {
         // mtime is second-granular; without this the rewrite is invisible.
         time.sleep(2)
-        let raw = process.run("cat", ["govern.json"])
-        let cfg = json.parse(raw.stdout)
-        cfg["agents"]["proposer"]["max_tokens"] = 80   // tightening: ratchet-safe
-        file.write("_pending.json", json.stringify(cfg, 2))
-        let mv = process.run("mv", ["_pending.json", "govern.json"])
-        // Subprocess env is scrubbed — pass the key explicitly.
-        let sg = process.run(env.get("NAAB_BIN", "naab-lang"),
-                             ["--signing-key", env.get("NAAB_KEY", ""), "--sign-governance"])
-        // A polyglot block calls reloadIfChanged(), bumping reload_count_.
+        // Ask the external operator to install the presigned config, and wait.
+        let s = <<python
+import os, time
+q = ".swapq"
+n = os.environ["NAAB_NEXT"]
+if os.path.exists(q + "/.swap_done"):
+    os.remove(q + "/.swap_done")
+with open(q + "/.swap_req", "w") as f:
+    f.write(n + "/govern.json.sig\t" + os.path.abspath("govern.json.sig") + "\n")
+    f.write(n + "/govern.json\t" + os.path.abspath("govern.json") + "\n")
+open(q + "/.swap_req.ready", "w").close()
+for _ in range(1200):
+    if os.path.exists(q + "/.swap_done"):
+        break
+    time.sleep(0.05)
+result = 1
+>>
+        // The next polyglot block calls reloadIfChanged(), bumping reload_count_.
         let r = <<python
 result = 1
 >>
@@ -588,7 +603,8 @@ result = 1
 }
 EOF
     local out
-    out=$( (cd "$d" && DO_RELOAD="$2" NAAB_BIN="$NAAB" NAAB_KEY="$NAAB_SIGNING_KEY" \
+    start_swap_operator "$d"
+    out=$( (cd "$d" && DO_RELOAD="$2" NAAB_NEXT="$d/next" \
             timeout 90s "$NAAB" t.naab 2>/dev/null) \
         | grep -oE 'COMMIT_OK\|turns=[0-9]+|COMMIT_DENIED\|config_changed=(true|false)' | tail -1 )
     echo "${out:-<no output>}"

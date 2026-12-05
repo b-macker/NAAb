@@ -84,134 +84,57 @@ fn read_telemetry_summary() {
     }
 }
 
+// ── The config operator (outside the program) ─────────────────────────────
+// Decision 15 (Bundle 24 PR 3, the owner's decision of 2026-12-03): the
+// program does not read, write or sign its own govern.json, and does not hold
+// the signing key. It used to, through process.run children (cat, mv,
+// naab-lang --sign-governance), which Linux Landlock now refuses -- a program
+// that can rewrite and re-sign its own governance is the escape OS
+// confinement closes. run.sh starts ../living-script/operator/config_operator.py
+// beside the program; this asks it through files in operator/ and waits. The
+// answer is read back with file.read, so it is mapped onto the known statuses
+// (literals) here before anything else sees it.
+fn ask_config_operator(kind, adjustments) {
+    let req_id = string(time.now_millis())
+    file.write("operator/request.json", json.stringify({id: req_id, kind: kind, adjustments: adjustments}))
+    file.write("operator/request.ready", req_id)
+    let tries = 0
+    let answered = false
+    while tries < 600 && !answered {
+        if file.exists("operator/result.ready") {
+            answered = string.trim(file.read("operator/result.ready")) == req_id
+        }
+        if !answered { time.sleep(0.1) }
+        tries = tries + 1
+    }
+    if !answered {
+        print("[operator] No answer from the config operator (run.sh starts it)")
+        return {status: "operator_unavailable", detail: {}}
+    }
+    let answer = json.parse(file.read("operator/result.json"))
+    let log = answer.get("log") ?? []
+    let li = 0
+    while li < log.length() {
+        print(log[li])
+        li = li + 1
+    }
+    let st = answer.get("status") ?? "bad_answer"
+    let known = ["", "no_valid_changes", "read_failed", "write_failed", "sign_failed", "bad_request"]
+    let ki = 0
+    while ki < known.length() {
+        if st == known[ki] { return {status: known[ki], detail: answer.get("detail") ?? {}} }
+        ki = ki + 1
+    }
+    return {status: "bad_answer", detail: {}}
+}
+
 fn apply_operator_adjustments(adjustments, current_phase) {
-    // govern.json is self-protected (HARD block on file.read/write).
-    // Use process.run() to read/write through shell (SYS_EXEC path).
-    // system_prompt removed — rewrites fire persona_drift + entity_consistency in CDD,
-    // cratering coherence. Operator uses message_prefix for tactical guidance instead.
-
-    // CRITICAL: cache env vars BEFORE modifying govern.json.
-    // env.get() triggers checkEnvVarRead() → reloadIfChanged(). If called after mv
-    // but before re-signing, the premature reload sees modified govern.json with
-    // stale .sig → rejects → caches mtime. After signing, mtime is unchanged,
-    // so future reloads skip — the valid .sig is never checked.
-    let signing_key_path = env.get("NAAB_SIGN_PATH", "")
-    let naab_binary = env.get("NAAB_BINARY", "naab-lang")
-
-    let freely_adjustable = ["context_strategy", "max_tokens"]
-    let tighten_only = ["context_window", "standing_lease_turns"]
-    let allowed_agent_fields = ["context_window", "context_strategy", "max_tokens", "standing_lease_turns"]
-    let allowed_circuit_fields = ["coherence_correction_threshold", "mandate_reinforcement_interval", "coherence_correction_cooldown_turns"]
-
-    let read_result = process.run("cat", ["govern.json"])
-    if read_result.exit_code != 0 {
-        print("[operator] Failed to read govern.json via shell")
-        return "read_failed"
-    }
-    let config = json.parse(read_result.stdout)
-    let changes_made = false
-
-    // LLM sometimes sends flat adjustments ({"context_strategy": "recent"})
-    // instead of agent-wrapped ({"developer": {"context_strategy": "recent"}}).
-    // Auto-wrap flat fields as developer adjustments.
-    let all_known_fields = allowed_agent_fields + allowed_circuit_fields
-    let adj_names = adjustments.keys()
-    let has_flat_fields = false
-    let fi = 0
-    while fi < adj_names.length() {
-        if array.contains(all_known_fields, adj_names[fi]) {
-            has_flat_fields = true
-        }
-        fi = fi + 1
-    }
-    if has_flat_fields {
-        let wrapped = {"developer": {}}
-        let wi = 0
-        while wi < adj_names.length() {
-            let k = adj_names[wi]
-            if array.contains(allowed_circuit_fields, k) {
-                if adjustments.get("circuit_breaker") == null {
-                    wrapped["circuit_breaker"] = {}
-                }
-                wrapped["circuit_breaker"][k] = adjustments[k]
-            } else if array.contains(allowed_agent_fields, k) {
-                wrapped["developer"][k] = adjustments[k]
-            }
-            wi = wi + 1
-        }
-        adjustments = wrapped
-        adj_names = adjustments.keys()
-        print("[operator] Auto-wrapped flat adjustments as developer fields")
-    }
-
-    let i = 0
-    while i < adj_names.length() {
-        let agent_name = adj_names[i]
-        if agent_name == "circuit_breaker" {
-            let cb_fields = adjustments[agent_name].keys()
-            let k = 0
-            while k < cb_fields.length() {
-                if array.contains(allowed_circuit_fields, cb_fields[k]) {
-                    config["circuit_breaker"][cb_fields[k]] = adjustments[agent_name][cb_fields[k]]
-                    changes_made = true
-                } else {
-                    print("[operator] Skipped unknown circuit_breaker field: " + cb_fields[k])
-                }
-                k = k + 1
-            }
-        } else if config["agents"].get(agent_name) != null {
-            let fields = adjustments[agent_name].keys()
-            let j = 0
-            while j < fields.length() {
-                let field = fields[j]
-                if !array.contains(allowed_agent_fields, field) {
-                    print("[operator] Skipped unknown field: " + field + " for " + agent_name)
-                    j = j + 1
-                    continue
-                }
-                if array.contains(tighten_only, field) {
-                    let current = config["agents"][agent_name].get(field) ?? 0
-                    let proposed = adjustments[agent_name][field]
-                    if proposed > current && current > 0 {
-                        print("[operator] BLOCKED: " + field + " can only decrease (" + string(current) + " -> " + string(proposed) + ")")
-                        j = j + 1
-                        continue
-                    }
-                }
-                config["agents"][agent_name][field] = adjustments[agent_name][field]
-                changes_made = true
-                j = j + 1
-            }
-        } else {
-            print("[operator] Skipped unknown agent: " + agent_name)
-        }
-        i = i + 1
-    }
-
-    if !changes_made {
-        print("[operator] No valid changes to apply")
-        return "no_valid_changes"
-    }
-
-    let new_json = json.stringify(config, 2)
-    // file.write to govern.json is HARD-blocked (self-protection).
-    // Write to a temp file, then mv to replace — avoids argv truncation of 15KB+ JSON.
-    file.write("_govern_pending.json", new_json)
-    let write_result = process.run("mv", ["_govern_pending.json", "govern.json"])
-    if write_result.exit_code != 0 {
-        print("[operator] Failed to write govern.json: " + write_result.stderr)
-        return "write_failed"
-    }
-    let sign_args = ["--sign-governance"]
-    if len(signing_key_path) > 0 {
-        sign_args = ["--signing-key", signing_key_path, "--sign-governance"]
-    }
-    let sign_result = process.run(naab_binary, sign_args)
-    if sign_result.exit_code != 0 {
-        print("[operator] WARNING: re-signing failed: " + sign_result.stderr)
-        return "sign_failed"
-    }
-    return ""
+    // The operator outside the program validates the fields (the same
+    // allowlists and tighten-only rule this function applied), rewrites
+    // govern.json and signs it; the engine's reload and ratchet then judge it.
+    // system_prompt is not adjustable -- rewrites fire persona_drift +
+    // entity_consistency in CDD; the operator uses message_prefix instead.
+    return ask_config_operator("adjust", adjustments).get("status")
 }
 
 fn validate_code(ops_code, main_code, test_code, ops_pattern) {

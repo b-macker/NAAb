@@ -2,6 +2,9 @@
 #include "naab/interpreter.h" // For Value definition
 #include "naab/subprocess_helpers.h" // For execute_subprocess_with_pipes
 #include "naab/language_descriptors.h" // withPrelude(): php opener
+#include "naab/governance.h"
+#include "naab/paths.h"
+#include <map>
 #include "naab/scoped_temp_dir.h"   // For ScopedTempDir
 #include "naab/sandbox.h" // For security sandbox
 #include "naab/resource_limits.h" // Enterprise security: Resource limits
@@ -17,6 +20,20 @@
 #include <random>      // For string stream
 #include <string_view>  // For string_view
 #include <filesystem>   // For std::filesystem::path and temp_directory_path
+
+namespace {
+// Bundle 24 PR 3: what a confined child of this executor needs beyond the
+// policy: its script lives in the block's private directory, so it reads it
+// there. (A child that cannot create files in its TMPDIR is given a private
+// one by execute_subprocess_with_pipes() itself, for every executor.)
+void confineBlockChild(naab::runtime::SubprocessContainment& c,
+                       std::map<std::string, std::string>& env,
+                       const std::string& block_dir) {
+    (void)env;
+    if (block_dir.empty() || !naab::runtime::childConfinementApplies()) return;
+    c.confine_read.push_back(block_dir);
+}
+}  // namespace
 
 namespace naab {
 namespace runtime {
@@ -235,7 +252,7 @@ bool naab::runtime::GenericSubprocessExecutor::execute(const std::string& code) 
         ofs.close();
 
         std::string command_line = format_command(command_template_, temp_file_path.string());
-        return runCommand(command_line);
+        return runCommand(command_line, block_dir.path().string());
     }
 }
 
@@ -472,8 +489,11 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
 
         auto containment = SubprocessContainment::fromCurrentSandbox(cmd);
         const bool jitless = fitToMemoryCeiling(cmd, args, containment);
+        std::map<std::string, std::string> child_env;
+        confineBlockChild(containment, child_env, block_dir.path().string());
         exit_code = execute_subprocess_with_pipes(
-            cmd, args, stdout_output, stderr_output, nullptr, &containment);
+            cmd, args, stdout_output, stderr_output,
+            child_env.empty() ? nullptr : &child_env, &containment);
         if (jitless) dropJitlessWasmNotice(stderr_output);
     }
 
@@ -599,7 +619,8 @@ std::string naab::runtime::GenericSubprocessExecutor::getCapturedOutput() {
     return output;
 }
 
-bool naab::runtime::GenericSubprocessExecutor::runCommand(const std::string& command_line) {
+bool naab::runtime::GenericSubprocessExecutor::runCommand(const std::string& command_line,
+                                                       const std::string& block_dir) {
     // Parse the command string into command and arguments
     std::istringstream iss(command_line);
     std::string cmd_path;
@@ -615,8 +636,11 @@ bool naab::runtime::GenericSubprocessExecutor::runCommand(const std::string& com
 
     auto containment = SubprocessContainment::fromCurrentSandbox(cmd_path);
     const bool jitless = fitToMemoryCeiling(cmd_path, args, containment);
+    std::map<std::string, std::string> child_env;
+    confineBlockChild(containment, child_env, block_dir);
     int exit_code = execute_subprocess_with_pipes(
-        cmd_path, args, stdout_buffer_local, stderr_buffer_local, nullptr, &containment
+        cmd_path, args, stdout_buffer_local, stderr_buffer_local,
+        child_env.empty() ? nullptr : &child_env, &containment
     );
     if (jitless) dropJitlessWasmNotice(stderr_buffer_local);
 

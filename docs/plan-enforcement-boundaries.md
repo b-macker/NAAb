@@ -1,8 +1,9 @@
 # Plan: one policy, two enforcement mechanisms
 
-Status: stages 1 and 2 landed in #223, stage 3 in #224. Stage 4 is PARTLY done:
-the reporting half is in this branch; the enforcement half is not implemented and
-the reason is recorded below rather than left as a gap.
+Status: stages 1 and 2 landed in #223, stage 3 in #224. Stage 4: the reporting
+half landed with them; the enforcement half was deliberately not built while
+Landlock could not run here (the reason is recorded below), and is built for
+child processes in Bundle 24 PR 3 (2026-12-04, `docs/plan-os-confinement.md`).
 
 This plan exists because four separately-reported findings turned out to be one
 defect wearing four coats, and patching them individually would have left the
@@ -120,6 +121,31 @@ it protects so that it starts red.
    keeps finding to be worse than a stated absence: it would read as coverage
    in the source and in `govern.json` while never having run. The measured
    table below is what a future implementation has to beat.
+
+   *2026-12-02:* the premise changed. On the current container kernel
+   (`6.18.44-fc-v1098`) Landlock answers ABI 7 and refuses a read outside its
+   rules (open-investigations A250, verified with a control), so the enforcing
+   path could now be executed here. The CI kernels were unmeasured then; Bundle 24
+   PR 1's probe read Landlock ABI 8 on every Linux CI job later that day
+   (`docs/plan-os-confinement.md`). Reopening
+   this half is the owner's decision. Also recorded then: the in-process half
+   below is narrower than "held" -- embedded Python's hook does not see
+   `_posixsubprocess.fork_exec` or `ctypes` (A249) -- and CONTRA-013 says
+   nothing about `filesystem.mode` or `network.enabled: false` (A250).
+   Reopened the same day as Bundle 24, by the owner's decisions:
+   `docs/plan-os-confinement.md` holds the design, the probe that measures
+   each CI kernel first (`tools/oscage/probe.py`), and what is still not
+   covered.
+
+   *2026-12-04:* the enforcement half is built for the program's child
+   processes (Bundle 24 PR 3): under `mode: enforce` on Linux with Landlock,
+   NAAb compiles the run's file and network policy, and the files governance
+   protects, into a ruleset applied to each child between fork and exec. It is
+   executed here, and every arm of `tests/security/test_os_confinement.sh` has
+   a matched control under `tools/oscage/no_landlock.py`. Where Landlock is
+   missing the reporting half below still describes the run, and
+   `security.os_confinement: "required"` refuses instead. The measured table
+   below is the no-Landlock case.
 
    What the bypass actually looks like, measured per level — note that TWO
    mechanisms shape it, and that the default enforce posture leaks:

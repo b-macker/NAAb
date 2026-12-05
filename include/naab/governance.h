@@ -234,6 +234,12 @@ struct MemoryCapability {
 // the same action vocabulary as agents.<n>.allowed_actions and is enforced
 // inside the same gate functions, so a role narrows the program and a function
 // narrows the role.
+struct GovernanceRules;
+// Bundle 24: can a polyglot block run as a separate process under `r`? Shell
+// enabled, a language list admitting some subprocess runtime. Shared by
+// CONTRA-013, CONTRA-015 and OS confinement's `required` check.
+bool separateProcessLanguageReachable(const GovernanceRules& r);
+
 struct FunctionCapability {
     std::vector<std::string> allowed_actions;
 };
@@ -3017,6 +3023,10 @@ struct GovernanceRules {
 
     // --- Security (configurable via govern.json "security" section) ---
     std::string sandbox_level_config;  // restricted/standard/elevated/unrestricted
+    // security.os_confinement (Bundle 24 PR 3): "" or "auto" confines the
+    // program's child processes with Landlock where the kernel has it;
+    // "required" refuses a run that would start one unconfined. Only tightens.
+    std::string os_confinement_config;
     bool allow_network_config = false; // --allow-network
     bool strict_types_config = false;  // --strict-types
 
@@ -3537,6 +3547,16 @@ public:
     std::string checkFunctionCapability(const std::string& required,
                                         const std::string& example_bad,
                                         const std::string& example_good = "");
+    // The walk checkFunctionCapability() decides by: the outermost frame on
+    // this thread whose declaration lacks `required`, or nullptr. Also asked
+    // by the child confinement compiler, so the intersection has one copy.
+    const FunctionCapability* functionScopeBlocker(const std::string& required,
+                                                   std::string* entry_out,
+                                                   std::string* frame_out) const;
+    // The capability manifest's resolved file lists (empty when none is
+    // active), for the child confinement compiler.
+    void manifestFileLists(std::vector<std::string>& read,
+                           std::vector<std::string>& write) const;
     // Derived from active_ rather than held as its own flag: active_ is assigned
     // at three sites in governance_config.cpp, and a fourth piece of state to
     // keep in sync is a fourth place to forget. Attribution is live exactly when
@@ -3576,8 +3596,72 @@ public:
     // PROGRAM touches, not what the operator's governance reads.
     std::string pathPolicyDenial(const std::string& filepath, bool write,
                                  bool program_access = true);
+    // The embedded interpreter reading its own runtime: a read of `filepath`
+    // under one of its module-search roots (`root`). The allowlists do not
+    // apply (loading its modules is what "you may run Python" means); a
+    // blocked entry -- the project's or the agent role's, the auto-protected
+    // files included -- still refuses it, unless the entry is a strict
+    // ancestor of `root`. "" when allowed, else a short reason. Never throws.
+    std::string runtimeReadDenial(const std::string& filepath, const std::string& root);
     std::string checkPathAccessImpl(const std::string& filepath, const std::string& mode,
                                     bool decide_only, bool program_access = true);
+
+    // --- OS confinement of the program's child processes (Bundle 24 PR 3) ---
+    // What a child needs beyond the policy, named by the EXECUTOR that starts
+    // it, never by the program: read+execute on a runtime's install, the
+    // block's script or binary and a toolchain's directories; every right on
+    // the block's own scratch directory and output files. Absolute paths.
+    struct ChildConfinementNeeds {
+        std::vector<std::string> read;
+        std::vector<std::string> write;
+    };
+    // The Landlock ruleset a child the program starts gets, decided on THIS
+    // thread (its role, function stack and manifest) from the live rules.
+    // Every grant is decided by pathPolicyDenial() -- the standard library's
+    // own path check -- and the filesystem gate's mode, role matrix and
+    // function scope, so a child may touch exactly what the program may,
+    // plus the runtime needs (docs/plan-os-confinement.md, PR 3).
+    struct ChildConfinementPlan {
+        bool confine = false;          // enforce mode: this child is to be confined
+        std::string unavailable;       // set when it is to be and the kernel cannot
+        int abi = 0;
+        uint64_t handled_fs = 0;
+        std::vector<std::pair<std::string, uint64_t>> rules;  // canonical path, rights
+        uint64_t handled_net = 0;
+        std::vector<uint64_t> connect_ports;
+        std::string digest;            // rules under the project, plus the policy: a persistent child restarts when it changes
+    };
+    ChildConfinementPlan childConfinementPlan(const ChildConfinementNeeds& needs);
+    // What the mode, the role's action matrix, the function scope, a lease
+    // and the manifest grant a child (the gates' checks, decide-only).
+    struct ChildFsGrants {
+        bool read = false;
+        bool write = false;
+        bool net = false;
+        const AgentConfig* role = nullptr;
+    };
+    ChildFsGrants childFsGrants(const GovernanceRules& r);
+    // May a confined child write `path`? For an executor choosing where a
+    // child's TMPDIR points.
+    bool childMayWrite(const std::string& path);
+    // Could a confined child create a file directly in `dir` under the ruleset
+    // it would get now? False where `dir` holds a protected path or lies
+    // above one (decision 3) -- a project inside TMPDIR leaves TMPDIR so.
+    bool childMayCreateIn(const std::string& dir);
+    // One line for the load line, the dashboard and RunStart: what confines
+    // this run's child processes, or why nothing does.
+    std::string osConfinementStatus() const;
+    // The same in a few words, for the dashboard and RunStart: "Landlock ABI 7",
+    // "not available", or "" when nothing would be confined (not enforce,
+    // or no separate-process language can run).
+    std::string osConfinementShort() const;
+    // The directories a confined child can neither create nor remove files in
+    // directly, because a protected path lies in them (decision 3). Within the
+    // project only; "" when none. For the load line.
+    std::string osConfinementSideEffect();
+    // `security.os_confinement: "required"` and a child cannot be confined
+    // here: the reason, else "". Checked before the program runs.
+    std::string osConfinementRequiredRefusal();
 
     // A236: the govern.json section whose checks a rule belongs to (its path,
     // or "" when none), and that section's rationale into *rationale. One
@@ -5246,6 +5330,11 @@ private:
     std::vector<std::string> engine_state_dirs_;   // same mutex; the dir and all under it (A169)
     std::vector<std::string> project_context_paths_; // same mutex; files that added a rule (A213)
     mutable std::mutex evidence_paths_mutex_;
+    // OS confinement (Bundle 24 PR 3): the directories the last compile had to
+    // split for writes because a protected path lies in them (decision 3), for
+    // the load line. Under its own mutex: children are started on any thread.
+    mutable std::mutex os_confinement_mutex_;
+    std::vector<std::string> last_write_expanded_;
     // Terminal channel: the guidance section appended to a block message in
     // enforce(). Computed without telemetry (enforce()'s advisory branch holds
     // results_mutex_ while it prints; this takes only guidance_mutex_), and

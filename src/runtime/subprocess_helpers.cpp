@@ -11,6 +11,10 @@
 #include "naab/paths.h"
 #include "naab/resource_limits.h"  // V-RT-003: isTimeoutTriggered() for orphan prevention
 #include "naab/governance.h"       // currentEnvScrubPolicy(): the thread's engine and its live rules
+#include "naab/env_snapshot.h"     // compileStepFor(): toolchain directories from the load-time snapshot
+#include "naab/scoped_temp_dir.h"   // a confined child's private TMPDIR (Bundle 24 PR 3)
+#include <optional>
+#include <filesystem>
 #include <cctype>       // std::toupper (case-insensitive blocked_read match)
 #include <cstdio>       // For FILE, fopen, fclose, fprintf
 #include <fmt/core.h>   // For fmt::format
@@ -90,6 +94,94 @@ EnvScrubPolicy currentEnvScrubPolicy(EnvScrubScope scope) {
     }
     policy.from_engine = true;
     return policy;
+}
+
+PreparedConfinement prepareChildConfinement(const SubprocessContainment* containment,
+                                            bool build) {
+    PreparedConfinement out;
+    if (containment && containment->operator_child) return out;
+    auto* engine = governance::GovernanceEngine::getCurrent();
+    if (!engine) return out;
+    governance::GovernanceEngine::ChildConfinementNeeds needs;
+    if (containment) {
+        needs.read = containment->confine_read;
+        needs.write = containment->confine_write;
+    }
+    const auto plan = engine->childConfinementPlan(needs);
+    if (!plan.confine) return out;
+    if (!plan.unavailable.empty()) {
+        // "auto" runs the child unconfined where the kernel has no Landlock;
+        // CONTRA-013 says so at load. "required" refused the run before the
+        // program started (osConfinementRequiredRefusal); this is the backstop.
+        const auto rules = engine->getRulesPtr();
+        if (rules && rules->os_confinement_config == "required") {
+            throw std::runtime_error(
+                "Subprocess error: this project's governance requires OS confinement for "
+                "child processes, and it is not available here (" + plan.unavailable +
+                "); the child was not started");
+        }
+        return out;
+    }
+    out.digest = plan.digest;
+    if (!build) return out;
+    std::string err;
+    auto fail = [&](const std::string& what) {
+        throw std::runtime_error("Subprocess error: the child could not be confined (" + what +
+                                 "); it was not started");
+    };
+    if (!out.ruleset.create(plan.abi, plan.handled_fs, plan.handled_net, err)) fail(err);
+    for (const auto& rule : plan.rules)
+        if (!out.ruleset.addPath(rule.first, rule.second, err)) fail(err);
+    for (auto port : plan.connect_ports)
+        if (!out.ruleset.addPort(port, naab::oscage::net::CONNECT_TCP, err)) fail(err);
+    return out;
+}
+
+bool childConfinementApplies() {
+    auto* engine = governance::GovernanceEngine::getCurrent();
+    return engine && engine->isActive() &&
+           engine->getMode() == governance::GovernanceMode::ENFORCE &&
+           naab::oscage::support().abi >= 1;
+}
+
+namespace {
+std::string realDir(const std::string& p, int up) {
+    if (p.empty()) return "";
+    std::error_code ec;
+    std::filesystem::path r = std::filesystem::weakly_canonical(p, ec);
+    if (ec) return "";
+    for (int i = 0; i < up; ++i) r = r.parent_path();
+    return r.string();
+}
+}  // namespace
+
+CompileStep compileStepFor(const std::string& scratch, const std::string& tool) {
+    CompileStep step;
+    if (!childConfinementApplies()) return step;
+    step.containment.confine_write.push_back(scratch);
+    const std::string home = naab::snapshotEnv("HOME");
+    auto addRead = [&](const std::string& d) {
+        if (!d.empty()) step.containment.confine_read.push_back(d);
+    };
+    if (tool == "go") {
+        const std::string goroot = naab::snapshotEnv("GOROOT");
+        addRead(!goroot.empty() ? goroot : realDir(naab::findOnSnapshotPath("go"), 2));
+        step.env["GOCACHE"] = scratch + "/gocache";  // decision 14
+    } else if (tool == "rust") {
+        const std::string rh = naab::snapshotEnv("RUSTUP_HOME");
+        const std::string ch = naab::snapshotEnv("CARGO_HOME");
+        addRead(!rh.empty() ? rh : (home.empty() ? "" : home + "/.rustup"));
+        addRead(!ch.empty() ? ch : (home.empty() ? "" : home + "/.cargo"));
+    } else if (tool == "nim") {
+        addRead(realDir(naab::findOnSnapshotPath("nim"), 2));
+    } else if (tool == "zig") {
+        addRead(realDir(naab::findOnSnapshotPath("zig"), 1));
+        step.env["ZIG_GLOBAL_CACHE_DIR"] = scratch + "/zig-global";
+        step.env["ZIG_LOCAL_CACHE_DIR"] = scratch + "/zig-local";
+    }
+    step.env["TMPDIR"] = scratch;
+    step.env["XDG_CACHE_HOME"] = scratch + "/cache";
+    return step;
 }
 
 std::string childEnvPolicyKey(const EnvScrubPolicy& policy,
@@ -846,6 +938,27 @@ int execute_subprocess_with_pipes(
     // to exist -- execvp() with the inherited environment, or execve() with a
     // filtered envp whenever a scrub policy was active -- and the second did
     // no PATH search (bare names exited 127) and dropped the containment edits.
+    // OS confinement (Bundle 24 PR 3): a confined child that cannot create
+    // files directly in its TMPDIR -- a project inside TMPDIR leaves it so
+    // (decision 3) -- gets a private one, made here by the unconfined parent,
+    // granted to it, and removed when this call returns. mktemp, a compiler's
+    // temporaries and tsx's cache otherwise fail.
+    std::optional<ScopedTempDir> child_tmp;
+    std::map<std::string, std::string> env_with_tmp;
+    if (!(containment && containment->operator_child) && !(env && env->count("TMPDIR")) &&
+        childConfinementApplies()) {
+        auto* engine = governance::GovernanceEngine::getCurrent();
+        const std::string base_tmp = naab::paths::temp_dir();
+        if (engine && !engine->childMayCreateIn(base_tmp)) {
+            child_tmp.emplace(std::filesystem::path(base_tmp), "naab_ctmp_");
+            if (child_tmp->valid()) {
+                if (env) env_with_tmp = *env;
+                env_with_tmp["TMPDIR"] = child_tmp->path().string();
+                env = &env_with_tmp;
+            }
+        }
+    }
+
     const EnvScrubPolicy scrub_policy = currentEnvScrubPolicy(EnvScrubScope::Program);
     const std::vector<std::string> env_strings =
         buildChildEnvironment(scrub_policy, containment, env && !env->empty() ? env : nullptr);
@@ -859,6 +972,27 @@ int execute_subprocess_with_pipes(
     sh_argv.push_back(nullptr);  // slot filled with the candidate in the child
     for (const auto& arg : args) sh_argv.push_back(arg.c_str());
     sh_argv.push_back(nullptr);
+
+    // OS confinement (Bundle 24 PR 3): the Landlock ruleset is built HERE, in
+    // the parent (it opens files and allocates); the child only applies it.
+    // The capture files are the child's stdout and stderr, which `> /dev/stderr`
+    // reopens by name.
+    SubprocessContainment confine_spec = containment ? *containment : SubprocessContainment{};
+    confine_spec.confine_write.push_back(stdout_tmp);
+    confine_spec.confine_write.push_back(stderr_tmp);
+    if (child_tmp && child_tmp->valid()) confine_spec.confine_write.push_back(child_tmp->path().string());
+    PreparedConfinement confinement;
+    try {
+        confinement = prepareChildConfinement(&confine_spec);
+    } catch (...) {
+        if (stdin_fd >= 0) close(stdin_fd);
+        close(stdout_fd);
+        close(stderr_fd);
+        unlink(stdout_tmp.c_str());
+        unlink(stderr_tmp.c_str());
+        throw;
+    }
+    const int confine_fd = confinement.ruleset.fd();
 
     // Fork and exec (avoids shell interpretation — no command injection possible)
     pid_t pid = fork();
@@ -893,6 +1027,13 @@ int execute_subprocess_with_pipes(
         if (stdin_fd >= 0) {
             dup2(stdin_fd, STDIN_FILENO);  // dup2 clears O_CLOEXEC on fd 0
             close(stdin_fd);
+        }
+
+        // Last before exec: a child that should be confined and cannot be is
+        // not started (exit 126, with the reason on its stderr).
+        if (confine_fd >= 0) {
+            const int lerr = naab::oscage::applyInChild(confine_fd);
+            if (lerr != 0) naab::oscage::exitUnconfined(lerr);
         }
 
         execFirstCandidate(exec_candidates,

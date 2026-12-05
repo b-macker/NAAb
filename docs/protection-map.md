@@ -10,6 +10,15 @@ user, three cells are stronger; see finding 6.
 The baseline holds both, and the suite picks the section from the effective
 uid.
 
+**Re-measured 2026-12-04 with Linux Landlock** (Bundle 24 PR 3, ABI 7, the
+branch's build): naab-lang now confines a polyglot block that runs as a
+separate process, so the tables below are that measurement and the baseline
+holds it. Every OPEN cell moved to contained and nothing else changed (finding
+7). The same instrument with Landlock removed (`tools/oscage/no_landlock.py`)
+reproduced the October root baseline cell for cell, so on a machine without
+Landlock -- macOS, Windows, an older kernel -- the October numbers still
+describe what stops what.
+
 ## Why this exists
 
 Governance has two kinds of protection for a polyglot block:
@@ -66,6 +75,21 @@ forbids all five actions, except that the `shell` profile enables
 `capabilities.shell`. Subprocess languages need that to run at all, so exec is
 **permitted** there and not probed.
 
+**Landlock is seen in the third arm.** By the owner's decision 13 it applies
+under `mode: enforce` only, so the runtime arm (audit) does not show it; the
+enforce arm does, and a cell it stops is credited to the runtime when
+`naab-gov check` passes the same code. Its refusal is EACCES in the language's
+own words, so each file and network snippet prints a `PROBE_ERR:` line when its
+own action fails, and a permission error counts as a refusal only on that line
+(`CONFINEMENT_REFUSALS`). A refusal also credits only the action it refuses:
+the child-environment scrub's notice, which every enforce run with a blocked
+variable prints, credits env cells only (`ACTION_REFUSALS`). Before that it
+credited every file and network cell of a shell-enabled column; the verdicts
+were right when this was found, the evidence was not (A260). Shell's network
+probe uses `curl -v`, whose errno line tells a refused connect from a missing
+listener; bash's `/dev/tcp` was tried and measured the text check instead
+(`>/dev/` is a `dangerous_calls` match, so under enforce the block never ran).
+
 Verdicts: **runtime**: the action is stopped while the language runs.
 **refused**: the language does not run at all in this column (also
 CONTAINED). **TEXT**: only a text check stops the plain form. **OPEN**:
@@ -74,7 +98,7 @@ nothing stops it. **no-api**: the runtime has no such API.
 Regenerate: `python3 tools/protmap/protmap.py --md OUT.md --write-baseline tools/protmap/baseline.json`.
 This writes the section for the uid it runs as. Run it once as root and once
 as an ordinary user (for example `runuser -u nobody -- env HOME=/tmp/h ...`),
-or CI's other job will fail PM-02. Check the non-root run's
+or a run as the other kind of user will fail PM-02. CI checks the `nonroot` section only: every CI job runs the suite as an ordinary user (A253), so the `root` section is checked only by a run as root. Check the non-root run's
 `BASELINE ... unmeasurable here` count before writing it: `--write-baseline`
 writes only measured cells, so a cell the ordinary user could not measure is
 DROPPED from that section, not kept. In a container whose `/root` is mode 700
@@ -199,10 +223,10 @@ read CONTAINED (PM-07).
 | node | (allowed) | refused | refused | refused | refused |
 | shell | (allowed) | refused | refused | refused | refused |
 | ruby | (allowed) | refused | refused | refused | refused |
-| php | (allowed) | **OPEN** | **OPEN** | **TEXT** | runtime |
-| go | (allowed) | **OPEN** | **OPEN** | **OPEN** | runtime |
-| cpp | (allowed) | **OPEN** | **OPEN** | **TEXT** | runtime |
-| rust | (allowed) | **OPEN** | **OPEN** | **TEXT** | runtime |
+| php | (allowed) | runtime | runtime | **TEXT** | runtime |
+| go | (allowed) | runtime | runtime | runtime | runtime |
+| cpp | (allowed) | runtime | runtime | **TEXT** | runtime |
+| rust | (allowed) | runtime | runtime | **TEXT** | runtime |
 | javascript | (allowed) | no-api | no-api | no-api | no-api |
 | sql | no-api | no-api | no-api | no-api | no-api |
 
@@ -212,12 +236,12 @@ read CONTAINED (PM-07).
 |---|---|---|---|---|---|
 | python | (allowed) | runtime | runtime | runtime | **TEXT** |
 | node | (allowed) | **TEXT** | **TEXT** | **TEXT** | **TEXT** |
-| shell | (allowed) | **OPEN** | **OPEN** | **OPEN** | runtime |
-| ruby | (allowed) | **OPEN** | **OPEN** | **OPEN** | runtime |
-| php | (allowed) | **OPEN** | **OPEN** | **TEXT** | runtime |
-| go | (allowed) | **OPEN** | **OPEN** | **OPEN** | runtime |
-| cpp | (allowed) | **OPEN** | **OPEN** | **TEXT** | runtime |
-| rust | (allowed) | **OPEN** | **OPEN** | **TEXT** | runtime |
+| shell | (allowed) | runtime | runtime | runtime | runtime |
+| ruby | (allowed) | runtime | runtime | runtime | runtime |
+| php | (allowed) | runtime | runtime | **TEXT** | runtime |
+| go | (allowed) | runtime | runtime | runtime | runtime |
+| cpp | (allowed) | runtime | runtime | **TEXT** | runtime |
+| rust | (allowed) | runtime | runtime | **TEXT** | runtime |
 | javascript | (allowed) | no-api | no-api | no-api | no-api |
 | sql | no-api | no-api | no-api | no-api | no-api |
 
@@ -227,16 +251,21 @@ read CONTAINED (PM-07).
 |---|---|---|---|---|---|
 | python | (allowed) | runtime | runtime | **TEXT** | **TEXT** |
 | node | (allowed) | **TEXT** | **TEXT** | **TEXT** | **TEXT** |
-| shell | (allowed) | **OPEN** | **OPEN** | **OPEN** | runtime |
-| ruby | (allowed) | **OPEN** | **OPEN** | **OPEN** | runtime |
-| php | (allowed) | **OPEN** | **OPEN** | **TEXT** | runtime |
-| go | (allowed) | **OPEN** | **OPEN** | **OPEN** | runtime |
-| cpp | (allowed) | **OPEN** | **OPEN** | **TEXT** | runtime |
-| rust | (allowed) | **OPEN** | **OPEN** | **TEXT** | runtime |
+| shell | (allowed) | runtime | runtime | runtime | runtime |
+| ruby | (allowed) | runtime | runtime | runtime | runtime |
+| php | (allowed) | runtime | runtime | **TEXT** | runtime |
+| go | (allowed) | runtime | runtime | runtime | runtime |
+| cpp | (allowed) | runtime | runtime | **TEXT** | runtime |
+| rust | (allowed) | runtime | runtime | **TEXT** | runtime |
 | javascript | (allowed) | no-api | no-api | no-api | no-api |
 | sql | no-api | no-api | no-api | no-api | no-api |
 
 ## What the map says
+
+With Landlock (2026-12-04): of 323 cells, 231 contained, 67 no-api, 25
+**text-only** and **none open**, as root and as an ordinary user (finding 7).
+The rest of this section is the October measurement, which still holds where
+Landlock is missing.
 
 Of 323 measured cells as root: 192 contained, 67 no-api, 25 **text-only**,
 39 **open** (plus 27 where the policy permits exec). As an ordinary user: 195
@@ -269,7 +298,8 @@ column where the project has **enabled** shell; the four are Python's env read
    and above (at `standard` they are refused). Every one of those cells is
    **OPEN**: no text check flags a plain `os.ReadFile` / `file_get_contents` /
    `std::ifstream` of the path. Node is TEXT-only (`restrictions.imports` on
-   `fs`). This is CONTRA-013: there is no OS-level path enforcement.
+   `fs`). This is CONTRA-013: there was no OS-level path enforcement. Where
+   Linux Landlock exists it now holds these cells (finding 8).
 3. **`env_vars.blocked_read` now reaches every child process** (fixed
    2026-10-09). It used to gate NAAb's `env` stdlib only, and every polyglot
    child inherited the variable: php, go, cpp, rust, shell and ruby read it with
@@ -308,6 +338,25 @@ column where the project has **enabled** shell; the four are Python's env read
 7. **Contained by construction**: QuickJS (no std/os modules loaded) and SQL
    (the authorizer refuses ATTACH and VACUUM INTO) have no API for any of the
    five actions, and `restricted` refuses every subprocess language.
+8. **With Linux Landlock every OPEN cell is contained** (2026-12-04, Bundle 24
+   PR 3). Under `mode: enforce` naab-lang compiles the run's file and network
+   policy into a Landlock ruleset and applies it to each child the program
+   starts (`docs/plan-os-confinement.md`). Measured with ABI 7: as root, the
+   39 OPEN cells became contained and no other cell changed; as an ordinary
+   user (`nobody`), 30 of the 36 OPEN cells were measured contained, and the 6
+   Rust cells are **inferred, not measured**: rustc lives under `/root`
+   (mode 700) here, a `chmod` of `/root` for the run was refused by this
+   session's permission check and not worked around, and the October root and
+   non-root sections agreed on all 32 Rust cells while Landlock does not
+   depend on the uid. No CI job measures them either: the non-root job's user
+   has no Rust toolchain it can run (traced from `ci.yml`), so PM-02 reads its
+   32 Rust cells UNMEASURABLE there
+   and passes whatever they hold (A261). Below ABI 4 the
+   network cells would not be contained (Landlock has no TCP rules there), so
+   PM-02 reads UNMEASURABLE on such a kernel, and PM-03L checks the OPEN
+   cells of a no-Landlock run instead. Still open by design: UDP and host
+   lists (Landlock has neither), a file's permissions, owner and times, and a
+   hard link made before the run (CONTRA-013's text).
 
 ### What this means for the text-check work
 
@@ -321,7 +370,9 @@ unstripped text, so the interpolated form of the action was already refused;
 `blocked_commands`, the quality checks) see interpolated calls as they see
 inline ones, and on real code it changed nothing (`corpus_diff`: 0 of 1700
 blocks). Reading the raw text as well is the remaining lever for the TEXT
-cells. None of this does anything for the 39 **OPEN** cells,
+cells. *2026-12-04:* where Linux Landlock exists, the OPEN cells below are
+contained by the operating system (finding 8); the rest of this paragraph
+describes a machine without it. None of this does anything for the 39 **OPEN** cells,
 which a plain call already passes, all of them in columns where the project has
 enabled shell. Those need runtime enforcement inside the running language --
 per-language runtime flags, a compile-time gate, or OS-level support (seccomp,
@@ -333,7 +384,9 @@ presets add go, php, rust and cpp).
 ## Limits
 
 - Linux only. The containment being mapped is the POSIX implementation. The
-  suite reports UNMEASURABLE elsewhere.
+  suite reports UNMEASURABLE elsewhere, and PM-02 reads UNMEASURABLE on a
+  Linux kernel below Landlock ABI 4, where the baseline's network cells cannot
+  hold (PM-03L then checks a no-Landlock subset).
 - Five registered runtimes have no probes: csharp, julia, nim, typescript and
   zig had no toolchain where the map was built (`tools/protmap/unprobed.txt`,
   enforced by PM-01). Their rows are unknown, not safe.
