@@ -33,9 +33,11 @@
 #          resolved inside data/ succeed (a hook refusing every dir_fd fails it)
 #   HF-08  an unresolvable descriptor (a pipe) is refused by the hook
 #   HF-09c CONTROL shutil.rmtree (dir_fd removal) works with no allowlist
-#   HF-P1  PINNED, A254 open route: os.open(..., dir_fd=) still reads -- the
-#          open event carries no dir_fd; Bundle 24 PR 4 closes it. When it
-#          stops reading, update A254 and this arm.
+#   HF-P1  A254 open route: os.open(..., dir_fd=) into vault/ is refused by
+#          the OS where Landlock confines the Python thread (Bundle 24 PR 4,
+#          decision 19); the open event carries no dir_fd, so the hook cannot.
+#   HF-P1n PINNED, the same open WITHOUT Landlock (tools/oscage/no_landlock.py)
+#          still reads -- the hook alone; when it stops reading, update A254.
 #   HF-P2  PINNED, same route, fail-closed: shutil.rmtree inside an allowed
 #          directory is refused under allowed_paths (as on master)
 #   HL-01  os.link from vault/ refused, no link made; HL-01c link within data/
@@ -89,6 +91,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAAB="${NAAB_OVERRIDE:-$SCRIPT_DIR/../../build/naab-lang}"
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/landlock.sh"
 isolate_trust_store
 
 PASS=0; FAIL=0; UNM=0
@@ -135,7 +138,10 @@ run() {
         printf '%s\n' "$body"
         printf '"\\n".join(out)\n>>\n  print(r)\n}\n'
     } > "$d/p.naab"
-    RC=0; OUT=$(cd "$d" && env "$@" timeout 120 "$NAAB" p.naab 2>&1) || RC=$?
+    # RUN_NOLL=1: run with Landlock removed (the control half of an arm).
+    local -a pre=()
+    [ -n "${RUN_NOLL:-}" ] && pre=(python3 "$LL_NOLL")
+    RC=0; OUT=$(cd "$d" && env "$@" timeout 120 "${pre[@]}" "$NAAB" p.naab 2>&1) || RC=$?
 }
 res() { grep -m1 "^$1=" <<<"$OUT" | cut -d= -f2-; }
 denied() { [ "$(res "$1")" = "DENIED:gov" ]; }
@@ -259,10 +265,13 @@ if denied df.pipe; then ok "HF-08" "a descriptor that is not a directory (a pipe
 else bad "HF-08" "a pipe descriptor was not refused by the hook" "df.pipe=$(res df.pipe)"; fi
 if okres df.rmtree.data && [ ! -e "$D/data/tree" ]; then ok "HF-09c" "CONTROL: shutil.rmtree (dir_fd removal) works with no allowlist"
 else bad "HF-09c" "CONTROL: shutil.rmtree failed with no allowlist" "df.rmtree.data=$(res df.rmtree.data)"; fi
-if [ "$(res df.open.vault)" = "ok:VAULT" ]; then
-    ok "HF-P1" "PINNED (A254, open route): os.open(..., dir_fd=) still reads vault/ -- the open event carries no dir_fd; Bundle 24 PR 4"
+LLABI="$(ll_abi "$NAAB")"
+if [ -z "$LLABI" ]; then
+    unm "HF-P1" "this kernel has no Landlock: the confined Python thread is not measurable here"
+elif [ "$(res df.open.vault)" = "DENIED:os" ]; then
+    ok "HF-P1" "os.open(..., dir_fd=) into vault/ is refused by the OS: the Python thread is confined (A254, Bundle 24 PR 4)"
 else
-    bad "HF-P1" "PINNED route changed: os.open(..., dir_fd=) no longer reads vault/ -- update A254 and this arm" "df.open.vault=$(res df.open.vault)"
+    bad "HF-P1" "os.open(..., dir_fd=) into vault/ was not refused by the OS" "df.open.vault=$(res df.open.vault)"
 fi
 if denied link.vault && [ ! -e "$D/data/h2.txt" ] && [ "$(cat "$D/vault/s.txt")" = VAULT ]; then
     ok "HL-01" "os.link from vault/ into data/ is refused; no link made (A255)"
@@ -271,6 +280,19 @@ else
 fi
 if okres link.data && [ -e "$D/data/h3.txt" ]; then ok "HL-01c" "CONTROL: a link within data/ is made"
 else bad "HL-01c" "CONTROL: a link within data/ was refused" "link.data=$(res link.data)"; fi
+D="$W/fn"; fixture "$D"
+config "$D" '{"mode":"write","blocked_paths":["./vault"]}'
+if ll_control_usable "$NAAB"; then
+    RUN_NOLL=1 run "$D" 'fd = os.open("data", os.O_RDONLY)
+t("df.open.vault", lambda: os.read(os.open("../vault/s.txt", os.O_RDONLY, dir_fd=fd), 16).decode().strip())'
+    if [ "$(res df.open.vault)" = "ok:VAULT" ]; then
+        ok "HF-P1n" "PINNED (A254, open route, no Landlock): os.open(..., dir_fd=) still reads vault/ -- the hook alone cannot see dir_fd"
+    else
+        bad "HF-P1n" "PINNED route changed without Landlock: os.open(..., dir_fd=) no longer reads vault/ -- update A254 and this arm" "df.open.vault=$(res df.open.vault) rc=$RC"
+    fi
+else
+    unm "HF-P1n" "the no-Landlock control does not run here (tools/oscage/no_landlock.py)"
+fi
 
 D="$W/f2"; fixture "$D"; mkdir -p "$D/data/tree/a/b"
 config "$D" '{"mode":"write","allowed_paths":["./data"]}'

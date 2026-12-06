@@ -66,12 +66,20 @@ static int naab_timeout_pending_call(void* arg) {
 // GIL -> running_lock: the interrupt takes the GIL first, enter() holds the
 // GIL, and leave() takes only the lock.
 #define NAAB_MAX_RUNNING_PY_THREADS 64
-typedef struct { unsigned long ident; unsigned long long seq; } NaabRunning;
+typedef struct { unsigned long ident; unsigned long owner; unsigned long long seq; } NaabRunning;
 static NaabRunning running[NAAB_MAX_RUNNING_PY_THREADS];
 static int running_count = 0;
 static unsigned long long running_seq = 0;
 static PyThread_type_lock running_lock = NULL;
 static unsigned long main_ident = 0;
+// The thread whose deadline an execution on THIS thread answers to: the
+// confined Python thread runs blocks for its caller (Bundle 24 PR 4), whose
+// deadline fires with the caller's key. 0: the thread itself.
+static __thread unsigned long running_owner = 0;
+
+void python_c_set_running_owner(unsigned long owner_key) {
+    running_owner = owner_key;
+}
 
 void python_c_running_enter(void) {
     if (!running_lock) return;
@@ -82,6 +90,7 @@ void python_c_running_enter(void) {
     PyThread_acquire_lock(running_lock, WAIT_LOCK);
     if (running_count < NAAB_MAX_RUNNING_PY_THREADS) {
         running[running_count].ident = me;
+        running[running_count].owner = running_owner ? running_owner : me;
         running[running_count].seq = ++running_seq;
         ++running_count;
     }
@@ -141,7 +150,7 @@ void python_c_interrupt(unsigned long key, int all) {
     PyGILState_STATE g = PyGILState_Ensure();
     PyThread_acquire_lock(running_lock, WAIT_LOCK);
     for (int i = 0; i < running_count; ++i) {
-        if (!all && running[i].ident != key) continue;
+        if (!all && running[i].ident != key && running[i].owner != key) continue;
         if (running[i].ident == main_ident) main_running = 1;
         else targets[n++] = running[i];
     }
@@ -251,6 +260,75 @@ static const char* runtime_root_of(const char* path) {
         if (path[rl] == '\0' || path[rl] == '/' || root[rl - 1] == '/') return root;
     }
     return NULL;
+}
+
+int python_c_runtime_roots(const char* const** out) {
+    if (out) *out = (const char* const*)runtime_roots;
+    return runtime_roots_n;
+}
+
+// --- Native code under OS confinement (decision 18) ------------------------
+static NaabPyConfinedActiveFn confined_active = NULL;
+
+void python_c_set_confined_active(NaabPyConfinedActiveFn fn) {
+    confined_active = fn;
+}
+
+// The interpreter's own install: sysconfig's stdlib, platstdlib, purelib and
+// platlib, canonical, read once at init (before any block can change
+// sys.path or sysconfig). An extension module from anywhere else is foreign.
+#define NAAB_MAX_NATIVE_ROOTS 8
+static char* native_roots[NAAB_MAX_NATIVE_ROOTS];
+static int native_roots_n = 0;
+
+static void resolve_native_roots(void) {
+    PyObject* sc = PyImport_ImportModule("sysconfig");
+    if (!sc) { PyErr_Clear(); return; }
+    PyObject* paths = PyObject_CallMethod(sc, "get_paths", NULL);
+    Py_DECREF(sc);
+    if (!paths || !PyDict_Check(paths)) { Py_XDECREF(paths); PyErr_Clear(); return; }
+    static const char* const keys[] = {"stdlib", "platstdlib", "purelib", "platlib"};
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+        PyObject* v = PyDict_GetItemString(paths, keys[i]);  // borrowed
+        if (!v || !PyUnicode_Check(v)) continue;
+        const char* c = PyUnicode_AsUTF8(v);
+        if (!c || !*c) continue;
+        char* real = realpath(c, NULL);
+        if (!real) continue;
+        int dup = 0;
+        for (int k = 0; k < native_roots_n; k++)
+            if (strcmp(native_roots[k], real) == 0) dup = 1;
+        if (dup || native_roots_n >= NAAB_MAX_NATIVE_ROOTS) { free(real); continue; }
+        native_roots[native_roots_n++] = real;
+    }
+    Py_DECREF(paths);
+    PyErr_Clear();
+}
+
+static int under_native_root(const char* real) {
+    for (int i = 0; i < native_roots_n; i++) {
+        size_t rl = strlen(native_roots[i]);
+        if (strncmp(real, native_roots[i], rl) == 0 &&
+            (real[rl] == '\0' || real[rl] == '/'))
+            return 1;
+    }
+    return 0;
+}
+
+// A module whose whole purpose is calling native code the program chooses.
+static int native_bridge_module(const char* m) {
+    if (!m) return 0;
+    if (strcmp(m, "ctypes") == 0 || strncmp(m, "ctypes.", 7) == 0) return 1;
+    if (strcmp(m, "_ctypes") == 0 || strcmp(m, "_cffi_backend") == 0) return 1;
+    if (strcmp(m, "cffi") == 0 || strncmp(m, "cffi.", 5) == 0) return 1;
+    return 0;
+}
+
+static int refuse_native(const char* what) {
+    PyErr_Format(PyExc_PermissionError,
+                 "Governance: %s refused: native code cannot be loaded into a "
+                 "Python block while OS confinement applies", what);
+    return -1;
 }
 
 // Pull argument `idx` out of the audit args tuple as a C long. Returns
@@ -540,6 +618,30 @@ static int naab_audit_hook(const char* event, PyObject* args, void* userData) {
     const char* target = NULL;
     int relevant = 0;
 
+    // Decision 18: under OS confinement no native code the program chooses.
+    // "import" fires as (name, None) before a module is found and, for an
+    // extension module loaded from a file, again as (name, path) -- observed
+    // on CPython 3.13 for _cffi_backend from site-packages.
+    if (strcmp(event, "import") == 0) {
+        if (!confined_active || !confined_active()) return 0;
+        const char* mod = audit_str(args, 0);
+        if (native_bridge_module(mod)) return refuse_native(mod);
+        PyObject* raw = NULL;
+        int k = audit_path(args, 1, &raw);
+        if (k == NAAB_PATH_NONE) return 0;
+        if (k == NAAB_PATH_BAD) return refuse_native("an extension module whose path could not be read");
+        char* real = realpath(PyBytes_AS_STRING(raw), NULL);
+        Py_DECREF(raw);
+        int ok = real && under_native_root(real);
+        free(real);
+        if (ok) return 0;
+        return refuse_native(mod ? mod : "an extension module from outside the interpreter's install");
+    }
+    if (strncmp(event, "ctypes.", 7) == 0) {
+        if (!confined_active || !confined_active()) return 0;
+        return refuse_native(event);
+    }
+
     if (strcmp(event, "open") == 0) {
         // args: (path, mode, flags) -- path may be an int fd, which carries no
         // path to adjudicate. The open event carries no dir_fd, so
@@ -684,6 +786,11 @@ int python_c_init(void) {
     // Initialize Python
     Py_Initialize();
     main_ident = PyThread_get_thread_ident();
+    // Read once, here, before any block runs: the module-search roots (a
+    // block that changed sys.path before its first audited call used to have
+    // its own roots read) and the interpreter's install (decision 18).
+    resolve_runtime_roots();
+    resolve_native_roots();
     running_lock = PyThread_allocate_lock();
     naab_timeout_exc = PyErr_NewException("naab.ExecutionTimeout", PyExc_BaseException, NULL);
 

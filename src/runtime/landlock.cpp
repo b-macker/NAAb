@@ -213,6 +213,17 @@ int applyInChild(int ruleset_fd) {
 #endif
 }
 
+int applyToThisThread(int ruleset_fd) {
+#ifdef NAAB_HAVE_LANDLOCK
+    if (::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return errno;
+    if (::syscall(kRestrictSelf, ruleset_fd, 0) != 0) return errno;
+    return 0;
+#else
+    (void)ruleset_fd;
+    return 38;  // ENOSYS
+#endif
+}
+
 void exitUnconfined(int err) {
 #ifdef NAAB_HAVE_LANDLOCK
     static const char kMsg[] =

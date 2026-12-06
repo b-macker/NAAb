@@ -9916,6 +9916,11 @@ const std::vector<std::string>& GovernanceEngine::functionStack() const {
     return t_function_stack;
 }
 
+std::vector<std::string> GovernanceEngine::swapFunctionStack(std::vector<std::string> stack) {
+    std::swap(t_function_stack, stack);
+    return stack;
+}
+
 std::string GovernanceEngine::pushActiveToolRole(const std::string& role) {
     std::string prev = t_active_tool_role;
     t_active_tool_role = role;
@@ -9924,6 +9929,10 @@ std::string GovernanceEngine::pushActiveToolRole(const std::string& role) {
 
 void GovernanceEngine::popActiveToolRole(const std::string& prev) {
     t_active_tool_role = prev;
+}
+
+std::string GovernanceEngine::activeToolRole() const {
+    return t_active_tool_role;
 }
 
 void GovernanceEngine::setAgentContext(int handle_id, int turn,

@@ -3514,6 +3514,9 @@ public:
     const std::string& effectiveAgentId() const;
     std::string pushActiveToolRole(const std::string& role);
     void popActiveToolRole(const std::string& prev);
+    // This thread's tool role ("" outside a tool), so work handed to another
+    // thread (the confined Python thread, Bundle 24 PR 4) can carry it.
+    std::string activeToolRole() const;
 
     // --- Function attribution ---
     // Which NAAb function is executing. Nothing in the engine could answer that
@@ -3538,6 +3541,10 @@ public:
     const std::string& currentFunction() const;
     // Outermost-first, for composition across the call stack.
     const std::vector<std::string>& functionStack() const;
+    // Replace this thread's stack and return the one it held: work handed to
+    // another thread (the confined Python thread) runs under its caller's
+    // stack and puts the thread's own back afterwards.
+    std::vector<std::string> swapFunctionStack(std::vector<std::string> stack);
 
     // Function-scope capabilities (F2/F8), composed by intersection over the
     // call stack. Called by every capability gate; see the definition in
@@ -3614,6 +3621,9 @@ public:
     struct ChildConfinementNeeds {
         std::vector<std::string> read;
         std::vector<std::string> write;
+        // Paths granted no right of any class whatever the policy says: the
+        // confined Python thread gets nothing under /proc (decision 21, A269).
+        std::vector<std::string> deny;
     };
     // The Landlock ruleset a child the program starts gets, decided on THIS
     // thread (its role, function stack and manifest) from the live rules.
@@ -3630,8 +3640,20 @@ public:
         uint64_t handled_net = 0;
         std::vector<uint64_t> connect_ports;
         std::string digest;            // rules under the project, plus the policy: a persistent child restarts when it changes
+        // The directories the walk listed, entry by entry (a directory allowed
+        // with something refused beneath it, decision 3). A file created or
+        // removed in one of them can change the rules; nothing else on disk
+        // can, so a caller that keeps a plan re-stats these to know it is stale.
+        std::vector<std::string> listed;
     };
     ChildConfinementPlan childConfinementPlan(const ChildConfinementNeeds& needs);
+    // Everything else childConfinementPlan() reads on this thread besides the
+    // rules object and the disk, as one string: the role, the grants (mode,
+    // role matrix, function scope, lease, manifest), the engine's grow-only
+    // protected-path lists. Equal strings, the same rules object and unchanged
+    // listed directories give the same plan (the confined Python thread keeps
+    // its plan between blocks on that).
+    std::string childConfinementInputs();
     // What the mode, the role's action matrix, the function scope, a lease
     // and the manifest grant a child (the gates' checks, decide-only).
     struct ChildFsGrants {
@@ -3641,6 +3663,12 @@ public:
         const AgentConfig* role = nullptr;
     };
     ChildFsGrants childFsGrants(const GovernanceRules& r);
+    // The filesystem gate's own refusal, decide-only: "" when the mode, the
+    // role's action matrix, the function scope, a lease and the manifest let
+    // this thread read (write=false) or write a file at all, else a short
+    // reason. For embedded Python's hook (decision 23, A270), which asked
+    // only the path policy. Never throws, records nothing.
+    std::string filesystemGateDenial(bool write);
     // May a confined child write `path`? For an executor choosing where a
     // child's TMPDIR points.
     bool childMayWrite(const std::string& path);
