@@ -166,6 +166,16 @@ def part_text(part):
     return ""
 
 
+def tool_mode(body):
+    """The request's function-calling mode: AUTO unless the caller set one.
+    NONE means the model may not call a tool in this turn (the engine sends it
+    for the final turn after a tool loop stops on its budget)."""
+    tc = body.get("toolConfig") or {}
+    fcc = tc.get("functionCallingConfig") or {}
+    mode = fcc.get("mode")
+    return mode if isinstance(mode, str) and mode else "AUTO"
+
+
 def structure_request(body, route_re):
     sys_text = ""
     si = body.get("systemInstruction") or {}
@@ -186,6 +196,7 @@ def structure_request(body, route_re):
         "tools": tools,
         "messages": messages,
         "generation_config": body.get("generationConfig", {}) or {},
+        "tool_mode": tool_mode(body),
         "prompt_tokens_estimated": est_tokens(prompt_text),
     }
 
@@ -391,6 +402,9 @@ def render_request(req):
             lines.append("- %s(%s): %s" % (t.get("name"), p,
                                            t.get("description", "")))
         lines.append("")
+    if req.get("tool_mode") == "NONE":
+        lines += ["[Tool use] not allowed in this turn: the caller forbade tool "
+                  "calls. Answer in text.", ""]
     gc = req["generation_config"]
     settings = []
     if "temperature" in gc:
@@ -444,16 +458,27 @@ def exit_marker(queue):
     return None
 
 
+def load_req(reqdir, n):
+    req = read_json(os.path.join(reqdir, "%d.json" % n))
+    if "tool_mode" not in req:
+        raw = os.path.join(reqdir, "%d.raw.json" % n)
+        try:
+            req["tool_mode"] = tool_mode(read_json(raw))
+        except (OSError, ValueError):
+            req["tool_mode"] = "AUTO"
+    return req
+
+
 def cmd_render(a):
     reqdir, _, _ = qpaths(a.queue)
-    print(render_request(read_json(os.path.join(reqdir, "%d.json" % a.n))))
+    print(render_request(load_req(reqdir, a.n)))
     return 0
 
 
 def print_pending(queue, ns):
     reqdir, _, _ = qpaths(queue)
     for n in ns:
-        req = read_json(os.path.join(reqdir, "%d.json" % n))
+        req = load_req(reqdir, n)
         print("##### PENDING n=%d route=%s route_seq=%d messages=%d "
               "prompt_tokens_est=%d" % (n, req["route"], req["route_seq"],
                                         len(req["messages"]),
@@ -671,7 +696,7 @@ def take_handback(queue, path, timeout):
 
 def cmd_respond(a):
     reqdir, respdir, _ = qpaths(a.queue)
-    req = read_json(os.path.join(reqdir, "%d.json" % a.n))
+    req = load_req(reqdir, a.n)
     if os.path.exists(os.path.join(respdir, "%d.json" % a.n)):
         print("response %d already written -- refusing to overwrite" % a.n,
               file=sys.stderr)
@@ -712,6 +737,12 @@ def cmd_respond(a):
         text = text[:-1]
     atomic_write(os.path.join(respdir, "%d.reply.txt" % a.n), text)
     content, calls = parse_reply(text)
+    if calls and req.get("tool_mode") == "NONE":
+        # A provider does not return a function call in a turn whose caller
+        # forbade them; serving one would test something no provider does.
+        print("REFUSED n=%d: the request forbids tool calls (mode NONE) and the "
+              "reply holds %d" % (a.n, len(calls)), file=sys.stderr)
+        return 7
     spec = {"content": content, "tool_calls": calls,
             "provenance": {"persona": a.persona, "model": a.model,
                            "style": a.style or "none",
