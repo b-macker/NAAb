@@ -243,7 +243,13 @@ std::vector<std::string> existingRuntimeRoots() {
 
 void submitTo(Partner& partner, gov::GovernanceEngine* engine, const std::function<void()>& work);
 
-[[noreturn]] void refuse(const std::string& why) {
+// Decision 25: a block that could not be confined is refused through
+// enforce() (rule security.os_confinement): HARD under "required", DETECT
+// otherwise, recorded either way. The throw after it is for where enforce()
+// returns (it does not under enforce, the only mode that confines): the block
+// is never run unconfined.
+[[noreturn]] void refuse(gov::GovernanceEngine* engine, const std::string& why) {
+    if (engine) engine->refuseConfinement("this Python block", why);
     throw std::runtime_error(
         "Python execution error: this block was not run, because it could not be "
         "confined (" + why + ")\n\n"
@@ -297,7 +303,7 @@ void runEmbeddedPython(const std::function<void()>& work) {
     if (!plan.unavailable.empty()) {
         const auto rules = engine->getRulesPtr();
         if (rules && rules->os_confinement_config == "required")
-            refuse("this project's governance requires OS confinement, and it is not "
+            refuse(engine, "this project's governance requires OS confinement, and it is not "
                    "available here: " + plan.unavailable);
         work();  // "auto": the audit hook alone (CONTRA-013 says so at load)
         return;
@@ -312,15 +318,15 @@ void runEmbeddedPython(const std::function<void()>& work) {
         t_partner.reset();  // decision 22: the old one is joined, never reused
         ol::Ruleset ruleset;
         std::string err;
-        if (!ruleset.create(plan.abi, plan.handled_fs, plan.handled_net, err)) refuse(err);
+        if (!ruleset.create(plan.abi, plan.handled_fs, plan.handled_net, err)) refuse(engine, err);
         for (const auto& rule : plan.rules) {
             uint64_t rights = rule.second;
             if (!exec_ok) rights &= ~ol::fs::EXECUTE;
             if (rights == 0) continue;
-            if (!ruleset.addPath(rule.first, rights, err)) refuse(err);
+            if (!ruleset.addPath(rule.first, rights, err)) refuse(engine, err);
         }
         for (auto port : plan.connect_ports)
-            if (!ruleset.addPort(port, ol::net::CONNECT_TCP, err)) refuse(err);
+            if (!ruleset.addPort(port, ol::net::CONNECT_TCP, err)) refuse(engine, err);
         static std::once_flag hook_once;
         std::call_once(hook_once, [] { python_c_set_confined_active(&confinedActiveForHook); });
         std::unique_ptr<Partner> partner;
@@ -330,14 +336,11 @@ void runEmbeddedPython(const std::function<void()>& work) {
             // A non-root process at `standard` while another thread's block
             // holds RLIMIT_NPROC at 0 cannot start a thread: refuse the block
             // rather than run it unconfined.
-            refuse(std::string("its thread could not be started: ") + e.what());
+            refuse(engine, std::string("its thread could not be started: ") + e.what());
         }
         if (const int e = partner->startError()) {
             partner.reset();
-            if (e == E2BIG)
-                refuse("this thread already holds the operating system's limit of 16 "
-                       "confinement layers");
-            refuse("Landlock refused the restriction, errno " + std::to_string(e));
+            refuse(engine, ol::restrictFailureReason(e));
         }
         g_partners.fetch_add(1, std::memory_order_relaxed);
         g_active.store(true, std::memory_order_release);

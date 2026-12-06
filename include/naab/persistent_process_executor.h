@@ -77,7 +77,11 @@ private:
     std::vector<std::string> args_;
 
     // Process state
-    pid_t child_pid_ = -1;
+    // Mutable: isAlive() reaps a child that has exited and forgets its pid, so
+    // a reaped pid that another child reuses is never polled, reaped or
+    // deregistered here (Bundle 24 PR 5).
+    mutable pid_t child_pid_ = -1;
+    mutable bool own_group_ = false;   // the child leads a process group of its own
     int stdin_pipe_fd_ = -1;   // Parent writes to child's stdin
     int stdout_pipe_fd_ = -1;  // Parent reads child's stdout
     int stderr_pipe_fd_ = -1;  // Parent reads child's stderr (non-blocking)

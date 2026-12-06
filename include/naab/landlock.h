@@ -120,6 +120,16 @@ int applyToThisThread(int ruleset_fd);
 
 // Write "naab: <what> (errno N)" to fd 2 and _exit(126), async-signal-safe.
 [[noreturn]] void exitUnconfined(int err);
+// The same, after writing `err` (an int) to `status_fd`, a close-on-exec pipe
+// the parent reads (decision 25): a child that could not be confined is told
+// apart from one that exits 126 on its own, and the parent refuses it through
+// enforce(). A negative fd writes nothing.
+[[noreturn]] void exitUnconfined(int err, int status_fd);
+// A close-on-exec pipe for that report (Linux only; elsewhere false, both -1).
+bool openStatusPipe(int fds[2]);
+// Why a restriction failed, in words, for the refusal (E2BIG: the 16-layer
+// limit). The Python thread's refusal and the child's share it.
+std::string restrictFailureReason(int err);
 
 }  // namespace oscage
 }  // namespace naab

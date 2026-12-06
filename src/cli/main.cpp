@@ -87,6 +87,7 @@
 #include <filesystem>
 #include <set>
 #include "naab/process_exit.h"
+#include "naab/child_groups.h"   // Bundle 24 PR 5: process groups and run signal handlers
 #ifndef _WIN32
 #  include <unistd.h>  // _exit()
 #  include <fcntl.h>   // --event-stream-fd (MCP worker)
@@ -298,13 +299,7 @@ static std::string selfExecutablePath(const char* argv0) {
 static bool osConfinementPreflight(naab::governance::GovernanceEngine& gov, bool quiet) {
     const std::string refusal = gov.osConfinementRequiredRefusal();
     if (!refusal.empty()) {
-        fmt::print(stderr,
-            "Error: This project requires OS confinement for polyglot blocks that run as separate\n"
-            "  processes, and it is not available here: {}.\n\n"
-            "  Help:\n"
-            "  - Run on Linux with Landlock (kernel 6.2 or later; 6.7 or later when network is restricted)\n"
-            "  - Or remove the separate-process languages from this project: disable shell, or list them\n"
-            "    in languages.blocked\n", refusal);
+        fmt::print(stderr, "{}", gov.osConfinementRequiredMessage(refusal));
         return false;
     }
     if (!quiet) {
@@ -699,6 +694,11 @@ int main(int argc, char** argv) {
 #endif
     }
 
+    // Bundle 24 PR 5: what SIGINT/SIGTERM/SIGHUP were when naab-lang started,
+    // before initialize_executors() starts Python (whose SIGINT handler
+    // `naab-lang run` replaces, decision 28).
+    naab::childgroups::recordStartupDispositions();
+
     // Phase 7c: Initialize language executors
     initialize_executors();
 
@@ -755,6 +755,12 @@ int main(int argc, char** argv) {
     std::string global_lease_grant;
     std::string global_event_seed;        // --event-seed FILE: replay a caller's earlier events
     int global_event_stream_fd = -1;      // --event-stream-fd N: write recorded events to fd N
+    // Server worker plumbing (Bundle 24 PR 5, decision 29): passed by
+    // runWorker() to every worker. The server kills the worker's whole group,
+    // so the program's children stay in it rather than in groups of their own.
+    // Passed by hand it keeps the children in naab-lang's group, where a block
+    // time limit stops only the direct child (the behaviour before PR 5).
+    bool global_server_worker = false;    // --server-worker
     // `naab-gov contracts` worker plumbing (Bundle 11): call the program's
     // contracted functions with generated inputs instead of running main.
     std::string global_contract_search;   // --contract-search FILE: the cases
@@ -885,6 +891,9 @@ int main(int argc, char** argv) {
         } else if (arg == "--event-stream-fd" && command_arg_index + 1 < argc) {
             try { global_event_stream_fd = std::stoi(argv[++command_arg_index]); }
             catch (...) { global_event_stream_fd = -2; }  // invalid: refused at use
+            command_arg_index++;
+        } else if (arg == "--server-worker") {
+            global_server_worker = true;
             command_arg_index++;
         } else if (arg == "--contract-search" && command_arg_index + 1 < argc) {
             global_contract_search = argv[++command_arg_index];
@@ -1470,6 +1479,7 @@ int main(int argc, char** argv) {
         std::string lease_grant = global_lease_grant;
         std::string event_seed = global_event_seed;
         int event_stream_fd = global_event_stream_fd;
+        bool server_worker = global_server_worker;
         std::string contract_search = global_contract_search;
         std::string governance_report_json = global_governance_report_json;
         std::string governance_report_sarif = global_governance_report_sarif;
@@ -1576,6 +1586,8 @@ int main(int argc, char** argv) {
             } else if (arg == "--event-stream-fd" && i + 1 < argc) {
                 try { event_stream_fd = std::stoi(argv[++i]); }
                 catch (...) { event_stream_fd = -2; }
+            } else if (arg == "--server-worker") {
+                server_worker = true;
             } else if (arg == "--contract-search" && i + 1 < argc) {
                 contract_search = argv[++i];
             } else if (arg == "--") {
@@ -1651,6 +1663,13 @@ int main(int argc, char** argv) {
             fmt::print("Error: Missing file argument. Usage: naab-lang run <file.naab>\n");
             return 1;
         }
+
+        // Bundle 24 PR 5: a server's worker keeps the program's children in
+        // its own group, which the server kills (decision 29); otherwise
+        // SIGINT, SIGTERM and SIGHUP kill the children's groups and then end
+        // the run by the signal (decisions 5, 28). Before anything runs.
+        naab::childgroups::setWorkerMode(server_worker);
+        naab::childgroups::installRunHandlers();
 
         // FIX 22: Helpful error for common flags from other languages (-e, -c, --eval)
         if (!filename.empty() && filename[0] == '-' && filename != "--") {

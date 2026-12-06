@@ -2,6 +2,7 @@
 // Compiles and executes C++ blocks via dynamic loading
 
 #include "naab/cpp_executor.h"
+#include "naab/governance.h"  // GovernanceHardError (decision 25)
 #include "naab/interpreter.h"
 #include "naab/paths.h"
 #include "naab/atomic_file.h"
@@ -305,6 +306,8 @@ bool CppExecutor::compileToSharedLibrary(
             compiler_output += compile_stderr;
         }
 
+    } catch (const governance::GovernanceHardError&) {
+        throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const security::ResourceLimitException& e) {
         fmt::print("[ERROR] Compilation timeout (60s): {}\n", e.what());
         security::AuditLogger::logTimeout("C++ compilation", 60);
@@ -578,6 +581,8 @@ interpreter::NaabVal CppExecutor::callFunction(
     }
 
     // Phase 4.2.5: End of try block
+    } catch (const governance::GovernanceHardError&) {
+        throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const std::exception& ex) {
         // Phase 4.2.5: C++ exception caught - add to stack trace
         error::StackFrame cpp_frame("cpp", ex.what(), "<cpp>", 0);

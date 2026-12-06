@@ -2620,6 +2620,34 @@ std::string GovernanceEngine::refuseShape(const std::string& shape, const std::s
         formatError(level, message, "", rule, lookupRationale(rule), "", ""));
 }
 
+EnforcementLevel GovernanceEngine::confinementRefusalLevel() const {
+    const auto r = getRulesPtr();
+    return (r && r->os_confinement_config == "required") ? EnforcementLevel::HARD
+                                                          : EnforcementLevel::DETECT;
+}
+
+std::string GovernanceEngine::refuseConfinement(const std::string& what,
+                                                const std::string& why) {
+    // Decision 25: the refusal was a plain std::runtime_error -- catchable at
+    // every setting and recorded as no check, so a run whose Python block was
+    // never run ended "Governance: PASS" (observed, decision 24's evidence).
+    // DETECT keeps "auto" catchable, as it was; "required" asked for the
+    // confinement, so a block it cannot have ends the run.
+    clearTrace();
+    addTrace("security.os_confinement: " + what + " not confined -> refused");
+    const EnforcementLevel level = confinementRefusalLevel();
+    const std::string rule = "security.os_confinement";
+    return enforce(rule, level,
+        formatError(level,
+            fmt::format("OS confinement: {} was not run, because it could not be "
+                        "confined ({})", what, why),
+            "", rule,
+            "Under mode: enforce, Python blocks and the child processes a program "
+            "starts run confined by the operating system with the project's file "
+            "rules; one that cannot be confined is not run",
+            "", ""));
+}
+
 std::string GovernanceEngine::checkLanguageAllowed(
     const std::string& language, int line) {
     clearTrace();

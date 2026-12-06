@@ -15,6 +15,7 @@
 #endif
 
 namespace naab {
+namespace governance { class GovernanceEngine; }
 namespace runtime {
 
 // --- Environment Scrubbing Policy (V-SC-006-ext) ---
@@ -172,7 +173,7 @@ struct SubprocessContainment {
 // path policy allows, plus `containment`'s needs (os_confinement.cpp decides;
 // landlock.h builds). `ruleset.fd()` is -1 when the child is not confined --
 // no engine, not enforce mode, an operator's child, or no Landlock here under
-// "auto". Throws std::runtime_error when the child must be confined and cannot
+// "auto". Refuses (refuseUnconfinedChild, below) when the child must be confined and cannot
 // be: the child is then not started. With build=false only the digest is
 // computed (a persistent child compares it before each block).
 struct PreparedConfinement {
@@ -181,6 +182,13 @@ struct PreparedConfinement {
 };
 PreparedConfinement prepareChildConfinement(const SubprocessContainment* containment,
                                             bool build = true);
+
+// Refuse a child that could not be confined (decision 25): through the
+// engine's refuseConfinement() -- HARD under os_confinement "required", else
+// DETECT -- then a std::runtime_error where that returns. Never returns. A null
+// engine means the thread's current one.
+[[noreturn]] void refuseUnconfinedChild(governance::GovernanceEngine* engine,
+                                        const std::string& why);
 
 // True when the thread's governance would confine a child started now
 // (enforce mode, Landlock here). Cheap: no ruleset is compiled.

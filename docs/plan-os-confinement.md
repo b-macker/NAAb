@@ -1,6 +1,6 @@
 # Plan: OS-level confinement for polyglot code (Bundle 24)
 
-Status (2026-12-06): PR 1, the probe, merged as `8b6904ee` (#413); its CI measured the four Linux runners and the owner decided the gate (decisions 6 and 7). PR 2 merged as `63467c8d` (#415), with decisions 8-10 on what it found. PR 3 merged as `839b9b29` (#416), with decisions 11-16. PR 4 is built (as-built section below), with decisions 17-23; A261 is folded into it by the owner. PR 5 is not started.
+Status (2026-12-06): PR 1, the probe, merged as `8b6904ee` (#413); its CI measured the four Linux runners and the owner decided the gate (decisions 6 and 7). PR 2 merged as `63467c8d` (#415), with decisions 8-10 on what it found. PR 3 merged as `839b9b29` (#416), with decisions 11-16. PR 4 merged as `21ee00bd` (#418), with decisions 17-23 and A261 folded in by the owner. PR 5 builds decisions 24-27 (the three questions PR 4 left for the owner) and the process groups (A251, decisions 5 and 28-30); see "As built" under PR 5.
 
 ## Why
 
@@ -37,6 +37,13 @@ NAAb's path, network and exec rules are checked inside NAAb: in the standard lib
 21. **No `/proc` for the Python thread** (2026-12-06, A269). Stricter than decision 19: a block read a `blocked_read` value out of NAAb's memory through `/proc/self/mem`, which Landlock's `/proc` grant and its ptrace check (same thread group) both let through. Where Landlock is absent, the hook refuses `/proc/<id>/mem` and `environ` by path.
 22. **A fresh partner whenever its policy changes** (2026-12-06). A block's ruleset depends on its function scope and role, so a caller's blocks can need different rulesets; stacking them would refuse a later `main` write after a function block without `FS_WRITE`. A partner therefore holds one layer, and decision 20 is a backstop: it fires only when naab-lang already runs inside 15 inherited layers. A thread a block started keeps the domain it started with; a later reload reaches it through the hook only.
 23. **The hook also asks the filesystem gate** (2026-12-06, A270): the mode, the role's action matrix and the function scope, decide-only, carried to the Python thread, so a scope or role without `FS_WRITE` stops a Python write where Landlock is absent too.
+24. **`required` refuses a project at startup when embedded Python can run and cannot be confined** (2026-12-06), as it does for separate-process languages, with the same ABI thresholds. The evidence: under `required` without Landlock, a project whose only polyglot language was embedded Python started, had its block refused, and ended exit 0 `Governance: PASS`, while the same config with shell enabled was refused at startup (exit 4) (observed, one run each, `no_landlock.py`). Decision 2 already said `required` refuses instead of warning, and since PR 4 the warning names embedded Python. Tightening; no shipped config sets `required`.
+25. **A block refused because it could not be confined goes through `enforce()`** (2026-12-06), rule `security.os_confinement`, for Python blocks and child processes alike: HARD (uncatchable, exit 3) when the project sets `required`, DETECT otherwise (catchable, as before, now recorded). The evidence: the refusal was a bare error, caught by a NAAb `try`, with 0 `RuleViolation` rows and `Governance: PASS` (observed, one run). Accepted with the trade-off named: under `required`, a partner thread that cannot start (non-root at `standard` while another block holds the process limit) ends the run.
+26. **Decision 3's load line names every directory the side effect reaches**, not only the project's (2026-12-06): project directories first, then the others, capped with a count, and worded for an ancestor ("a protected path is in or below it"). The evidence: on a project under `/tmp`, a confined block could not create files in `/tmp`, the project's parent, `$HOME` and `~/.naab`, and the line named only the project (observed, one run, beside a `no_landlock.py` control where all five creates succeeded). The project filter came in with PR 3 with no recorded reason.
+27. **Decisions 24-26 are built in PR 5** (2026-12-06), with the template's stale `security` comment ("not covered: code loaded into NAAb's own process", which PR 4 changed for embedded Python).
+28. **`naab-lang run` takes SIGINT from CPython** (2026-12-06), unless SIGINT was already ignored when naab-lang started (a background job). Ctrl-C then kills the registered child groups and ends the run by SIGINT. The evidence: SIGINT stopped naab-lang in none of the cases measured on `21ee00bd` -- a pure NAAb loop (still running 15 s later), a shell block, a Python block on the confined partner and on the main thread without Landlock, audit mode -- each ran on to exit 0 `Governance: PASS` (observed, one run each, the signal sent to naab-lang alone). `python_c_init()` runs `Py_Initialize()` at startup whatever the program, so SIGINT is caught (`/proc/<pid>/status` SigCgt) by a handler that only sets a flag nothing acts on in time. Review 6's "install only over a default disposition" would have left Ctrl-C doing nothing. The REPL and the servers keep CPython's handler. Python code can no longer catch KeyboardInterrupt -- measured, it never received one.
+29. **In an MCP or REST worker the program's children stay in the worker's group** (2026-12-06, Review 4). The server SIGKILLs that group on cancel, on its deadline and after every normal exit, which already removes what a call leaves behind (traced, `src/api/worker.cpp`); a child in a group of its own would escape it. Inside a call a block timeout then stops only the direct child, and the rest dies when the call ends. `runWorker()` marks its workers, so every server gets this.
+30. **When a child the program started ends, its group is deregistered, not killed** (2026-12-06), before the child is reaped, so a reused group number is never signalled. A background job the child left keeps running, as today: A252's normal-exit case stays open (decision 1). Timeouts and SIGINT, SIGTERM and SIGHUP kill the groups whose child is still running.
 
 One choice in PR 3 is mine, reported rather than decided: `security.os_confinement` is ratchet class `startup`, as `security.sandbox_level` is (Review 10). `"required"` is checked once, before the program runs, so a reload that set it would be accepted and enforced nowhere.
 
@@ -296,6 +303,8 @@ An adversarial review of this plan ran on 2026-12-02. Its findings, ranked by co
 
 ### PR 5 -- process groups for the program's children (A251)
 
+**Measured before building (observed, `21ee00bd`, root, Landlock ABI 7, one run each, each beside a left-alone control that writes its marker):** A251's three cases reproduce -- a shell child's `sh -c "sleep 3; touch out/m"` under `--timeout 1` (exit 1), under `limits.timeout.per_block: 1` (exit 3, `REFUSED`) and a PHP `exec()` under `--timeout 1` (exit 1) each wrote its marker about 3 s after naab-lang exited. A252's signal case reproduces: SIGTERM and SIGHUP end naab-lang at once and the shell's child writes its marker afterwards. SIGINT stops nothing (decision 28). Review 5's premise holds: under a pty, a child in its own group that reads the terminal is stopped (state T), while the same child in naab-lang's group waits on the read. Review 4's premise holds (decision 29).
+
 - **The plan:**
   - the child calls `setpgid(0,0)`, and the parent too;
   - every kill becomes a group kill: the V-RT-003 timeout, the persistent executor's deadline, `stop()`;
@@ -307,6 +316,31 @@ An adversarial review of this plan ran on 2026-12-02. Its findings, ranked by co
   - **Installing:** install only over a default disposition, as `coverage_exit.c` does. Background jobs have SIGINT ignored, and nohup ignores SIGHUP.
   - **Forks and reaping:** block signals across fork and reset them in the child. Deregister and kill a group before reaping it, because pgids are reused.
   - **Displacement:** a block's `signal.signal()` replaces the handler.
+
+**As built (2026-12-06).** The one helper is `include/naab/child_groups.h` (`src/runtime/child_groups.cpp`); the one-shot spawn and the persistent executor are its only users.
+
+- **Groups.** `childgroups::Spawn` decides before `fork()` and reserves a slot in a lock-free registry (256 slots). It decides against a group of its own in three cases: a worker (decision 29), naab-lang in its terminal's foreground (Review 5), or a full registry. The child calls `setpgid(0,0)`, and so does the parent, whichever runs first.
+- **Kills.**
+  - Every kill goes to the group: the V-RT-003 timeout, ECHILD, the persistent executor's deadline, `stop()`, and its destructor.
+  - Since `stop()` sends SIGTERM to the group, a policy restart of the persistent child also ends the jobs the old child left. Before, they were reparented.
+- **Reaping** (decision 30). `pollChild()` looks with `waitid(WNOWAIT)`, takes the group out of the registry, then reaps.
+- **Signals** (decision 28).
+  - `recordStartupDispositions()` runs before `initialize_executors()`, so it sees SIGINT before CPython takes it.
+  - `installRunHandlers()` runs in `naab-lang run` once the file name is accepted. It skips a signal that was ignored at startup.
+  - The handler SIGKILLs every registered group, puts back the disposition naab-lang started with, and raises the signal again.
+  - SIGINT, SIGTERM and SIGHUP are blocked on the forking thread across `fork()`. The child resets the ones naab-lang handles before exec.
+- **Workers** (decision 29). `runWorker()` passes `--server-worker`, which is in the pre-scan and the run loop (FP-S).
+- **Measured** (observed; the branch build and master `21ee00bd`, root, one run each, `tests/security/test_child_process_groups.sh`):
+  - On master: PG-01..PG-07 and PG-12 fail, 9 arms with PG-03p (PHP).
+  - On the branch: all pass.
+  - PG-08..PG-11 and PG-13 pass on both. They pin what must not change: an ignored SIGINT, decision 30, decision 29, the terminal, and children starting with the three signals unblocked.
+  - Kill table: 10 mutants, each killed (in the suite's header).
+- **Not covered, stated in CLAUDE.md:**
+  - `--server-worker` typed by hand reverts to the one-pid kill. It opens no more than A252's open normal-exit case already allows.
+  - Children a `<<python>>` block starts itself are not registered.
+  - A signal handled on another thread between a fork and its registration misses that child.
+  - A block's `signal.signal()` in audit or off mode, on the main thread, displaces the handler.
+  - Windows is unchanged.
 
 ## Not covered by Bundle 24, by design
 

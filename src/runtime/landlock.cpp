@@ -247,5 +247,35 @@ void exitUnconfined(int err) {
 #endif
 }
 
+void exitUnconfined(int err, int status_fd) {
+#ifdef NAAB_HAVE_LANDLOCK
+    if (status_fd >= 0) {
+        // One write of an int to a pipe is atomic (below PIPE_BUF); a short
+        // write is read by the parent as "no report", and the 126 still stands.
+        (void)!::write(status_fd, &err, sizeof(err));
+    }
+#else
+    (void)status_fd;
+#endif
+    exitUnconfined(err);
+}
+
+bool openStatusPipe(int fds[2]) {
+#ifdef NAAB_HAVE_LANDLOCK
+    if (::pipe2(fds, O_CLOEXEC) == 0) return true;
+#endif
+    fds[0] = fds[1] = -1;
+    return false;
+}
+
+std::string restrictFailureReason(int err) {
+#ifdef NAAB_HAVE_LANDLOCK
+    if (err == E2BIG)
+        return "this thread already holds the operating system's limit of 16 "
+               "confinement layers";
+#endif
+    return "Landlock refused the restriction, errno " + std::to_string(err);
+}
+
 }  // namespace oscage
 }  // namespace naab

@@ -13,6 +13,7 @@
 #include "naab/governance.h"       // currentEnvScrubPolicy(): the thread's engine and its live rules
 #include "naab/env_snapshot.h"     // compileStepFor(): toolchain directories from the load-time snapshot
 #include "naab/scoped_temp_dir.h"   // a confined child's private TMPDIR (Bundle 24 PR 3)
+#include "naab/child_groups.h"     // process groups for the program's children (Bundle 24 PR 5)
 #include <optional>
 #include <filesystem>
 #include <cctype>       // std::toupper (case-insensitive blocked_read match)
@@ -96,6 +97,16 @@ EnvScrubPolicy currentEnvScrubPolicy(EnvScrubScope scope) {
     return policy;
 }
 
+void refuseUnconfinedChild(governance::GovernanceEngine* engine, const std::string& why) {
+    // Decision 25: through enforce() -- HARD under "required", DETECT
+    // otherwise, recorded either way. The throw is for where enforce()
+    // returns: the child is never started unconfined.
+    if (!engine) engine = governance::GovernanceEngine::getCurrent();
+    if (engine) engine->refuseConfinement("this child process", why);
+    throw std::runtime_error("Subprocess error: the child could not be confined (" + why +
+                             "); it was not started");
+}
+
 PreparedConfinement prepareChildConfinement(const SubprocessContainment* containment,
                                             bool build) {
     PreparedConfinement out;
@@ -115,20 +126,16 @@ PreparedConfinement prepareChildConfinement(const SubprocessContainment* contain
         // program started (osConfinementRequiredRefusal); this is the backstop.
         const auto rules = engine->getRulesPtr();
         if (rules && rules->os_confinement_config == "required") {
-            throw std::runtime_error(
-                "Subprocess error: this project's governance requires OS confinement for "
-                "child processes, and it is not available here (" + plan.unavailable +
-                "); the child was not started");
+            const std::string why = "this project's governance requires OS confinement, "
+                                    "and it is not available here: " + plan.unavailable;
+            refuseUnconfinedChild(engine, why);
         }
         return out;
     }
     out.digest = plan.digest;
     if (!build) return out;
     std::string err;
-    auto fail = [&](const std::string& what) {
-        throw std::runtime_error("Subprocess error: the child could not be confined (" + what +
-                                 "); it was not started");
-    };
+    auto fail = [&](const std::string& what) { refuseUnconfinedChild(engine, what); };
     if (!out.ruleset.create(plan.abi, plan.handled_fs, plan.handled_net, err)) fail(err);
     for (const auto& rule : plan.rules)
         if (!out.ruleset.addPath(rule.first, rule.second, err)) fail(err);
@@ -993,11 +1000,22 @@ int execute_subprocess_with_pipes(
         throw;
     }
     const int confine_fd = confinement.ruleset.fd();
+    // Decision 25: a child that cannot apply its ruleset writes the errno here
+    // before it exits 126; exec closes the write end (close-on-exec), so EOF
+    // means the child was confined and exec'd (or exited for another reason).
+    int confine_status[2] = {-1, -1};
+    if (confine_fd >= 0) (void)naab::oscage::openStatusPipe(confine_status);  // else the 126 stands
+
+    // Bundle 24 PR 5 (A251): a group of its own, decided and reserved before
+    // fork(), so a timeout and naab-lang's signal handlers kill everything the
+    // child starts (decisions 5, 29, 30; naab/child_groups.h).
+    naab::childgroups::Spawn group;
 
     // Fork and exec (avoids shell interpretation — no command injection possible)
     pid_t pid = fork();
     if (pid == -1) {
         // Fork failed
+        if (confine_status[0] >= 0) { close(confine_status[0]); close(confine_status[1]); }
         if (stdin_fd >= 0) close(stdin_fd);
         unlink(stdout_tmp.c_str());
         unlink(stderr_tmp.c_str());
@@ -1012,6 +1030,7 @@ int execute_subprocess_with_pipes(
         // Between fork() and exec(), only async-signal-safe functions are safe.
         // dup2, close, setrlimit, prctl, execve, _exit are all safe. Nothing
         // here touches the environment: envp was built in the parent.
+        group.inChild();   // setpgid, signal dispositions, the mask
 
         // OS-level containment (post-fork, pre-exec)
         // setrlimit/prctl only affect this child — parent is unaffected.
@@ -1032,8 +1051,9 @@ int execute_subprocess_with_pipes(
         // Last before exec: a child that should be confined and cannot be is
         // not started (exit 126, with the reason on its stderr).
         if (confine_fd >= 0) {
+            if (confine_status[0] >= 0) close(confine_status[0]);
             const int lerr = naab::oscage::applyInChild(confine_fd);
-            if (lerr != 0) naab::oscage::exitUnconfined(lerr);
+            if (lerr != 0) naab::oscage::exitUnconfined(lerr, confine_status[1]);
         }
 
         execFirstCandidate(exec_candidates,
@@ -1043,32 +1063,58 @@ int execute_subprocess_with_pipes(
         _exit(127);
     }
 
+    const bool own_group = group.ownGroup();   // read before inParent() fills the slot
+    group.inParent(pid);
+
     // Parent: close inherited FDs — no longer needed (files read by name after child exits)
     close(stdout_fd);
     close(stderr_fd);
     if (stdin_fd >= 0) close(stdin_fd);
+
+    // Decision 25: did the child fail to confine itself? Blocks only until the
+    // child execs or exits (the window between fork and exec).
+    if (confine_status[0] >= 0) {
+        close(confine_status[1]);
+        int child_err = 0;
+        ssize_t got;
+        do {
+            got = ::read(confine_status[0], &child_err, sizeof(child_err));
+        } while (got < 0 && errno == EINTR);
+        close(confine_status[0]);
+        if (got == static_cast<ssize_t>(sizeof(child_err))) {
+            int ignored = 0;
+            naab::childgroups::reap(pid, &ignored);
+            unlink(stdout_tmp.c_str());
+            unlink(stderr_tmp.c_str());
+            refuseUnconfinedChild(nullptr, naab::oscage::restrictFailureReason(child_err));
+        }
+    }
 
     // Parent process: wait for child.
     // V-RT-003: use a poll loop instead of blocking waitpid(). If the execution
     // timeout fires while we're blocked here (SA_RESTART means SIGALRM is silently
     // restarted — it does NOT interrupt waitpid), we kill the child before it
     // becomes an orphan. Poll every 50ms to keep CPU overhead negligible.
+    // A251: every kill here is a group kill when the child has its own group,
+    // so what the child started dies with it; an exited child leaves the
+    // registry before it is reaped (decision 30), its group not killed.
     int status = 0;
     while (true) {
-        pid_t wait_result = waitpid(pid, &status, WNOHANG);
-        if (wait_result == pid) break;          // Child exited — done
-        if (wait_result == -1) {
-            if (errno == EINTR) continue;       // Signal interrupted — retry
-            // ECHILD or other fatal error — kill and reap to prevent orphan/zombie
-            ::kill(pid, SIGKILL);
-            waitpid(pid, &status, 0);
+        const int polled = naab::childgroups::pollChild(pid, &status);
+        if (polled == 1) break;                 // Child exited — reaped
+        if (polled == -1) {
+            // Not our child any more (ECHILD: reaped elsewhere, e.g. with
+            // SIGCHLD ignored). It has ended, so this is decision 30's case:
+            // pollChild() has taken its group out of the registry, and it is
+            // not killed -- once reaped, neither its number nor its group's is
+            // ours to signal. (Before PR 5 this sent SIGKILL to the pid,
+            // which by then could only be gone or reused.)
             status = -1;
             break;
         }
         // Child still running — check if timeout fired
         if (naab::security::ResourceLimiter::isTimeoutTriggered()) {
-            ::kill(pid, SIGKILL);               // Kill before it becomes an orphan
-            waitpid(pid, &status, 0);           // Reap zombie (fast after SIGKILL)
+            naab::childgroups::killAndReap(pid, own_group, &status);  // before it orphans anything
             unlink(stdout_tmp.c_str());
             unlink(stderr_tmp.c_str());
             throw std::runtime_error(
@@ -1167,6 +1213,8 @@ std::string probeRuntimeVersion(const std::string& binary,
         // The engine's own child: stdin from the null device (A122).
         rc = execute_subprocess_with_pipes(binary, args, out, err, nullptr, &c,
                                            ChildStdin::Null);
+    } catch (const governance::GovernanceHardError&) {
+        throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const std::exception&) {
         t_last_probe_failure = "it could not be started";
         return "";

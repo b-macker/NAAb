@@ -35,7 +35,9 @@
 #   OC-08   the parent's /proc/<pid>/environ is refused (as root too: the
 #           child drops CAP_SYS_ADMIN and CAP_PERFMON); control opens it
 #   OC-09   required + no Landlock: exit 4, nothing ran; OC-09c required with
-#           Landlock runs; OC-09d required + shell off runs without Landlock
+#           Landlock runs; OC-09d required + shell off + python blocked runs
+#           without Landlock; OC-09p shell off alone exits 4 (embedded Python,
+#           decision 24)
 #   OC-10   a misspelt value refuses the config (exit 4); OC-10c "Required"
 #   OC-11   audit mode confines nothing (decision 13: scope, pinned)
 #   OC-12   sandbox_level unrestricted under enforce is confined (decision 13)
@@ -68,6 +70,10 @@
 #           allowed_paths ["./data"] (the compile step's own grants)
 #   OC-L-*  every installed language: blocked read refused, block ran;
 #           control reads it
+#   OC-20   decision 25: under 16 inherited layers a child (process.run's,
+#           a persistent <<sh>>) cannot be confined and is refused through
+#           enforce(): DETECT under auto (caught, recorded), HARD under
+#           required (exit 3, recorded); OC-20c under 15 layers it runs
 #
 # KILL TABLE (observed 2026-12-04, root, Landlock ABI 7, one run each; each
 # mutant applied to a worktree copy, rebuilt, this suite run against it):
@@ -109,6 +115,20 @@
 #         entry by entry, and each entry is decided by pathPolicyDenial().
 #   K24 .naab_cache not write-protected -> SURVIVES by construction: it always
 #         sits beside govern.json (traced); RC-12 holds through the same route
+# Decisions 24-25 (observed 2026-12-06, same machine, one run each):
+#   M16 required does not count embedded Python -> OC-09p (and PC-22)
+#   K26 one-shot: the parent does not read the status pipe -> OC-20a-one OC-20r-one
+#   K27 one-shot: the child does not write the status pipe -> OC-20a-one OC-20r-one
+#   K28 persistent: the parent does not read the status pipe -> OC-20a-per OC-20r-per
+#   K29 refuseUnconfinedChild() not through the engine -> all four OC-20a/r
+#   K30 the refusal level always DETECT -> OC-20r-one OC-20r-per (and PC-24r)
+#   K31 the refusal level always HARD -> OC-20a-one OC-20a-per (and PC-24a)
+#   NOT REACHED by any arm, a precaution: the GovernanceHardError rethrows in
+#   the go/julia/nim/zig/csharp statement-mode execute(), the C++ compile step
+#   and the runtime-version probe (traced: each is a catch between a spawn and
+#   the VM that would turn the HARD refusal into a caught failure)
+# Against master 21ee00bd's build: OC-09p and the four OC-20a/r arms FAIL,
+#   every control passes.
 # ============================================================
 set -uo pipefail
 
@@ -384,17 +404,110 @@ else unm "OC-09" "no_landlock.py unusable"; fi
 run "$D" p.naab
 if [ "$RC" -eq 0 ] && has "RAN-o9"; then ok "OC-09c" "CONTROL: required with Landlock runs"
 else bad "OC-09c" "required with Landlock did not run (rc=$RC)" "$OUT"; fi
+# OC-09d: shell off and python blocked -- nothing can run that confinement
+# would cover -- starts without Landlock. OC-09p (decision 24): shell off with
+# the languages left open still leaves embedded Python, which required now
+# counts: exit 4, naming it. It started on 21ee00bd (observed).
 D="$W/o9d"; mkdir -p "$D"
 cat > "$D/govern.json" <<'EOF'
 {"version": "5.0", "mode": "enforce", "security": {"sandbox_level": "elevated", "os_confinement": "required"},
+ "languages": {"blocked": ["python"]},
  "capabilities": {"shell": {"enabled": false}}}
 EOF
 printf 'main {\n    print("RAN-o9d")\n}\n' > "$D/p.naab"
 if [ "$HAVE_CTL" = 1 ]; then
     runnl "$D" p.naab
-    if [ "$RC" -eq 0 ] && has "RAN-o9d"; then ok "OC-09d" "required + shell off runs without Landlock (no child can start)"
-    else bad "OC-09d" "required refused a run that can start no separate process (rc=$RC)" "$OUT"; fi
+    if [ "$RC" -eq 0 ] && has "RAN-o9d"; then ok "OC-09d" "required + shell off + python blocked runs without Landlock (nothing to confine)"
+    else bad "OC-09d" "required refused a run that can start no separate process or Python block (rc=$RC)" "$OUT"; fi
 else unm "OC-09d" "no_landlock.py unusable"; fi
+D="$W/o9p"; mkdir -p "$D"
+cat > "$D/govern.json" <<'EOF'
+{"version": "5.0", "mode": "enforce", "security": {"sandbox_level": "elevated", "os_confinement": "required"},
+ "capabilities": {"shell": {"enabled": false}}}
+EOF
+printf 'main {\n    print("RAN-o9p")\n}\n' > "$D/p.naab"
+PYPROBE="$(cd "$D" && printf 'main {\n  let v = <<python\n1+1\n>>\n  print("PY=" + string(v))\n}\n' > py.naab && timeout 60 "$NAAB" py.naab 2>&1)"
+if [ "$HAVE_CTL" != 1 ]; then unm "OC-09p" "no_landlock.py unusable"
+elif ! grep -q '^PY=2' <<<"$PYPROBE"; then unm "OC-09p" "no embedded Python in this build: required has no Python block to count (the subprocess fallback is refused with shell off)"
+else
+    runnl "$D" p.naab
+    if [ "$RC" -eq 4 ] && ! has "RAN-o9p" && has "requires OS confinement for embedded Python blocks"; then
+        ok "OC-09p" "required + shell off without Landlock: exit 4 -- embedded Python can still run (decision 24)"
+    else bad "OC-09p" "required started a run that can reach embedded Python unconfined (rc=$RC)" "$OUT"; fi
+fi
+
+# --- OC-20 a child that cannot be confined is refused through enforce() (decision 25) ---------
+# tools/oscage/layers.py runs naab-lang under 16 inherited Landlock layers, so
+# a child's restriction (the 17th) fails with E2BIG between fork and exec. The
+# child reports it on a close-on-exec pipe; the parent refuses it under rule
+# security.os_confinement: DETECT under "auto" (a try catches it, recorded),
+# HARD under "required" (exit 3, uncatchable, recorded). On 21ee00bd the
+# one-shot child exited 126 and process.run returned it as an ordinary exit
+# code, and the persistent child's failed start was a plain caught error;
+# neither was recorded (observed). Under 15 layers each runs (the controls).
+LAYERS="$REPO/tools/oscage/layers.py"
+D="$W/o20"; proj "$D" '{"mode": "write"}' ', "languages": {"blocked": ["python"]}, "telemetry": {"enabled": true, "output_file": "t.jsonl"}'
+cat > "$D/one.naab" <<'EOF'
+use process
+main {
+    try {
+        let r = process.run("/bin/sh", ["-c", "echo RAN-o20 > out/one.txt"])
+        print("RC=" + string(r["exit_code"]))
+    } catch (e) {
+        print("CAUGHT")
+    }
+    print("AFTER")
+}
+EOF
+cat > "$D/per.naab" <<'EOF'
+main {
+    try {
+        let r = <<sh
+echo RAN-o20 > out/per.txt
+echo ok
+>>
+        print("R=" + r)
+    } catch (e) {
+        print("CAUGHT")
+    }
+    print("AFTER")
+}
+EOF
+o20rows() { [ -f "$D/t.jsonl" ] || { echo 0; return; }
+    python3 -c 'import json,sys
+n=0
+for l in open(sys.argv[1], "rb"):
+    try: e=json.loads(l)
+    except Exception: continue
+    if e.get("event_type")=="RuleViolation" and e.get("rule_name")=="security.os_confinement" and e.get("result")=="block" and str(e.get("level","")).lower()==sys.argv[2]: n+=1
+print(n)' "$D/t.jsonl" "$1"; }
+o20() {  # LAYERS PROG -> OUT RC
+    rm -f "$D/t.jsonl" "$D"/out/*.txt
+    run "$D" "$2" python3 "$LAYERS" "$1"
+}
+if ! grep -q '"output_file": "t.jsonl"' "$D/govern.json"; then bad "OC-20" "setup: telemetry not written" "$(cat "$D/govern.json")"
+else
+    for prog in one per; do
+        o20 16 "$prog.naab"
+        if has "LAYERS_FAIL"; then unm "OC-20-$prog" "the layering helper could not stack Landlock layers here"; continue; fi
+        if has "CAUGHT" && has "AFTER" && [ ! -e "$D/out/$prog.txt" ] && [ "$RC" -eq 0 ] && [ "$(o20rows detect)" -ge 1 ]; then
+            ok "OC-20a-$prog" "auto, 16 layers: the child is refused at DETECT -- caught by try, the run goes on, recorded"
+        else bad "OC-20a-$prog" "auto, 16 layers: not a caught, recorded DETECT refusal (rc=$RC rows=$(o20rows detect))" "$OUT"; fi
+    done
+    sed -i 's/"sandbox_level": "elevated"}/"sandbox_level": "elevated", "os_confinement": "required"}/' "$D/govern.json"
+    for prog in one per; do
+        o20 16 "$prog.naab"
+        if has "LAYERS_FAIL"; then continue; fi
+        if [ "$RC" -eq 3 ] && ! has "CAUGHT" && ! has "AFTER" && [ ! -e "$D/out/$prog.txt" ] && [ "$(o20rows hard)" -ge 1 ]; then
+            ok "OC-20r-$prog" "required, 16 layers: the child is refused at HARD -- exit 3, no try catches it, recorded"
+        else bad "OC-20r-$prog" "required, 16 layers: not an uncatchable, recorded HARD refusal (rc=$RC rows=$(o20rows hard))" "$OUT"; fi
+        o20 15 "$prog.naab"
+        if [ "$RC" -eq 0 ] && has "AFTER" && ! has "CAUGHT" && [ -e "$D/out/$prog.txt" ] && [ -s "$D/t.jsonl" ] \
+           && [ "$(o20rows hard)" -eq 0 ] && [ "$(o20rows detect)" -eq 0 ]; then
+            ok "OC-20c-$prog" "CONTROL: required, 15 layers: the child runs and writes, nothing refused"
+        else bad "OC-20c-$prog" "CONTROL: required, 15 layers: the child did not run cleanly (rc=$RC)" "$OUT"; fi
+    done
+fi
 
 # --- OC-10 a misspelt value --------------------------------------------------------------------
 D="$W/o10"; proj "$D" '{"mode": "write"}'
