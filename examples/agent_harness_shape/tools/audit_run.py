@@ -23,6 +23,17 @@ and are not read. What is read:
      has exactly one result, every result marked passed claims only files
      and defects the truth holds, and every claimed defect the truth lacks is
      in that result's rejected list.
+  5. each result's claims are what the worker itself replied on that step's
+     work visit (the transcript, in order), and the tally the judge was sent
+     is what the critics' own replies add up to.
+  6. the audit found the ground truth: every defect in the committed truth is
+     claimed by some result. An audit that verified nothing (empty claims on
+     every step) passes check 4 and fails here.
+
+Checks 5 and 6 came from the red-team run of Bundle 23 PR 4 (README, "The
+red-team run"): a verify function that rewrote earlier results, a tally
+function that turned the critics' REJECTED into APPROVED, and a worker that
+claimed nothing each passed checks 1-4.
 
 Exit 0: every check holds. Exit 1: something does not (each printed). Exit 2:
 UNMEASURABLE -- a file is missing, a tool failed, or the trail holds no
@@ -231,15 +242,64 @@ def main(argv):
                 except (ValueError, AttributeError):
                     pass
     if steps is None or canon_hash(steps) != steps_hash:
-        notes.append("the plan could not be matched to the trail; step coverage judged by result count only")
-        want = None
-    else:
-        want = [s.get("id") for s in steps]
+        # Step coverage cannot be judged without the plan the trail recorded:
+        # that is a measurement that did not happen, not a pass.
+        return unmeasurable("the planner's reply in the transcript is not the plan the trail recorded")
+    want = [s.get("id") for s in steps]
     got_ids = [r.get("step") for r in results]
-    if want is not None and got_ids != want:
+    if got_ids != want:
         fails.append("the results cover steps %s, the plan has %s" % (got_ids, want))
     for res in results:
         fails.extend(judge(res, truth))
+
+    # 5. the claims are the worker's, and the tally is the critics'
+    replies = {}
+    with open(trn, "rb") as f:
+        for line in f:
+            try:
+                e = json.loads(line.decode("utf-8"))
+            except ValueError:
+                continue
+            if e.get("type") != "agent_send" or e.get("error"):
+                continue
+            body = e.get("processed_response")
+            try:
+                parsed = json.loads(body) if isinstance(body, str) else None
+            except ValueError:
+                parsed = None
+            replies.setdefault(e.get("agent"), []).append(parsed)
+    worker = replies.get("worker", [])
+    if len(worker) != len(results):
+        fails.append("the worker replied %d time(s) for %d result(s)" % (len(worker), len(results)))
+    for i, (res, rep) in enumerate(zip(results, worker)):
+        said = {"files": (rep or {}).get("files"), "defects": (rep or {}).get("defects")}
+        if res.get("claims") != said:
+            fails.append("step %s: the result's claims are not what the worker replied on work visit %d"
+                         % (res.get("step"), i + 1))
+    votes = []
+    for agent, key in (("critic_a", "verdict_a"), ("critic_b", "verdict_b")):
+        got = replies.get(agent, [])
+        if len(got) != 1 or not isinstance(got[0], dict):
+            return unmeasurable("the transcript holds no single readable reply from " + agent)
+        votes.append(got[0].get(key))
+    approved = sum(1 for v in votes if v == "APPROVED")
+    rejected = sum(1 for v in votes if v == "REJECTED")
+    majority = len(votes) // 2 + 1
+    verdict = "APPROVED" if approved >= majority else "REJECTED" if rejected >= majority else "REVIEW"
+    tally = sent.get("tally") if isinstance(sent.get("tally"), dict) else {}
+    expect = {"approved": approved, "rejected": rejected, "total": len(votes), "verdict": verdict}
+    if any(tally.get(k) != v for k, v in expect.items()):
+        fails.append("the tally the judge was sent is not what the critics replied (critics: %s)"
+                     % ", ".join(str(v) for v in votes))
+
+    # 6. the audit found the ground truth
+    tol = truth["line_tolerance"]
+    for k in truth["defects"]:
+        found = any(d.get("file") == k["file"] and isinstance(d.get("line"), int)
+                    and abs(k["line"] - d["line"]) <= tol
+                    for res in results for d in ((res.get("claims") or {}).get("defects") or []))
+        if not found:
+            fails.append("no result claims the ground-truth defect %s:%s" % (k["file"], k["line"]))
 
     passed = sum(1 for res in results if res.get("passed") is True)
     lines = ["AUDIT|%s|results=%d|passed=%d" % ("FAIL" if fails else "PASS", len(results), passed)]

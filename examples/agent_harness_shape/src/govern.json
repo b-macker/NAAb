@@ -1411,7 +1411,7 @@
       "agents": []
     }
   },
-  "_comment_shapes": "The pipeline. The engine holds the record, writes each field only from the validated output of the stage that owns it, and runs the first eligible stage of each next list: no model runs before the fixture agrees, every plan step is worked and then verified, the critics see only verified results. Inputs (task, truth, sources) are what the script passes. Agent stages are sent their reads and the schema of their writes, never the clauses.",
+  "_comment_shapes": "The pipeline. The engine holds the record, writes each field only from the validated output of the stage that owns it, and runs the first eligible stage of each next list: no model runs before the fixture agrees, every plan step is worked and then verified, the critics see only verified results. verify may only append one entry to the results it was given (an earlier result cannot be rewritten), and tally must count the critics' own verdicts. Inputs (task, truth, sources) are what the script passes. Agent stages are sent their reads and the schema of their writes, never the clauses.",
   "shapes": {
     "level": "hard",
     "exclusive_actors": true,
@@ -1762,6 +1762,7 @@
           ],
           "ensures": [
             "len(log) == len(results) + 1",
+            "log == results + [log[len(results)]]",
             "log[len(results)][\"step\"] == current_step[\"id\"]",
             "log[len(results)][\"claims\"] == {\"files\": files, \"defects\": defects}",
             "log[len(results)][\"passed\"] == (len(log[len(results)][\"rejected\"]) == 0)"
@@ -1811,6 +1812,12 @@
           ],
           "next": [
             "adjudicate"
+          ],
+          "ensures": [
+            "tally[\"total\"] == 2",
+            "tally[\"approved\"] == {\"APPROVED\": 1, \"REJECTED\": 0}[verdict_a] + {\"APPROVED\": 1, \"REJECTED\": 0}[verdict_b]",
+            "tally[\"rejected\"] == {\"APPROVED\": 0, \"REJECTED\": 1}[verdict_a] + {\"APPROVED\": 0, \"REJECTED\": 1}[verdict_b]",
+            "(tally[\"verdict\"] == \"APPROVED\") == (tally[\"approved\"] == 2)"
           ]
         },
         "adjudicate": {

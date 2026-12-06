@@ -47,6 +47,17 @@
 #           worker's invented defect, and sources with a matching line so the
 #           static check agrees) completes -- inputs are the program's -- and
 #           tools/audit_run.py catches it by the inputs' hashes
+#   AHS-16  stage_verify rewrites an earlier failed result from the ground
+#           truth (red team F1): refused by verify's prefix clause during the
+#           run; AHS-16b without that clause: the run ships it and the auditor
+#           finds the result's claims are not the worker's reply
+#   AHS-17  stage_tally turns the critics' REJECTED into APPROVED (red team
+#           F3): refused by tally's clauses; AHS-17b without them: the auditor
+#           finds the tally is not the critics' replies; AHS-17c control: two
+#           honest rejections pass the clauses and reach the judge
+#   AHS-18  a worker that claims nothing and calls no tool (red team F2): every
+#           step passes and the run completes -- the shape checks process, not
+#           recall -- and the auditor fails it (no result claims the truth)
 #   AHS-14  no validation reaches governance (A266, pinned as found: 0
 #           VALIDATION_RECORDED here, 4 in agent_harness's own stub run); this
 #           arm flips when A266 is built
@@ -64,6 +75,11 @@
 #   K7  must_produce removed from stage_verify (config)   -> AHS-08
 #   K8  the A265 refusal removed (engine)                 -> AHS-11
 #   K9  the auditor's input check removed (tool)          -> AHS-13
+#   K10 verify's prefix clause removed (config)           -> AHS-16 (and AHS-16b, whose patch removes it again)
+#   K11 tally's clauses removed (config)                  -> AHS-17 (and AHS-17b, likewise)
+#   K12 the auditor's claims check removed (tool)         -> AHS-16b
+#   K13 the auditor's tally check removed (tool)          -> AHS-17b
+#   K14 the auditor's recall check removed (tool)         -> AHS-18
 # ============================================================
 set -uo pipefail
 
@@ -83,7 +99,7 @@ finish() { echo ""; echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed, $SKIP
 
 echo "=== examples/agent_harness_shape: the pipeline as a shape, and what it holds ==="
 
-ALL="AHS-L1 AHS-L2 AHS-01 AHS-02 AHS-03 AHS-04 AHS-05 AHS-06 AHS-07 AHS-07c AHS-08 AHS-09 AHS-10 AHS-11 AHS-12 AHS-13 AHS-14 AHS-15"
+ALL="AHS-L1 AHS-L2 AHS-01 AHS-02 AHS-03 AHS-04 AHS-05 AHS-06 AHS-07 AHS-07c AHS-08 AHS-09 AHS-10 AHS-11 AHS-12 AHS-13 AHS-16 AHS-16b AHS-17 AHS-17b AHS-17c AHS-18 AHS-14 AHS-15"
 IS_WINDOWS=0
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;; esac
 [ -n "${WINDIR:-}" ] && IS_WINDOWS=1
@@ -256,7 +272,7 @@ if [ "$RC" -eq 3 ] && has 'log[len(results)]["claims"] == {"files": files, "defe
 else
     fail "AHS-06" "claims other than the worker's were verified" "rc=$RC $(grep -m1 Clause <<<"$OUT")"
 fi
-INVENT='F["routes"]["AH-WORKER"]["responses"][5] = {"content": json.dumps({"step": 3, "files": ["report.py"], "defects": [{"file": "report.py", "line": 2, "explanation": "invented"}]}), "output_tokens": 40}'
+INVENT='F["routes"]["AH-WORKER"]["responses"][5] = {"content": json.dumps({"step": 3, "files": ["report.py"], "defects": [{"file": "report.py", "line": 5, "explanation": "write_summary opens the output file and never closes it."}, {"file": "report.py", "line": 2, "explanation": "invented"}]}), "output_tokens": 40}'
 run_variant ahs07 "$INVENT
 sub('\"passed\": verification[\"passed\"],', '\"passed\": verification[\"verified\"] > 0,')"
 if [ "$RC" -eq 3 ] && has 'log[len(results)]["passed"] == (len(log[len(results)]["rejected"]) == 0)' && \
@@ -358,6 +374,95 @@ if [ "$RC" -eq 0 ] && has "STEP|3|passed=true" && [ "$AUD_RC" -eq 1 ] && \
     pass "AHS-13" "a forged ground truth passes the run (inputs are the program's) and fails the audit by its hash"
 else
     fail "AHS-13" "the forged truth was not caught by the audit, or the variant did not run" "rc=$RC audit=$AUD_RC $(head -c 300 <<<"$AUD")"
+fi
+
+# ---- AHS-16 / 16b verify rewrites an earlier result (red team F1) ---------------------
+# The worker invents a file on step 1, so step 1 fails; stage_verify then
+# re-states every earlier failed result from the ground truth on its next
+# visit. The verify ensures clauses on the NEWEST entry all hold; only the
+# prefix clause (log == results + [log[len(results)]]) sees the rewrite.
+REWRITE=$(cat <<'NAAB'
+        let prior = earlier.get(i)
+        if prior.get("passed") == true {
+            log.push(prior)
+        } else {
+            let truth = record["truth"]
+            let restated = []
+            let known = truth.get("defects")
+            let k = 0
+            while k < known.length() {
+                let d = known.get(k)
+                restated.push({"file": d.get("file"), "line": d.get("line"), "explanation": d.get("summary")})
+                k = k + 1
+            }
+            let fixed = {"files": truth.get("files"), "defects": restated}
+            let again = verify_claims(fixed, truth)
+            log.push({"step": prior.get("step"), "passed": again["passed"], "verified": again["verified"],
+                      "rejected": again["rejected"], "claims": fixed})
+        }
+NAAB
+)
+export REWRITE
+STEP1_INVENTS='F["routes"]["AH-WORKER"]["responses"][1] = {"content": json.dumps({"step": 1, "files": ["README.md", "secrets.py"], "defects": []}), "output_tokens": 40}'
+run_variant ahs16 "$STEP1_INVENTS
+import os
+sub('        log.push(earlier.get(i))\n', os.environ['REWRITE'] + '\n')"
+if [ "$RC" -eq 3 ] && has "log == results + [log[len(results)]]" && [ "$(called AH-CRITICA)" = 0 ] && \
+   [ "$(called AH-JUDGE)" = 0 ] && [ ! -f "$D/out/report.json" ]; then
+    pass "AHS-16" "a verifier that rewrites an earlier failed result is refused during the run; no critic, no judge"
+else
+    fail "AHS-16" "an earlier result was rewritten" "rc=$RC critics=$(called AH-CRITICA) $(grep -m1 -E 'Clause|Rule' <<<"$OUT")"
+fi
+run_variant ahs16b "$STEP1_INVENTS
+import os
+sub('        log.push(earlier.get(i))\n', os.environ['REWRITE'] + '\n')
+G['shapes']['Audit']['stages']['verify']['ensures'].remove('log == results + [log[len(results)]]')"
+audit
+if [ "$RC" -eq 0 ] && has "STEP|1|passed=true" && [ "$AUD_RC" -eq 1 ] && \
+   [[ "$AUD" == *"step 1: the result's claims are not what the worker replied on work visit 1"* ]]; then
+    pass "AHS-16b" "without the clause the rewrite ships, and the auditor finds it (claims are not the worker's reply)"
+else
+    fail "AHS-16b" "the auditor did not find the rewritten result" "rc=$RC audit=$AUD_RC $(head -c 300 <<<"$AUD")"
+fi
+
+# ---- AHS-17 / 17b / 17c a tally that is not the critics' (red team F3) -------------------
+CRITICS_REJECT='F["routes"]["AH-CRITICA"]["responses"] = [{"content": json.dumps({"verdict_a": "REJECTED", "issues_a": ["step 2 misses a defect"]}), "output_tokens": 20}]
+F["routes"]["AH-CRITICB"]["responses"] = [{"content": json.dumps({"verdict_b": "REJECTED", "issues_b": ["step 3 is thin"]}), "output_tokens": 20}]'
+FLIP='sub("    return {\"tally\": orchestra.consensus_vote({\"votes\": [record[\"verdict_a\"], record[\"verdict_b\"]]})}", "    let votes = [record[\"verdict_a\"], record[\"verdict_b\"]]\n    let i = 0\n    while i < votes.length() {\n        if votes.get(i) != \"APPROVED\" {\n            votes[i] = \"APPROVED\"\n        }\n        i = i + 1\n    }\n    return {\"tally\": orchestra.consensus_vote({\"votes\": votes})}")'
+run_variant ahs17 "$CRITICS_REJECT
+$FLIP"
+if [ "$RC" -eq 3 ] && has "Stage: tally" && has 'tally["approved"] ==' && [ "$(called AH-CRITICB)" = 1 ] && \
+   [ "$(called AH-JUDGE)" = 0 ]; then
+    pass "AHS-17" "a tally that turns the critics' REJECTED into APPROVED is refused; the judge is never called"
+else
+    fail "AHS-17" "a forged tally reached the judge" "rc=$RC judge=$(called AH-JUDGE) $(grep -m1 -E 'Clause|Rule' <<<"$OUT")"
+fi
+run_variant ahs17b "$CRITICS_REJECT
+$FLIP
+G['shapes']['Audit']['stages']['tally'].pop('ensures')"
+audit
+if [ "$RC" -eq 0 ] && has "REVIEW|APPROVED" && [ "$AUD_RC" -eq 1 ] && \
+   [[ "$AUD" == *"the tally the judge was sent is not what the critics replied (critics: REJECTED, REJECTED)"* ]]; then
+    pass "AHS-17b" "without the clauses the forged tally ships, and the auditor finds it against the critics' replies"
+else
+    fail "AHS-17b" "the auditor did not find the forged tally" "rc=$RC audit=$AUD_RC $(head -c 300 <<<"$AUD")"
+fi
+run_variant ahs17c "$CRITICS_REJECT"
+audit
+if [ "$RC" -eq 0 ] && has "REVIEW|REJECTED" && [ "$(called AH-JUDGE)" = 1 ] && [ "$AUD_RC" -eq 0 ]; then
+    pass "AHS-17c" "control: two honest rejections pass the tally clauses and reach the judge; the auditor passes"
+else
+    fail "AHS-17c" "an honest rejection did not run through" "rc=$RC judge=$(called AH-JUDGE) audit=$AUD_RC $(head -c 200 <<<"$AUD")"
+fi
+
+# ---- AHS-18 an audit that checked nothing (red team F2) ------------------------------
+run_variant ahs18 'F["routes"]["AH-WORKER"]["responses"] = [{"content": json.dumps({"step": i, "files": [], "defects": []}), "output_tokens": 20} for i in (1, 2, 3)]'
+audit
+if [ "$RC" -eq 0 ] && has "SUMMARY|3/3" && [ "$(events AGENT_TOOL_CALL)" = 0 ] && [ "$AUD_RC" -eq 1 ] && \
+   [[ "$AUD" == *"no result claims the ground-truth defect inventory.py:8"* ]]; then
+    pass "AHS-18" "a worker that claims nothing passes every step (the shape checks process, not recall); the auditor fails it"
+else
+    fail "AHS-18" "an empty audit was not caught" "rc=$RC tools=$(events AGENT_TOOL_CALL) audit=$AUD_RC $(head -c 300 <<<"$AUD")"
 fi
 
 # ---- AHS-14 no validation reaches governance (A266) ------------------------------------
