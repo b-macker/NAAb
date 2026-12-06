@@ -44,6 +44,11 @@ NAAb's path, network and exec rules are checked inside NAAb: in the standard lib
 28. **`naab-lang run` takes SIGINT from CPython** (2026-12-06), unless SIGINT was already ignored when naab-lang started (a background job). Ctrl-C then kills the registered child groups and ends the run by SIGINT. The evidence: SIGINT stopped naab-lang in none of the cases measured on `21ee00bd` -- a pure NAAb loop (still running 15 s later), a shell block, a Python block on the confined partner and on the main thread without Landlock, audit mode -- each ran on to exit 0 `Governance: PASS` (observed, one run each, the signal sent to naab-lang alone). `python_c_init()` runs `Py_Initialize()` at startup whatever the program, so SIGINT is caught (`/proc/<pid>/status` SigCgt) by a handler that only sets a flag nothing acts on in time. Review 6's "install only over a default disposition" would have left Ctrl-C doing nothing. The REPL and the servers keep CPython's handler. Python code can no longer catch KeyboardInterrupt -- measured, it never received one.
 29. **In an MCP or REST worker the program's children stay in the worker's group** (2026-12-06, Review 4). The server SIGKILLs that group on cancel, on its deadline and after every normal exit, which already removes what a call leaves behind (traced, `src/api/worker.cpp`); a child in a group of its own would escape it. Inside a call a block timeout then stops only the direct child, and the rest dies when the call ends. `runWorker()` marks its workers, so every server gets this.
 30. **When a child the program started ends, its group is deregistered, not killed** (2026-12-06), before the child is reaped, so a reused group number is never signalled. A background job the child left keeps running, as today: A252's normal-exit case stays open (decision 1). Timeouts and SIGINT, SIGTERM and SIGHUP kill the groups whose child is still running.
+31. **A272: narrowing sticks** (2026-12-06, PR 6). Once an embedded Python block has run under a function scope or a role, every later judgment the audit hook and the confined thread make from a scope or role is made against every scope and role a Python block has run under since the process started, and refuses if any of them refuses. It is never widened. The reason it is not a list of registration routes: a `gc` callback, a finalizer, a weakref callback, a profile hook and a monkeypatched module function are all code one block leaves for another to run, and no list covers the last. The cost, accepted: Python in a wider scope that runs after a narrower block is refused what the narrower one could not do. The one config in the tree that gives Python functions different scopes (`examples/agent_harness`) has a single Python block (traced).
+32. **A273: one embedded Python block runs at a time** (2026-12-06, PR 6), process-wide, and the executor's own stdout-capture names leave the shared namespace. This keeps what `docs/GOVERNANCE-LIMITS.md` 2.3 documents -- a variable one block sets is visible to later blocks -- exactly. The cost, accepted: `async fn`s' Python blocks no longer overlap while one sleeps or waits on I/O, and time spent waiting counts toward the waiting block's time limit.
+33. **A266: a stage can declare what it validates** (2026-12-06, PR 6): `"validates": {"stage": <agent stage>, "field": <bool field this stage writes>}`, with optional `detail` (a string field) and `evidence` (an int field). After the declaring stage's visit commits, the engine records the bool as a validation of that agent stage's handle, as `agent.record_validation()` would. The loader refuses a judged stage that is not an agent stage, a field that is not a bool the declaring stage writes, and a stage that judges itself.
+34. **A268: `examples/agent_harness` checks recall, and says what each pass rested on** (2026-12-06, PR 6): a step fails when a planted defect in its files is never claimed (the shape version's auditor's rule, AHS-18), and each step's validation passes its `verified` count as `evidence_count`.
+35. **The rest of PR 6's scope** (2026-12-06): A274-A277 are fixed as their records propose; A258's suite is rewritten to test taint; A253, the protection map's `root` section, is compared in a CI job run as root; A248's (b)-(d) get arms, and (a), client certificates, stays the owner's call. The `--server-worker` flag passed by hand is recorded as A278, the owner's call.
 
 One choice in PR 3 is mine, reported rather than decided: `security.os_confinement` is ratchet class `startup`, as `security.sandbox_level` is (Review 10). `"required"` is checked once, before the program runs, so a reload that set it would be accepted and enforced nowhere.
 
@@ -341,6 +346,16 @@ An adversarial review of this plan ran on 2026-12-02. Its findings, ranked by co
   - A signal handled on another thread between a fork and its registration misses that child.
   - A block's `signal.signal()` in audit or off mode, on the main thread, displaces the handler.
   - Windows is unchanged.
+
+### PR 6 -- what Bundles 23 and 24 left open (scope by the owner, 2026-12-06)
+
+PR 5 merged as `b04b6fe9` (#419). PR 6 closes the records found while building Bundles 23 and 24, by decisions 31-35:
+
+- **Bundle 24's six:** A275 (lock order), A274 (a final drain's loss reported), A277 (children start with SIGPIPE and SIGXFSZ at their defaults), A276 (a failed statement-mode `.exec()` raises), A273 (decision 32), A272 (decision 31).
+- **Bundle 23's two:** A266 (decision 33), A268 (decision 34).
+- **Smaller:** A258, A253, A248 (b)-(d).
+
+Each is reproduced on master before it is fixed, and each fix has an arm that fails on master beside a control.
 
 ## Not covered by Bundle 24, by design
 
