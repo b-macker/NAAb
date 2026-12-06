@@ -1,6 +1,6 @@
 # Plan: OS-level confinement for polyglot code (Bundle 24)
 
-Status (2026-12-04): PR 1, the probe, merged as `8b6904ee` (#413); its CI measured the four Linux runners and the owner decided the gate (decisions 6 and 7). PR 2 merged as `63467c8d` (#415), with decisions 8-10 on what it found. PR 3 is built in this branch, with decisions 11-16 (below, "PR 3 -- as built"). PRs 4 and 5 are not started.
+Status (2026-12-06): PR 1, the probe, merged as `8b6904ee` (#413); its CI measured the four Linux runners and the owner decided the gate (decisions 6 and 7). PR 2 merged as `63467c8d` (#415), with decisions 8-10 on what it found. PR 3 merged as `839b9b29` (#416), with decisions 11-16. PR 4 is being built, with decisions 17-23 (below); A261 is folded into it by the owner. PR 5 is not started.
 
 ## Why
 
@@ -30,6 +30,13 @@ NAAb's path, network and exec rules are checked inside NAAb: in the standard lib
 14. **A Go block builds with a scratch `GOCACHE` of its own** (2026-12-03), stricter than decision 7's letter: a shared cache is a channel between runs.
 15. **The living-script examples' config operator moves outside the program** (2026-12-03). The program writes the requested change into `operator/`; a process the launcher starts applies it to `govern.json` and signs it, holding the key. The program never touches its own governance or the key.
 16. **Keep the per-block caches for Go and Zig** (2026-12-03), confirmed after the cost was corrected: about 4.1 s for a Go block against about 0.3 s with a warm shared cache, and 5.5-7 s for Zig against about 1.7 s (observed, one run each). An earlier figure given to the owner (2.6 s against 2.3 s) measured something else and understated it.
+17. **One confined partner thread per caller** (PR 4; made in another session before 2026-12-06, relayed by the owner). Each NAAb thread that runs a Python block -- the main program, each `async fn`, an agent tool -- hands its blocks to its own partner thread, which runs them under Landlock. Blocks from different callers still overlap, as they do today.
+18. **Under confinement a Python block may not load `ctypes`, `cffi`'s backend or an extension module from outside the interpreter's install** (PR 4; same session). Any native code loaded into NAAb escapes a thread's Landlock domain the way ctypes does (a C signal or fork handler runs on another thread), and Landlock cannot stop code being mapped, only executed.
+19. **The Python thread gets the same file rules as a child** (PR 4; same session), accepting Review 1's consequence: `open("out.txt", "w")` in a directory that holds `govern.json` is refused while NAAb's own `file.write` may allow it.
+20. **At Landlock's 16-layer limit, refuse further Python blocks** (PR 4; same session).
+21. **No `/proc` for the Python thread** (2026-12-06, A269). Stricter than decision 19: a block read a `blocked_read` value out of NAAb's memory through `/proc/self/mem`, which Landlock's `/proc` grant and its ptrace check (same thread group) both let through. Where Landlock is absent, the hook refuses `/proc/<id>/mem` and `environ` by path.
+22. **A fresh partner whenever its policy changes** (2026-12-06). A block's ruleset depends on its function scope and role, so a caller's blocks can need different rulesets; stacking them would refuse a later `main` write after a function block without `FS_WRITE`. A partner therefore holds one layer, and decision 20 is a backstop: it fires only when naab-lang already runs inside 15 inherited layers. A thread a block started keeps the domain it started with; a later reload reaches it through the hook only.
+23. **The hook also asks the filesystem gate** (2026-12-06, A270): the mode, the role's action matrix and the function scope, decide-only, carried to the Python thread, so a scope or role without `FS_WRITE` stops a Python write where Landlock is absent too.
 
 One choice in PR 3 is mine, reported rather than decided: `security.os_confinement` is ratchet class `startup`, as `security.sandbox_level` is (Review 10). `"required"` is checked once, before the program runs, so a reload that set it would be accepted and enforced nowhere.
 
