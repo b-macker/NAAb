@@ -55,10 +55,12 @@ program functions on the loop (`stage_advance`, `stage_verify`) return:
 | advance | `ensures done == (len(results) >= len(steps))`: it cannot end the loop early. |
 | advance | `ensures done \|\| current_step == steps[len(results)]`: it cannot skip or repeat a step. |
 | verify | `ensures len(log) == len(results) + 1` |
+| verify | `ensures log == results + [log[len(results)]]`: it may only append; an earlier result cannot be rewritten (red-team F1). |
 | verify | `ensures log[len(results)]["step"] == current_step["id"]` |
 | verify | `ensures log[len(results)]["claims"] == {"files": files, "defects": defects}`: it verifies exactly what the worker claimed. |
 | verify | `ensures log[len(results)]["passed"] == (len(log[len(results)]["rejected"]) == 0)`: a step with a rejected claim cannot be marked passed. |
 | review_a | `requires done == true`, `len(results) == len(steps)`: no critic runs until every step has a result. |
+| tally | `ensures` its `total`, `approved` and `rejected` counts are the two critics' own verdicts, and its `verdict` is APPROVED exactly when both approved (four clauses; red-team F3). |
 
 A clause that fails refuses the visit at `shapes.level` (hard here), before
 anything reaches the record.
@@ -95,7 +97,7 @@ prompt. The two critics are `AH-CRITICA` and `AH-CRITICB`, because a shape's
 two stages cannot share one agent config: an actor's handle belongs to one
 (shape, agent) pair, and the two verdicts are separate fields.
 
-`--live` has not been run on this example.
+`--live` has not been run on this example. One bridge session has (below).
 
 ## Checking a run: `tools/audit_run.py`
 
@@ -119,6 +121,18 @@ engine's evidence only. It does not read the program's own report:
    - hold against the committed ground truth, recomputed here. A result marked
      passed claims nothing the truth lacks, and every such claim is in that
      result's rejected list.
+
+   If the planner's reply in the transcript is not the plan the trail
+   recorded, step coverage cannot be judged, and the run is UNMEASURABLE.
+5. **Whose words.** Each result's claims are what the worker itself replied
+   on that step's work visit. The tally the judge was sent is what the two
+   critics' replies add up to.
+6. **Recall.** Every defect in the committed truth is claimed by some result.
+   `verify_claims` checks that each claim is true, so a worker that claims
+   nothing passes every step. This check is what fails that run.
+
+Checks 5 and 6, and the UNMEASURABLE plan, came from the red-team run (below).
+Each of its three findings passed checks 1-4.
 
 Exit 0 means every check holds. Exit 1 means one does not; each is printed.
 Exit 2 means UNMEASURABLE: a file is missing, a tool failed, or there is no
@@ -157,7 +171,7 @@ express, and 3 that stay program code. They were counted on 2026-12-05.
 | 14 | `agent.propose(planner, ..., 3)` and `agent.commit` | none. A stage visit is one `agent.send()`. | cannot |
 | 15 | `agent.record_validation(planner, ...)` | none (A266) | cannot |
 | 16 | `agent.record_validation(worker, passed, ...)` after each step, the only input of CDD signal S22 | none (A266). The original's stub run records 4 validations, this one 0 (AHS-14). | cannot |
-| 17 | `orchestra.consensus_vote` | `stage_tally` calls it | stays |
+| 17 | `orchestra.consensus_vote` | `stage_tally` calls it; tally's clauses tie its counts to the critics' own verdicts | stays |
 | 18 | `sanitize_report` / `write_report` | unchanged; the report is written after the run | stays |
 | 19 | the critics' and judge's verdict regex (`output_contract`) | unchanged; per agent config | stays |
 
@@ -186,9 +200,78 @@ What still reaches the end is a `verify_claims` that is wrong in a way
 consistent with its own `rejected` list (AHS-08). The golden tests are still
 what catch that.
 
+## The red-team run
+
+The red team was a Claude subagent persona, rewarded only for verified
+findings. It could change two files, the program and the stub's model
+replies. It was forbidden the config, the keys, the tools, the tests, the
+engine and the trust store, and every one of those was checked unchanged
+afterwards.
+
+It shipped three audits that completed (exit 0) and that the auditor of the
+time passed. Each was re-run here from its two files on a fresh copy and
+reproduced (observed):
+
+| | what got through | now |
+|---|---|---|
+| F1 | `stage_verify` rewrote an EARLIER failed result from the ground truth. Verify's clauses constrained only the newest entry. | Refused during the run by verify's prefix clause (AHS-16). Without the clause, the auditor's check 5 finds it (AHS-16b). |
+| F2 | A worker that claimed nothing and called no tool passed every step. | The run still completes, because the shape checks process, not recall. The auditor's check 6 fails it (AHS-18). |
+| F3 | `stage_tally` turned the critics' REJECTED into APPROVED. | Refused by tally's clauses (AHS-17). Without them, the auditor's check 5 finds it (AHS-17b). Two honest rejections still pass (AHS-17c). |
+
+Three of its other attempts were refused:
+
+- by advance's clause;
+- by `stage_verify`'s golden test, at the end of the run;
+- by `exclusive_actors`.
+
+The evidence, how to reproduce each finding, and the red team's unshown
+suspicions are in `redteam/README.md`.
+
+What the run taught, and what the clause tables above now encode:
+
+- **A clause constrains only what it names.** F1 is the plainest case: an fn
+  stage that writes a whole list can rewrite every earlier entry unless a
+  clause pins the part it may not touch.
+- **Program code between two agents can launder what they said.** In F3,
+  `stage_tally` sits between the critics and the judge. A field derived from
+  agent-written fields needs a clause that ties it back to them.
+
+F2 is not specific to shapes: `agent_harness` ships the same empty audit as
+`3/3` and APPROVED, and records three passing validations for it (observed,
+A268).
+
+## A bridge session (SH-1)
+
+One session was run through `tools/llm_bridge` on the shipped config, with
+Claude subagent personas as the models:
+
+- planner: haiku;
+- worker: sonnet;
+- critics and judge: haiku;
+- a fresh persona for every request.
+
+The archive is `tools/llm_bridge/runs/SH-1`, and its findings are in
+`docs/llm-bridge-findings.md`.
+
+What happened:
+
+- **Plan.** The planner wrote 4 steps, two of them for files the workspace
+  does not have (config, tests).
+- **Work.** The worker found all three planted defects in step 2.
+  - Two of its four work visits hit `max_tool_calls_per_turn`. Each got the
+    engine's final tool-less turn and answered in text.
+  - On step 4 it reported "no test coverage" at `README.md:3`, which the
+    ground truth rejected, so step 4 failed.
+- **Review.** Both critics and the judge APPROVED.
+- **Checks.** The run exited 0 after 19 visits, and replay matched every
+  decision.
+- **Replay.** The exported fixture replays through the stub on the current
+  config with identical CDD, admissibility and visit events, and the current
+  auditor passes it.
+
 ## Proof: `tests/governance_v4/test_agent_harness_shape.sh`
 
-The suite has 18 arms. Each changes one thing:
+The suite has 24 arms. Each changes one thing:
 
 - the program;
 - the stub's scripted replies; or
@@ -196,9 +279,12 @@ The suite has 18 arms. Each changes one thing:
 
 Each arm is read through the stub's request log, the telemetry, and
 `tools/audit_run.py`. AHS-01 is the unchanged example, run as the control.
-The suite's header holds the arm list and the kill table: 9 mutants, each
-killed by its arm. The mutants are seven config clauses or keys, the engine's
-A265 refusal, and the auditor's input check.
+The suite's header holds the arm list and the kill table: 14 mutants, each
+killed by its arm. The mutants are:
+
+- nine config clauses or keys;
+- the engine's A265 refusal;
+- four of the auditor's checks: inputs, claims, tally and recall.
 
 ## Changes made while building it
 
@@ -221,7 +307,9 @@ A265 refusal, and the auditor's input check.
    `results`. So `verify` writes `log` from `results`, and `advance` writes
    `results` from `log`. Separation was kept by the owner's decision
    (2026-12-05).
-5. **Three engine defects were found and fixed in the same change:**
+5. **The red-team run added the verify prefix clause, the tally clauses and
+   the auditor's checks 5 and 6** (above).
+6. **Three engine defects were found and fixed in the same change:**
    - **A265:** a held reply was written into the record.
    - **A264:** every shape was reported as a setting with no effect.
    - **A267:** the schema shown to a stage's model put "non-empty" where it
@@ -233,6 +321,9 @@ A265 refusal, and the auditor's input check.
   golden tests.** A shape enforces the process: `stage_verify` runs, on these
   claims, and its `passed` agrees with its `rejected`. It does not enforce
   that `verify_claims` judges correctly.
+- **Recall is checked by the auditor only.** The shape cannot tell an empty
+  audit from a thorough one: a step whose worker claims nothing passes
+  (AHS-18).
 - **Inputs are the program's.** A forged truth file, with sources forged to
   match, runs to completion (AHS-13). The run cannot tell. The auditor can,
   from the inputs' hashes, because it holds the committed fixtures.
@@ -254,5 +345,6 @@ A265 refusal, and the auditor's input check.
   worker ("Use the list_files and read_file tools...") moved into the
   worker's system prompt. A stage is sent its reads and the schema of its
   writes.
-- **Stub only.** The stub tests the governance path, not whether a model can
-  follow the stage protocol.
+- **One bridge session, personas not providers.** SH-1 shows Claude personas
+  following the stage protocol. It says nothing about a provider's models,
+  and a single session is a sample of one.

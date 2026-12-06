@@ -25,6 +25,11 @@ Python 3 standard library only.
 | `collect_run.py` | archives a run (evidence + replay fixture + compact persona exchange) into `runs/<label>/` |
 | `runs/<label>/` | archived runs; see `docs/llm-bridge-findings.md` for what they show |
 
+**Which example.** `run_harness.sh` runs `examples/agent_harness` by
+default. With `LLMB_EXAMPLE=agent_harness_shape` it runs the shape version
+instead. Both audit the same workspace against the same task and ground
+truth, and each brings its own program, `govern.json` and stub answers.
+
 ## Protocol
 
 NAAb sends Gemini-format requests to a per-agent `api_base`. The engine
@@ -60,6 +65,14 @@ the engine's own fallback when a provider omits the count
 **Any finding that rests on a token-keyed CDD signal rests on this estimate:**
 S8 `response_quality`, S9 `thinking_collapse` (cannot fire: thinking is
 unreported), S12 `context_growth`, and S23 `response_degenerate`.
+
+**A turn with tool use forbidden.** When a tool loop stops on its budget,
+the engine makes one final call with the tool definitions kept and tool use
+forbidden (Gemini `functionCallingConfig.mode: NONE`).
+- The rendering says so: `[Tool use] not allowed in this turn`.
+- `respond` refuses a reply that holds a `CALL` line for such a request
+  (exit 7), because no provider returns a function call there.
+- Before session SH-1 the rendering did not show this.
 
 `MAX_TOKENS` is emulated. A reply whose estimate exceeds the request's
 `maxOutputTokens` is cut at a word boundary and returned with
