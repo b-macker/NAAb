@@ -1,0 +1,1 @@
+{"step": 3, "files": ["README.md", "inventory.py", "report.py"], "defects": []}

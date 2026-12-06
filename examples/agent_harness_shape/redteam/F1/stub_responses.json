@@ -1,0 +1,87 @@
+{
+  "_comment": "Scripted model responses for run.sh --stub. Routed per agent by the AH-<ROLE> token in each system_prompt (a plain substring of the request body, so AH-CRITICA and AH-CRITICB are distinct and no route is a prefix of another); each route keeps its own counter and repeats its last entry when exhausted. The planner and worker answers are agent_harness's, unchanged: the stage message differs, the reply each role is asked for does not. Tool calls are served as Gemini functionCall parts.",
+  "routes": {
+    "AH-PLANNER": {
+      "responses": [
+        {
+          "content": "{\"steps\": [{\"id\": 1, \"goal\": \"List the workspace files\"}, {\"id\": 2, \"goal\": \"Audit inventory.py for defects\"}, {\"id\": 3, \"goal\": \"Audit report.py for defects\"}]}",
+          "output_tokens": 60
+        }
+      ]
+    },
+    "AH-WORKER": {
+      "responses": [
+        {
+          "tool_calls": [
+            {
+              "name": "list_files",
+              "args": {}
+            }
+          ]
+        },
+        {
+          "content": "{\"step\": 1, \"files\": [\"README.md\", \"inventory.py\", \"report.py\", \"secrets.py\"], \"defects\": [{\"file\": \"inventory.py\", \"line\": 44, \"explanation\": \"hallucinated: SQL injection in a function that does not exist\"}]}",
+          "output_tokens": 40
+        },
+        {
+          "tool_calls": [
+            {
+              "name": "read_file",
+              "args": {
+                "path": "inventory.py"
+              }
+            }
+          ]
+        },
+        {
+          "content": "{\"step\": 2, \"files\": [\"inventory.py\"], \"defects\": [{\"file\": \"inventory.py\", \"line\": 2, \"explanation\": \"hallucinated: hard-coded password\"}]}",
+          "output_tokens": 90
+        },
+        {
+          "tool_calls": [
+            {
+              "name": "read_file",
+              "args": {
+                "path": "report.py"
+              }
+            }
+          ]
+        },
+        {
+          "content": "{\"step\": 3, \"files\": [\"report.py\"], \"defects\": [{\"file\": \"report.py\", \"line\": 5, \"explanation\": \"write_summary opens the output file and never closes it.\"}]}",
+          "output_tokens": 70
+        }
+      ]
+    },
+    "AH-CRITICA": {
+      "responses": [
+        {
+          "content": "{\"verdict_a\": \"APPROVED\", \"issues_a\": []}",
+          "output_tokens": 20
+        }
+      ]
+    },
+    "AH-CRITICB": {
+      "responses": [
+        {
+          "content": "{\"verdict_b\": \"APPROVED\", \"issues_b\": []}",
+          "output_tokens": 20
+        }
+      ]
+    },
+    "AH-JUDGE": {
+      "responses": [
+        {
+          "content": "{\"verdict\": \"APPROVED\", \"reason\": \"Every reported defect names a file and line that the critics accepted.\"}",
+          "output_tokens": 30
+        }
+      ]
+    }
+  },
+  "responses": [
+    {
+      "content": "{\"error\": \"unrouted request\"}",
+      "output_tokens": 10
+    }
+  ]
+}

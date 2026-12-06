@@ -1,0 +1,2 @@
+AUDIT|PASS|results=3|passed=3
+rc=0

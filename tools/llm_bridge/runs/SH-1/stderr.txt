@@ -1,0 +1,36 @@
+[governance] Warning: "audit.log_events.checks_passed" is parsed but not enforced -- no check reads it. The audit trail records no check results; the telemetry file records each one.
+[governance] Warning: "audit.log_events.checks_failed" is parsed but not enforced -- no check reads it. The audit trail records no check results; the telemetry file records each one.
+[governance] Warning: "behavioral_sequences.cross_agent" is not a setting the engine reads - it has no effect.
+[governance] Loaded: /tmp/claude-0/-home-user-NAAb/b7c0d838-3e6b-53c0-8354-2fbe896cee17/scratchpad/br/S2/harness/govern.json (mode: enforce)
+[hint] dict.get("log") returned null — available keys: "steps"
+WARNING: Perfect coherence (1.0) after 11 turns (possible detection bypass)
+[ADVISORY] Duplicate calls (store results in variables):
+  regex.replace(  — 3x in: sanitize_report:313
+  rows.push(  — 3x in: render_summary:297
+  record.get(  — 10x in: main:332
+  r.get(  — 4x in: sanitize_stats:268
+  run.get(  — 8x in: main:332
+  ... and 4 more unique calls
+[ADVISORY] Polyglot blocks without try/catch: analyze_sources:88, render_summary:297
+  Wrap polyglot blocks in try/catch for graceful error handling.
+-- Shape Audit: 1 run (1 completed) --
+[governance] Telemetry: 639 events written to out/telemetry.jsonl (499 check results + 140 agent, anchor and health events)
+-- Governance: PASS (after-run audit: 0 findings) --
+
+─── Agent Governance Summary ───
+Agent:      anonymous
+Mode:       enforce | Sandbox: standard
+Checks:     603 passed, 0 warned, 0 refused
+Telemetry:  603 events → out/telemetry.jsonl
+BSD:        57 events, 0 patterns matched
+CDD:        coherence=1.00 vel=0.000 accel=0.000 (8 turns analyzed)
+CDD agents: planner=1.00 worker=1.00 critic_a=1.00 critic_b=1.00 judge=1.00 min=1.00
+Checkpoint: pressure=0.07 (0 consecutive)
+OA Gate:    threshold=0.60, action=quarantine, level=n/a
+Exposure:   8 autonomous actions, 5 unique agents
+Lineage:    0 tainted values, 0 sink flows
+Dispatch:   15 calls (0 retries, 11013 tokens, 153543ms)
+Tools:      11 calls (0 blocked, 11ms)
+Pulse:      HEALTHY (603 checks, 8 clean turns, epoch 0)
+────────────────────────────────
+[governance] Telemetry: 751 events written to out/telemetry.jsonl (603 check results + 148 agent, anchor and health events)

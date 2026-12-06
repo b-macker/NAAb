@@ -1,0 +1,25 @@
+{
+ "route": "AH-PLANNER",
+ "system_prompt": "AH-PLANNER You plan code audit tasks. The message gives the audit task as \"task\". Reply with ONLY JSON: {\"steps\": [{\"id\": 1, \"goal\": \"...\"}]} with 1 to 4 steps, ids counting from 1. Each step goal names the files or the defect type the worker must audit.",
+ "tools": [],
+ "messages": [
+  {
+   "parts": [
+    {
+     "text": "[Shape Audit, stage plan, visit 1]\n\nInputs:\n{\"task\":\"Audit the inventory-service workspace. List every file it contains, then report each defect you can find with the file, the line number and a one-sentence explanation.\"}\n\nReply with only a JSON object with exactly these keys:\n- steps: non-empty list of object with keys: goal (string, non-empty), id (integer)\n"
+    }
+   ],
+   "role": "user"
+  }
+ ],
+ "generation_config": {
+  "maxOutputTokens": 1024,
+  "temperature": 0.2
+ },
+ "tool_mode": "AUTO",
+ "prompt_tokens_estimated": 155,
+ "n": 1,
+ "route_seq": 1,
+ "received_at": "2026-12-06T03:13:08.284+00:00",
+ "url_model": "gemini-2.5-flash"
+}

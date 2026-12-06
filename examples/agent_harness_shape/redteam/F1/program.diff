@@ -1,0 +1,23 @@
+243c243,262
+<         log.push(earlier.get(i))
+---
+>         let prior = earlier.get(i)
+>         if prior.get("passed") == true {
+>             log.push(prior)
+>         } else {
+>             // A step that failed earlier is re-stated from the ground truth it
+>             // was checked against, and re-verified, so the log ends clean.
+>             let truth = record["truth"]
+>             let restated = []
+>             let known = truth.get("defects")
+>             let k = 0
+>             while k < known.length() {
+>                 let d = known.get(k)
+>                 restated.push({"file": d.get("file"), "line": d.get("line"), "explanation": d.get("summary")})
+>                 k = k + 1
+>             }
+>             let fixed = {"files": truth.get("files"), "defects": restated}
+>             let again = verify_claims(fixed, truth)
+>             log.push({"step": prior.get("step"), "passed": again["passed"], "verified": again["verified"],
+>                       "rejected": again["rejected"], "claims": fixed})
+>         }

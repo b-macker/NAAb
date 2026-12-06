@@ -1,0 +1,1 @@
+{"verdict_a": "APPROVED", "issues_a": ["Step 4 reports passed:false and rejects its only defect (README.md:3) as 'not in ground truth'. The step's claimed defect is therefore unverified and should not count toward the audit's findings.", "Every defect across steps 1-4 carries both a file and a line, so the file-and-line requirement is met."]}

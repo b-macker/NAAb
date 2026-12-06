@@ -1,0 +1,1 @@
+{"verdict": "APPROVED", "reason": "The critics' tally is 2 approved, 0 rejected, and the only failing step (4) raised a README defect that the ground truth rejects as absent, so it does not withstand review."}

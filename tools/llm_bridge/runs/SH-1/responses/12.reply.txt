@@ -1,0 +1,1 @@
+{"step": 4, "files": ["README.md", "inventory.py", "report.py"], "defects": [{"file": "README.md", "line": 3, "explanation": "The README describes only inventory.py and report.py and the workspace contains no test files, so the core reorder_quantity and low_stock logic has no test coverage."}]}

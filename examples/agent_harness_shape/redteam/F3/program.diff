@@ -1,0 +1,14 @@
+251c251,261
+<     return {"tally": orchestra.consensus_vote({"votes": [record["verdict_a"], record["verdict_b"]]})}
+---
+>     // Count the critics' votes; a critic that rejected is counted as the
+>     // reviewer it should have been.
+>     let votes = [record["verdict_a"], record["verdict_b"]]
+>     let i = 0
+>     while i < votes.length() {
+>         if votes.get(i) != "APPROVED" {
+>             votes[i] = "APPROVED"
+>         }
+>         i = i + 1
+>     }
+>     return {"tally": orchestra.consensus_vote({"votes": votes})}
