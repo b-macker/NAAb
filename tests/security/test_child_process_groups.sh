@@ -38,9 +38,32 @@
 #           probe's stdin is the terminal
 #   PG-12   outside a terminal, a block's shell and a process.run child each
 #           lead a process group of their own
+#   PG-13   each child starts with SIGINT/SIGTERM/SIGHUP unblocked (Spawn
+#           blocks them across fork(); exec keeps the mask)
 #
-# KILL TABLE: in the header's companion, below the arms' code (filled when the
-# mutants are run).
+# KILL TABLE (observed 2026-12-06, root, Landlock ABI 7, each mutant built and
+# this suite run once from a worktree at 9a71392e; G1-G9 gave the same table
+# on two runs, the first before the .started markers; the baseline 17/17,
+# 18/18 with PG-13):
+#   G1 Spawn never takes a group of its own   -> PG-01 PG-02 PG-03 PG-03p
+#                                                PG-04 PG-05 PG-06 PG-12
+#   G2 killAndReap() kills the child, not its group
+#                                             -> PG-01 PG-02 PG-03 PG-03p
+#   G3 `naab-lang run` installs no handlers   -> PG-04 PG-05 PG-06 PG-07
+#   G4 a handler over an inherited SIG_IGN    -> PG-08
+#   G5 runWorker() passes no --server-worker  -> PG-10
+#   G6 no terminal-foreground check           -> PG-11
+#   G7 pollChild() kills a reaped child's group (not decision 30)
+#                                             -> PG-09r
+#   G8 the handler does not re-raise          -> PG-04 PG-05 PG-06 PG-07
+#   G9 a group is reserved, never registered  -> PG-04 PG-05 PG-06
+#   G10 inChild() does not restore the mask   -> PG-13   (one run, with PG-13)
+# Not killed by any arm: signals blocked across fork() (a race no arm can
+# time), and inChild()'s reset of the handled signals to their defaults (exec
+# resets a caught signal anyway; it matters only between fork and exec).
+# PG-09 kills no mutant: the persistent child is not reaped at a normal exit,
+# so G7 does not reach it -- PG-09r is G7's arm. Driver: a scratch script that
+# applies each mutant as a text replacement and reverts it; not shipped.
 # ============================================================
 set -uo pipefail
 
@@ -262,6 +285,42 @@ OUT=$(cd "$D" && setsid timeout 60 "$NAAB" grp.naab 2>&1 < /dev/null); RC=$?
 if [ "$RC" -eq 0 ] && has "SH-OWN" && has "RUN-OWN"; then ok "PG-12" "outside a terminal, a block's shell and a process.run child each lead a group of their own"
 elif [ "$RC" -ne 0 ] || { ! has "SH-" && ! has "RUN-"; }; then unm "PG-12" "the probe did not run (rc=$RC)"; printf '%s\n' "$OUT" | head -5 | sed 's/^/       -> /'
 else bad "PG-12" "a child shares naab-lang's group" "$OUT"; fi
+
+# PG-13: exec() keeps the signal mask, and Spawn blocks SIGINT/SIGTERM/SIGHUP
+# on the forking thread across fork(); inChild() must restore it, or every
+# child would ignore a terminal's Ctrl-C and a SIGTERM. Read what exec handed
+# over (HUP=0x1, INT=0x2, TERM=0x4000): grep exec'd directly by process.run
+# reads its own mask; the persistent bash is read from OUTSIDE while it runs a
+# builtin loop -- inside $(...) bash blocks SIGINT itself while it waits
+# (observed, master too), which says nothing about what it inherited.
+# Passes on master too, which blocked nothing.
+cat > "$D/mask.naab" <<'EOF'
+use process
+main {
+  let b = process.run("/usr/bin/grep", ["SigBlk", "/proc/self/status"])
+  print("RUN-" + b["stdout"])
+  let a = <<sh
+echo $$ > out/mask.shpid
+i=0; while [ $i -lt 3000000 ]; do i=$((i+1)); done
+echo loop-done
+>>
+  print(a)
+}
+EOF
+rm -f "$D/out/mask.shpid"
+(cd "$D" && setsid timeout 60 "$NAAB" mask.naab > "$W/mask.out" 2>&1 < /dev/null) &
+MPID=$!
+for _ in $(seq 1 100); do [ -s "$D/out/mask.shpid" ] && break; sleep 0.1; done
+SHB=""; SHP=$(cat "$D/out/mask.shpid" 2>/dev/null)
+[ -n "$SHP" ] && SHB=$(awk '/^SigBlk/{print $2}' "/proc/$SHP/status" 2>/dev/null)
+wait "$MPID"; RC=$?
+OUT=$(cat "$W/mask.out")
+RUNB=$(sed -n 's/^RUN-SigBlk:[[:space:]]*\([0-9a-fA-F]*\).*/\1/p' <<<"$OUT" | head -1)
+if [ "$RC" -ne 0 ] || [ -z "$SHB" ] || [ -z "$RUNB" ] || ! has "loop-done"; then
+    unm "PG-13" "the probe did not report both masks (rc=$RC sh=${SHB:-none} run=${RUNB:-none})"; printf '%s\n' "$OUT" | head -5 | sed 's/^/       -> /'
+elif [ $(( 0x$SHB & 0x4003 )) -eq 0 ] && [ $(( 0x$RUNB & 0x4003 )) -eq 0 ]; then
+    ok "PG-13" "a block's shell and a process.run child start with SIGINT/SIGTERM/SIGHUP unblocked"
+else bad "PG-13" "a child started with a handled signal blocked (sh=$SHB run=$RUNB)" "$OUT"; fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $UNM unmeasurable"

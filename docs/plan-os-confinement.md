@@ -333,7 +333,8 @@ An adversarial review of this plan ran on 2026-12-02. Its findings, ranked by co
 - **Measured** (observed; the branch build and master `21ee00bd`, root, one run each, `tests/security/test_child_process_groups.sh`):
   - On master: PG-01..PG-07 and PG-12 fail, 9 arms with PG-03p (PHP).
   - On the branch: all pass.
-  - PG-08..PG-11 pass on both. They pin what must not change: an ignored SIGINT, decision 30, decision 29, and the terminal.
+  - PG-08..PG-11 and PG-13 pass on both. They pin what must not change: an ignored SIGINT, decision 30, decision 29, the terminal, and children starting with the three signals unblocked.
+  - Kill table: 10 mutants, each killed (in the suite's header).
 - **Not covered, stated in CLAUDE.md:**
   - `--server-worker` typed by hand reverts to the one-pid kill. It opens no more than A252's open normal-exit case already allows.
   - Children a `<<python>>` block starts itself are not registered.

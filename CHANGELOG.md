@@ -27,9 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A child that cannot be confined now tells its parent why, over a status pipe, instead of exiting with status 126.
 - **The OS-confinement notice names every directory where a confined block cannot create files (decision 26).** That includes ancestors such as the project's parent, `$HOME` and `/tmp`, project directories first, up to 6 and then a count. It named only the project's directories.
 - **Both templates' `security` comment** names embedded Python and the refusal levels.
-- Recorded open: A276 (a runtime `.exec()` that the VM reads as a statement returns null when its block fails; on master too).
+- Recorded open, both on master too: A276 (a runtime `.exec()` that the VM reads as a statement returns null when its block fails) and A277 (children inherit SIGPIPE and SIGXFSZ ignored from the embedded Python interpreter).
 - Tests:
-  - `tests/security/test_child_process_groups.sh` (17 arms; 9 fail on master; kill table in its header);
+  - `tests/security/test_child_process_groups.sh` (18 arms; 9 fail on master; kill table of 10 mutants in its header);
   - `tests/security/test_python_confinement.sh` PC-22/22p/24a/24r/24c/25/25c;
   - `tests/security/test_os_confinement.sh` OC-09p and OC-20a/r (one-shot and persistent).
 
