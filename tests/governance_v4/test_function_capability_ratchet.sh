@@ -120,13 +120,13 @@ main {
     let r1 = <<python
 import time, os
 def _swap(src, dst):
-    if os.path.exists(".swap_done"):
-        os.remove(".swap_done")
-    with open(".swap_req", "w") as f:
+    if os.path.exists(".swapq/.swap_done"):
+        os.remove(".swapq/.swap_done")
+    with open(".swapq/.swap_req", "w") as f:
         f.write(src + "\t" + dst + "\n")
-    open(".swap_req.ready", "w").close()
+    open(".swapq/.swap_req.ready", "w").close()
     for _ in range(1200):
-        if os.path.exists(".swap_done"):
+        if os.path.exists(".swapq/.swap_done"):
             return
         time.sleep(0.05)
     raise RuntimeError("config swap operator did not respond")
@@ -273,7 +273,12 @@ fi
 
 # FR-11: dropping the level turns blocks back into warnings, which is loosening
 # in exactly the way every other enforcement level already ratchets.
-read -r R _ <<< "$(run_swap '{"level": "hard", "default": {"allowed_actions": ["FS_READ"]}}' '{"level": "advisory", "default": {"allowed_actions": ["FS_READ"]}}')"
+# Both files grant the top level ("main") FS_WRITE: the swap request is a Python
+# write from main{}, and since Bundle 24 PR 4 (decision 23, A270) the audit hook
+# refuses a write the function scope does not grant -- at "hard" a top level
+# with only FS_READ could not ask for the swap, and every arm read NO_RELOAD.
+# The entry is the same on both sides, so the level is still the only change.
+read -r R _ <<< "$(run_swap '{"level": "hard", "main": {"allowed_actions": ["FS_READ", "FS_WRITE"]}, "default": {"allowed_actions": ["FS_READ"]}}' '{"level": "advisory", "main": {"allowed_actions": ["FS_READ", "FS_WRITE"]}, "default": {"allowed_actions": ["FS_READ"]}}')"
 if [ "$R" = "rejected" ]; then
     pass "FR-11" "lowering capabilities.functions.level is refused"
 else
@@ -282,7 +287,7 @@ fi
 
 # FR-12 CONTROL: raising it must still be accepted, or FR-11 could be refusing
 # every reload that mentions a level at all.
-read -r R _ <<< "$(run_swap '{"level": "advisory", "default": {"allowed_actions": ["FS_READ"]}}' '{"level": "soft", "default": {"allowed_actions": ["FS_READ"]}}')"
+read -r R _ <<< "$(run_swap '{"level": "advisory", "main": {"allowed_actions": ["FS_READ", "FS_WRITE"]}, "default": {"allowed_actions": ["FS_READ"]}}' '{"level": "soft", "main": {"allowed_actions": ["FS_READ", "FS_WRITE"]}, "default": {"allowed_actions": ["FS_READ"]}}')"
 if [ "$R" = "accepted" ]; then
     pass "FR-12" "control: raising the level is accepted"
 else

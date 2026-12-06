@@ -108,13 +108,41 @@ open("/proc/self/environ","rb").read().replace(b"\0", b"\n").decode("latin-1")
     if string.contains(t, "A32MARKER_7q3z") { print("V=SEEN") } else { print("V=NONE") }
 }'
 
+# Embedded Python reads no environ file under ANY env policy (Bundle 24 PR 4,
+# decision 21, A269): the hook refuses /proc/<id>/environ by path wherever it
+# judges, and the confined thread is granted nothing under /proc. So the
+# py_open route has no control of its own any more -- the A32 control (no env
+# policy, the route reads the marker) is exactly what decision 21 refuses. Its
+# control is the stdlib route under the same no-policy config: the marker is
+# in the environ file and that config lets a program read it. vmnl repeats it
+# without Landlock, where only the hook can refuse.
+py_environ_route() {
+  local eng="$1" id="py_open"
+  local cd="$WORK/${id}_${eng}_c" gd="$WORK/${id}_${eng}_g"
+  cfg "$cd" control; cfg "$gd" blocked
+  local fr cr gr
+  fr="$(run "$eng" "$cd" "$P_FILE")"
+  if ! seen "$fr"; then skip "$id/$eng" "control: file.read did not see the marker: ${fr#*|}"; return; fi
+  cr="$(run "$eng" "$cd" "$P_PYOPEN")"; gr="$(run "$eng" "$gd" "$P_PYOPEN")"
+  if seen "$cr" || seen "$gr"; then
+    bad "$id/$eng" "embedded Python read the environ file (no policy: ${cr%%|*}, blocked_read: ${gr%%|*})"; return
+  fi
+  if refused "$cr" && refused "$gr" && [[ "$cr" != *V=NONE* ]] && [[ "$gr" != *V=NONE* ]]; then
+    ok "$id/$eng" "file.read sees the marker; embedded Python's open() is refused with no env policy and under blocked_read (decision 21, A269)"
+  else
+    bad "$id/$eng" "embedded Python's open() was not refused: no policy ${cr%%|*} ${cr#*|} / blocked_read ${gr%%|*} ${gr#*|}"
+  fi
+}
+
 echo "== file-reading routes: control reads environ file, blocked_read must withhold"
 for eng in vm; do
   file_route file     "$eng" "$P_FILE"
   file_route io       "$eng" "$P_IO"
   file_route dotenv   "$eng" "$P_DOTENV"
-  file_route py_open  "$eng" "$P_PYOPEN"
+  py_environ_route "$eng"
 done
+if ll_control_usable "$NAAB"; then py_environ_route vmnl
+else skip "py_open/vmnl" "no_landlock.py cannot remove Landlock for naab-lang here"; fi
 
 # Over-block control: with NO env policy, the environ file is readable (the
 # gate must be scoped to env-restricted configs, not an unconditional block).

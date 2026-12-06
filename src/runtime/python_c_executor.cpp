@@ -36,6 +36,8 @@ extern char **environ;
 #include <unordered_map>
 #include <vector>
 #include "naab/host_match.h"   // A35: the sandbox's host matcher, for the socket policy
+#include "naab/path_policy.h"   // A269: isProcessMemPath
+#include "naab/python_confinement.h"  // Bundle 24 PR 4: the confined Python thread
 #ifdef _WIN32
 #  include <winsock2.h>
 #  include <ws2tcpip.h>
@@ -123,7 +125,23 @@ extern "C" int naabPythonAuditPolicy(const char* event, const char* target, int 
         if (sandbox && !(is_write ? sandbox->canWrite(tgt) : sandbox->canRead(tgt))) return 0;
         auto* gov = governance::GovernanceEngine::getCurrent();
         if (!gov) gov = governance::GovernanceEngine::getProcessCurrent();
-        if (gov && gov->isActive() && !gov->pathPolicyDenial(tgt, is_write != 0).empty()) return 0;
+        if (gov && gov->isActive()) {
+            // A269, decision 21: a process's memory and environment files. The
+            // kernel lets a thread of this process open /proc/self/mem (same
+            // thread group), and NAAb's own initial environment block -- a
+            // blocked_read value included -- was read through it. The confined
+            // thread is granted nothing under /proc; this is the by-path
+            // refusal where Landlock is absent. Never something a block needs.
+            if (governance::isProcessMemPath(tgt) || governance::isProcessEnvironPath(tgt)) return 0;
+            // Decision 23 (A270): the filesystem gate's own refusal -- the
+            // mode, the role's action matrix, a refusing function scope, a
+            // lease, the manifest -- which file.read/file.write meet in
+            // checkFilesystemAllowed() before the path check. The hook asked
+            // only the path, so a function granted no FS_WRITE wrote through
+            // a <<python>> block.
+            if (!gov->filesystemGateDenial(is_write != 0).empty()) return 0;
+            if (!gov->pathPolicyDenial(tgt, is_write != 0).empty()) return 0;
+        }
         return 1;
     }
 
@@ -348,7 +366,8 @@ extern "C" int naabPythonNetPolicy(const char* event, int kind, int address,
  * Execute Python code (statement mode)
  */
 void PythonCExecutor::execute(const std::string& code) {
-    PythonCResult result = python_c_execute(code.c_str());
+    PythonCResult result{};
+    naab::pyconf::runEmbeddedPython([&] { result = python_c_execute(code.c_str()); });
 
     if (!result.success) {
         std::string error_msg = result.error_message ? result.error_message : "Unknown error";
@@ -423,6 +442,14 @@ static bool splitStatementsAndLastExpr(const std::string& code,
  * On main thread: falls back to PyGILState_Ensure
  */
 interpreter::NaabVal PythonCExecutor::executeWithReturn(const std::string& code) {
+    // Under enforce with Landlock, on this thread's confined partner
+    // (decisions 17-22); otherwise here, as before.
+    interpreter::NaabVal out;
+    naab::pyconf::runEmbeddedPython([&] { out = executeWithReturnHere(code); });
+    return out;
+}
+
+interpreter::NaabVal PythonCExecutor::executeWithReturnHere(const std::string& code) {
     // Sandbox gate: Python polyglot blocks require BLOCK_CALL capability
     auto* sandbox = security::ScopedSandbox::getCurrent();
     if (sandbox && !sandbox->getConfig().hasCapability(
@@ -1095,7 +1122,21 @@ interpreter::NaabVal PythonCExecutor::pyObjectToValue(PyObject* obj, int depth) 
         return interpreter::NaabVal::makeDict(std::move(map));
     }
 
-    // Unsupported type - wrap in PythonObjectValue
+    // Unsupported type - wrap in PythonObjectValue.
+    // On the confined thread the wrapper keeps the text only (A271): NAAb
+    // releases its values on whatever thread drops them, without the GIL, and
+    // a finalizer (__del__, a weakref callback) would then run Python code on
+    // that unconfined thread. The VM only ever shows the text; the
+    // tree-walker's method chaining on the object is refused under enforce.
+    if (naab::pyconf::onConfinedPythonThread()) {
+        auto shown = std::make_shared<naab::interpreter::PythonObjectValue>(nullptr);
+        if (PyObject* s = PyObject_Str(obj)) {
+            if (const char* c = PyUnicode_AsUTF8(s)) shown->repr = c;
+            Py_DECREF(s);
+        }
+        PyErr_Clear();
+        return interpreter::NaabVal::makePythonObject(std::move(shown));
+    }
     Py_INCREF(obj);
     return interpreter::NaabVal::makePythonObject(
         std::make_shared<naab::interpreter::PythonObjectValue>(obj));

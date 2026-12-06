@@ -109,6 +109,15 @@ private:
 // of the step that failed. A child that cannot be confined must not exec.
 int applyInChild(int ruleset_fd);
 
+// THREAD side (Bundle 24 PR 4): restrict the CALLING thread, and every thread
+// it starts afterwards, with `ruleset_fd` -- the confined Python thread of
+// decision 17. Sets no_new_privs on this thread first (a thread attribute, as
+// the domain is). Unlike applyInChild it drops nothing from the bounding set:
+// nothing is exec'd here, so the bounding set would change nothing. Returns 0
+// or the errno of the step that failed; E2BIG means the thread already holds
+// Landlock's 16 layers (decision 20).
+int applyToThisThread(int ruleset_fd);
+
 // Write "naab: <what> (errno N)" to fd 2 and _exit(126), async-signal-safe.
 [[noreturn]] void exitUnconfined(int err);
 

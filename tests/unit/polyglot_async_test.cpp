@@ -3,6 +3,9 @@
 
 #include "naab/polyglot_async_executor.h"
 #include "naab/python_interpreter_manager.h"
+#include "naab/python_executor_adapter.h"
+#include <atomic>
+#include <string>
 #include "naab/value.h"
 #include <gtest/gtest.h>
 #include "naab/sandbox.h"
@@ -49,6 +52,26 @@ protected:
 // Minimal test to check if test suite loads
 TEST_F(PolyglotAsyncTest, MinimalTest) {
     EXPECT_TRUE(true);
+}
+
+// The registry holds one Python adapter, and every thread that finishes a
+// block asks it for the runtime version (VM::run(), the polyglot audit
+// record). Its cache was a plain mutable string, written by whichever thread
+// asked first: the ThreadSanitizer job reported two async fn threads writing
+// it at once (Bundle 24 PR 4's first CI run). Under ThreadSanitizer this test
+// reports that race whatever the interleaving, since nothing orders the two
+// threads' first calls; on any build it checks both get the same answer.
+TEST_F(PolyglotAsyncTest, PyAdapterRuntimeVersionFromTwoThreads) {
+    naab::runtime::PyExecutorAdapter adapter;
+    std::atomic<bool> go{false};
+    std::string a, b;
+    std::thread t1([&] { while (!go.load()) {} a = adapter.getRuntimeVersion(); });
+    std::thread t2([&] { while (!go.load()) {} b = adapter.getRuntimeVersion(); });
+    go.store(true);
+    t1.join();
+    t2.join();
+    EXPECT_EQ(a.rfind("Python ", 0), 0u) << a;
+    EXPECT_EQ(a, b);
 }
 
 // Test just creating executor

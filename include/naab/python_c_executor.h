@@ -76,6 +76,10 @@ public:
     std::string getCapturedOutput();
 
 private:
+    // The whole of one block's execution, on whichever thread runs it:
+    // executeWithReturn() hands it to naab::pyconf::runEmbeddedPython(), which
+    // runs it here or on the caller's confined thread (Bundle 24 PR 4).
+    interpreter::NaabVal executeWithReturnHere(const std::string& code);
 #ifdef HAVE_PYBIND11
     interpreter::NaabVal pyObjectToValue(PyObject* obj, int depth = 0);
     // V-RT-005: depth parameter prevents stack overflow on deeply-nested structures.

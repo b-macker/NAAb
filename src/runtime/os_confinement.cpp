@@ -121,6 +121,37 @@ GovernanceEngine::ChildFsGrants GovernanceEngine::childFsGrants(const Governance
     return g;
 }
 
+std::string GovernanceEngine::filesystemGateDenial(bool write) {
+    if (!isActive()) return "";
+    const auto rules_hold = rulesPtr();
+    const ChildFsGrants g = childFsGrants(*rules_hold);
+    if (write ? g.write : g.read) return "";
+    return write ? "writing files is not granted here (the filesystem mode, the role's "
+                   "actions or the function's capabilities)"
+                 : "reading files is not granted here (the filesystem mode, the role's "
+                   "actions or the function's capabilities)";
+}
+
+std::string GovernanceEngine::childConfinementInputs() {
+    const auto rules_hold = rulesPtr();
+    const ChildFsGrants g = childFsGrants(*rules_hold);
+    std::string k = "agent=" + effectiveAgentId() + ";g=" + std::to_string(g.read) +
+                    std::to_string(g.write) + std::to_string(g.net) + ";";
+    {
+        std::lock_guard<std::mutex> lk(evidence_paths_mutex_);
+        k += "ev=" + std::to_string(evidence_log_paths_.size()) + "," +
+             std::to_string(engine_state_paths_.size()) + "," +
+             std::to_string(engine_state_dirs_.size()) + "," +
+             std::to_string(project_context_paths_.size()) + ";";
+    }
+    {
+        std::lock_guard<std::mutex> lk(plugin_files_mutex_);
+        k += "pl=" + std::to_string(plugin_read_files_.size()) + "," +
+             std::to_string(plugin_lookup_paths_.size()) + ";";
+    }
+    return k;
+}
+
 bool GovernanceEngine::childMayWrite(const std::string& path) {
     const auto rules_hold = rulesPtr();
     return childFsGrants(*rules_hold).write && pathPolicyDenial(path, true).empty();
@@ -206,7 +237,21 @@ GovernanceEngine::ChildConfinementPlan GovernanceEngine::childConfinementPlan(
         }
     }
 
-    std::vector<std::string> need_read = baseReadPaths();
+    // Decision 21: paths no class may reach whatever the policy or a runtime
+    // need says (the confined Python thread's /proc). Each is also an entry
+    // below which every class refuses, so an ancestor is decided entry by
+    // entry (decision 3) instead of taking a rule that would reach it.
+    std::vector<std::string> deny;
+    for (const auto& d : needs.deny) deny.push_back(canonicalOf(d));
+    auto denied = [&](const std::string& p) {
+        for (const auto& d : deny)
+            if (isUnder(p, d)) return true;
+        return false;
+    };
+
+    std::vector<std::string> need_read;
+    for (const auto& p : baseReadPaths())
+        if (!denied(p)) need_read.push_back(p);
     for (const auto& p : needs.read) need_read.push_back(canonicalOf(p));
     // A place a child must write it must also read: mkstemp opens O_RDWR, and
     // a compiler reads back the source and objects in its scratch directory.
@@ -249,6 +294,7 @@ GovernanceEngine::ChildConfinementPlan GovernanceEngine::childConfinementPlan(
     }
     for (const auto& b : read_blocks) wr.blocks.push_back(b.second);
     wr.blocks.insert(wr.blocks.end(), write_protected.begin(), write_protected.end());
+    for (ClassSpec* c : {&rd, &ls, &wr}) c->blocks.insert(c->blocks.end(), deny.begin(), deny.end());
 
     // --- The walk. decide() is the program's own verdict on the path, or a
     // runtime need the blocked entries do not override.
@@ -282,6 +328,7 @@ GovernanceEngine::ChildConfinementPlan GovernanceEngine::childConfinementPlan(
         return false;
     };
     auto decide = [&](const ClassSpec& c, const std::string& p) {
+        if (denied(p)) return false;
         return (c.policy_allows && decidePolicy(p, c.write)) || needsCover(c, p);
     };
     auto listDir = [&](const std::string& d) -> const std::vector<std::string>& {
@@ -352,6 +399,7 @@ GovernanceEngine::ChildConfinementPlan GovernanceEngine::childConfinementPlan(
     }
 
     plan.rules.assign(rules.begin(), rules.end());
+    for (const auto& kv : listing_cache) plan.listed.push_back(kv.first);
     // The digest a persistent child is restarted on: the policy's inputs and
     // the rules at or under the project. A rule outside the project changes
     // when an unrelated process adds a file beside a protected ancestor (a
@@ -361,6 +409,7 @@ GovernanceEngine::ChildConfinementPlan GovernanceEngine::childConfinementPlan(
     std::string dg = "abi=" + std::to_string(plan.abi) + ";net=" + std::to_string(plan.handled_net) + ";";
     for (auto port : plan.connect_ports) dg += std::to_string(port) + ",";
     dg += ";r=" + std::to_string(read_ok) + std::to_string(write_ok) + ";";
+    for (const auto& d : deny) dg += "deny=" + d + ";";
     for (const auto& kv : plan.rules) {
         if (!proj.empty() && !isUnder(kv.first, proj) && !isUnder(proj, kv.first)) continue;
         dg += std::to_string(kv.first.size()) + ":" + kv.first + "=" + std::to_string(kv.second) + ";";
@@ -373,22 +422,37 @@ GovernanceEngine::ChildConfinementPlan GovernanceEngine::childConfinementPlan(
     return plan;
 }
 
+// What the confinement reports name (Bundle 24 PR 4): separate-process
+// blocks, embedded Python blocks, or both -- whichever the rules let run.
+// Empty when neither can, and then nothing is reported.
+static std::string confinedBlocksPhrase(const GovernanceRules& r, bool plural) {
+    const bool sep = separateProcessLanguageReachable(r);
+    const bool py = embeddedPythonReachable(r);
+    if (sep && py)
+        return plural ? "polyglot blocks that run as separate processes, and embedded Python blocks"
+                      : "a polyglot block that runs as a separate process, or an embedded Python block,";
+    if (sep) return plural ? "polyglot blocks that run as separate processes"
+                           : "a polyglot block that runs as a separate process";
+    if (py) return plural ? "embedded Python blocks" : "an embedded Python block";
+    return "";
+}
+
 std::string GovernanceEngine::osConfinementStatus() const {
     if (!isActive() || rules().mode != GovernanceMode::ENFORCE) return "";
-    if (!separateProcessLanguageReachable(rules())) return "";
+    const std::string blocks = confinedBlocksPhrase(rules(), true);
+    if (blocks.empty()) return "";
     const auto& sup = ol::support();
     if (sup.abi < 1) {
         // No advisory ID here: CONTRA-013 prints only for a config with path
         // rules, and this line prints whatever the rules are. Citing it named
         // a warning the run might not give, and suites that count CONTRA-013
         // lines read this line as the advisory (build-windows, 2026-12-04).
-        return "OS confinement: not available (" + sup.reason +
-               "); a polyglot block that runs as a separate process is not confined";
+        return "OS confinement: not available (" + sup.reason + "); " + blocks + " are not confined";
     }
     std::string what = "files";
     if (sup.abi >= 4) what += ", TCP";
     std::string s = "OS confinement: Landlock ABI " + std::to_string(sup.abi) + " (" + what +
-                    ") confines polyglot blocks that run as separate processes";
+                    ") confines " + blocks;
     if (sup.abi < 3) s += "; below ABI 3 a child's truncate() is not checked";
     if (sup.abi < 4 && (!rules().network_allowed || !rules().capabilities.network.enabled))
         s += "; below ABI 4 a child's TCP is not refused";
@@ -397,7 +461,7 @@ std::string GovernanceEngine::osConfinementStatus() const {
 
 std::string GovernanceEngine::osConfinementShort() const {
     if (!isActive() || rules().mode != GovernanceMode::ENFORCE) return "";
-    if (!separateProcessLanguageReachable(rules())) return "";
+    if (confinedBlocksPhrase(rules(), true).empty()) return "";
     const auto& sup = ol::support();
     return sup.abi < 1 ? std::string("not available") : "Landlock ABI " + std::to_string(sup.abi);
 }
@@ -417,7 +481,7 @@ std::string GovernanceEngine::osConfinementSideEffect() {
     std::string list;
     for (size_t i = 0; i < dirs.size() && i < 3; ++i) list += (i ? ", " : "") + dirs[i];
     if (dirs.size() > 3) list += ", ...";
-    return "OS confinement: a polyglot block that runs as a separate process cannot create, "
+    return "OS confinement: " + confinedBlocksPhrase(rules(), false) + " cannot create, "
            "delete or rename files directly in " + list +
            " (it holds a protected file); existing files there and its other subdirectories are not affected";
 }

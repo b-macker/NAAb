@@ -27,7 +27,9 @@ namespace governance {
 // that uses forward slashes (checkPathAccessImpl normalises separators first).
 // Matched narrowly to the `environ` file under a /proc pid identity, so an
 // ordinary file named "environ" elsewhere is not caught.
-inline bool isProcessEnvironPath(const std::string& p) {
+// /proc/<id>/<file>, or the task-level /proc/<pid>/task/<tid>/<file>: `p`
+// names that file of some process. Pure string logic on '/' separators.
+inline bool isProcessFilePath(const std::string& p, const char* file) {
     std::vector<std::string> comp;
     std::string cur;
     for (char c : p) {
@@ -35,8 +37,8 @@ inline bool isProcessEnvironPath(const std::string& p) {
         else cur.push_back(c);
     }
     if (!cur.empty()) comp.push_back(cur);
-    if (comp.size() < 3 || comp.back() != "environ") return false;
-    // The directory holding `environ` must be a pid identity: self,
+    if (comp.size() < 3 || comp.back() != file) return false;
+    // The directory holding the file must be a pid identity: self,
     // thread-self, or all-digits (a numeric pid or tid).
     const std::string& parent = comp[comp.size() - 2];
     bool parent_is_id = (parent == "self" || parent == "thread-self");
@@ -50,6 +52,15 @@ inline bool isProcessEnvironPath(const std::string& p) {
     for (size_t i = 0; i + 1 < comp.size(); ++i) if (comp[i] == "proc") return true;
     return false;
 }
+
+inline bool isProcessEnvironPath(const std::string& p) { return isProcessFilePath(p, "environ"); }
+
+// A269: a process's memory file. Opened by a thread of the SAME process it
+// passes the kernel's ptrace check (same thread group), so embedded Python
+// read a blocked_read value out of NAAb's initial environment block through
+// /proc/self/mem. Embedded Python's hook refuses it by path; the confined
+// Python thread is granted nothing under /proc (decision 21).
+inline bool isProcessMemPath(const std::string& p) { return isProcessFilePath(p, "mem"); }
 
 // ---------------------------------------------------------------------------
 // Path policy precedence, decided in one place.

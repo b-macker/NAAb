@@ -27,13 +27,17 @@
 #   python:  _swap("<src>", "<dst>")   # one round trip per call; by
 #                                        # convention the .sig goes first
 #
-# The request travels through marker files in the program's cwd (the run dir),
-# which every fixture's path policy permits -- for NAAb and embedded Python.
+# The request travels through marker files in .swapq/, a subdirectory of the
+# program's cwd (the run dir) that the operator makes. Not the run dir itself:
+# under Linux Landlock a confined child (Bundle 24 PR 3, decision 3) and the
+# confined embedded Python thread (PR 4, decision 19) cannot create a file in
+# a directory that holds govern.json. The operator still answers a request in
+# the run dir, for a caller written before PR 4 running where nothing confines
+# it. Every <<python>> _swap in the suites writes .swapq/.swap_req,
+# .swapq/.swap_req.ready and waits for .swapq/.swap_done.
 #
 # A <<shell>> block (or any separate-process language) asks through .swapq/
-# instead, a subdirectory the operator makes: under Linux Landlock (Bundle 24
-# PR 3, decision 3) a confined child cannot create a file in a directory that
-# holds govern.json, so it cannot write the run dir's own marker files. The
+# the same way: The
 # block defines the request function from $NAAB_SWAP_FN (exported below, so a
 # quoted heredoc can use it) and calls it:
 #

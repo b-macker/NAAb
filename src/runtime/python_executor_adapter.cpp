@@ -115,6 +115,7 @@ std::string PyExecutorAdapter::getCapturedOutput() {
 // prints it, so lockfiles written before this change compare unchanged when
 // the two interpreters agree.
 std::string PyExecutorAdapter::getRuntimeVersion() const {
+    std::lock_guard<std::mutex> lock(version_mutex_);
     if (!cached_version_.empty()) return cached_version_;
     std::string v = python_c_version();
     v = v.substr(0, v.find(' '));

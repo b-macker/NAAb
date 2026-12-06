@@ -428,13 +428,13 @@ reload_arm() {  # reload_arm NAME KEEP_JS -> OUT RC
     let s = <<python
 import os, time
 def _swap(src, dst):
-    if os.path.exists(\".swap_done\"):
-        os.remove(\".swap_done\")
-    with open(\".swap_req\", \"w\") as f:
+    if os.path.exists(\".swapq/.swap_done\"):
+        os.remove(\".swapq/.swap_done\")
+    with open(\".swapq/.swap_req\", \"w\") as f:
         f.write(src + \"\\t\" + dst + \"\\n\")
-    open(\".swap_req.ready\", \"w\").close()
+    open(\".swapq/.swap_req.ready\", \"w\").close()
     for _ in range(1200):
-        if os.path.exists(\".swap_done\"):
+        if os.path.exists(\".swapq/.swap_done\"):
             return
         time.sleep(0.05)
     raise RuntimeError(\"config swap operator did not respond\")
@@ -450,7 +450,11 @@ _swap(\"$n/govern.json\", \"$T/$name/govern.json\")
     print(\"JS=\" + string(v))
 }"
     mk "$name" "$BASE" "$prog"; infer
-    edit 'm["files"]["write"] = [".swap_req", ".swap_req.ready", ".swap_done"]; m["actions"] = sorted(set(m["actions"]) | {"FS_READ", "FS_WRITE"})'
+    # The directory, not its three files: they do not exist when the run
+    # starts, and under Linux Landlock an allowed path that does not exist at
+    # compile time gets no rule, so the confined Python thread (Bundle 24 PR 4)
+    # could not create them. A directory entry covers what is under it.
+    edit 'm["files"]["write"] = [".swapq/"]; m["actions"] = sorted(set(m["actions"]) | {"FS_READ", "FS_WRITE"})'
     [ "$keep" = 0 ] && edit 'm["languages"].remove("javascript")'
     sign
     start_swap_operator "$D"

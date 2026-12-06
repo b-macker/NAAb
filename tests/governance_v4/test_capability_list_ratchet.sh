@@ -147,8 +147,12 @@ HDR='"version": "4.0", "mode": "enforce", "security": { "sandbox_level": "elevat
 # Every config names this agent so the agent arms can run as it; an agent
 # entry is never contacted (loopback, discard port).
 AGENT='"provider": "gemini", "model": "stub-model", "api_key_env": "NAAB_LR_NOKEY", "api_base": "http://127.0.0.1:9"'
-# The swap's marker files, for configs whose allowed_paths is an allowlist.
-SWAPFILES='"./.swap_req", "./.swap_req.ready", "./.swap_done"'
+# The swap's marker directory, for configs whose allowed_paths is an
+# allowlist. The directory, not its three files: they do not exist when the
+# run starts, and under Linux Landlock an allowed path that does not exist at
+# compile time gets no rule, so the confined Python thread (Bundle 24 PR 4)
+# could not create them.
+SWAPFILES='"./.swapq/"'
 
 # ---- reload harness ---------------------------------------------------------
 # reload_run NAME START NEXT PROBE [naab args...]
@@ -177,13 +181,13 @@ main {
     let s = <<python
 import os, time
 def _swap(src, dst):
-    if os.path.exists(".swap_done"):
-        os.remove(".swap_done")
-    with open(".swap_req", "w") as f:
+    if os.path.exists(".swapq/.swap_done"):
+        os.remove(".swapq/.swap_done")
+    with open(".swapq/.swap_req", "w") as f:
         f.write(src + "\t" + dst + "\n")
-    open(".swap_req.ready", "w").close()
+    open(".swapq/.swap_req.ready", "w").close()
     for _ in range(1200):
-        if os.path.exists(".swap_done"):
+        if os.path.exists(".swapq/.swap_done"):
             return
         time.sleep(0.05)
     raise RuntimeError("config swap operator did not respond")

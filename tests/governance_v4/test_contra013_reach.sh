@@ -22,7 +22,11 @@
 #           subprocess (measured first: <<python>> under shell off)
 #   CT-06c  CONTROL sandbox restricted: does not fire (unchanged)
 #   CT-07   CONTRA-013's text names what the embedded Python check does not
-#           see (A250(b)): it used to say the rules held in that executor
+#           see (A250(b)): it used to say the rules held in that executor.
+#           Measured without Landlock (no_landlock.py), where the hook is the
+#           only layer; CT-07L with Landlock ABI 3+, where the Python thread is
+#           confined too (Bundle 24 PR 4): the text names that thread and what
+#           Landlock cannot express, and no longer the dir_fd gap
 #
 # CONTRA-015 (Bundle 24 PR 2, A250(a)): filesystem.mode "read"/"none" and
 # network.enabled false do not reach a separate-process language either, and
@@ -92,7 +96,7 @@ run() {
  "capabilities": {"shell": {"enabled": %s}, "filesystem": {"mode": "read", "blocked_paths": ["vault/"]}},
  "languages": %s}\n' "$2" "$3" "$4" > "$d/govern.json"
     printf 'main {\n    print("RAN=ok")\n}\n' > "$d/p.naab"
-    RC=0; OUT=$(cd "$d" && timeout 60s "$NAAB" p.naab 2>&1) || RC=$?
+    RC=0; OUT=$(cd "$d" && timeout 60s ${R13_PREFIX:-} "$NAAB" p.naab 2>&1) || RC=$?
 }
 fires() { grep -q "CONTRA-013" <<<"$OUT"; }
 ran()   { grep -q "RAN=ok" <<<"$OUT"; }
@@ -140,11 +144,25 @@ run ct06 restricted true '{}'
 if ran && ! fires; then pass CT-06c "CONTROL: sandbox restricted: does not fire"
 else fail CT-06c "fired under restricted (rc=$RC)" "$OUT"; fi
 
-run ct07 elevated true '{}'
-C13=$(grep -A6 "CONTRA-013" <<<"$OUT")
-if grep -q "dir_fd" <<<"$C13" && ! grep -q "embedded Python executor only" <<<"$C13"; then
-    pass CT-07 "CONTRA-013 names what the embedded Python check does not see"
-else fail CT-07 "CONTRA-013's text does not name the embedded check's gaps" "$C13"; fi
+CT_ABI="$(ll_abi "$NAAB")"
+if ll_control_usable "$NAAB"; then
+    R13_PREFIX="python3 $LL_NOLL" run ct07 elevated true '{}'
+    C13=$(grep -A6 "CONTRA-013" <<<"$OUT")
+    if grep -q "dir_fd" <<<"$C13" && ! grep -q "embedded Python executor only" <<<"$C13"; then
+        pass CT-07 "without Landlock: CONTRA-013 names what the embedded Python check does not see"
+    else fail CT-07 "without Landlock: CONTRA-013's text does not name the embedded check's gaps" "$C13"; fi
+else
+    unm CT-07 "no_landlock.py cannot remove Landlock here"
+fi
+if [ -n "$CT_ABI" ] && [ "$CT_ABI" -ge 3 ]; then
+    run ct07l elevated true '{}'
+    C13=$(grep -A8 "CONTRA-013" <<<"$OUT")
+    if grep -q "thread embedded Python runs on" <<<"$C13" && grep -q "hard link" <<<"$C13" && ! grep -q "dir_fd" <<<"$C13"; then
+        pass CT-07L "with Landlock ABI $CT_ABI: CONTRA-013 names the confined Python thread and what Landlock cannot express"
+    else fail CT-07L "with Landlock: CONTRA-013's text is not the confined one" "$C13"; fi
+else
+    unm CT-07L "no Landlock ABI 3+ here"
+fi
 
 echo "=== CONTRA-015: filesystem.mode and network.enabled do not reach a separate-process language ==="
 # run15 ID SANDBOX SHELL FS_MODE NETWORK [LANGUAGES_JSON]

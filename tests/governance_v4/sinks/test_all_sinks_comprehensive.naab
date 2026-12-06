@@ -97,7 +97,8 @@ fn test_file_write_path_tainted() {
     let tainted_path = env.get("HOME") + "/test.txt"
     try {
         let r = <<python
-f = open("test_sink_file.txt", "w")
+import os, tempfile
+f = open(os.path.join(tempfile.gettempdir(), "naab_test_sink_file.txt"), "w")
 f.write("test")
 f.close()
 >>
@@ -125,7 +126,8 @@ fn test_file_write_content_tainted() {
     try {
         # Test via polyglot (file.write may not be implemented with taint checks)
         let r = <<python
-f = open("test_sink_content.txt", "w")
+import os, tempfile
+f = open(os.path.join(tempfile.gettempdir(), "naab_test_sink_content.txt"), "w")
 f.write("safe_content")
 f.close()
 >>
@@ -145,12 +147,19 @@ fn test_file_write_clean() {
     let total = 0
 
     // Test 7: file.write with clean path+content - SHOULD ALLOW
+    // In the temp directory, not the working directory: the runner's working
+    // directory is the repository root, where this config's audit trail lands,
+    // and a confined Python block (Linux Landlock, Bundle 24 PR 4) creates no
+    // file in a directory that holds a protected file.
     total = total + 1
     try {
         let r = <<python
-f = open("test_clean_write.txt", "w")
+import os, tempfile
+p = os.path.join(tempfile.gettempdir(), "naab_sinks_clean_write.txt")
+f = open(p, "w")
 f.write("clean_data")
 f.close()
+os.remove(p)
 >>
         passed = passed + 1
         print("PASS: Clean file write allowed")
@@ -183,18 +192,27 @@ fn test_file_append_clean() {
     let total = 0
 
     // Test 9: file.append with clean content - SHOULD ALLOW
+    // In the temp directory, for Test 7's reason. In the working directory
+    // this passed only where an earlier run had left test_append.txt there:
+    // appending to an existing file needs no create right (CI, a fresh
+    // checkout, failed it).
     total = total + 1
     try {
         # Test via polyglot - create file first then append
         let r1 = <<python
-f = open("test_append.txt", "w")
+import os, tempfile
+p = os.path.join(tempfile.gettempdir(), "naab_sinks_clean_append.txt")
+f = open(p, "w")
 f.write("initial")
 f.close()
 >>
         let r2 = <<python
-f = open("test_append.txt", "a")
+import os, tempfile
+p = os.path.join(tempfile.gettempdir(), "naab_sinks_clean_append.txt")
+f = open(p, "a")
 f.write("appended_data")
 f.close()
+os.remove(p)
 >>
         passed = passed + 1
         print("PASS: Clean file append allowed")
