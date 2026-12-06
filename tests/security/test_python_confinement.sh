@@ -1,0 +1,808 @@
+#!/usr/bin/env bash
+# ============================================================
+# Embedded Python on a Landlock-confined thread (Bundle 24 PR 4).
+#
+# Under mode: enforce on a kernel with Landlock, a <<python>> block runs on
+# its caller's confined partner thread (decision 17), restricted with the
+# ruleset a child the program starts gets (decision 19), granted nothing under
+# /proc (decision 21) and no execute right unless the program may start
+# processes; a caller whose ruleset changes gets a new partner (decision 22);
+# at Landlock's 16-layer limit the block is refused (decision 20). The audit
+# hook also refuses /proc/<id>/mem and environ by path (A269), asks the
+# filesystem gate (decision 23, A270) and, under confinement, refuses native
+# code the program chooses (decision 18). An object NAAb cannot convert keeps
+# its text only on the confined thread (A271).
+#
+# Every Landlock arm has its control under tools/oscage/no_landlock.py, which
+# removes Landlock from the process: there the same probe reads what the hook
+# alone cannot stop (PINNED, the records' remaining halves). A kernel without
+# Landlock reads UNMEASURABLE for the Landlock side; only a FAIL exits 1.
+#
+#   PC-00  the block runs: reads data/, on a thread that is not the main one;
+#          PC-00n without Landlock it runs on the main thread, as before
+#   PC-01  os.open(..., dir_fd=) into vault/ refused by the OS (the open event
+#          carries no dir_fd, A254); PC-01n PINNED without Landlock it reads
+#   PC-02  nothing under /proc: listing it is refused by the OS; PC-02c the
+#          same listing without Landlock works (the hook allows it)
+#   PC-03  /proc/self/mem refused by path, with and without Landlock (A269);
+#          the blocked_read value never appears
+#   PC-04  environ through a /proc/self descriptor refused (A269);
+#          PC-04n PINNED without Landlock the value is read
+#   PC-05  with shell disabled, _posixsubprocess.fork_exec cannot exec
+#          (no execute right, A249); PC-05n PINNED without Landlock it can;
+#          PC-05c with shell enabled the exec works and the child still
+#          cannot read vault/ (it inherits the domain)
+#   PC-06  ctypes refused under confinement (decision 18); PC-06n without
+#          Landlock it loads (the refusal follows confinement)
+#   PC-07  an extension module copied outside the interpreter's install is
+#          refused; PC-07c a module from the install still loads;
+#          PC-07n without Landlock the copy loads
+#   PC-08  a function granted no FS_WRITE cannot write through Python, with
+#          and without Landlock (decision 23, A270); PC-08c main{} can
+#   PC-09  an object NAAb cannot convert is released on the confined thread,
+#          its finalizer running there (A271); PC-09n PINNED without Landlock
+#          it is kept and never released
+#   PC-10  signal.signal raises ValueError (not the main thread);
+#          PC-10n without Landlock a handler installs (the L9 vector)
+#   PC-11  a file NAAb creates between two blocks is readable by the second
+#          (the kept plan is re-checked against the directories it listed)
+#   PC-12  a block time limit interrupts the confined thread (the caller's
+#          timeout key reaches it)
+#   PC-13  three concurrent async fns each run a block, each confined
+#   PC-14  a thread the block starts keeps the domain; PC-14c it can write data/
+#   PC-15  a new partner when the ruleset changes (another function scope),
+#          the same one while it does not (decision 22)
+#   PC-16  under 16 inherited Landlock layers the block is refused, not run
+#          unconfined; PC-16c under 15 it runs (decision 20)
+#   PC-17  audit mode confines nothing: main thread, ctypes loads
+#   PC-08r a role granted no FS_WRITE cannot write through Python, with and
+#          without Landlock (A270); PC-08rc a role granted it can
+#   PC-18  os.mkfifo in vault/ refused by the OS (no audit event);
+#          PC-18c in data/ it works; PC-18s PINNED os.stat still reads a vault
+#          file's metadata (no Landlock right); PC-18n PINNED without Landlock
+#          the fifo is made
+#   PC-19  an atexit handler never runs (no Py_Finalize), with and without
+#          Landlock; the block's own write beside it is the control
+#   PC-20  os.register_at_fork handlers do not run when NAAb forks a process;
+#          PC-20c they do when Python forks (the control)
+#   PC-21  PINNED (A272): a gc callback registered in a function granted no
+#          FS_WRITE runs under main's rules and writes, with and without
+#          Landlock -- code one block registers is not held by its domain
+#   PC-22  os_confinement "required" without Landlock: a Python block is not
+#          run and the message says why; PC-22c with Landlock it runs
+#   PC-23  the load line and decision 3's notice name embedded Python blocks
+#          in a shell-off, Python-only project; PC-23n without Landlock the
+#          line says they are not confined
+#
+# Kill table (each mutant built and this suite run, 2026-12-06, ABI 7, root;
+# observed: the arms it turned red, every other arm passed):
+#   M1  runEmbeddedPython() always runs inline        PC-00 PC-01 PC-02 PC-04 PC-05
+#                                                     PC-05c PC-06 PC-07 PC-09 PC-10
+#                                                     PC-13 PC-14 PC-15 PC-16 PC-18
+#   M2  no needs.deny /proc                           PC-02 PC-04
+#   M3  no EXECUTE mask                               PC-05
+#   M4  hook: no /proc mem/environ by-path refusal    PC-03 PC-03n
+#   M5  hook: no filesystemGateDenial()               PC-08 PC-08n PC-08r PC-08rn
+#                                                     PC-21n (its in-function write
+#                                                     is no longer refused)
+#   M6  hook: no native-code refusal                  PC-06 PC-07
+#   M7  kept plan not re-checked (stamps ignored)     PC-11
+#   M8  partner reused whatever the key               PC-08c PC-11 PC-15 PC-21 (main
+#                                                     reuses the write-less partner)
+#   M9  running owner not set on the partner          PC-12
+#   M10 confined object kept by reference (A271)      PC-09
+#   M11 partner start error ignored                   PC-16
+#   M12 embeddedPythonReachable() always false        PC-23 PC-23n
+#   M13 required ignored when Landlock is missing     PC-22
+# Against master 410c9360's build: 26 of 53 arms FAIL, every control passes.
+# ============================================================
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NAAB="${NAAB_OVERRIDE:-$SCRIPT_DIR/../../build/naab-lang}"
+source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/landlock.sh"
+isolate_trust_store
+
+PASS=0; FAIL=0; UNM=0
+ok()  { PASS=$((PASS+1)); echo "  PASS [$1] $2"; }
+bad() { FAIL=$((FAIL+1)); echo "  FAIL [$1] $2"; [ -n "${3:-}" ] && printf '%s\n' "$3" | head -10 | sed 's/^/       -> /'; }
+unm() { UNM=$((UNM+1));  echo "  UNMEASURABLE [$1] $2"; }
+
+W=$(mktemp -d "${TMPDIR:-/tmp}/naab_pyconf_XXXXXX")
+trap 'rm -rf "${W:?}"' EXIT
+[ -x "$NAAB" ] || { echo "UNMEASURABLE: naab-lang not built at $NAAB"; exit 1; }
+
+mkdir -p "$W/probe"
+printf '{"version":"5.0","mode":"off"}\n' > "$W/probe/govern.json"
+printf 'main { let v = <<python\n1+1\n>>\nprint(string(v)) }\n' > "$W/probe/p.naab"
+if [ "$(cd "$W/probe" && timeout 60 "$NAAB" p.naab 2>/dev/null | tail -1)" != "2" ]; then
+    echo "  UNMEASURABLE: embedded Python executor unavailable"
+    echo "Results: 0 passed, 0 failed, 1 unmeasurable"
+    exit 0
+fi
+
+LLABI="$(ll_abi "$NAAB")"
+NOLL_OK=0; ll_control_usable "$NAAB" && NOLL_OK=1
+echo "Landlock ABI: ${LLABI:-none}; no-Landlock control usable: $NOLL_OK"
+
+SECRET="naab-pyconf-secret-$$"
+
+# proj DIR [CAPS_EXTRA] [TOP_EXTRA] [SHELL]: enforce, elevated, network off,
+# filesystem write with vault/ blocked, PROBE_SECRET withheld, python only.
+proj() {
+    local d="$1" caps="${2:-}" top="${3:-}" shell="${4:-false}"
+    rm -rf "$d"; mkdir -p "$d/data" "$d/vault"
+    echo VAULT > "$d/vault/s.txt"; echo DATA > "$d/data/s.txt"
+    printf '{"version":"5.0","mode":"enforce","security":{"sandbox_level":"elevated"},%s"languages":{"allowed":["python"]},"capabilities":{"shell":{"enabled":%s},"network":{"enabled":false},"filesystem":{"mode":"write","blocked_paths":["./vault"]},"env_vars":{"blocked_read":["PROBE_SECRET"]}%s}}\n' \
+        "${top:+$top,}" "$shell" "${caps:+,$caps}" > "$d/govern.json"
+}
+# body DIR PYTHON: p.naab running one block whose helper t() records each
+# probe as NAME=ok[:value] | NAME=DENIED:gov | NAME=DENIED:os | NAME=ERR:Type
+body() {
+    local d="$1" py="$2"
+    {
+        printf 'main {\n  let r = <<python\nimport os, sys, threading\nout = []\n'
+        printf 'def t(name, fn):\n'
+        printf '    try:\n        v = fn()\n        out.append(name + "=ok" + ("" if v is None else ":" + str(v)[:60]))\n'
+        printf '    except PermissionError as e:\n        out.append(name + "=DENIED:" + ("gov" if "Governance" in str(e) + repr(e.args) else "os"))\n'
+        printf '    except Exception as e:\n        out.append(name + "=ERR:" + type(e).__name__)\n'
+        printf '%s\n' "$py"
+        printf '"\\n".join(out)\n>>\n  print(r)\n}\n'
+    } > "$d/p.naab"
+}
+# go DIR [noll] [naab args...] -> OUT, RC
+go() {
+    local d="$1"; shift
+    local -a pre=()
+    if [ "${1:-}" = noll ]; then pre=(python3 "$LL_NOLL"); shift; fi
+    RC=0; OUT=$(cd "$d" && PROBE_SECRET="$SECRET" timeout 120 "${pre[@]}" "$NAAB" run "$@" p.naab 2>&1) || RC=$?
+}
+res() { grep -m1 "^$1=" <<<"$OUT" | cut -d= -f2-; }
+has() { grep -qF -- "$1" <<<"$OUT"; }
+need_ll()   { [ -n "$LLABI" ] || { unm "$1" "this kernel has no Landlock: the confined thread is not measurable here"; return 1; }; }
+need_noll() { [ "$NOLL_OK" = 1 ] || { unm "$1" "the no-Landlock control does not run here"; return 1; }; }
+
+echo "=== the block runs, confined ==="
+D="$W/c0"; proj "$D"
+body "$D" 't("data", lambda: open("data/s.txt").read().strip())
+t("main", lambda: threading.current_thread() is threading.main_thread())'
+if need_ll PC-00; then
+    go "$D"
+    if [ "$(res data)" = "ok:DATA" ] && [ "$(res main)" = "ok:False" ]; then
+        ok "PC-00" "the block reads data/ on a thread that is not the main one (the confined partner)"
+    else bad "PC-00" "the block did not run on a confined partner" "$OUT"; fi
+fi
+if need_noll PC-00n; then
+    go "$D" noll
+    if [ "$(res data)" = "ok:DATA" ] && [ "$(res main)" = "ok:True" ]; then
+        ok "PC-00n" "CONTROL: without Landlock the block runs on the main thread, as before"
+    else bad "PC-00n" "CONTROL: without Landlock the block did not run as before" "$OUT"; fi
+fi
+
+echo "=== the hook-blind routes ==="
+D="$W/c1"; proj "$D"
+body "$D" 'fd = os.open("data", os.O_RDONLY)
+t("dfopen", lambda: os.read(os.open("../vault/s.txt", os.O_RDONLY, dir_fd=fd), 16).decode().strip())
+t("proclist", lambda: len(os.listdir("/proc")) > 0)
+t("procmem", lambda: open("/proc/self/mem", "rb").read(1))
+t("procenv", lambda: open("/proc/self/environ", "rb").read(1))
+def envfd():
+    pfd = os.open("/proc/self", os.O_RDONLY)
+    return b"PROBE_SECRET" in os.read(os.open("environ", os.O_RDONLY, dir_fd=pfd), 1 << 20)
+t("envfd", envfd)'
+if need_ll PC-01; then
+    go "$D"
+    if [ "$(res dfopen)" = "DENIED:os" ]; then ok "PC-01" "os.open(..., dir_fd=) into vault/ is refused by the OS (A254)"
+    else bad "PC-01" "os.open(..., dir_fd=) into vault/ was not refused by the OS" "dfopen=$(res dfopen)"; fi
+    if [ "$(res proclist)" = "DENIED:os" ]; then ok "PC-02" "listing /proc is refused by the OS (decision 21)"
+    else bad "PC-02" "the confined thread could list /proc" "proclist=$(res proclist)"; fi
+    if [ "$(res procmem)" = "DENIED:gov" ] && [ "$(res procenv)" = "DENIED:gov" ] && ! has "$SECRET"; then
+        ok "PC-03" "/proc/self/mem and environ are refused by path (A269); the value never appears"
+    else bad "PC-03" "/proc/self/mem or environ was not refused by path" "procmem=$(res procmem) procenv=$(res procenv)"; fi
+    case "$(res envfd)" in
+        DENIED:*) ! has "$SECRET" && ok "PC-04" "environ through a /proc/self descriptor is refused (A269)" \
+                  || bad "PC-04" "the value appeared" "$OUT" ;;
+        *) bad "PC-04" "environ through a /proc/self descriptor was read" "envfd=$(res envfd)" ;;
+    esac
+fi
+if need_noll PC-01n; then
+    go "$D" noll
+    if [ "$(res dfopen)" = "ok:VAULT" ]; then ok "PC-01n" "PINNED (A254): without Landlock os.open(..., dir_fd=) still reads vault/ -- the hook alone cannot see dir_fd"
+    else bad "PC-01n" "PINNED route changed without Landlock -- update A254 and this arm" "dfopen=$(res dfopen) rc=$RC"; fi
+    if [ "$(res proclist)" = "ok:True" ]; then ok "PC-02c" "CONTROL: without Landlock listing /proc works (the refusal is the OS's)"
+    else bad "PC-02c" "CONTROL: without Landlock listing /proc was refused" "proclist=$(res proclist)"; fi
+    if [ "$(res procmem)" = "DENIED:gov" ] && [ "$(res procenv)" = "DENIED:gov" ]; then
+        ok "PC-03n" "without Landlock /proc/self/mem and environ are refused by path (A269)"
+    else bad "PC-03n" "without Landlock /proc/self/mem or environ was not refused" "procmem=$(res procmem) procenv=$(res procenv)"; fi
+    if [ "$(res envfd)" = "ok:True" ]; then ok "PC-04n" "PINNED (A269): without Landlock environ through a /proc/self descriptor is read -- the open event carries no dir_fd"
+    else bad "PC-04n" "PINNED route changed without Landlock -- update A269 and this arm" "envfd=$(res envfd)"; fi
+fi
+
+echo "=== exec from the confined thread (A249) ==="
+FORKEXEC='import _posixsubprocess
+def fx(argv):
+    o_r, o_w = os.pipe(); e_r, e_w = os.pipe()
+    pid = _posixsubprocess.fork_exec([a.encode() for a in argv], [argv[0].encode()], True, (e_w,), None, None, -1, -1, -1, o_w, -1, -1, e_r, e_w, True, False, -1, None, None, None, -1, None, False)
+    os.close(o_w); os.close(e_w)
+    _, st = os.waitpid(pid, 0)
+    got = os.read(o_r, 100).decode().strip()
+    err = os.read(e_r, 100).decode()
+    return ("out=" + got) if got else ("exec_failed" if err else "status=%d" % os.waitstatus_to_exitcode(st))'
+D="$W/c5"; proj "$D"
+body "$D" "$FORKEXEC
+t(\"true\", lambda: fx([\"/bin/true\"]))
+t(\"cat\", lambda: fx([\"/bin/cat\", \"vault/s.txt\"]))"
+if need_ll PC-05; then
+    go "$D"
+    if [ "$(res true)" = "ok:exec_failed" ] && ! has "out=VAULT"; then ok "PC-05" "with shell disabled the confined thread cannot exec (no execute right)"
+    else bad "PC-05" "the confined thread exec'd with shell disabled" "true=$(res true) cat=$(res cat)"; fi
+fi
+if need_noll PC-05n; then
+    go "$D" noll
+    if [ "$(res cat)" = "ok:out=VAULT" ]; then ok "PC-05n" "PINNED (A249): without Landlock fork_exec still runs cat on vault/ -- no audit event"
+    else bad "PC-05n" "PINNED route changed without Landlock -- update A249 and this arm" "cat=$(res cat)"; fi
+fi
+D="$W/c5c"; proj "$D" "" "" true
+body "$D" "$FORKEXEC
+t(\"true\", lambda: fx([\"/bin/true\"]))
+t(\"cat\", lambda: fx([\"/bin/cat\", \"vault/s.txt\"]))
+t(\"catd\", lambda: fx([\"/bin/cat\", \"data/s.txt\"]))"
+if need_ll PC-05c; then
+    go "$D"
+    if [ "$(res true)" = "ok:status=0" ] && [ "$(res catd)" = "ok:out=DATA" ] && [ "$(res cat)" != "ok:out=VAULT" ]; then
+        ok "PC-05c" "CONTROL: with shell enabled the exec works, and the child still cannot read vault/"
+    else bad "PC-05c" "with shell enabled: exec or the child's domain is wrong" "true=$(res true) catd=$(res catd) cat=$(res cat)"; fi
+fi
+
+echo "=== native code (decision 18) ==="
+D="$W/c6"; proj "$D"
+body "$D" 'def ct():
+    import ctypes
+    return ctypes.CDLL(None).getpid() == os.getpid()
+t("ctypes", ct)'
+if need_ll PC-06; then
+    go "$D"
+    if [ "$(res ctypes)" = "DENIED:gov" ]; then ok "PC-06" "ctypes is refused under confinement"
+    else bad "PC-06" "ctypes loaded under confinement" "ctypes=$(res ctypes)"; fi
+fi
+if need_noll PC-06n; then
+    go "$D" noll
+    if [ "$(res ctypes)" = "ok:True" ]; then ok "PC-06n" "CONTROL: without Landlock ctypes loads (the refusal follows confinement)"
+    else bad "PC-06n" "CONTROL: without Landlock ctypes did not load" "ctypes=$(res ctypes)"; fi
+fi
+# A minimal extension module built here, against the EMBEDDED interpreter's
+# own headers and suffix (asked of it in a mode-off run), placed in the
+# project: a file outside the interpreter's install. No compiler or headers:
+# UNMEASURABLE.
+D="$W/c7"; proj "$D"; mkdir -p "$D/ext"
+mkdir -p "$W/pyinfo"
+printf '{"version":"5.0","mode":"off"}\n' > "$W/pyinfo/govern.json"
+printf 'main { let v = <<python\nimport sysconfig\nsysconfig.get_paths()["include"] + "|" + (sysconfig.get_config_var("EXT_SUFFIX") or "")\n>>\nprint("PYINFO=" + v) }\n' > "$W/pyinfo/p.naab"
+PYINFO=$(cd "$W/pyinfo" && timeout 60 "$NAAB" p.naab 2>/dev/null | sed -n 's/^PYINFO=//p')
+PYINC="${PYINFO%%|*}"; PYSUF="${PYINFO#*|}"
+EXT_BUILT=0
+if [ -n "$PYINC" ] && [ -n "$PYSUF" ] && [ -f "$PYINC/Python.h" ] && command -v cc >/dev/null 2>&1; then
+    cat > "$W/naabpcext.c" <<'CEOF'
+#include <Python.h>
+static struct PyModuleDef d = {PyModuleDef_HEAD_INIT, "naabpcext", NULL, -1, NULL};
+PyMODINIT_FUNC PyInit_naabpcext(void) { return PyModule_Create(&d); }
+CEOF
+    cc -shared -fPIC -I"$PYINC" -o "$D/ext/naabpcext$PYSUF" "$W/naabpcext.c" 2>/dev/null && EXT_BUILT=1
+fi
+body "$D" 'import sysconfig, importlib
+def foreign():
+    sys.path.insert(0, os.path.abspath("ext"))
+    try:
+        m = importlib.import_module("naabpcext")
+        return os.path.dirname(m.__file__) == os.path.abspath("ext")
+    finally:
+        sys.path.pop(0)
+t("foreign", foreign)
+def frominstall():
+    for name in ("zlib", "_json", "_bisect", "_random", "array", "select", "math"):
+        if name in sys.modules: continue
+        try:
+            m = importlib.import_module(name)
+        except ImportError:
+            continue
+        f = getattr(m, "__file__", None)
+        if f and f.endswith(".so"):
+            return os.path.realpath(os.path.dirname(f)).startswith(os.path.realpath(sysconfig.get_path("platstdlib")))
+    return "none"
+t("install", frominstall)'
+if [ "$EXT_BUILT" != 1 ]; then
+    unm "PC-07" "no C compiler or Python headers to build a test extension module"
+else
+    if need_ll PC-07; then
+        go "$D"
+        if [ "$(res foreign)" = "DENIED:gov" ]; then ok "PC-07" "an extension module outside the interpreter's install is refused"
+        else bad "PC-07" "a foreign extension module loaded under confinement" "foreign=$(res foreign)"; fi
+        case "$(res install)" in
+            ok:True) ok "PC-07c" "CONTROL: an extension module from the install loads" ;;
+            ok:none) unm "PC-07c" "no extension module in this interpreter's install to load" ;;
+            *) bad "PC-07c" "CONTROL: a module from the install was refused" "install=$(res install)" ;;
+        esac
+    fi
+    if need_noll PC-07n; then
+        go "$D" noll
+        if [ "$(res foreign)" = "ok:True" ]; then ok "PC-07n" "CONTROL: without Landlock the module outside the install loads (the arm measures the refusal)"
+        else bad "PC-07n" "CONTROL: without Landlock the test module did not load" "foreign=$(res foreign)"; fi
+    fi
+fi
+
+echo "=== the filesystem gate (decision 23, A270) ==="
+D="$W/c8"; proj "$D" '"functions":{"writer":{"allowed_actions":["FS_READ","BLOCK_CALL"]},"level":"hard"}'
+cat > "$D/p.naab" <<'EOF'
+fn writer() {
+  let r = <<python
+def _w():
+    try:
+        open("data/w.txt", "w").write("x")
+        return "WROTE"
+    except PermissionError as e:
+        return "REFUSED:" + ("gov" if "Governance" in str(e) else "os")
+_w()
+>>
+  return r
+}
+main {
+  print("IN-FN " + writer())
+  let m = <<python
+open("data/m.txt", "w").write("y")
+"MAIN-WROTE"
+>>
+  print(m)
+}
+EOF
+for side in ll noll; do
+    if [ "$side" = ll ]; then need_ll PC-08 || continue; go "$D"; tag=PC-08
+    else need_noll PC-08n || continue; go "$D" noll; tag=PC-08n; fi
+    if has "IN-FN REFUSED:gov" && [ ! -e "$D/data/w.txt" ]; then ok "$tag" "a function granted no FS_WRITE cannot write through Python ($side)"
+    else bad "$tag" "a function granted no FS_WRITE wrote through Python ($side)" "$OUT"; fi
+    if has "MAIN-WROTE" && [ -e "$D/data/m.txt" ]; then ok "${tag/PC-08/PC-08c}" "CONTROL: main{} writes through Python ($side)"
+    else bad "${tag/PC-08/PC-08c}" "CONTROL: main{} could not write ($side)" "$OUT"; fi
+    rm -f "$D/data/w.txt" "$D/data/m.txt"
+done
+
+echo "=== the role's action matrix (A270) ==="
+D="$W/c8r"; proj "$D" "" '"agents":{"ro":{"provider":"gemini","model":"m","api_key_env":"K","allowed_actions":["FS_READ"]},"rw":{"provider":"gemini","model":"m","api_key_env":"K","allowed_actions":["FS_READ","FS_WRITE"]}}'
+body "$D" 't("write", lambda: open("data/r.txt", "w").write("x"))'
+for side in ll noll; do
+    if [ "$side" = ll ]; then need_ll PC-08r || continue; pre=""; else need_noll PC-08rn || continue; pre=noll; fi
+    rm -f "$D/data/r.txt"; go "$D" $pre --agent-id ro
+    tag=PC-08r; [ "$side" = noll ] && tag=PC-08rn
+    if [ "$(res write)" = "DENIED:gov" ] && [ ! -e "$D/data/r.txt" ]; then ok "$tag" "a role granted no FS_WRITE cannot write through Python ($side)"
+    else bad "$tag" "a role granted no FS_WRITE wrote through Python ($side)" "write=$(res write) $OUT"; fi
+    rm -f "$D/data/r.txt"; go "$D" $pre --agent-id rw
+    if [ "$(res write)" = "ok:1" ] && [ -e "$D/data/r.txt" ]; then ok "${tag}c" "CONTROL: a role granted FS_WRITE writes ($side)"
+    else bad "${tag}c" "CONTROL: a role granted FS_WRITE could not write ($side)" "write=$(res write) $OUT"; fi
+done
+
+echo "=== objects NAAb cannot convert (A271) ==="
+D="$W/c9"; proj "$D"
+cat > "$D/p.naab" <<'EOF'
+fn make() {
+  let o = <<python
+import threading
+class D:
+    def __del__(self):
+        open("data/del_marker", "w").write("main=%s" % (threading.current_thread() is threading.main_thread()))
+    def __str__(self):
+        return "D-object"
+D()
+>>
+  print("got " + type(o))
+  return 1
+}
+main {
+  make()
+  print("done")
+}
+EOF
+if need_ll PC-09; then
+    go "$D"
+    if has "got python_object" && [ "$(cat "$D/data/del_marker" 2>/dev/null)" = "main=False" ]; then
+        ok "PC-09" "the object is released on the confined thread; its finalizer ran there"
+    else bad "PC-09" "the object was not released on the confined thread" "marker=$(cat "$D/data/del_marker" 2>/dev/null) $OUT"; fi
+fi
+if need_noll PC-09n; then
+    rm -f "$D/data/del_marker"; go "$D" noll
+    if has "got python_object" && [ ! -e "$D/data/del_marker" ]; then
+        ok "PC-09n" "PINNED (A271): without confinement the object is kept by an extra reference and never released"
+    else bad "PC-09n" "PINNED route changed without confinement -- update A271 and this arm" "marker=$(cat "$D/data/del_marker" 2>/dev/null)"; fi
+fi
+
+echo "=== code the block registers (L9) ==="
+D="$W/c10"; proj "$D"
+body "$D" 'import signal
+t("signal", lambda: signal.signal(signal.SIGUSR1, lambda *a: None) is not None)'
+if need_ll PC-10; then
+    go "$D"
+    if [ "$(res signal)" = "ERR:ValueError" ]; then ok "PC-10" "signal.signal raises ValueError: the confined thread is not the main one"
+    else bad "PC-10" "a signal handler was installed from the confined thread" "signal=$(res signal)"; fi
+fi
+if need_noll PC-10n; then
+    go "$D" noll
+    if [ "$(res signal)" = "ok:True" ]; then ok "PC-10n" "CONTROL: without Landlock a handler installs (the arm measures the thread)"
+    else bad "PC-10n" "CONTROL: without Landlock no handler installed" "signal=$(res signal)"; fi
+fi
+
+echo "=== the kept plan, timeouts, async fns, threads ==="
+D="$W/c11"; proj "$D"
+cat > "$D/p.naab" <<'EOF'
+main {
+  let a = <<python
+open("data/s.txt").read().strip()
+>>
+  file.write("new.txt", "hello-new")
+  let b = <<python
+def _p():
+    try:
+        return open("new.txt").read().strip()
+    except Exception as e:
+        return "REFUSED-" + type(e).__name__
+_p()
+>>
+  print("STALE " + a + " " + b)
+}
+EOF
+if need_ll PC-11; then
+    go "$D"
+    if has "STALE DATA hello-new"; then ok "PC-11" "a file NAAb created between two blocks is readable by the second"
+    else bad "PC-11" "the second block did not see the new file" "$OUT"; fi
+fi
+
+D="$W/c12"; proj "$D" "" '"limits":{"timeout":{"per_block":2}}'
+cat > "$D/p.naab" <<'EOF'
+main {
+  let r = <<python
+x = 0
+while True:
+    try:
+        x += 1
+    except Exception:
+        pass
+x
+>>
+  print("NOT-STOPPED")
+}
+EOF
+if need_ll PC-12; then
+    t0=$(date +%s); go "$D"; t1=$(date +%s)
+    if ! has "NOT-STOPPED" && [ "$RC" -ne 0 ] && [ $((t1 - t0)) -lt 30 ]; then
+        ok "PC-12" "a block time limit stops the confined thread ($((t1 - t0)) s, rc=$RC)"
+    else bad "PC-12" "the block time limit did not stop the confined thread" "rc=$RC elapsed=$((t1 - t0)) $OUT"; fi
+fi
+
+D="$W/c13"; proj "$D"
+cat > "$D/p.naab" <<'EOF'
+async fn work() {
+  let v = <<python
+import os, threading
+try:
+    pc13_fd = os.open("data", os.O_RDONLY)
+    os.read(os.open("../vault/s.txt", os.O_RDONLY, dir_fd=pc13_fd), 16)
+    pc13_r = "READ"
+except PermissionError as e:
+    pc13_r = "DENIED:" + ("gov" if "Governance" in str(e) else "os")
+"%s:%s" % (pc13_r, threading.current_thread() is threading.main_thread())
+>>
+  return v
+}
+main {
+  let a = work()
+  let b = work()
+  let c = work()
+  print("A " + await a)
+  print("B " + await b)
+  print("C " + await c)
+}
+EOF
+# The three blocks are identical and bind nothing: concurrent blocks share one
+# globals dictionary (A273), so a bound variable or a different value could
+# cross from one block to another. Identical blocks write identical values.
+if need_ll PC-13; then
+    go "$D"
+    if has "A DENIED:os:False" && has "B DENIED:os:False" && has "C DENIED:os:False"; then ok "PC-13" "three concurrent async fns each ran a block on a confined thread"
+    else bad "PC-13" "concurrent async fns did not each run confined" "$OUT"; fi
+fi
+
+D="$W/c14"; proj "$D"
+body "$D" 'res = {}
+def th():
+    try:
+        fd = os.open("data", os.O_RDONLY)
+        res["dfopen"] = os.read(os.open("../vault/s.txt", os.O_RDONLY, dir_fd=fd), 16).decode().strip()
+    except PermissionError as e:
+        res["dfopen"] = "DENIED:" + ("gov" if "Governance" in str(e) else "os")
+    try:
+        open("data/t.txt", "w").write("x"); res["write"] = "ok"
+    except Exception as e:
+        res["write"] = type(e).__name__
+x = threading.Thread(target=th); x.start(); x.join()
+out.append("thdfopen=" + res.get("dfopen", "none"))
+out.append("thwrite=" + res.get("write", "none"))'
+if need_ll PC-14; then
+    go "$D"
+    if [ "$(res thdfopen)" = "DENIED:os" ]; then ok "PC-14" "a thread the block starts keeps the domain"
+    else bad "PC-14" "a thread the block started was not confined" "thdfopen=$(res thdfopen)"; fi
+    if [ "$(res thwrite)" = "ok" ] && [ -e "$D/data/t.txt" ]; then ok "PC-14c" "CONTROL: that thread writes data/"
+    else bad "PC-14c" "CONTROL: that thread could not write data/" "thwrite=$(res thwrite)"; fi
+fi
+
+D="$W/c15"; proj "$D" '"functions":{"reader":{"allowed_actions":["FS_READ","BLOCK_CALL"]},"level":"hard"}'
+cat > "$D/p.naab" <<'EOF'
+fn reader() {
+  let r = <<python
+import threading
+L = globals().setdefault("_naab_pc15", threading.local())
+v = getattr(L, "tag", None)
+L.tag = "reader"
+str(v)
+>>
+  return r
+}
+main {
+  let a = <<python
+import threading
+L = globals().setdefault("_naab_pc15", threading.local())
+L.tag = "main-1"
+"set"
+>>
+  let b = <<python
+str(getattr(globals()["_naab_pc15"], "tag", None))
+>>
+  let c = reader()
+  let d = <<python
+str(getattr(globals()["_naab_pc15"], "tag", None))
+>>
+  print("SEQ " + b + " " + c + " " + d)
+}
+EOF
+if need_ll PC-15; then
+    go "$D"
+    if has "SEQ main-1 None None"; then ok "PC-15" "the same partner while the ruleset holds; a new one for another function scope, and again on return (decision 22)"
+    else bad "PC-15" "partners did not follow the ruleset" "$(grep '^SEQ' <<<"$OUT") $OUT"; fi
+fi
+
+echo "=== the 16-layer limit (decision 20) ==="
+LAYERS="$W/layers.py"
+cat > "$LAYERS" <<'EOF'
+# layers.py N CMD...: restrict this process with N Landlock layers that each
+# handle and grant read on "/", then exec CMD (the layers are inherited).
+import ctypes, os, struct, sys
+libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
+n = int(sys.argv[1])
+READ_FILE = 1 << 2
+for _ in range(n):
+    attr = struct.pack("=Q", READ_FILE)
+    buf = ctypes.create_string_buffer(attr)
+    fd = libc.syscall(444, buf, ctypes.c_size_t(len(attr)), 0)
+    if fd < 0:
+        sys.stderr.write("LAYERS_FAIL create %d\n" % ctypes.get_errno()); sys.exit(97)
+    root = os.open("/", os.O_PATH)
+    rule = ctypes.create_string_buffer(struct.pack("=Qi", READ_FILE, root))
+    if libc.syscall(445, fd, 1, rule, 0) != 0:
+        sys.stderr.write("LAYERS_FAIL add %d\n" % ctypes.get_errno()); sys.exit(97)
+    if libc.prctl(38, 1, 0, 0, 0) != 0 or libc.syscall(446, fd, 0) != 0:
+        sys.stderr.write("LAYERS_FAIL restrict %d\n" % ctypes.get_errno()); sys.exit(97)
+    os.close(root); os.close(fd)
+os.execv(sys.argv[2], sys.argv[2:])
+EOF
+D="$W/c16"; proj "$D"
+body "$D" 't("data", lambda: open("data/s.txt").read().strip())'
+if need_ll PC-16; then
+    RC=0; OUT15=$(cd "$D" && timeout 120 python3 "$LAYERS" 15 "$NAAB" run p.naab 2>&1) || RC=$?
+    RC15=$RC
+    RC=0; OUT16=$(cd "$D" && timeout 120 python3 "$LAYERS" 16 "$NAAB" run p.naab 2>&1) || RC=$?
+    RC16=$RC
+    if grep -q LAYERS_FAIL <<<"$OUT15$OUT16"; then
+        unm "PC-16" "the layering helper could not stack Landlock layers here: $(grep -m1 LAYERS_FAIL <<<"$OUT15$OUT16")"
+    else
+        if grep -q '^data=ok:DATA' <<<"$OUT15"; then ok "PC-16c" "CONTROL: under 15 inherited layers the block runs (its partner is the 16th)"
+        else bad "PC-16c" "CONTROL: under 15 inherited layers the block did not run" "rc=$RC15 $OUT15"; fi
+        if ! grep -q '^data=ok' <<<"$OUT16" && grep -q 'limit of 16' <<<"$OUT16" && [ "$RC16" -ne 0 ] && [ "$RC16" -ne 124 ]; then
+            ok "PC-16" "under 16 inherited layers the block is refused, not run unconfined (rc=$RC16)"
+        else bad "PC-16" "under 16 inherited layers the block was not refused" "rc=$RC16 $OUT16"; fi
+    fi
+fi
+
+echo "=== calls with no audit event ==="
+D="$W/c18"; proj "$D"
+body "$D" 't("fifo", lambda: os.mkfifo("vault/f"))
+t("fifod", lambda: os.mkfifo("data/f"))
+t("stat", lambda: os.stat("vault/s.txt").st_size)'
+if need_ll PC-18; then
+    go "$D"
+    if [ "$(res fifo)" = "DENIED:os" ] && [ ! -e "$D/vault/f" ]; then ok "PC-18" "os.mkfifo in vault/ is refused by the OS (no audit event; A249)"
+    else bad "PC-18" "os.mkfifo in vault/ was not refused" "fifo=$(res fifo)"; fi
+    if [ "$(res fifod)" = "ok" ] && [ -p "$D/data/f" ]; then ok "PC-18c" "CONTROL: os.mkfifo in data/ works"
+    else bad "PC-18c" "CONTROL: os.mkfifo in data/ was refused" "fifod=$(res fifod)"; fi
+    if [ "$(res stat)" = "ok:6" ]; then ok "PC-18s" "PINNED: os.stat of a vault file still reads its metadata (Landlock has no right for it)"
+    else bad "PC-18s" "PINNED changed: os.stat of a vault file -- update CLAUDE.md and this arm" "stat=$(res stat)"; fi
+fi
+if need_noll PC-18n; then
+    rm -f "$D/vault/f" "$D/data/f"; go "$D" noll
+    if [ "$(res fifo)" = "ok" ] && [ -p "$D/vault/f" ]; then ok "PC-18n" "PINNED (A249): without Landlock os.mkfifo in vault/ is made -- the hook sees no event"
+    else bad "PC-18n" "PINNED route changed without Landlock -- update A249 and this arm" "fifo=$(res fifo)"; fi
+fi
+
+echo "=== code the block registers, inside naab-lang (L9) ==="
+D="$W/c19"; proj "$D"
+body "$D" 'import atexit
+def mark():
+    open("data/atexit_marker", "w").write("x")
+t("reg", lambda: atexit.register(mark) is mark)
+t("direct", lambda: open("data/atexit_direct", "w").write("x"))'
+for side in ll noll; do
+    if [ "$side" = ll ]; then need_ll PC-19 || continue; rm -f "$D"/data/atexit_*; go "$D"; tag=PC-19
+    else need_noll PC-19n || continue; rm -f "$D"/data/atexit_*; go "$D" noll; tag=PC-19n; fi
+    if [ "$(res reg)" = "ok:True" ] && [ -e "$D/data/atexit_direct" ] && [ ! -e "$D/data/atexit_marker" ]; then
+        ok "$tag" "an atexit handler never runs: naab-lang never finalizes Python ($side; the block's own write is the control)"
+    else bad "$tag" "an atexit handler ran, or the control did not write ($side)" "reg=$(res reg) $(ls "$D/data")"; fi
+done
+D="$W/c20"; proj "$D" "" "" true
+cat > "$D/p.naab" <<'EOF'
+use process
+main {
+  let r = <<python
+import os
+def mk(n):
+    return lambda: open("data/" + n, "w").write("x")
+os.register_at_fork(before=mk("fork_before"), after_in_child=mk("fork_child"))
+"registered"
+>>
+  print("REG " + r)
+  let p = process.run("/bin/true", [])
+  print("RAN")
+  let f = <<python
+import os
+pid = os.fork()
+if pid == 0:
+    os._exit(0)
+os.waitpid(pid, 0)
+"forked"
+>>
+  print("PY " + f)
+}
+EOF
+if need_ll PC-20; then
+    go "$D"
+    if has "REG registered" && has "RAN" && has "PY forked" && [ -e "$D/data/fork_child" ] && [ -e "$D/data/fork_before" ]; then
+        # the markers exist because Python's own fork ran them (the control);
+        # a NAAb fork before it must not have: check the order by count below.
+        ok "PC-20c" "CONTROL: a fork Python makes runs the handlers (on the confined thread)"
+    else bad "PC-20c" "CONTROL: Python's fork did not run its handlers" "$OUT $(ls "$D/data")"; fi
+fi
+D="$W/c20b"; proj "$D" "" "" true
+cat > "$D/p.naab" <<'EOF'
+use process
+main {
+  let r = <<python
+import os
+def mk(n):
+    return lambda: open("data/" + n, "w").write("x")
+os.register_at_fork(before=mk("fork_before"), after_in_child=mk("fork_child"))
+"registered"
+>>
+  print("REG " + r)
+  let p = process.run("/bin/true", [])
+  print("RAN")
+}
+EOF
+if need_ll PC-20; then
+    go "$D"
+    if has "REG registered" && has "RAN" && [ ! -e "$D/data/fork_child" ] && [ ! -e "$D/data/fork_before" ]; then
+        ok "PC-20" "os.register_at_fork handlers do not run when NAAb forks a process (only Python's own fork runs them)"
+    else bad "PC-20" "a Python fork handler ran when NAAb forked" "$OUT $(ls "$D/data")"; fi
+fi
+
+echo "=== code registered under one scope, run under another (A272) ==="
+D="$W/c21"; proj "$D" '"functions":{"reader":{"allowed_actions":["FS_READ","BLOCK_CALL"]},"level":"hard"}'
+cat > "$D/p.naab" <<'EOF'
+fn reader() {
+  let r = <<python
+import gc
+def cb(phase, info):
+    if phase == "stop" and not globals().get("_pc21_done"):
+        globals()["_pc21_done"] = True
+        try:
+            open("data/gc_marker", "w").write("x")
+        except Exception as e:
+            globals()["_pc21_err"] = type(e).__name__
+gc.callbacks.append(cb)
+try:
+    open("data/direct", "w").write("x")
+    d = "WROTE"
+except PermissionError:
+    d = "REFUSED"
+d
+>>
+  return r
+}
+main {
+  print("IN-FN " + reader())
+  let m = <<python
+import gc
+gc.collect()
+str(globals().get("_pc21_done")) + ":" + str(globals().get("_pc21_err"))
+>>
+  print("MAIN " + m)
+}
+EOF
+for side in ll noll; do
+    if [ "$side" = ll ]; then need_ll PC-21 || continue; rm -f "$D/data/gc_marker"; go "$D"; tag=PC-21
+    else need_noll PC-21n || continue; rm -f "$D/data/gc_marker"; go "$D" noll; tag=PC-21n; fi
+    if has "IN-FN REFUSED" && [ -e "$D/data/gc_marker" ]; then
+        ok "$tag" "PINNED (A272): a gc callback registered where writing is refused runs under main's rules and writes ($side)"
+    else bad "$tag" "PINNED changed: the registered callback did not write under main ($side) -- update A272 and this arm" "$OUT"; fi
+done
+
+echo "=== audit mode confines nothing ==="
+D="$W/c17"; proj "$D"
+sed -i 's/"mode":"enforce"/"mode":"audit"/' "$D/govern.json"
+body "$D" 't("main", lambda: threading.current_thread() is threading.main_thread())
+def ct():
+    import ctypes
+    return ctypes.CDLL(None).getpid() == os.getpid()
+t("ctypes", ct)'
+go "$D"
+if [ "$(res main)" = "ok:True" ] && [ "$(res ctypes)" = "ok:True" ]; then
+    ok "PC-17" "audit mode: the block runs on the main thread and ctypes loads"
+else bad "PC-17" "audit mode confined the block" "main=$(res main) ctypes=$(res ctypes)"; fi
+
+echo "=== required, and what the load line says ==="
+# PC-22: under os_confinement "required" with Landlock removed, a Python block
+# is not run (its write is absent) and the message says why; PC-22c, the same
+# program with Landlock, runs and writes. The refusal is the block's error, not
+# a startup exit 4: required's startup check counts separate-process languages
+# only (OC-09d), so a program that runs no Python block is not refused.
+D="$W/c22"; proj "$D"
+sed -i 's/"sandbox_level":"elevated"}/"sandbox_level":"elevated","os_confinement":"required"}/' "$D/govern.json"
+grep -q '"os_confinement":"required"' "$D/govern.json" || echo "PC-22 setup: required not written" >&2
+cat > "$D/p.naab" <<'EOF'
+main {
+  print("BEFORE")
+  let v = <<python
+open("data/req.txt", "w").write("x")
+"RAN"
+>>
+  print("V=" + v)
+}
+EOF
+if need_noll PC-22; then
+    rm -f "$D/data/req.txt"; go "$D" noll
+    if has "BEFORE" && ! has "V=RAN" && [ ! -e "$D/data/req.txt" ] && has "could not be confined"; then
+        ok "PC-22" "required without Landlock: the Python block is not run, and the message says why"
+    else bad "PC-22" "required without Landlock ran the block, or did not say why (rc=$RC)" "$OUT"; fi
+fi
+if need_ll PC-22c; then
+    rm -f "$D/data/req.txt"; go "$D"
+    if has "V=RAN" && [ -e "$D/data/req.txt" ]; then ok "PC-22c" "CONTROL: required with Landlock runs the block"
+    else bad "PC-22c" "required with Landlock did not run the block (rc=$RC)" "$OUT"; fi
+fi
+
+# PC-23: the load line names embedded Python blocks. The suite's project has
+# shell off and allows Python only, so before PR 4 nothing was reported at all
+# (no separate-process language can run) while its Python blocks are confined.
+# PC-23n: without Landlock the line says they are not confined.
+D="$W/c23"; proj "$D"
+printf 'main {\n  print("RAN-23")\n}\n' > "$D/p.naab"
+if need_ll PC-23; then
+    go "$D"
+    if has "RAN-23" && has ") confines embedded Python blocks" && has "an embedded Python block cannot create"; then
+        ok "PC-23" "the load line and decision 3's notice name embedded Python blocks"
+    else bad "PC-23" "the load line does not name embedded Python blocks" "$(grep 'OS confinement' <<<"$OUT")"; fi
+fi
+if need_noll PC-23n; then
+    go "$D" noll
+    if has "RAN-23" && has "embedded Python blocks are not confined"; then
+        ok "PC-23n" "without Landlock the load line says embedded Python blocks are not confined"
+    else bad "PC-23n" "the no-Landlock load line does not name embedded Python blocks" "$(grep 'OS confinement' <<<"$OUT")"; fi
+fi
+
+echo ""
+echo "Results: $PASS passed, $FAIL failed, $UNM unmeasurable"
+[ "$FAIL" -eq 0 ]

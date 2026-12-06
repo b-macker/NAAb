@@ -8734,6 +8734,23 @@ bool separateProcessLanguageReachable(const GovernanceRules& r) {
     return false;
 }
 
+// The other half of what OS confinement covers (Bundle 24 PR 4): an embedded
+// <<python>> block runs on a Landlock-confined thread. Not reachable without
+// pybind11 (a <<python>> block is then a separate process, counted above),
+// under `restricted`, or where the language lists refuse python.
+bool embeddedPythonReachable(const GovernanceRules& r) {
+#ifdef HAVE_PYBIND11
+    if (r.sandbox_level_config == "restricted") return false;
+    if (naab::lang::languageListBlocks(r.languages.blocked, "python")) return false;
+    if (!r.languages.allowed.empty() && !naab::lang::languageListAdmits(r.languages.allowed, "python"))
+        return false;
+    return true;
+#else
+    (void)r;
+    return false;
+#endif
+}
+
 std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     std::vector<ContradictionResult> results;
     if (!rules().contradiction_detection.enabled) return results;
@@ -8957,7 +8974,9 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     // (tests/governance_v4/test_python_path_policy.sh,
     // test_python_hook_metadata.sh). It is a check, not a wall (A249): it does
     // not see os.open(..., dir_fd=), a stat, ctypes or _posixsubprocess, and
-    // the text below says so. JavaScript (QuickJS) has no filesystem API at
+    // the text below says so. Under Landlock (Bundle 24 PR 4) the thread
+    // Python runs on is confined with the child's rules and ctypes is refused,
+    // so the confined text names only what Landlock cannot express. JavaScript (QuickJS) has no filesystem API at
     // all. The SUBPROCESS languages open files in a child process no
     // in-process check can see.
     // Re-measured per sandbox level after that change:
@@ -9005,17 +9024,21 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
         if (has_path_policy && polyglot_reachable && os_confined) {
             ContradictionResult c;
             c.pattern_id = "CONTRA-013";
+            // Bundle 24 PR 4: the thread embedded Python runs on is confined
+            // with the same rules (python_confinement.cpp), and ctypes is
+            // refused there, so the dir_fd/ctypes/_posixsubprocess gaps the
+            // text named are closed; what Landlock cannot express remains.
             c.description =
                 "capabilities.filesystem path rules are enforced inside NAAb's "
-                "standard library, checked in the embedded Python executor at "
-                "each call it sees, and applied by the operating system (Linux "
+                "standard library, and applied by the operating system (Linux "
                 "Landlock) to every polyglot block that runs as a separate "
-                "process. What remains outside them: such a block can still "
-                "change a protected file's permissions, owner or times (chmod, "
-                "chown, utime) and reach it through a hard link made before the "
-                "run; the embedded Python check does not see a file opened "
-                "relative to a directory descriptor (os.open with dir_fd), a stat "
-                "of a file, or what ctypes or _posixsubprocess do";
+                "process and to the thread embedded Python runs on. What remains "
+                "outside them: a separate-process block can still change a "
+                "protected file's permissions, owner or times (chmod, chown, "
+                "utime); any block can reach a protected file through a hard link "
+                "made before the run, and read a file's metadata (stat); and code "
+                "a Python block registers (a gc callback, a finalizer) runs under "
+                "the rules of whichever block triggers it";
             c.level = governance::EnforcementLevel::ADVISORY;
             c.resolution =
                 "Keep protected files out of reach by hard links, or block the "

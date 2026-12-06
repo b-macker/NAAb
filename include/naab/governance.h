@@ -239,6 +239,11 @@ struct GovernanceRules;
 // enabled, a language list admitting some subprocess runtime. Shared by
 // CONTRA-013, CONTRA-015 and OS confinement's `required` check.
 bool separateProcessLanguageReachable(const GovernanceRules& r);
+// Bundle 24 PR 4: can an embedded (in-process) <<python>> block run under
+// `r`? Only where this build embeds Python, the sandbox is not `restricted`
+// and the language lists admit python. Such a block runs on a confined
+// thread under enforce with Landlock, so the confinement reports name it.
+bool embeddedPythonReachable(const GovernanceRules& r);
 
 struct FunctionCapability {
     std::vector<std::string> allowed_actions;

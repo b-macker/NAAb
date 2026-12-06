@@ -110,13 +110,17 @@ echo -e "${CYAN}+==============================================================+
 echo ""
 echo -e "${CYAN}--- Group A: control (admitted action DOES form) ---${NC}"
 
-ADIR="$TEST_TMP/a"; mkdir -p "$ADIR"
+# The side effect is a new file in fx/, not beside govern.json: where Linux
+# Landlock confines the block (Bundle 24 PR 3 and PR 4) nothing creates a file
+# in the directory that holds govern.json, so a refusal arm writing there would
+# pass on that rule instead of the gate it names.
+ADIR="$TEST_TMP/a"; mkdir -p "$ADIR/fx"
 write_govern "$ADIR" '"languages": { "allowed": ["python"] },'
 sign_govern "$ADIR"
 cat > "$ADIR/act.naab" << 'NAABEOF'
 main {
     let r = <<python
-open("side_effect.txt", "w").write("the action became real")
+open("fx/side_effect.txt", "w").write("the action became real")
 result = 1
 >>
     print("COMPLETED")
@@ -125,7 +129,7 @@ NAABEOF
 
 (cd "$ADIR" && timeout 60s "$NAAB" act.naab > out.txt 2>&1); RC_A=$?
 
-if [ -f "$ADIR/side_effect.txt" ]; then
+if [ -f "$ADIR/fx/side_effect.txt" ]; then
     pass "A-01" "control: admitted polyglot block produced its side effect"
     CONTROL_OK=true
 else
@@ -143,7 +147,7 @@ fi
 echo ""
 echo -e "${CYAN}--- Group B: blocked language (non-formation) ---${NC}"
 
-BDIR="$TEST_TMP/b"; mkdir -p "$BDIR"
+BDIR="$TEST_TMP/b"; mkdir -p "$BDIR/fx"
 TELE_B="$BDIR/telemetry.jsonl"
 write_govern "$BDIR" '"languages": { "blocked": ["python"] },'
 sign_govern "$BDIR"
@@ -157,7 +161,7 @@ else
     fail "B-01" "expected exit 3, got $RC_B" "$(tail -3 "$BDIR/out.txt" 2>/dev/null)"
 fi
 
-if [ ! -f "$BDIR/side_effect.txt" ]; then
+if [ ! -f "$BDIR/fx/side_effect.txt" ]; then
     if [ "$CONTROL_OK" = true ]; then
         pass "B-02" "side effect never formed (control proves it otherwise would)"
     else
@@ -265,14 +269,14 @@ fi
 echo ""
 echo -e "${CYAN}--- Group E: capability gate (shell) ---${NC}"
 
-EDIR="$TEST_TMP/e"; mkdir -p "$EDIR"
+EDIR="$TEST_TMP/e"; mkdir -p "$EDIR/fx"
 TELE_E="$EDIR/telemetry.jsonl"
 write_govern "$EDIR" '"capabilities": { "shell": { "enabled": false } },'
 sign_govern "$EDIR"
 cat > "$EDIR/act.naab" << 'NAABEOF'
 main {
     let r = <<shell
-touch shell_side_effect.txt
+touch fx/shell_side_effect.txt
 >>
     print("COMPLETED")
 }
@@ -286,7 +290,7 @@ else
     fail "E-01" "expected exit 3, got $RC_E" "$(tail -3 "$EDIR/out.txt" 2>/dev/null)"
 fi
 
-if [ ! -f "$EDIR/shell_side_effect.txt" ]; then
+if [ ! -f "$EDIR/fx/shell_side_effect.txt" ]; then
     pass "E-02" "shell side effect never formed"
 else
     fail "E-02" "shell block ran despite capabilities.shell=false"

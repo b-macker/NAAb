@@ -287,10 +287,36 @@ jobs:
           # reason, not because they require privilege. A ceiling of 7 would
           # have left room for six real regressions to land unnoticed, on the
           # strength of a claim the runner had already contradicted.
+          # A261: the runner's Rust toolchain, readable by the test user, so
+          # the protection map's Rust row is measured as an ordinary user. With
+          # no RUSTUP_HOME/CARGO_HOME the rustup shim on PATH found no toolchain
+          # for naabtest, and PM-02 read the row's 32 cells UNMEASURABLE --
+          # which passes. Read and traverse only: nothing here writes to them.
+          RH="${RUSTUP_HOME:-$HOME/.rustup}"; CH="${CARGO_HOME:-$HOME/.cargo}"
+          for d in "$RH" "$CH"; do
+            [ -d "$d" ] || { echo "no Rust toolchain directory at $d (A261: PM-02 below will say so)"; continue; }
+            p="$d"
+            while [ "$p" != "/" ]; do sudo chmod o+x "$p"; p="$(dirname "$p")"; done
+            sudo chmod -R o+rX "$d"
+          done
+          sudo -u naabtest env "PATH=$PATH" HOME=/home/naabtest RUSTUP_HOME="$RH" CARGO_HOME="$CH" \
+            rustc --version || echo "rustc does not run as naabtest (A261: PM-02 below will say so)"
+
           set +e
-          sudo -u naabtest env "PATH=$PATH" HOME=/home/naabtest \
+          sudo -u naabtest env "PATH=$PATH" HOME=/home/naabtest RUSTUP_HOME="$RH" CARGO_HOME="$CH" \
             bash -c "cd '$WORK' && bash run-all-tests.sh" | tee /tmp/nonroot.log
           set -e
+
+          # A261: the non-root map must be measured whole. PM-02 prints
+          # "N match, M differ, K unmeasurable here"; any K is a cell nobody
+          # checked as an ordinary user, and a missing line a broken probe.
+          PM=$(grep -aoE '[0-9]+ match, [0-9]+ differ, [0-9]+ unmeasurable here' /tmp/nonroot.log | tail -1 || true)
+          echo "protection map (non-root): ${PM:-no PM-02 line}"
+          case "$PM" in
+            *" 0 unmeasurable here") ;;
+            "") echo "UNMEASURABLE: PM-02 printed no comparison line (A261)" >&2; exit 1 ;;
+            *) echo "FAIL: PM-02 left cells unmeasured as non-root (A261): $PM" >&2; exit 1 ;;
+          esac
 
           N=$(grep -aoE 'Unexpected fails:[[:space:]]*[0-9]+' /tmp/nonroot.log \
                 | tail -1 | grep -oE '[0-9]+')

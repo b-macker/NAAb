@@ -5872,6 +5872,22 @@ else
     echo "  test_os_confinement.sh: not found, skipping"
 fi
 
+PYCONF_SCRIPT="tests/security/test_python_confinement.sh"
+if [ -f "$PYCONF_SCRIPT" ]; then
+    # Bundle 24 PR 4: embedded Python runs on a Landlock-confined thread under
+    # enforce. Every Landlock arm runs beside a control under
+    # tools/oscage/no_landlock.py; a kernel without Landlock prints
+    # UNMEASURABLE for that side and exits 0. Only a FAIL exits 1.
+    if run_shell_test "$PYCONF_SCRIPT" 2>&1; then
+        echo "  test_python_confinement.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_python_confinement.sh")
+    fi
+else
+    echo "  test_python_confinement.sh: not found, skipping"
+fi
+
 SDROP_SCRIPT="tests/security/test_setting_drop_compiled_out.sh"
 if [ -f "$SDROP_SCRIPT" ]; then
     # A TEST build (-DNAAB_CONFIG_MUTATION=ON) lets NAAB_DROP_SETTING delete a

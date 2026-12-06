@@ -6,6 +6,7 @@
 #include "naab/language_registry.h"
 #include "naab/python_c_executor.h"
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace naab {
@@ -45,6 +46,10 @@ public:
 
 private:
     std::unique_ptr<PythonCExecutor> executor_;
+    // The registry holds one adapter, and every thread that finishes a block
+    // asks for the version (VM::run()'s polyglot audit record), so the cache
+    // is read and written under a lock.
+    mutable std::mutex version_mutex_;
     mutable std::string cached_version_;
 };
 

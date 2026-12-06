@@ -422,22 +422,37 @@ GovernanceEngine::ChildConfinementPlan GovernanceEngine::childConfinementPlan(
     return plan;
 }
 
+// What the confinement reports name (Bundle 24 PR 4): separate-process
+// blocks, embedded Python blocks, or both -- whichever the rules let run.
+// Empty when neither can, and then nothing is reported.
+static std::string confinedBlocksPhrase(const GovernanceRules& r, bool plural) {
+    const bool sep = separateProcessLanguageReachable(r);
+    const bool py = embeddedPythonReachable(r);
+    if (sep && py)
+        return plural ? "polyglot blocks that run as separate processes, and embedded Python blocks"
+                      : "a polyglot block that runs as a separate process, or an embedded Python block,";
+    if (sep) return plural ? "polyglot blocks that run as separate processes"
+                           : "a polyglot block that runs as a separate process";
+    if (py) return plural ? "embedded Python blocks" : "an embedded Python block";
+    return "";
+}
+
 std::string GovernanceEngine::osConfinementStatus() const {
     if (!isActive() || rules().mode != GovernanceMode::ENFORCE) return "";
-    if (!separateProcessLanguageReachable(rules())) return "";
+    const std::string blocks = confinedBlocksPhrase(rules(), true);
+    if (blocks.empty()) return "";
     const auto& sup = ol::support();
     if (sup.abi < 1) {
         // No advisory ID here: CONTRA-013 prints only for a config with path
         // rules, and this line prints whatever the rules are. Citing it named
         // a warning the run might not give, and suites that count CONTRA-013
         // lines read this line as the advisory (build-windows, 2026-12-04).
-        return "OS confinement: not available (" + sup.reason +
-               "); a polyglot block that runs as a separate process is not confined";
+        return "OS confinement: not available (" + sup.reason + "); " + blocks + " are not confined";
     }
     std::string what = "files";
     if (sup.abi >= 4) what += ", TCP";
     std::string s = "OS confinement: Landlock ABI " + std::to_string(sup.abi) + " (" + what +
-                    ") confines polyglot blocks that run as separate processes";
+                    ") confines " + blocks;
     if (sup.abi < 3) s += "; below ABI 3 a child's truncate() is not checked";
     if (sup.abi < 4 && (!rules().network_allowed || !rules().capabilities.network.enabled))
         s += "; below ABI 4 a child's TCP is not refused";
@@ -446,7 +461,7 @@ std::string GovernanceEngine::osConfinementStatus() const {
 
 std::string GovernanceEngine::osConfinementShort() const {
     if (!isActive() || rules().mode != GovernanceMode::ENFORCE) return "";
-    if (!separateProcessLanguageReachable(rules())) return "";
+    if (confinedBlocksPhrase(rules(), true).empty()) return "";
     const auto& sup = ol::support();
     return sup.abi < 1 ? std::string("not available") : "Landlock ABI " + std::to_string(sup.abi);
 }
@@ -466,7 +481,7 @@ std::string GovernanceEngine::osConfinementSideEffect() {
     std::string list;
     for (size_t i = 0; i < dirs.size() && i < 3; ++i) list += (i ? ", " : "") + dirs[i];
     if (dirs.size() > 3) list += ", ...";
-    return "OS confinement: a polyglot block that runs as a separate process cannot create, "
+    return "OS confinement: " + confinedBlocksPhrase(rules(), false) + " cannot create, "
            "delete or rename files directly in " + list +
            " (it holds a protected file); existing files there and its other subdirectories are not affected";
 }

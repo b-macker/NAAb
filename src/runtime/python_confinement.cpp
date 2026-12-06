@@ -21,6 +21,7 @@
 #include <sys/stat.h>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -322,7 +323,15 @@ void runEmbeddedPython(const std::function<void()>& work) {
             if (!ruleset.addPort(port, ol::net::CONNECT_TCP, err)) refuse(err);
         static std::once_flag hook_once;
         std::call_once(hook_once, [] { python_c_set_confined_active(&confinedActiveForHook); });
-        auto partner = std::make_unique<Partner>(std::move(ruleset), key);
+        std::unique_ptr<Partner> partner;
+        try {
+            partner = std::make_unique<Partner>(std::move(ruleset), key);
+        } catch (const std::system_error& e) {
+            // A non-root process at `standard` while another thread's block
+            // holds RLIMIT_NPROC at 0 cannot start a thread: refuse the block
+            // rather than run it unconfined.
+            refuse(std::string("its thread could not be started: ") + e.what());
+        }
         if (const int e = partner->startError()) {
             partner.reset();
             if (e == E2BIG)
