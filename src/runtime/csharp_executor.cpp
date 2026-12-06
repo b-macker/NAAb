@@ -1,5 +1,6 @@
 #include "naab/interpreter.h"  // Phase 2.3: MUST be first for Value definition
 #include "naab/csharp_executor.h"
+#include "naab/governance.h"  // GovernanceHardError (decision 25)
 #include "naab/subprocess_helpers.h"
 #include "naab/scoped_temp_dir.h"
 #include <filesystem>
@@ -82,6 +83,8 @@ bool CSharpExecutor::execute(const std::string& code) {
 
         return (exec_exit == 0);
 
+    } catch (const governance::GovernanceHardError&) {
+        throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const std::exception& e) {
         fmt::print("[ERROR] C# execution failed: {}\n", e.what());
         return false;

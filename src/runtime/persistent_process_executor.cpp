@@ -144,9 +144,15 @@ bool PersistentProcessExecutor::start() {
     for (const auto& arg : args_) argv.push_back(const_cast<char*>(arg.c_str()));
     argv.push_back(nullptr);
 
+    // Decision 25: as for a one-shot child, a child that cannot apply its
+    // ruleset reports the errno on a close-on-exec pipe before it exits 126.
+    int confine_status[2] = {-1, -1};
+    if (confine_fd >= 0) (void)naab::oscage::openStatusPipe(confine_status);
+
     pid_t pid = fork();
     if (pid < 0) {
         // Fork failed — close all pipe fds
+        if (confine_status[0] >= 0) { close(confine_status[0]); close(confine_status[1]); }
         close(stdin_pipe[0]); close(stdin_pipe[1]);
         close(stdout_pipe[0]); close(stdout_pipe[1]);
         close(stderr_pipe[0]); close(stderr_pipe[1]);
@@ -175,8 +181,9 @@ bool PersistentProcessExecutor::start() {
         close(stderr_pipe[1]);
 
         if (confine_fd >= 0) {
+            if (confine_status[0] >= 0) close(confine_status[0]);
             const int lerr = naab::oscage::applyInChild(confine_fd);
-            if (lerr != 0) naab::oscage::exitUnconfined(lerr);
+            if (lerr != 0) naab::oscage::exitUnconfined(lerr, confine_status[1]);
         }
 
         // As execvp() would, but with the environment built above: try each
@@ -197,6 +204,26 @@ bool PersistentProcessExecutor::start() {
     close(stdin_pipe[0]);   // Child's read end
     close(stdout_pipe[1]);  // Child's write end
     close(stderr_pipe[1]);  // Child's write end
+
+    // Decision 25: did the child fail to confine itself? Blocks only until the
+    // child execs or exits.
+    if (confine_status[0] >= 0) {
+        close(confine_status[1]);
+        int child_err = 0;
+        ssize_t got;
+        do {
+            got = ::read(confine_status[0], &child_err, sizeof(child_err));
+        } while (got < 0 && errno == EINTR);
+        close(confine_status[0]);
+        if (got == static_cast<ssize_t>(sizeof(child_err))) {
+            int ignored = 0;
+            while (waitpid(pid, &ignored, 0) < 0 && errno == EINTR) {}
+            close(stdin_pipe[1]);
+            close(stdout_pipe[0]);
+            close(stderr_pipe[0]);
+            refuseUnconfinedChild(nullptr, naab::oscage::restrictFailureReason(child_err));
+        }
+    }
 
     child_pid_ = pid;
     stdin_pipe_fd_ = stdin_pipe[1];
@@ -317,6 +344,8 @@ bool PersistentProcessExecutor::execute(const std::string& code) {
     try {
         executeWithReturn(code);
         return true;
+    } catch (const governance::GovernanceHardError&) {
+        throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (...) {
         return false;
     }

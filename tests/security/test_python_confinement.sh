@@ -589,30 +589,7 @@ if need_ll PC-15; then
 fi
 
 echo "=== the 16-layer limit (decision 20) ==="
-LAYERS="$W/layers.py"
-cat > "$LAYERS" <<'EOF'
-# layers.py N CMD...: restrict this process with N Landlock layers that each
-# handle and grant read on "/", then exec CMD (the layers are inherited).
-import ctypes, os, struct, sys
-libc = ctypes.CDLL(None, use_errno=True)
-libc.syscall.restype = ctypes.c_long
-n = int(sys.argv[1])
-READ_FILE = 1 << 2
-for _ in range(n):
-    attr = struct.pack("=Q", READ_FILE)
-    buf = ctypes.create_string_buffer(attr)
-    fd = libc.syscall(444, buf, ctypes.c_size_t(len(attr)), 0)
-    if fd < 0:
-        sys.stderr.write("LAYERS_FAIL create %d\n" % ctypes.get_errno()); sys.exit(97)
-    root = os.open("/", os.O_PATH)
-    rule = ctypes.create_string_buffer(struct.pack("=Qi", READ_FILE, root))
-    if libc.syscall(445, fd, 1, rule, 0) != 0:
-        sys.stderr.write("LAYERS_FAIL add %d\n" % ctypes.get_errno()); sys.exit(97)
-    if libc.prctl(38, 1, 0, 0, 0) != 0 or libc.syscall(446, fd, 0) != 0:
-        sys.stderr.write("LAYERS_FAIL restrict %d\n" % ctypes.get_errno()); sys.exit(97)
-    os.close(root); os.close(fd)
-os.execv(sys.argv[2], sys.argv[2:])
-EOF
+LAYERS="$SCRIPT_DIR/../../tools/oscage/layers.py"   # N inherited layers, then exec
 D="$W/c16"; proj "$D"
 body "$D" 't("data", lambda: open("data/s.txt").read().strip())'
 if need_ll PC-16; then
@@ -776,11 +753,13 @@ if [ "$(res main)" = "ok:True" ] && [ "$(res ctypes)" = "ok:True" ]; then
 else bad "PC-17" "audit mode confined the block" "main=$(res main) ctypes=$(res ctypes)"; fi
 
 echo "=== required, and what the load line says ==="
-# PC-22: under os_confinement "required" with Landlock removed, a Python block
-# is not run (its write is absent) and the message says why; PC-22c, the same
-# program with Landlock, runs and writes. The refusal is the block's error, not
-# a startup exit 4: required's startup check counts separate-process languages
-# only (OC-09d), so a program that runs no Python block is not refused.
+# PC-22 (decision 24): under os_confinement "required" with Landlock removed,
+# a project that can run embedded Python is refused before the program starts
+# (exit 4): nothing printed, the block's write absent, and the message names
+# embedded Python and the remedy. It used to start, refuse each block
+# catchably and end "Governance: PASS" (observed on 21ee00bd). PC-22p: the same
+# project with python blocked starts -- the refusal is Python's, not required's.
+# PC-22c, the same program with Landlock, runs and writes.
 D="$W/c22"; proj "$D"
 sed -i 's/"sandbox_level":"elevated"}/"sandbox_level":"elevated","os_confinement":"required"}/' "$D/govern.json"
 grep -q '"os_confinement":"required"' "$D/govern.json" || echo "PC-22 setup: required not written" >&2
@@ -796,10 +775,23 @@ open("data/req.txt", "w").write("x")
 EOF
 if need_noll PC-22; then
     rm -f "$D/data/req.txt"; go "$D" noll
-    if has "BEFORE" && ! has "V=RAN" && [ ! -e "$D/data/req.txt" ] && has "could not be confined"; then
-        ok "PC-22" "required without Landlock: the Python block is not run, and the message says why"
-    else bad "PC-22" "required without Landlock ran the block, or did not say why (rc=$RC)" "$OUT"; fi
+    if [ "$RC" -eq 4 ] && ! has "BEFORE" && ! has "V=RAN" && [ ! -e "$D/data/req.txt" ] \
+       && has "requires OS confinement for embedded Python blocks" && has "list python in languages.blocked"; then
+        ok "PC-22" "required without Landlock: a Python-reachable project is refused at startup (exit 4), naming embedded Python"
+    else bad "PC-22" "required without Landlock did not refuse the Python project at startup (rc=$RC)" "$OUT"; fi
 fi
+D="$W/c22p"; proj "$D"
+sed -i 's/"sandbox_level":"elevated"}/"sandbox_level":"elevated","os_confinement":"required"}/; s/"languages":{"allowed":\["python"\]}/"languages":{"blocked":["python"]}/' "$D/govern.json"
+printf 'main {\n  print("RAN-22p")\n}\n' > "$D/p.naab"
+if need_noll PC-22p; then
+    if ! grep -q '"blocked":\["python"\]' "$D/govern.json"; then bad "PC-22p" "setup: python not blocked" "$(cat "$D/govern.json")"
+    else
+        go "$D" noll
+        if [ "$RC" -eq 0 ] && has "RAN-22p"; then ok "PC-22p" "CONTROL: required without Landlock starts a project that cannot run Python (or a separate process)"
+        else bad "PC-22p" "required refused a project that runs neither Python nor a separate process (rc=$RC)" "$OUT"; fi
+    fi
+fi
+D="$W/c22"
 if need_ll PC-22c; then
     rm -f "$D/data/req.txt"; go "$D"
     if has "V=RAN" && [ -e "$D/data/req.txt" ]; then ok "PC-22c" "CONTROL: required with Landlock runs the block"
@@ -823,6 +815,89 @@ if need_noll PC-23n; then
     if has "RAN-23" && has "embedded Python blocks are not confined"; then
         ok "PC-23n" "without Landlock the load line says embedded Python blocks are not confined"
     else bad "PC-23n" "the no-Landlock load line does not name embedded Python blocks" "$(grep 'OS confinement' <<<"$OUT")"; fi
+fi
+
+echo "=== a block that cannot be confined is refused through enforce() (decision 25) ==="
+# Under 16 inherited layers the partner cannot restrict itself (PC-16). The
+# refusal is a governance refusal, rule security.os_confinement: under "auto"
+# DETECT -- a NAAb try catches it, the run goes on, and it is recorded; under
+# "required" HARD -- exit 3, no try catches it. On 21ee00bd both were a plain
+# error a try caught, recorded as no check (observed). PC-24c: under 15 layers
+# with required the block runs and nothing is refused (the row is the
+# refusal's, not the setting's).
+D="$W/c24"; proj "$D"
+sed -i 's/"env_vars":{"blocked_read":\["PROBE_SECRET"\]}/&},"telemetry":{"enabled":true,"output_file":"t.jsonl"/' "$D/govern.json"
+cat > "$D/p.naab" <<'EOF'
+main {
+  try {
+    let v = <<python
+open("data/c24.txt", "w").write("x")
+"RAN"
+>>
+    print("V=" + v)
+  } catch (e) {
+    print("CAUGHT")
+  }
+  print("AFTER")
+}
+EOF
+# rows LEVEL -> the number of telemetry rows refusing security.os_confinement at LEVEL
+rows() { [ -f "$D/t.jsonl" ] || { echo 0; return; }
+    python3 -c 'import json,sys
+n=0
+for l in open(sys.argv[1], "rb"):
+    try: e=json.loads(l)
+    except Exception: continue
+    if e.get("event_type")=="RuleViolation" and e.get("rule_name")=="security.os_confinement" and e.get("result")=="block" and str(e.get("level","")).lower()==sys.argv[2]: n+=1
+print(n)' "$D/t.jsonl" "$1"; }
+l16() { rm -f "$D/t.jsonl" "$D/data/c24.txt"; RC=0; OUT=$(cd "$D" && timeout 120 python3 "$LAYERS" "$1" "$NAAB" run p.naab 2>&1) || RC=$?; }
+if need_ll PC-24; then
+    if ! grep -q '"telemetry":{"enabled":true' "$D/govern.json"; then bad "PC-24" "setup: telemetry not written" "$(cat "$D/govern.json")"
+    else
+        l16 16
+        if grep -q LAYERS_FAIL <<<"$OUT"; then unm "PC-24" "the layering helper could not stack Landlock layers here"
+        else
+            if has "CAUGHT" && has "AFTER" && ! has "V=RAN" && [ ! -e "$D/data/c24.txt" ] && [ "$RC" -eq 0 ] && [ "$(rows detect)" -ge 1 ]; then
+                ok "PC-24a" "auto, 16 layers: the block is refused at DETECT -- caught by try, the run goes on, a security.os_confinement row recorded"
+            else bad "PC-24a" "auto, 16 layers: not a caught, recorded DETECT refusal (rc=$RC rows=$(rows detect))" "$OUT"; fi
+            sed -i 's/"sandbox_level":"elevated"}/"sandbox_level":"elevated","os_confinement":"required"}/' "$D/govern.json"
+            l16 16
+            if [ "$RC" -eq 3 ] && ! has "CAUGHT" && ! has "AFTER" && ! has "V=RAN" && [ ! -e "$D/data/c24.txt" ] && [ "$(rows hard)" -ge 1 ]; then
+                ok "PC-24r" "required, 16 layers: the block is refused at HARD -- exit 3, no try catches it, recorded"
+            else bad "PC-24r" "required, 16 layers: not an uncatchable, recorded HARD refusal (rc=$RC rows=$(rows hard))" "$OUT"; fi
+            l16 15
+            if [ "$RC" -eq 0 ] && has "V=RAN" && [ -e "$D/data/c24.txt" ] && [ "$(rows hard)" -eq 0 ] && [ "$(rows detect)" -eq 0 ] && [ -s "$D/t.jsonl" ]; then
+                ok "PC-24c" "CONTROL: required, 15 layers: the block runs, and telemetry (written) holds no confinement refusal"
+            else bad "PC-24c" "CONTROL: required, 15 layers: the block did not run cleanly (rc=$RC)" "$OUT"; fi
+        fi
+    fi
+fi
+
+echo "=== decision 3's notice names every directory (decision 26) ==="
+# The suite's projects live under $W in TMPDIR, writable by policy (mode
+# write, no allowed_paths), so TMPDIR and every directory above a protected
+# path lose the create right too. On 21ee00bd the notice named the project's
+# directories only (observed). PC-25: the project is named first and a
+# directory outside it is named (or counted). PC-25c: the project's own
+# directory is still named, as before.
+D="$W/c25"; proj "$D"
+printf 'main {\n  print("RAN-25")\n}\n' > "$D/p.naab"
+if need_ll PC-25; then
+    go "$D"
+    NOTICE="$(grep -m1 'cannot create, delete or rename files directly in' <<<"$OUT")"
+    LIST="${NOTICE#*directly in }"; LIST="${LIST%% (*}"
+    PROJ="$(cd "$D" && pwd -P)"
+    FIRST="${LIST%%, *}"
+    if has "RAN-25" && [ -n "$NOTICE" ] && [ "$FIRST" = "$PROJ" ]; then ok "PC-25c" "CONTROL: the notice names the project's directory, first"
+    else bad "PC-25c" "the notice does not name the project first" "$NOTICE"; fi
+    OUTSIDE=0
+    IFS=',' read -r -a ITEMS <<<"${LIST// and / , }"
+    for it in "${ITEMS[@]}"; do it="${it# }"; it="${it% }"
+        case "$it" in "$PROJ"|"$PROJ"/*|"") ;; [0-9]*" more") OUTSIDE=1 ;; /*) OUTSIDE=1 ;; esac
+    done
+    if [ "$OUTSIDE" = 1 ] && grep -q 'a protected path is in or below each' <<<"$NOTICE"; then
+        ok "PC-25" "the notice also names directories outside the project (TMPDIR, the parents): $LIST"
+    else bad "PC-25" "the notice names only the project's directories" "$NOTICE"; fi
 fi
 
 echo ""

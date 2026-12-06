@@ -96,6 +96,16 @@ EnvScrubPolicy currentEnvScrubPolicy(EnvScrubScope scope) {
     return policy;
 }
 
+void refuseUnconfinedChild(governance::GovernanceEngine* engine, const std::string& why) {
+    // Decision 25: through enforce() -- HARD under "required", DETECT
+    // otherwise, recorded either way. The throw is for where enforce()
+    // returns: the child is never started unconfined.
+    if (!engine) engine = governance::GovernanceEngine::getCurrent();
+    if (engine) engine->refuseConfinement("this child process", why);
+    throw std::runtime_error("Subprocess error: the child could not be confined (" + why +
+                             "); it was not started");
+}
+
 PreparedConfinement prepareChildConfinement(const SubprocessContainment* containment,
                                             bool build) {
     PreparedConfinement out;
@@ -115,20 +125,16 @@ PreparedConfinement prepareChildConfinement(const SubprocessContainment* contain
         // program started (osConfinementRequiredRefusal); this is the backstop.
         const auto rules = engine->getRulesPtr();
         if (rules && rules->os_confinement_config == "required") {
-            throw std::runtime_error(
-                "Subprocess error: this project's governance requires OS confinement for "
-                "child processes, and it is not available here (" + plan.unavailable +
-                "); the child was not started");
+            const std::string why = "this project's governance requires OS confinement, "
+                                    "and it is not available here: " + plan.unavailable;
+            refuseUnconfinedChild(engine, why);
         }
         return out;
     }
     out.digest = plan.digest;
     if (!build) return out;
     std::string err;
-    auto fail = [&](const std::string& what) {
-        throw std::runtime_error("Subprocess error: the child could not be confined (" + what +
-                                 "); it was not started");
-    };
+    auto fail = [&](const std::string& what) { refuseUnconfinedChild(engine, what); };
     if (!out.ruleset.create(plan.abi, plan.handled_fs, plan.handled_net, err)) fail(err);
     for (const auto& rule : plan.rules)
         if (!out.ruleset.addPath(rule.first, rule.second, err)) fail(err);
@@ -993,11 +999,17 @@ int execute_subprocess_with_pipes(
         throw;
     }
     const int confine_fd = confinement.ruleset.fd();
+    // Decision 25: a child that cannot apply its ruleset writes the errno here
+    // before it exits 126; exec closes the write end (close-on-exec), so EOF
+    // means the child was confined and exec'd (or exited for another reason).
+    int confine_status[2] = {-1, -1};
+    if (confine_fd >= 0) (void)naab::oscage::openStatusPipe(confine_status);  // else the 126 stands
 
     // Fork and exec (avoids shell interpretation — no command injection possible)
     pid_t pid = fork();
     if (pid == -1) {
         // Fork failed
+        if (confine_status[0] >= 0) { close(confine_status[0]); close(confine_status[1]); }
         if (stdin_fd >= 0) close(stdin_fd);
         unlink(stdout_tmp.c_str());
         unlink(stderr_tmp.c_str());
@@ -1032,8 +1044,9 @@ int execute_subprocess_with_pipes(
         // Last before exec: a child that should be confined and cannot be is
         // not started (exit 126, with the reason on its stderr).
         if (confine_fd >= 0) {
+            if (confine_status[0] >= 0) close(confine_status[0]);
             const int lerr = naab::oscage::applyInChild(confine_fd);
-            if (lerr != 0) naab::oscage::exitUnconfined(lerr);
+            if (lerr != 0) naab::oscage::exitUnconfined(lerr, confine_status[1]);
         }
 
         execFirstCandidate(exec_candidates,
@@ -1047,6 +1060,25 @@ int execute_subprocess_with_pipes(
     close(stdout_fd);
     close(stderr_fd);
     if (stdin_fd >= 0) close(stdin_fd);
+
+    // Decision 25: did the child fail to confine itself? Blocks only until the
+    // child execs or exits (the window between fork and exec).
+    if (confine_status[0] >= 0) {
+        close(confine_status[1]);
+        int child_err = 0;
+        ssize_t got;
+        do {
+            got = ::read(confine_status[0], &child_err, sizeof(child_err));
+        } while (got < 0 && errno == EINTR);
+        close(confine_status[0]);
+        if (got == static_cast<ssize_t>(sizeof(child_err))) {
+            int ignored = 0;
+            while (waitpid(pid, &ignored, 0) < 0 && errno == EINTR) {}
+            unlink(stdout_tmp.c_str());
+            unlink(stderr_tmp.c_str());
+            refuseUnconfinedChild(nullptr, naab::oscage::restrictFailureReason(child_err));
+        }
+    }
 
     // Parent process: wait for child.
     // V-RT-003: use a poll loop instead of blocking waitpid(). If the execution
@@ -1167,6 +1199,8 @@ std::string probeRuntimeVersion(const std::string& binary,
         // The engine's own child: stdin from the null device (A122).
         rc = execute_subprocess_with_pipes(binary, args, out, err, nullptr, &c,
                                            ChildStdin::Null);
+    } catch (const governance::GovernanceHardError&) {
+        throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const std::exception&) {
         t_last_probe_failure = "it could not be started";
         return "";

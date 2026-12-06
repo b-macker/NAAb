@@ -470,27 +470,58 @@ std::string GovernanceEngine::osConfinementSideEffect() {
     if (osConfinementStatus().empty() || ol::support().abi < 1) return "";
     (void)childConfinementPlan(ChildConfinementNeeds{});
     const std::string proj = govern_json_dir_.empty() ? std::string() : canonicalOf(govern_json_dir_);
-    if (proj.empty()) return "";
-    std::vector<std::string> dirs;
+    // Decision 26: every directory decision 3 leaves without the right, the
+    // project's first. Naming the project's only hid the others: a project
+    // under /tmp also leaves /tmp, its parents, $HOME and ~/.naab so
+    // (observed, PR 4's evidence for the question).
+    std::vector<std::string> in_project, outside;
     {
         std::lock_guard<std::mutex> lk(os_confinement_mutex_);
         for (const auto& d : last_write_expanded_)
-            if (isUnder(d, proj)) dirs.push_back(d);
+            (!proj.empty() && isUnder(d, proj) ? in_project : outside).push_back(d);
     }
+    std::vector<std::string> dirs = in_project;
+    dirs.insert(dirs.end(), outside.begin(), outside.end());
     if (dirs.empty()) return "";
+    constexpr size_t kShown = 6;
     std::string list;
-    for (size_t i = 0; i < dirs.size() && i < 3; ++i) list += (i ? ", " : "") + dirs[i];
-    if (dirs.size() > 3) list += ", ...";
+    for (size_t i = 0; i < dirs.size() && i < kShown; ++i) list += (i ? ", " : "") + dirs[i];
+    if (dirs.size() > kShown) list += " and " + std::to_string(dirs.size() - kShown) + " more";
     return "OS confinement: " + confinedBlocksPhrase(rules(), false) + " cannot create, "
            "delete or rename files directly in " + list +
-           " (it holds a protected file); existing files there and its other subdirectories are not affected";
+           " (a protected path is in or below each); existing files there and their other "
+           "subdirectories are not affected";
+}
+
+std::string GovernanceEngine::osConfinementRequiredMessage(const std::string& reason) const {
+    const GovernanceRules& r = rules();
+    const bool sep = separateProcessLanguageReachable(r);
+    const bool py = embeddedPythonReachable(r);
+    std::string blocks = confinedBlocksPhrase(r, true);
+    if (blocks.empty()) blocks = "its polyglot blocks";
+    std::string remedy;
+    if (sep && py)
+        remedy = "list python in languages.blocked, and disable shell or list the "
+                 "separate-process languages there too";
+    else if (py)
+        remedy = "list python in languages.blocked";
+    else
+        remedy = "disable shell, or list the separate-process languages in languages.blocked";
+    return "Error: This project requires OS confinement for " + blocks +
+           ", and this machine cannot give it: " + reason + ".\n\n"
+           "  Help:\n"
+           "  - Run on Linux with Landlock (kernel 6.2 or later; 6.7 or later when network is restricted)\n"
+           "  - Or keep those blocks out of this project: " + remedy + "\n";
 }
 
 std::string GovernanceEngine::osConfinementRequiredRefusal() {
     const GovernanceRules& r = rules();
     if (r.os_confinement_config != "required") return "";
     if (!isActive() || r.mode != GovernanceMode::ENFORCE) return "";
-    if (!separateProcessLanguageReachable(r)) return "";
+    // Decision 24: embedded Python counts too -- its blocks run on a confined
+    // thread (PR 4), and a Python-only project under "required" used to start,
+    // refuse every block catchably and end "Governance: PASS".
+    if (!separateProcessLanguageReachable(r) && !embeddedPythonReachable(r)) return "";
     const auto& sup = ol::support();
     if (sup.abi < 1) return "Landlock is not available here: " + sup.reason;
     if (sup.abi < 3)

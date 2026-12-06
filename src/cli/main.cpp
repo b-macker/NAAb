@@ -298,13 +298,7 @@ static std::string selfExecutablePath(const char* argv0) {
 static bool osConfinementPreflight(naab::governance::GovernanceEngine& gov, bool quiet) {
     const std::string refusal = gov.osConfinementRequiredRefusal();
     if (!refusal.empty()) {
-        fmt::print(stderr,
-            "Error: This project requires OS confinement for polyglot blocks that run as separate\n"
-            "  processes, and it is not available here: {}.\n\n"
-            "  Help:\n"
-            "  - Run on Linux with Landlock (kernel 6.2 or later; 6.7 or later when network is restricted)\n"
-            "  - Or remove the separate-process languages from this project: disable shell, or list them\n"
-            "    in languages.blocked\n", refusal);
+        fmt::print(stderr, "{}", gov.osConfinementRequiredMessage(refusal));
         return false;
     }
     if (!quiet) {

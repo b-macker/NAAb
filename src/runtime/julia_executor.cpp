@@ -1,4 +1,5 @@
 #include "naab/interpreter.h"
+#include "naab/governance.h"  // GovernanceHardError (decision 25)
 #include "naab/julia_executor.h"
 #include "naab/subprocess_helpers.h"
 #include "naab/scoped_temp_dir.h"
@@ -144,6 +145,8 @@ bool JuliaExecutor::execute(const std::string& code) {
 
         return (exec_exit == 0);
 
+    } catch (const governance::GovernanceHardError&) {
+        throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const std::exception& e) {
         fmt::print("[ERROR] Julia execution failed: {}\n", e.what());
         return false;

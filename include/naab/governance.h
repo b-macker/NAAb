@@ -3688,13 +3688,18 @@ public:
     // "not available", or "" when nothing would be confined (not enforce,
     // or no separate-process language can run).
     std::string osConfinementShort() const;
-    // The directories a confined child can neither create nor remove files in
-    // directly, because a protected path lies in them (decision 3). Within the
-    // project only; "" when none. For the load line.
+    // The directories a confined child or Python block can neither create nor
+    // remove files in directly, because a protected path is in or below them
+    // (decision 3). Every one, the project's first, capped with a count
+    // (decision 26); "" when none. For the load line.
     std::string osConfinementSideEffect();
-    // `security.os_confinement: "required"` and a child cannot be confined
-    // here: the reason, else "". Checked before the program runs.
+    // `security.os_confinement: "required"` and a separate-process language or
+    // embedded Python can run and cannot be confined here (decision 24): the
+    // reason, else "". Checked before the program runs.
     std::string osConfinementRequiredRefusal();
+    // The whole startup error for that reason: which blocks need confinement
+    // and what removes them from the project (never "auto").
+    std::string osConfinementRequiredMessage(const std::string& reason) const;
 
     // A236: the govern.json section whose checks a rule belongs to (its path,
     // or "" when none), and that section's rationale into *rationale. One
@@ -3983,6 +3988,15 @@ public:
     // `message` names fields and clause text, never a field's value (F7).
     std::string refuseShape(const std::string& shape, const std::string& what,
                             const std::string& message, EnforcementLevel level);
+    // Decision 25 (Bundle 24 PR 5): a Python block or a child process that
+    // could not be confined, and so is not run, under rule
+    // security.os_confinement -- HARD when os_confinement is "required", else
+    // DETECT (catchable, recorded). The caller still refuses where this
+    // returns (audit mode): nothing that could not be confined runs.
+    // `what` names the block or child ("this Python block", "this child
+    // process"); `why` is the reason, never a path from the policy.
+    std::string refuseConfinement(const std::string& what, const std::string& why);
+    EnforcementLevel confinementRefusalLevel() const;
     // A finished run of a shape, by status; the end-of-run block prints the
     // counts once (flushGroupedAdvisories(), every exit path) and clears them.
     void noteShapeRun(const std::string& shape, const std::string& status);
