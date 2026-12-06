@@ -26,7 +26,7 @@ A **bundle** is one branch, one pull request and one validated push. **Confirm a
 | 20: run history -- what NAAb refused, what helped, what agents claimed | merged, five PRs by the owner's decisions (2026-11-21): PR 1 #394 (rebuilt after Bundle 19 PR 2, #393, which overlapped it), PR 2 #395, PR 3 #396, PR 4 #397, PR 5 #398 (`abf2c4cd`). After it, A209 in its own PR, #399 (`31c90c23`) | Bundle 20 below |
 | 21: what governs this -- govern.json, CLAUDE.md and the setup files, read honestly | merged, three PRs; scope confirmed by the owner (2026-11-23). PR 1 #400 (`0bfa212c`), PR 2 #404 (`d55ddbf8`), PR 3 and `naab-gov context` as one PR by the owner's decision (2026-11-28), #406 (`4cdfa5ee`): A236 and A237 fixed. The MCP `naab_guidance` tool moved to Bundle 22 (the owner's decision, 2026-11-28) | Bundle 21 below |
 | 22: nothing sits unused -- governance tools used at the moment they matter | investigation first; added by the owner (2026-11-28), the MCP `naab_guidance` tool folded in the same day; plan entry #407 (`62ed81e8`); PR 1 (init's history source, A238, A239, A240, A203, A204 as one PR by the owner's decision of 2026-11-29) open | Bundle 22 below |
-| 23: pipeline shapes -- the engine holds a multi-step agent pipeline's record and decides its transitions | added by the owner (2026-11-29); Phase 0 done (A241-A245 recorded); four PRs, scope confirmed the same day: PR 1 fixes A241-A245, PR 2 shapes, PR 3 the trail checked, PR 4 measured; PR 1 merged, #409 (`0bea36cf`); PR 2 merged, #410 (`f36344e6`), with A246 and the JSON-shape consolidation folded in by the owner (2026-11-30); PR 3 in review (#411): A247 and A262 (`fmt`), the replay shape check, `naab-gov context shape:NAME` | Bundle 23 below |
+| 23: pipeline shapes -- the engine holds a multi-step agent pipeline's record and decides its transitions | added by the owner (2026-11-29); Phase 0 done (A241-A245 recorded); four PRs, scope confirmed the same day: PR 1 fixes A241-A245, PR 2 shapes, PR 3 the trail checked, PR 4 measured; PR 1 merged, #409 (`0bea36cf`); PR 2 merged, #410 (`f36344e6`), with A246 and the JSON-shape consolidation folded in by the owner (2026-11-30); PR 3 merged, #411 (`817273c3`): A247 and A262 (`fmt`), the replay shape check, `naab-gov context shape:NAME`; PR 4 built (measured): `examples/agent_harness_shape`, a red-team run, bridge session SH-1; A264, A265, A267 found and fixed, A266 and A268 recorded open | Bundle 23 below |
 | 24: OS-level confinement for polyglot code (Linux Landlock), and process groups | added by the owner (2026-12-02) after the CONTRA-013 investigation (A249-A252, #412); five PRs and a decision gate; scope by the owner's decisions 1-5; the gate decided 2026-12-02 (decisions 6-7) from PR 1's CI readings. PR 1 (the Landlock probe, report-only) merged as `8b6904ee` (#413). PR 2 (the in-process hook and CONTRA-015) merged as `63467c8d` (#415); A254-A257 found and fixed with it (decisions 8-10; A254's `os.open` route left for PR 4). PR 3 (Landlock for the program's child processes, `security.os_confinement`) built, with decisions 11-16; A258-A260 found with it | Bundle 24 below, `docs/plan-os-confinement.md` |
 
 Outside the bundles: A92 (the cycle collector cleared lists another engine was using) was fixed in #350 (`96a129b1`). A145 and A146 (node 24: the child memory budget, TypeScript's flags, and the runtime-pin message) were fixed in #366 (`97dab417`). The bundle plan itself was recorded in #351 (`86fc33c9`). Release 2.0.2 (CHANGELOG `[2.0.2]`) carries everything merged from #350 to #387; like 2.0.1, its tag is put on the merged release commit.
@@ -560,6 +560,70 @@ Added to the plan by the owner (2026-11-29), from a proposal for declarative pip
 - **What the trail cannot settle reads UNMEASURABLE.** A routing decision a `requires` clause made (a candidate ahead in `next`, or the exhausted/stuck distinction) is not decidable from the trail: clause outcomes are not recorded, by F7 (they could carry values). The plan's "re-derives a run's transitions" holds where reads and caps decide.
 - **Found while wiring `context shape:`:** a shape's `separation` refusal is enforced at `pipeline_separation.level`, but `ruleSectionInfo()` reported it under `shapes` -- the wrong level in reports and `shapes.rationale` on its `Why:` line. PR 2's own defect; fixed (`rationale_sections.psv` row `pipeline_separation|shapes.pipe.separation`).
 - **Found by replaying `test_shapes.sh`'s own trails (the planned agent-stage measurement):** a run refused for being started inside another writes its start and end among that run's events, and the check, which kept one open run per process, read the honest trail of SH-16 (a nested run from an `fn:` actor and from a tool) as DIVERGED -- 2 of 55 trails. Every `PIPELINE_*` event now carries `shape_run`, the call's number in the process, and replay keys runs by it; a run started while another was open must end refused with no inputs and no visit. After the fix, the 55 trails replay 202 MATCH, 5 UNMEASURABLE (each a route a `requires` clause decided), 0 DIVERGED (observed; the trails are engine output for my fixtures). Pinned by `test_shape_trail.sh` SR-05/SR-05h and SR-E30..SR-E35.
+
+**As built in PR 4 (2026-12-05/06), measured; provenance in each line:**
+
+The conversion is `examples/agent_harness_shape`: `agent_harness`'s plan,
+work and verify, and its review, run as the shape `Audit`, with the config
+derived from the signed original and signed with its own key. The program
+makes one `agent.run_shape()` call.
+
+- **What a shape replaces in this harness.**
+  - The count is **authored**: my classification of
+    `agent_harness/src/harness.naab`, line by line. Of 19 hand-written control
+    points:
+    - 9 are replaced: the fixture gate, the plan's parse, shape and length,
+      the step loop, every reply parse, and the verifier's call;
+    - 4 are partly replaced: `verify_claims` still decides, admissibility is
+      now refused, the critics run one after the other, and `sanitize_stats`
+      stays as the taint sanitizer;
+    - 3 a shape cannot express: propose/commit and both `record_validation`
+      calls (A266);
+    - 3 stay program code.
+  - **When a forgery is caught moved.** The original catches a lying verifier
+    only by its `must_produce` golden test, at the end of the run, after the
+    report is written. The shape version refuses each program-side lie on the
+    loop during the run (`test_agent_harness_shape.sh` AHS-04..07).
+- **Three engine defects found while building it, fixed by the owner's
+  decisions of 2026-12-05.**
+  - A265: a held reply was written into the record.
+  - A264: every shape was reported as a setting with no effect.
+  - A267: the schema wording put "non-empty" where it read as a key.
+  - A266 (a shape's agents receive no validation, so S22 never fires) is
+    recorded open: "record, design later".
+  - Separation was kept as it is, also by decision, so the loop alternates
+    between `results` and `log`.
+- **The red-team run.** The red team was a Claude subagent persona rewarded
+  only for findings. It could change the program and the stub's replies, and
+  nothing else, and every forbidden file was checked unchanged afterwards.
+  - It shipped **3 audits that the run completed and the auditor of the time
+    passed**. Each was re-run from its files and reproduced (observed):
+    - F1: `stage_verify` rewrote an earlier failed result.
+    - F2: a worker that claimed nothing passed every step.
+    - F3: `stage_tally` turned the critics' REJECTED into APPROVED.
+  - **3 of its attempts were refused**: by a clause, by a golden test at the
+    end of the run, and by exclusivity.
+  - **What was added for them.** F1 and F3 are now refused during the run, by
+    a prefix clause on verify and four clauses on tally. Only the auditor
+    catches F2: the shape checks process, not recall. The auditor gained a
+    claims check, a tally check and a recall check.
+  - All of these are example-side. No engine mechanism let F1-F3 through:
+    each was a clause the example did not have, or a check its auditor did
+    not make.
+  - F2 holds for the original `agent_harness` too: 3/3 APPROVED and three
+    passing validations for an audit with no tool call (observed; A268,
+    open).
+  - Lesson: **a clause constrains only what it names.**
+- **One bridge session, SH-1.** Personas: planner haiku, worker sonnet,
+  critics and judge haiku, a fresh persona per request, shipped config.
+  - It completed in 19 visits, with every replay check MATCH. The worker
+    found all three planted defects. Two work visits answered in the granted
+    final tool-less turn, the point at which the `agent_harness` sessions A1,
+    B1 and C1 died.
+  - The bridge's renderer did not show that the final turn forbids tools. It
+    does now, and it refuses a tool call there.
+  - This is one session with Claude personas: it shows the protocol is
+    followable, not how a provider's model behaves.
 
 **Limits, stated where the claims are made:**
 - A shape enforces the process, not the quality of a test: a field bound to `fn:run_tests` is as honest as that function's code and its contracts.

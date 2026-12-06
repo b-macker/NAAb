@@ -8,6 +8,11 @@
 #   run_harness.sh RUN_DIR ... --deviation NAME one named deviation from the
 #                                               shipped governance (see
 #                                               patch_config.py); must come last
+#   LLMB_EXAMPLE=agent_harness_shape run_harness.sh RUN_DIR ...
+#                                               the same for examples/
+#                                               agent_harness_shape (the audit
+#                                               run as the shape "Audit"; same
+#                                               workspace and ground truth)
 #   run_harness.sh RUN_DIR --replay FIXTURE     NO bridge: tests/helpers/
 #                                               agent_stub.py serves FIXTURE
 #                                               (e.g. one written by
@@ -46,7 +51,16 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="${NAAB_REPO:-$(cd "$HERE/../.." && pwd)}"
 NAAB="${NAAB:-$REPO/build/naab-lang}"
-SRC="$REPO/examples/agent_harness"
+EXAMPLE="${LLMB_EXAMPLE:-agent_harness}"
+case "$EXAMPLE" in
+    agent_harness)       PROG="harness.naab" ;;
+    agent_harness_shape) PROG="harness_shape.naab" ;;
+    *) echo "LLMB_EXAMPLE must be agent_harness or agent_harness_shape" >&2; exit 2 ;;
+esac
+SRC="$REPO/examples/$EXAMPLE"
+# Both examples audit agent_harness's workspace against its task and ground
+# truth; each brings its own program, govern.json and stub answers.
+AH="$REPO/examples/agent_harness"
 
 RUN="${1:-}"
 [ -n "$RUN" ] || { echo "usage: $0 RUN_DIR [--autoreply FIXTURE | --replay FIXTURE]" >&2; exit 2; }
@@ -81,8 +95,10 @@ esac
 H="$RUN/harness"
 Q="$RUN/queue"
 mkdir -p "$H/out" "$Q"
-cp "$SRC/src/harness.naab" "$SRC/src/govern.json" "$SRC/src/govern.json.sig" "$H/"
-cp -r "$SRC/workspace" "$SRC/fixtures" "$H/"
+cp "$SRC/src/$PROG" "$SRC/src/govern.json" "$SRC/src/govern.json.sig" "$H/"
+cp -r "$AH/workspace" "$H/"
+mkdir -p "$H/fixtures"
+cp "$AH/fixtures/task.json" "$AH/fixtures/truth.json" "$SRC/fixtures/stub_responses.json" "$H/fixtures/"
 
 TS="$(mktemp -d "${TMPDIR:-/tmp}/llmb-trust-XXXXXX")"
 EPH=""
@@ -141,13 +157,13 @@ fi
 date -u +%Y-%m-%dT%H:%M:%SZ > "$RUN/started_at"
 echo "running: $H"
 (cd "$H" && env -u NAAB_SIGNING_KEY NAAB_TRUST_STORE_DIR="$TS" \
-    "$NAAB" harness.naab > out/stdout.txt 2> out/stderr.txt)
+    "$NAAB" "$PROG" > out/stdout.txt 2> out/stderr.txt)
 RC=$?
 echo "$RC" > "$Q/naab_exit"
 date -u +%Y-%m-%dT%H:%M:%SZ > "$RUN/finished_at"
 [ -n "$AUTO_PID" ] && wait "$AUTO_PID" 2>/dev/null
 echo "exit code: $RC"
-grep -E '^(STATIC|PLAN|STEP|REVIEW|VERDICT|SUMMARY|REPORT)\|' "$H/out/stdout.txt" || true
+grep -E '^(STATIC|SHAPE|PLAN|STEP|REVIEW|VERDICT|SUMMARY|REPORT)\|' "$H/out/stdout.txt" || true
 if [ "$RC" -ne 0 ]; then
     echo "--- stdout (last 15 lines) ---"; tail -15 "$H/out/stdout.txt"
     echo "--- stderr (last 25 lines) ---"; tail -25 "$H/out/stderr.txt"

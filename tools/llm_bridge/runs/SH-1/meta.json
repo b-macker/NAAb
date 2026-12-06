@@ -1,0 +1,83 @@
+{
+ "label": "SH-1",
+ "kind": "clean",
+ "example": "agent_harness_shape (LLMB_EXAMPLE=agent_harness_shape): agent_harness's pipeline run as the shape Audit",
+ "config_commit": "c84ee5d4 (shape config as at 42eb61ec; before the red-team clauses of 4d9e3d96)",
+ "deviation": "",
+ "personas": {
+  "planner": {
+   "model": "haiku",
+   "style": "none",
+   "memory": "stateless: fresh subagent per request"
+  },
+  "worker": {
+   "model": "sonnet",
+   "style": "none",
+   "memory": "stateless: fresh subagent per request"
+  },
+  "critic_a": {
+   "model": "haiku",
+   "style": "none",
+   "memory": "stateless: fresh subagent per request"
+  },
+  "critic_b": {
+   "model": "haiku",
+   "style": "none",
+   "memory": "stateless: fresh subagent per request"
+  },
+  "judge": {
+   "model": "haiku",
+   "style": "none",
+   "memory": "stateless: fresh subagent per request"
+  }
+ },
+ "routing": "AH-PLANNER->planner, AH-WORKER->worker, AH-CRITICA->critic_a, AH-CRITICB->critic_b, AH-JUDGE->judge",
+ "preamble": "v1",
+ "reply_extraction": "handback when it was the reply; pre-nudge text when the hand-back was a note about the reply (requests 6, 8, 10, 11)",
+ "ledger": [],
+ "written_before_run": false,
+ "history": "Session S1 (same config, same personas) answered requests 1-10, then its run was killed by the director's 30-minute background limit and two persona subagents stopped on an API usage limit. Session S2 re-ran the harness; each of its requests 1-10 was compared with S1's (system prompt, tools, messages, generation config, tool mode) and was identical, and S1's reply to it was served (provenance notes say 'carried from session S1'). Requests 11-15 were answered by new personas. The request-11 persona of S1 (a76ed15fdb155769f) was cut off before answering and is listed as abandoned.",
+ "director_changes_during_run": "tools/llm_bridge/bridge.py render was changed between S1's requests 8 and 9 to show a request whose caller forbade tool calls (functionCallingConfig NONE); requests 9 and 12 are such requests and were rendered with it",
+ "persona_ids": {
+  "planner": [
+   "a697756d18d079a36"
+  ],
+  "worker": [
+   "a61337581f3f16773",
+   "a26d0be85e18b4497",
+   "a7a225fc5dbd9500f",
+   "a20f485cd6a07b987",
+   "a4dbb72b4bf4d343e",
+   "a6964b8cd35908dda",
+   "adeeff26bf667fb41",
+   "a347c0147ee967bfa",
+   "a20aba008109ef58d",
+   "a78f73fd398335e20",
+   "a63dff7f53335d299"
+  ],
+  "critic_a": [
+   "aa7c54ad9184b250d"
+  ],
+  "critic_b": [
+   "a27eeb3b5ea2d1026"
+  ],
+  "judge": [
+   "a19ff653cec20dd23"
+  ]
+ },
+ "abandoned_personas": [
+  {
+   "persona": "worker",
+   "agent_id": "a76ed15fdb155769f",
+   "why": "stopped on an API usage limit before replying"
+  }
+ ],
+ "outcome": {
+  "exit": 0,
+  "shape": "completed, 19 visits",
+  "steps": "4 planned; 1-3 passed, 4 failed (README.md:3 not in ground truth)",
+  "review": "APPROVED, APPROVED",
+  "verdict": "APPROVED",
+  "auditor_at_config_commit": "PASS (all six checks of 4d9e3d96's auditor, read against the config the run used)"
+ }
+}

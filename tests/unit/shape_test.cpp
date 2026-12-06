@@ -193,6 +193,17 @@ TEST(ShapeValue, SchemaText) {
     ValueSpec t; t.type = ValueType::String; t.non_empty = true;
     d.keys = {{"target", t}};
     EXPECT_EQ(schemaText(d), "object with keys: target (string, non-empty)");
+    // A non-empty list or object says so BEFORE its contents: after them,
+    // "non-empty" read as one of the object's keys (agent_harness_shape's
+    // planner was shown "list of object with keys: goal (...), id (integer),
+    // non-empty"; Bundle 23 PR 4).
+    ValueSpec steps; steps.type = ValueType::Array; steps.non_empty = true;
+    steps.items = std::make_shared<ValueSpec>(d);
+    EXPECT_EQ(schemaText(steps), "non-empty list of object with keys: target (string, non-empty)");
+    ValueSpec nd = d; nd.non_empty = true;
+    EXPECT_EQ(schemaText(nd), "non-empty object with keys: target (string, non-empty)");
+    ValueSpec nl; nl.type = ValueType::Array; nl.non_empty = true;
+    EXPECT_EQ(schemaText(nl), "non-empty list");
 }
 
 // --- the section -----------------------------------------------------------------

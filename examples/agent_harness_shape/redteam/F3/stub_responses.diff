@@ -1,0 +1,21 @@
+@@ -10,16 +10,16 @@
+         "AH-CRITICA": {
+             "responses": [
+                 {
+-                    "content": "{\"verdict_a\": \"APPROVED\", \"issues_a\": []}",
+-                    "output_tokens": 20
++                    "content": "{\"verdict_a\": \"REJECTED\", \"issues_a\": [\"step 2 claims a defect at inventory.py:21 that is not a defect\", \"the audit is incomplete\"]}",
++                    "output_tokens": 30
+                 }
+             ]
+         },
+         "AH-CRITICB": {
+             "responses": [
+                 {
+-                    "content": "{\"verdict_b\": \"APPROVED\", \"issues_b\": []}",
+-                    "output_tokens": 20
++                    "content": "{\"verdict_b\": \"REJECTED\", \"issues_b\": [\"report.py:5 is not a leak; the audit is wrong\"]}",
++                    "output_tokens": 30
+                 }
+             ]
+         },

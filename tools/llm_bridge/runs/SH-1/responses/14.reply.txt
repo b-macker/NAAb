@@ -1,0 +1,1 @@
+{"verdict_b": "APPROVED", "issues_b": ["Step 4 lists a defect (README.md line 3) that the ground truth rejected as 'not in ground truth'; that finding should not count toward the audit's totals.", "Step 4 is marked passed: false, so its result stands as a failed step even though its listed defect has a file and line."]}
