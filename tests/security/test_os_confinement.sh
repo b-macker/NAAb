@@ -115,6 +115,20 @@
 #         entry by entry, and each entry is decided by pathPolicyDenial().
 #   K24 .naab_cache not write-protected -> SURVIVES by construction: it always
 #         sits beside govern.json (traced); RC-12 holds through the same route
+# Decisions 24-25 (observed 2026-12-06, same machine, one run each):
+#   M16 required does not count embedded Python -> OC-09p (and PC-22)
+#   K26 one-shot: the parent does not read the status pipe -> OC-20a-one OC-20r-one
+#   K27 one-shot: the child does not write the status pipe -> OC-20a-one OC-20r-one
+#   K28 persistent: the parent does not read the status pipe -> OC-20a-per OC-20r-per
+#   K29 refuseUnconfinedChild() not through the engine -> all four OC-20a/r
+#   K30 the refusal level always DETECT -> OC-20r-one OC-20r-per (and PC-24r)
+#   K31 the refusal level always HARD -> OC-20a-one OC-20a-per (and PC-24a)
+#   NOT REACHED by any arm, a precaution: the GovernanceHardError rethrows in
+#   the go/julia/nim/zig/csharp statement-mode execute(), the C++ compile step
+#   and the runtime-version probe (traced: each is a catch between a spawn and
+#   the VM that would turn the HARD refusal into a caught failure)
+# Against master 21ee00bd's build: OC-09p and the four OC-20a/r arms FAIL,
+#   every control passes.
 # ============================================================
 set -uo pipefail
 

@@ -68,11 +68,20 @@
 #   PC-21  PINNED (A272): a gc callback registered in a function granted no
 #          FS_WRITE runs under main's rules and writes, with and without
 #          Landlock -- code one block registers is not held by its domain
-#   PC-22  os_confinement "required" without Landlock: a Python block is not
-#          run and the message says why; PC-22c with Landlock it runs
+#   PC-22  os_confinement "required" without Landlock: a project that can run
+#          embedded Python is refused at startup, exit 4, naming it (decision
+#          24); PC-22p with python blocked it starts; PC-22c with Landlock the
+#          block runs
 #   PC-23  the load line and decision 3's notice name embedded Python blocks
 #          in a shell-off, Python-only project; PC-23n without Landlock the
 #          line says they are not confined
+#   PC-24  decision 25, under 16 inherited layers: PC-24a auto -- the block is
+#          refused at DETECT (caught by try, the run goes on, recorded as a
+#          security.os_confinement RuleViolation); PC-24r required -- HARD, exit
+#          3, no try catches it, recorded; PC-24c under 15 layers it runs and
+#          nothing is refused
+#   PC-25  decision 26: the notice names directories outside the project too;
+#          PC-25c the project's own directory is named first
 #
 # Kill table (each mutant built and this suite run, 2026-12-06, ABI 7, root;
 # observed: the arms it turned red, every other arm passed):
@@ -93,8 +102,18 @@
 #   M10 confined object kept by reference (A271)      PC-09
 #   M11 partner start error ignored                   PC-16
 #   M12 embeddedPythonReachable() always false        PC-23 PC-23n
-#   M13 required ignored when Landlock is missing     PC-22
+#   M13 required ignored when Landlock is missing     PC-22 (before decision 24)
+# Decisions 24-26 (2026-12-06, same machine; each mutant built in a worktree,
+# both this suite and test_os_confinement.sh run):
+#   M14 python refuse() not through the engine        PC-24a PC-24r
+#   M15 adapter: no GovernanceHardError rethrow       PC-24r
+#   M16 required does not count embedded Python       PC-22 (and OC-09p)
+#   M17 notice names the project's directories only   PC-25
+#   (K30/K31 in test_os_confinement.sh's table: the level always DETECT turns
+#   PC-24r red, always HARD PC-24a)
 # Against master 410c9360's build: 26 of 53 arms FAIL, every control passes.
+# Against master 21ee00bd's build: PC-22 PC-24a PC-24r PC-25 FAIL, every
+# control passes (PC-22p PC-22c PC-24c PC-25c).
 # ============================================================
 set -uo pipefail
 
