@@ -87,12 +87,14 @@ def prog(body, uses=()):
 class Server:
     """One `naab-lang mcp` process, i.e. one caller's session."""
 
-    def __init__(self, cwd, env_extra=None):
+    def __init__(self, cwd, env_extra=None, prefix=None):
         env = dict(os.environ)
         env.update(env_extra or {})
         self.errpath = os.path.join(cwd, ".mcp-server-%d.err" % time.time_ns())
         self.err = open(self.errpath, "wb")
-        self.p = subprocess.Popen([NAAB, "mcp"], cwd=cwd, env=env,
+        # prefix: a command the server runs under (no_landlock.py); its
+        # seccomp filter is inherited by every worker the server starts.
+        self.p = subprocess.Popen(list(prefix or []) + [NAAB, "mcp"], cwd=cwd, env=env,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=self.err)
         self.responses = {}
@@ -240,6 +242,51 @@ def brief(resp):
         return "no response"
     s = json.dumps(resp)
     return s[:400]
+
+
+NO_LANDLOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                           "tools", "oscage", "no_landlock.py")
+
+
+def no_landlock_usable():
+    """True when no_landlock.py removes Landlock for naab-lang here."""
+    try:
+        r = subprocess.run([sys.executable, NO_LANDLOCK, NAAB, "version"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+    except Exception:
+        return False
+    return any(l.startswith(b"OS confinement: not available") for l in r.stdout.splitlines())
+
+
+def sandbox_half(srv, arm, proj):
+    """A lease reaches embedded Python: its open() and os.system() are refused
+    without FS_WRITE / SHELL_EXEC and run with them."""
+    d = os.path.join(proj, "mc06d")
+    os.makedirs(d, exist_ok=True)
+    l_rw = sc(srv.call("naab_lease", {"capabilities": ["FS_READ", "FS_WRITE"]})).get("lease_id")
+    l_ro = sc(srv.call("naab_lease", {"capabilities": ["FS_READ"]})).get("lease_id")
+    l_rwx = sc(srv.call("naab_lease", {"capabilities": ["FS_READ", "FS_WRITE", "SHELL_EXEC"]})).get("lease_id")
+    pyw = prog('    let r = <<python\nopen("mc06d/p.txt", "w").write("x")\n"wrote"\n>>\n    print(r)')
+    pysh = prog('    let r = <<python\nimport os\nos.system("touch mc06d/x.txt")\n"ran"\n>>\n    print(r)')
+    fw = os.path.join(d, "p.txt")
+    fx = os.path.join(d, "x.txt")
+    w_ok = sc(run(srv, pyw, lease=l_rw)).get("verdict") == "pass" and os.path.exists(fw)
+    x_ok = sc(run(srv, pysh, lease=l_rwx)).get("verdict") == "pass" and os.path.exists(fx)
+    for f in (fw, fx):
+        if os.path.exists(f):
+            os.remove(f)
+    if not (w_ok and x_ok):
+        unmeasurable(arm, "control: embedded python did not write / run a command even with the grant (write=%s exec=%s)" % (w_ok, x_ok))
+        return
+    rw_no = run(srv, pyw, lease=l_ro)
+    rx_no = run(srv, pysh, lease=l_rw)
+    w_refused = sc(rw_no).get("verdict") != "pass" and not os.path.exists(fw)
+    x_refused = sc(rx_no).get("verdict") != "pass" and not os.path.exists(fx)
+    if w_refused and x_refused:
+        ok(arm, "embedded python's open() and os.system() are refused without FS_WRITE / SHELL_EXEC and run with them")
+    else:
+        bad(arm, "the lease did not reach the sandbox (python write refused=%s, os.system refused=%s)" % (w_refused, x_refused),
+            brief(rw_no) + " || " + brief(rx_no))
 
 
 def run(srv, code, **kw):
@@ -392,31 +439,21 @@ def main():
         # refused with the sandbox narrowing removed (the mutation run showed
         # it). Embedded Python's own open() and os.system() reach no
         # capability helper -- only the sandbox, synced from the narrowed
-        # capability switches.
-        l_rw = sc(s.call("naab_lease", {"capabilities": ["FS_READ", "FS_WRITE"]})).get("lease_id")
-        l_ro = sc(s.call("naab_lease", {"capabilities": ["FS_READ"]})).get("lease_id")
-        l_rwx = sc(s.call("naab_lease", {"capabilities": ["FS_READ", "FS_WRITE", "SHELL_EXEC"]})).get("lease_id")
-        pyw = prog('    let r = <<python\nopen("mc06p.txt", "w").write("x")\n"wrote"\n>>\n    print(r)')
-        pysh = prog('    let r = <<python\nimport os\nos.system("touch mc06x.txt")\n"ran"\n>>\n    print(r)')
-        fw = os.path.join(p_main, "mc06p.txt")
-        fx = os.path.join(p_main, "mc06x.txt")
-        w_ok = sc(run(s, pyw, lease=l_rw)).get("verdict") == "pass" and os.path.exists(fw)
-        x_ok = sc(run(s, pysh, lease=l_rwx)).get("verdict") == "pass" and os.path.exists(fx)
-        for f in (fw, fx):
-            if os.path.exists(f):
-                os.remove(f)
-        if not (w_ok and x_ok):
-            unmeasurable("MC-06s", "control: embedded python did not write / run a command even with the grant (write=%s exec=%s)" % (w_ok, x_ok))
+        # capability switches. Under Linux Landlock the confined Python thread
+        # (Bundle 24 PR 4) is refused too, by a ruleset built from the lease
+        # itself, so MC-06sn repeats the arm with the server under
+        # tools/oscage/no_landlock.py, where only the sandbox can refuse. Both
+        # write under mc06d/: the confined thread cannot create a file beside
+        # govern.json (decision 19).
+        sandbox_half(s, "MC-06s", p_main)
+        if no_landlock_usable():
+            snl = Server(p_main, secret_env, prefix=[sys.executable, NO_LANDLOCK]); snl.init2025()
+            try:
+                sandbox_half(snl, "MC-06sn", p_main)
+            finally:
+                snl.close()
         else:
-            rw_no = run(s, pyw, lease=l_ro)
-            rx_no = run(s, pysh, lease=l_rw)
-            w_refused = sc(rw_no).get("verdict") != "pass" and not os.path.exists(fw)
-            x_refused = sc(rx_no).get("verdict") != "pass" and not os.path.exists(fx)
-            if w_refused and x_refused:
-                ok("MC-06s", "embedded python's open() and os.system() are refused without FS_WRITE / SHELL_EXEC and run with them")
-            else:
-                bad("MC-06s", "the lease did not reach the sandbox (python write refused=%s, os.system refused=%s)" % (w_refused, x_refused),
-                    brief(rw_no) + " || " + brief(rx_no))
+            unmeasurable("MC-06sn", "no_landlock.py cannot remove Landlock for naab-lang here")
     else:
         bad("MC-06", "naab_lease returned no lease_id", brief(rl) + " || " + brief(rl2))
 

@@ -450,7 +450,11 @@ _swap(\"$n/govern.json\", \"$T/$name/govern.json\")
     print(\"JS=\" + string(v))
 }"
     mk "$name" "$BASE" "$prog"; infer
-    edit 'm["files"]["write"] = [".swapq/.swap_req", ".swapq/.swap_req.ready", ".swapq/.swap_done"]; m["actions"] = sorted(set(m["actions"]) | {"FS_READ", "FS_WRITE"})'
+    # The directory, not its three files: they do not exist when the run
+    # starts, and under Linux Landlock an allowed path that does not exist at
+    # compile time gets no rule, so the confined Python thread (Bundle 24 PR 4)
+    # could not create them. A directory entry covers what is under it.
+    edit 'm["files"]["write"] = [".swapq/"]; m["actions"] = sorted(set(m["actions"]) | {"FS_READ", "FS_WRITE"})'
     [ "$keep" = 0 ] && edit 'm["languages"].remove("javascript")'
     sign
     start_swap_operator "$D"
