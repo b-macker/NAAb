@@ -113,6 +113,7 @@
 --revoke-key	governance-admin	revoke a trusted key (trust store)
 --sandbox-level	run-policy	sandbox level; govern.json's security.sandbox_level caps it (A13), and under enforce a level above standard needs govern.json to set it (A79)
 --scan	neutral	run the C++ code-quality scanner; not a governed run
+--server-worker	run-policy	MCP/REST worker plumbing (Bundle 24 PR 5, decision 29), passed by runWorker(): the program's children stay in the worker's process group, which the server kills after every call. Unlike the other worker flags it does not only tighten: passed by hand, a block's time limit stops only its direct child, as before PR 5 (A251) -- no more than a background job, which outlives any run (A252, decision 30), already allows. Lockable via integrity.blocked_flags, which also refuses the project's MCP/REST workers
 --sign-baseline	governance-admin	sign a drift baseline (trust store)
 --sign-governance	governance-admin	sign govern.json (produces govern.json.sig)
 --sign-key	governance-admin	authorize a public key by signing it with a trusted private key
