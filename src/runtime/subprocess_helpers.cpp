@@ -13,6 +13,7 @@
 #include "naab/governance.h"       // currentEnvScrubPolicy(): the thread's engine and its live rules
 #include "naab/env_snapshot.h"     // compileStepFor(): toolchain directories from the load-time snapshot
 #include "naab/scoped_temp_dir.h"   // a confined child's private TMPDIR (Bundle 24 PR 3)
+#include "naab/child_groups.h"     // process groups for the program's children (Bundle 24 PR 5)
 #include <optional>
 #include <filesystem>
 #include <cctype>       // std::toupper (case-insensitive blocked_read match)
@@ -1005,6 +1006,11 @@ int execute_subprocess_with_pipes(
     int confine_status[2] = {-1, -1};
     if (confine_fd >= 0) (void)naab::oscage::openStatusPipe(confine_status);  // else the 126 stands
 
+    // Bundle 24 PR 5 (A251): a group of its own, decided and reserved before
+    // fork(), so a timeout and naab-lang's signal handlers kill everything the
+    // child starts (decisions 5, 29, 30; naab/child_groups.h).
+    naab::childgroups::Spawn group;
+
     // Fork and exec (avoids shell interpretation — no command injection possible)
     pid_t pid = fork();
     if (pid == -1) {
@@ -1024,6 +1030,7 @@ int execute_subprocess_with_pipes(
         // Between fork() and exec(), only async-signal-safe functions are safe.
         // dup2, close, setrlimit, prctl, execve, _exit are all safe. Nothing
         // here touches the environment: envp was built in the parent.
+        group.inChild();   // setpgid, signal dispositions, the mask
 
         // OS-level containment (post-fork, pre-exec)
         // setrlimit/prctl only affect this child — parent is unaffected.
@@ -1056,6 +1063,9 @@ int execute_subprocess_with_pipes(
         _exit(127);
     }
 
+    const bool own_group = group.ownGroup();   // read before inParent() fills the slot
+    group.inParent(pid);
+
     // Parent: close inherited FDs — no longer needed (files read by name after child exits)
     close(stdout_fd);
     close(stderr_fd);
@@ -1073,7 +1083,7 @@ int execute_subprocess_with_pipes(
         close(confine_status[0]);
         if (got == static_cast<ssize_t>(sizeof(child_err))) {
             int ignored = 0;
-            while (waitpid(pid, &ignored, 0) < 0 && errno == EINTR) {}
+            naab::childgroups::reap(pid, &ignored);
             unlink(stdout_tmp.c_str());
             unlink(stderr_tmp.c_str());
             refuseUnconfinedChild(nullptr, naab::oscage::restrictFailureReason(child_err));
@@ -1085,22 +1095,26 @@ int execute_subprocess_with_pipes(
     // timeout fires while we're blocked here (SA_RESTART means SIGALRM is silently
     // restarted — it does NOT interrupt waitpid), we kill the child before it
     // becomes an orphan. Poll every 50ms to keep CPU overhead negligible.
+    // A251: every kill here is a group kill when the child has its own group,
+    // so what the child started dies with it; an exited child leaves the
+    // registry before it is reaped (decision 30), its group not killed.
     int status = 0;
     while (true) {
-        pid_t wait_result = waitpid(pid, &status, WNOHANG);
-        if (wait_result == pid) break;          // Child exited — done
-        if (wait_result == -1) {
-            if (errno == EINTR) continue;       // Signal interrupted — retry
-            // ECHILD or other fatal error — kill and reap to prevent orphan/zombie
-            ::kill(pid, SIGKILL);
-            waitpid(pid, &status, 0);
+        const int polled = naab::childgroups::pollChild(pid, &status);
+        if (polled == 1) break;                 // Child exited — reaped
+        if (polled == -1) {
+            // Not our child any more (ECHILD: reaped elsewhere, e.g. with
+            // SIGCHLD ignored). It has ended, so this is decision 30's case:
+            // pollChild() has taken its group out of the registry, and it is
+            // not killed -- once reaped, neither its number nor its group's is
+            // ours to signal. (Before PR 5 this sent SIGKILL to the pid,
+            // which by then could only be gone or reused.)
             status = -1;
             break;
         }
         // Child still running — check if timeout fired
         if (naab::security::ResourceLimiter::isTimeoutTriggered()) {
-            ::kill(pid, SIGKILL);               // Kill before it becomes an orphan
-            waitpid(pid, &status, 0);           // Reap zombie (fast after SIGKILL)
+            naab::childgroups::killAndReap(pid, own_group, &status);  // before it orphans anything
             unlink(stdout_tmp.c_str());
             unlink(stderr_tmp.c_str());
             throw std::runtime_error(

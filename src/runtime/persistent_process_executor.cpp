@@ -6,6 +6,7 @@
 #include "naab/sandbox.h"      // For security sandbox
 #include "naab/resource_limits.h"
 #include "naab/subprocess_helpers.h"
+#include "naab/child_groups.h"   // Bundle 24 PR 5: the child's process group
 #include <memory>
 #include <map>
 #include <filesystem>
@@ -55,9 +56,10 @@ PersistentProcessExecutor::~PersistentProcessExecutor() {
     if (stdout_pipe_fd_ >= 0) { close(stdout_pipe_fd_); stdout_pipe_fd_ = -1; }
     if (stderr_pipe_fd_ >= 0) { close(stderr_pipe_fd_); stderr_pipe_fd_ = -1; }
     if (child_pid_ > 0) {
-        kill(child_pid_, SIGTERM);
+        naab::childgroups::signalChild(child_pid_, own_group_, SIGTERM);
         usleep(50000);
-        waitpid(child_pid_, nullptr, WNOHANG);
+        int st = 0;
+        (void)naab::childgroups::pollChild(child_pid_, &st);
     }
 #endif
 }
@@ -149,6 +151,11 @@ bool PersistentProcessExecutor::start() {
     int confine_status[2] = {-1, -1};
     if (confine_fd >= 0) (void)naab::oscage::openStatusPipe(confine_status);
 
+    // Bundle 24 PR 5 (A251): a group of its own, decided and reserved before
+    // fork(), so the deadline, stop() and naab-lang's signal handlers kill
+    // everything the child starts (decisions 5, 29, 30).
+    naab::childgroups::Spawn group;
+
     pid_t pid = fork();
     if (pid < 0) {
         // Fork failed — close all pipe fds
@@ -164,6 +171,7 @@ bool PersistentProcessExecutor::start() {
     if (pid == 0) {
         // === Child process ===
         // Environment: built in the parent (envp above); nothing here touches it.
+        group.inChild();   // setpgid, signal dispositions, the mask
 
         // Close unused pipe ends
         close(stdin_pipe[1]);   // Parent's write end
@@ -200,6 +208,8 @@ bool PersistentProcessExecutor::start() {
     }
 
     // === Parent process ===
+    const bool own_group = group.ownGroup();   // before inParent() fills the slot
+    group.inParent(pid);
     // Close unused pipe ends
     close(stdin_pipe[0]);   // Child's read end
     close(stdout_pipe[1]);  // Child's write end
@@ -217,7 +227,7 @@ bool PersistentProcessExecutor::start() {
         close(confine_status[0]);
         if (got == static_cast<ssize_t>(sizeof(child_err))) {
             int ignored = 0;
-            while (waitpid(pid, &ignored, 0) < 0 && errno == EINTR) {}
+            naab::childgroups::reap(pid, &ignored);
             close(stdin_pipe[1]);
             close(stdout_pipe[0]);
             close(stderr_pipe[0]);
@@ -226,6 +236,7 @@ bool PersistentProcessExecutor::start() {
     }
 
     child_pid_ = pid;
+    own_group_ = own_group;
     stdin_pipe_fd_ = stdin_pipe[1];
     stdout_pipe_fd_ = stdout_pipe[0];
     stderr_pipe_fd_ = stderr_pipe[0];
@@ -287,21 +298,23 @@ void PersistentProcessExecutor::stop() {
 
     // Check if child exited
     if (child_pid_ > 0) {
-        int status;
-        int ret = waitpid(child_pid_, &status, WNOHANG);
+        // A251: SIGTERM and SIGKILL go to the child's group when it has one.
+        // A child that exits on its own leaves the registry before it is
+        // reaped, its group not killed (decision 30).
+        int status = 0;
+        int ret = naab::childgroups::pollChild(child_pid_, &status);
         if (ret == 0) {
             // Still alive — send SIGTERM
-            kill(child_pid_, SIGTERM);
+            naab::childgroups::signalChild(child_pid_, own_group_, SIGTERM);
             usleep(100000); // 100ms
 
-            ret = waitpid(child_pid_, &status, WNOHANG);
+            ret = naab::childgroups::pollChild(child_pid_, &status);
             if (ret == 0) {
-                // Still alive — SIGKILL
-                kill(child_pid_, SIGKILL);
-                waitpid(child_pid_, &status, 0); // Blocking reap
+                // Still alive — SIGKILL, then a blocking reap
+                naab::childgroups::killAndReap(child_pid_, own_group_, &status);
             }
         }
-        // If ret > 0 or ret == -1, child already exited/reaped
+        // If ret == 1 or ret == -1, child already exited/reaped
     }
 
     // Close all fds
@@ -310,6 +323,7 @@ void PersistentProcessExecutor::stop() {
     if (stderr_pipe_fd_ >= 0) { close(stderr_pipe_fd_); stderr_pipe_fd_ = -1; }
 
     child_pid_ = -1;
+    own_group_ = false;
     started_ = false;
 #endif // !_WIN32
 }
@@ -325,15 +339,16 @@ bool PersistentProcessExecutor::isAlive() const {
 #else
     if (child_pid_ <= 0) return false;
 
-    int status;
-    int ret = waitpid(child_pid_, &status, WNOHANG);
+    int status = 0;
+    // An exited child leaves the registry before it is reaped (decision 30).
+    int ret = naab::childgroups::pollChild(child_pid_, &status);
     if (ret == 0) {
         // Child still running
         return true;
     }
-    if (ret > 0 || (ret == -1 && errno == ECHILD)) {
-        // Child exited or already reaped
-        // Can't modify members in const method, but caller will handle
+    if (ret == 1 || ret == -1) {
+        child_pid_ = -1;      // reaped (or not ours): never poll this pid again
+        own_group_ = false;
         return false;
     }
     return false;
@@ -599,9 +614,11 @@ std::string PersistentProcessExecutor::readUntilSentinel(std::string& stderr_tex
         if (remaining_ms <= 0) {
             // Timeout — kill the process
             if (child_pid_ > 0) {
-                kill(child_pid_, SIGKILL);
-                int status;
-                waitpid(child_pid_, &status, 0);
+                // A251: the child's whole group, so what it started dies too.
+                int status = 0;
+                naab::childgroups::killAndReap(child_pid_, own_group_, &status);
+                child_pid_ = -1;
+                own_group_ = false;
             }
             started_ = false;
             throw std::runtime_error(fmt::format(

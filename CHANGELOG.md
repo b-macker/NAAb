@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security -- Bundle 24 PR 5: a limit or a signal stops what a block started; `required` covers embedded Python (A251, A252's signal case; decisions 24-30)
+- **A block's time limit now stops the commands the block started, not only its direct child (A251).** `--timeout`, `limits.timeout.per_block` (HARD, exit 3), a language's `timeout` and an executor's own timeout killed one process. A command that process had started kept running and finished its work after the block had been refused. On master, its marker file appeared about 3 s after the run, beside `Governance: REFUSED (limits.timeout.per_block)`. Each child the program starts now leads a process group of its own, and every kill goes to the group. This covers a subprocess-language block, its compile step, `process.run`'s command, and the persistent shell, Node and Ruby child.
+- **SIGINT, SIGTERM and SIGHUP to `naab-lang run` stop the program's children, and naab-lang dies of the signal (decisions 5 and 28).**
+  - Before, SIGTERM and SIGHUP ended naab-lang while a block's child finished its work.
+  - SIGINT stopped nothing at all, not even a pure NAAb loop. The Python interpreter, started with every run, caught it and only set a flag.
+  - `naab-lang run` now handles all three. Python code no longer receives `KeyboardInterrupt`.
+  - A signal ignored when naab-lang started stays ignored: a background job's SIGINT, and `nohup`'s SIGHUP.
+- **Unchanged, by decision:**
+  - Inside an MCP or REST worker the children stay in the worker's process group, which the server already removes after every call (decision 29).
+  - In the foreground of a terminal, children stay in naab-lang's group. A child in a group of its own that reads the terminal is stopped by the shell (Review 5).
+  - A background job a block leaves when the run ends normally keeps running, and so does everything when naab-lang is killed with SIGKILL (decision 30; A252 open).
+- **`security.os_confinement: "required"` refuses a project at startup (exit 4) when embedded Python can run and cannot be confined (decision 24).** It did this for separate-process languages only, so a Python-only project started and had each block refused. The message names which blocks need confinement and the remedy for each.
+- **A block or child process that could not be confined is refused through governance (decision 25):**
+  - rule `security.os_confinement`;
+  - HARD (exit 3, not catchable) under `"required"`, DETECT otherwise;
+  - recorded in the telemetry and the reports.
+  - It was a plain error that a NAAb `try` caught, with nothing recorded.
+  - A child that cannot be confined now tells its parent why, over a status pipe, instead of exiting with status 126.
+- **The OS-confinement notice names every directory where a confined block cannot create files (decision 26).** That includes ancestors such as the project's parent, `$HOME` and `/tmp`, project directories first, up to 6 and then a count. It named only the project's directories.
+- **Both templates' `security` comment** names embedded Python and the refusal levels.
+- Recorded open: A276 (a runtime `.exec()` that the VM reads as a statement returns null when its block fails; on master too).
+- Tests:
+  - `tests/security/test_child_process_groups.sh` (17 arms; 9 fail on master; kill table in its header);
+  - `tests/security/test_python_confinement.sh` PC-22/22p/24a/24r/24c/25/25c;
+  - `tests/security/test_os_confinement.sh` OC-09p and OC-20a/r (one-shot and persistent).
+
 ### Security -- Bundle 24 PR 4: embedded Python runs on a Landlock-confined thread (A249, A254, A269-A271)
 - **Under `mode: enforce` on Linux with Landlock, a `<<python>>` block runs on a thread the operating system confines.** Each thread that runs Python blocks (the program, each `async fn`, an agent tool) gets a partner thread restricted with the same file rules as a child process the program starts, nothing under `/proc`, and no right to execute a program unless the project lets it start processes. The audit hook stays as before; the OS now refuses what it could not see: `os.open(..., dir_fd=)` into a blocked directory (A254), `/proc/self/mem` and `environ` (A269), `_posixsubprocess.fork_exec` with shell disabled and `mkfifo` in a blocked directory (A249).
 - **Behaviour change under confinement:** a block may not load `ctypes`, `cffi`'s backend, or an extension module from outside the interpreter's own install -- a package installed with `pip install --user`, or a distribution's `dist-packages`, is refused. A block writing a new file directly in the directory that holds `govern.json` is refused, as for a child process (decision 3). `signal.signal` raises `ValueError` in a block. Audit and off modes, and kernels without Landlock (`os_confinement: "auto"`), run blocks as before.

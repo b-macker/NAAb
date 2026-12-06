@@ -5888,6 +5888,23 @@ else
     echo "  test_python_confinement.sh: not found, skipping"
 fi
 
+CHGROUPS_SCRIPT="tests/security/test_child_process_groups.sh"
+if [ -f "$CHGROUPS_SCRIPT" ]; then
+    # Bundle 24 PR 5 (A251, decisions 5 and 28-30): each child the program
+    # starts leads a process group; a block's time limit and SIGINT/SIGTERM/
+    # SIGHUP to naab-lang kill the group. Each "stopped" arm reads a marker the
+    # child's own child would write, 4.5 s after the run, beside a left-alone
+    # control. Not Linux: UNMEASURABLE, exit 0. Only a FAIL exits 1.
+    if run_shell_test "$CHGROUPS_SCRIPT" 2>&1; then
+        echo "  test_child_process_groups.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_child_process_groups.sh")
+    fi
+else
+    echo "  test_child_process_groups.sh: not found, skipping"
+fi
+
 SDROP_SCRIPT="tests/security/test_setting_drop_compiled_out.sh"
 if [ -f "$SDROP_SCRIPT" ]; then
     # A TEST build (-DNAAB_CONFIG_MUTATION=ON) lets NAAB_DROP_SETTING delete a

@@ -586,6 +586,7 @@ set(NAAB_RUNTIME_SOURCES
     src/runtime/shell_executor.cpp  # Polyglot: Shell executor
     src/runtime/generic_subprocess_executor.cpp  # Polyglot: Generic subprocess executor
     src/runtime/subprocess_helpers.cpp  # Polyglot: Subprocess utility functions
+    src/runtime/child_groups.cpp  # Bundle 24 PR 5: process groups for the program's children, run signal handlers
     # src/runtime/cross_language_bridge.cpp  # Dead code: 0 external references (audit round 2)
     src/runtime/module_resolver.cpp  # Phase 3.1: Module system
     src/runtime/module_system.cpp    # Phase 4.0: Module system (Rust-style)
