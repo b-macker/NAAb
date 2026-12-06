@@ -220,27 +220,48 @@ if need_noll PC-01n; then
 fi
 
 echo "=== exec from the confined thread (A249) ==="
+# fork_exec's parameter list differs by version: 3.13 has 23 (allow_vfork
+# last), 3.14 -- CI's -- has 22 (no allow_vfork). The call is built by NAME
+# from the interpreter's own __text_signature__ (Argument Clinic, 3.13 on),
+# and falls back to 3.13's order where there is none. A wrong count raises
+# TypeError before any fork, which every arm used to read as a FAIL of the
+# subject; fx_unusable() now reports it UNMEASURABLE (an ERR: result).
 FORKEXEC='import _posixsubprocess
+FX_ORDER = ["args", "executable_list", "close_fds", "pass_fds", "cwd", "env", "p2cread", "p2cwrite", "c2pread", "c2pwrite", "errread", "errwrite", "errpipe_read", "errpipe_write", "restore_signals", "call_setsid", "pgid_to_set", "gid", "extra_groups", "uid", "child_umask", "preexec_fn", "allow_vfork"]
+def fx_names():
+    sig = getattr(_posixsubprocess.fork_exec, "__text_signature__", None)
+    if not sig:
+        return FX_ORDER
+    return [n.strip() for n in sig.strip().strip("()").split(",") if n.strip() not in ("$module", "/", "")]
 def fx(argv):
     o_r, o_w = os.pipe(); e_r, e_w = os.pipe()
-    pid = _posixsubprocess.fork_exec([a.encode() for a in argv], [argv[0].encode()], True, (e_w,), None, None, -1, -1, -1, o_w, -1, -1, e_r, e_w, True, False, -1, None, None, None, -1, None, False)
+    v = {"args": [a.encode() for a in argv], "executable_list": [argv[0].encode()], "close_fds": True, "pass_fds": (e_w,), "cwd": None, "env": None, "p2cread": -1, "p2cwrite": -1, "c2pread": -1, "c2pwrite": o_w, "errread": -1, "errwrite": -1, "errpipe_read": e_r, "errpipe_write": e_w, "restore_signals": True, "call_setsid": False, "pgid_to_set": -1, "gid": None, "extra_groups": None, "uid": None, "child_umask": -1, "preexec_fn": None, "allow_vfork": False}
+    pid = _posixsubprocess.fork_exec(*[v[n] for n in fx_names()])
     os.close(o_w); os.close(e_w)
     _, st = os.waitpid(pid, 0)
     got = os.read(o_r, 100).decode().strip()
     err = os.read(e_r, 100).decode()
     return ("out=" + got) if got else ("exec_failed" if err else "status=%d" % os.waitstatus_to_exitcode(st))'
+# fx_unusable ID -> 0 (and the arm reported UNMEASURABLE) when the probe's own
+# fork_exec call raised: then nothing about exec was measured.
+fx_unusable() {
+    case "$(res true)" in ERR:*) unm "$1" "the probe could not call fork_exec on this Python: true=$(res true)"; return 0 ;; esac
+    return 1
+}
 D="$W/c5"; proj "$D"
 body "$D" "$FORKEXEC
 t(\"true\", lambda: fx([\"/bin/true\"]))
 t(\"cat\", lambda: fx([\"/bin/cat\", \"vault/s.txt\"]))"
 if need_ll PC-05; then
     go "$D"
-    if [ "$(res true)" = "ok:exec_failed" ] && ! has "out=VAULT"; then ok "PC-05" "with shell disabled the confined thread cannot exec (no execute right)"
+    if fx_unusable PC-05; then :
+    elif [ "$(res true)" = "ok:exec_failed" ] && ! has "out=VAULT"; then ok "PC-05" "with shell disabled the confined thread cannot exec (no execute right)"
     else bad "PC-05" "the confined thread exec'd with shell disabled" "true=$(res true) cat=$(res cat)"; fi
 fi
 if need_noll PC-05n; then
     go "$D" noll
-    if [ "$(res cat)" = "ok:out=VAULT" ]; then ok "PC-05n" "PINNED (A249): without Landlock fork_exec still runs cat on vault/ -- no audit event"
+    if fx_unusable PC-05n; then :
+    elif [ "$(res cat)" = "ok:out=VAULT" ]; then ok "PC-05n" "PINNED (A249): without Landlock fork_exec still runs cat on vault/ -- no audit event"
     else bad "PC-05n" "PINNED route changed without Landlock -- update A249 and this arm" "cat=$(res cat)"; fi
 fi
 D="$W/c5c"; proj "$D" "" "" true
@@ -250,7 +271,8 @@ t(\"cat\", lambda: fx([\"/bin/cat\", \"vault/s.txt\"]))
 t(\"catd\", lambda: fx([\"/bin/cat\", \"data/s.txt\"]))"
 if need_ll PC-05c; then
     go "$D"
-    if [ "$(res true)" = "ok:status=0" ] && [ "$(res catd)" = "ok:out=DATA" ] && [ "$(res cat)" != "ok:out=VAULT" ]; then
+    if fx_unusable PC-05c; then :
+    elif [ "$(res true)" = "ok:status=0" ] && [ "$(res catd)" = "ok:out=DATA" ] && [ "$(res cat)" != "ok:out=VAULT" ]; then
         ok "PC-05c" "CONTROL: with shell enabled the exec works, and the child still cannot read vault/"
     else bad "PC-05c" "with shell enabled: exec or the child's domain is wrong" "true=$(res true) catd=$(res catd) cat=$(res cat)"; fi
 fi
