@@ -7,9 +7,11 @@
 #include "naab/governance.h"
 #include "naab/landlock.h"
 #include "naab/python_c_wrapper.h"
+#include "naab/resource_limits.h"
 #include "naab/sandbox.h"
 
 #include <atomic>
+#include <chrono>
 #include <cerrno>
 #include <condition_variable>
 #include <exception>
@@ -260,6 +262,58 @@ void submitTo(Partner& partner, gov::GovernanceEngine* engine, const std::functi
 
 }  // namespace
 
+// A273, decision 32 (Bundle 24 PR 6): one embedded Python block runs at a
+// time in the process. Every block shares __main__'s dictionary -- what
+// docs/GOVERNANCE-LIMITS.md 2.3 documents, a variable one block sets being
+// visible to later blocks -- so two blocks that overlapped (async fns, while
+// one slept or waited on I/O with the GIL released) overwrote each other's
+// bound variables: four blocks that should sum to 10 returned 4, 8, 12 or 16.
+// The turn is taken on the CALLER's thread, around the hand-off to its
+// partner, and released when the block is done. A thread waiting for it
+// still answers to its time limit: the waiting counts toward the block's
+// limit, and a fired limit ends the wait as a timeout.
+namespace {
+std::mutex g_turn_mutex;
+std::condition_variable g_turn_cv;
+bool g_turn_taken = false;
+thread_local int t_turn_depth = 0;
+
+class BlockTurn {
+public:
+    BlockTurn() {
+        if (t_turn_depth++ > 0) return;   // this thread already holds the turn
+        std::unique_lock<std::mutex> lock(g_turn_mutex);
+        while (g_turn_taken) {
+            g_turn_cv.wait_for(lock, std::chrono::milliseconds(20));
+            if (security::ResourceLimiter::isTimeoutTriggered()) {
+                --t_turn_depth;
+                throw std::runtime_error(
+                    "Python block timeout: the block waited for another Python block past "
+                    "its time limit\n\n"
+                    "  Help:\n"
+                    "  - Embedded Python blocks run one at a time, so time spent waiting for "
+                    "another block counts toward this block's limit\n");
+            }
+        }
+        g_turn_taken = true;
+        owner_ = true;
+    }
+    ~BlockTurn() {
+        --t_turn_depth;
+        if (!owner_) return;
+        {
+            std::lock_guard<std::mutex> lock(g_turn_mutex);
+            g_turn_taken = false;
+        }
+        g_turn_cv.notify_one();
+    }
+    BlockTurn(const BlockTurn&) = delete;
+    BlockTurn& operator=(const BlockTurn&) = delete;
+private:
+    bool owner_ = false;
+};
+}  // namespace
+
 bool onConfinedPythonThread() { return t_on_confined; }
 
 bool confinedPythonActive() { return g_active.load(std::memory_order_acquire); }
@@ -268,11 +322,13 @@ unsigned long partnersStarted() { return g_partners.load(std::memory_order_relax
 
 void runEmbeddedPython(const std::function<void()>& work) {
     // Already on a confined thread (a block that reaches Python again, which
-    // nothing does today): run here, inside the domain.
+    // nothing does today): run here, inside the domain. The caller's thread
+    // holds the turn.
     if (t_on_confined) {
         work();
         return;
     }
+    BlockTurn turn;   // A273: one block at a time
     gov::GovernanceEngine* engine = gov::GovernanceEngine::getCurrent();
     if (!engine) {
         work();

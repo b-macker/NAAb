@@ -540,9 +540,9 @@ main {
   print("C " + await c)
 }
 EOF
-# The three blocks are identical and bind nothing: concurrent blocks share one
-# globals dictionary (A273), so a bound variable or a different value could
-# cross from one block to another. Identical blocks write identical values.
+# The three blocks are identical and bind nothing. Since A273's fix (decision
+# 32) blocks take turns, so this measures where each ran, not overlap;
+# test_python_block_turns.sh measures the bound values.
 if need_ll PC-13; then
     go "$D"
     if has "A DENIED:os:False" && has "B DENIED:os:False" && has "C DENIED:os:False"; then ok "PC-13" "three concurrent async fns each ran a block on a confined thread"
