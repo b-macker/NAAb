@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <vector>
@@ -91,7 +92,88 @@ struct ClassSpec {
     std::vector<std::string> needs;  // canonical: runtime and executor needs for this class
 };
 
+// Decision 31 (A272): every (role, function frames) an embedded Python block
+// has run under, process-wide -- one interpreter serves every block -- and
+// never removed. Frames are kept sorted and unique: the function-scope verdict
+// intersects the frames' declarations, so order and repeats do not change it
+// (recursion adds nothing).
+using PythonScope = std::pair<std::string, std::vector<std::string>>;
+std::mutex g_py_scope_mutex;
+std::set<PythonScope> g_py_scopes;
+std::atomic<size_t> g_py_scope_count{0};
+
+// Puts a noted scope on this thread for one judgment and back after it.
+class ScopeOnThisThread {
+public:
+    ScopeOnThisThread(GovernanceEngine& e, const PythonScope& scope) : e_(e) {
+        stack_ = e_.swapFunctionStack(scope.second);
+        role_ = e_.pushActiveToolRole(scope.first);
+    }
+    ~ScopeOnThisThread() {
+        e_.popActiveToolRole(role_);
+        e_.swapFunctionStack(std::move(stack_));
+    }
+    ScopeOnThisThread(const ScopeOnThisThread&) = delete;
+    ScopeOnThisThread& operator=(const ScopeOnThisThread&) = delete;
+private:
+    GovernanceEngine& e_;
+    std::vector<std::string> stack_;
+    std::string role_;
+};
+
 }  // namespace
+
+void GovernanceEngine::notePythonScope() {
+    std::vector<std::string> frames = functionStack();
+    std::sort(frames.begin(), frames.end());
+    frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
+    PythonScope scope(effectiveAgentId(), std::move(frames));
+    std::lock_guard<std::mutex> lk(g_py_scope_mutex);
+    if (g_py_scopes.insert(std::move(scope)).second)
+        g_py_scope_count.store(g_py_scopes.size(), std::memory_order_release);
+}
+
+size_t GovernanceEngine::pythonScopeCount() const {
+    return g_py_scope_count.load(std::memory_order_acquire);
+}
+
+std::string GovernanceEngine::underEveryPythonScope(const std::function<std::string()>& judge,
+                                                    bool role_only) {
+    std::string d = judge();
+    if (!d.empty() || pythonScopeCount() == 0) return d;
+    const auto rules_hold = rulesPtr();
+    const bool roles_matter = !rules_hold->agents.empty();
+    const bool frames_matter = !role_only && !rules_hold->capabilities.functions.empty();
+    if (!roles_matter && !frames_matter) return d;   // every scope judges alike
+    std::vector<PythonScope> scopes;
+    {
+        std::lock_guard<std::mutex> lk(g_py_scope_mutex);
+        scopes.assign(g_py_scopes.begin(), g_py_scopes.end());
+    }
+    std::set<PythonScope> judged;
+    for (auto& scope : scopes) {
+        if (!roles_matter) scope.first = effectiveAgentId();
+        if (!frames_matter) scope.second = functionStack();
+        if (!judged.insert(scope).second) continue;
+        ScopeOnThisThread on(*this, scope);
+        // A judgment never throws (each is decide-only); if one did, refuse.
+        try {
+            d = judge();
+        } catch (...) {
+            d = "refused (the judgment under an earlier Python block's scope failed)";
+        }
+        if (!d.empty()) return d;
+    }
+    return "";
+}
+
+std::string GovernanceEngine::pythonPathDenial(const std::string& path, bool write) {
+    return underEveryPythonScope([&] { return pathPolicyDenial(path, write); }, /*role_only=*/true);
+}
+
+std::string GovernanceEngine::pythonRuntimeReadDenial(const std::string& path, const std::string& root) {
+    return underEveryPythonScope([&] { return runtimeReadDenial(path, root); }, /*role_only=*/true);
+}
 
 // Which classes the mode, the role's action matrix, the function scope, a
 // lease and the manifest grant a child at all: the filesystem and network
@@ -121,15 +203,19 @@ GovernanceEngine::ChildFsGrants GovernanceEngine::childFsGrants(const Governance
     return g;
 }
 
+// Decision 31: under every scope and role an embedded Python block has run
+// under, not only this thread's.
 std::string GovernanceEngine::filesystemGateDenial(bool write) {
     if (!isActive()) return "";
     const auto rules_hold = rulesPtr();
-    const ChildFsGrants g = childFsGrants(*rules_hold);
-    if (write ? g.write : g.read) return "";
-    return write ? "writing files is not granted here (the filesystem mode, the role's "
-                   "actions or the function's capabilities)"
-                 : "reading files is not granted here (the filesystem mode, the role's "
-                   "actions or the function's capabilities)";
+    return underEveryPythonScope([&]() -> std::string {
+        const ChildFsGrants g = childFsGrants(*rules_hold);
+        if (write ? g.write : g.read) return "";
+        return write ? "writing files is not granted here (the filesystem mode, the role's "
+                       "actions or the function's capabilities)"
+                     : "reading files is not granted here (the filesystem mode, the role's "
+                       "actions or the function's capabilities)";
+    }, /*role_only=*/false);
 }
 
 std::string GovernanceEngine::childConfinementInputs() {
@@ -137,6 +223,8 @@ std::string GovernanceEngine::childConfinementInputs() {
     const ChildFsGrants g = childFsGrants(*rules_hold);
     std::string k = "agent=" + effectiveAgentId() + ";g=" + std::to_string(g.read) +
                     std::to_string(g.write) + std::to_string(g.net) + ";";
+    // Decision 31: a scope noted since narrows the confined thread's plan.
+    k += "ps=" + std::to_string(pythonScopeCount()) + ";";
     {
         std::lock_guard<std::mutex> lk(evidence_paths_mutex_);
         k += "ev=" + std::to_string(evidence_log_paths_.size()) + "," +
@@ -184,8 +272,29 @@ GovernanceEngine::ChildConfinementPlan GovernanceEngine::childConfinementPlan(
     plan.abi = sup.abi;
     plan.handled_fs = ol::handledFsRights(sup.abi);
 
-    const ChildFsGrants grants = childFsGrants(r);
-    const AgentConfig* role = grants.role;
+    ChildFsGrants grants = childFsGrants(r);
+    // Decision 31: the confined Python thread's grants hold only where every
+    // scope and role a Python block has run under grants them, and every such
+    // role's paths apply (a role narrows deny-first, so more roles only refuse
+    // more; their allow entries are listed as entries, which is safe).
+    std::vector<const AgentConfig*> roles;
+    if (grants.role) roles.push_back(grants.role);
+    if (needs.every_python_scope && pythonScopeCount() > 0) {
+        std::vector<PythonScope> scopes;
+        {
+            std::lock_guard<std::mutex> lk(g_py_scope_mutex);
+            scopes.assign(g_py_scopes.begin(), g_py_scopes.end());
+        }
+        for (const auto& scope : scopes) {
+            ScopeOnThisThread on(*this, scope);
+            const ChildFsGrants g = childFsGrants(r);
+            grants.read = grants.read && g.read;
+            grants.write = grants.write && g.write;
+            grants.net = grants.net && g.net;
+            if (g.role && std::find(roles.begin(), roles.end(), g.role) == roles.end())
+                roles.push_back(g.role);
+        }
+    }
     const bool read_ok = grants.read;
     const bool write_ok = grants.write;
 
@@ -195,12 +304,12 @@ GovernanceEngine::ChildConfinementPlan GovernanceEngine::childConfinementPlan(
     std::vector<std::pair<std::string, std::string>> read_blocks;  // raw, canonical
     for (const auto& b : r.capabilities.filesystem.blocked_paths)
         read_blocks.emplace_back(b, resolvePolicyPath(b));
-    if (role)
+    for (const AgentConfig* role : roles)
         for (const auto& b : role->blocked_paths) read_blocks.emplace_back(b, resolvePolicyPath(b));
 
     std::vector<std::string> allowlists;  // canonical, both read and write
     for (const auto& a : r.capabilities.filesystem.allowed_paths) allowlists.push_back(resolvePolicyPath(a));
-    if (role)
+    for (const AgentConfig* role : roles)
         for (const auto& a : role->allowed_paths) allowlists.push_back(resolvePolicyPath(a));
     std::vector<std::string> manifest_read, manifest_write;
     manifestFileLists(manifest_read, manifest_write);
@@ -309,7 +418,8 @@ GovernanceEngine::ChildConfinementPlan GovernanceEngine::childConfinementPlan(
         const auto key = std::make_pair(p, write);
         auto it = policy_cache.find(key);
         if (it != policy_cache.end()) return it->second;
-        const bool ok = pathPolicyDenial(p, write).empty();
+        const bool ok = needs.every_python_scope ? pythonPathDenial(p, write).empty()
+                                                 : pathPolicyDenial(p, write).empty();
         policy_cache.emplace(key, ok);
         return ok;
     };

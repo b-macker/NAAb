@@ -38,7 +38,8 @@
 #          refused; PC-07c a module from the install still loads;
 #          PC-07n without Landlock the copy loads
 #   PC-08  a function granted no FS_WRITE cannot write through Python, with
-#          and without Landlock (decision 23, A270); PC-08c main{} can
+#          and without Landlock (decision 23, A270); PC-08c main{} can, in a
+#          block before the function's (decision 31: after it, it cannot)
 #   PC-09  an object NAAb cannot convert is released on the confined thread,
 #          its finalizer running there (A271); PC-09n PINNED without Landlock
 #          it is kept and never released
@@ -51,7 +52,9 @@
 #   PC-13  three concurrent async fns each run a block, each confined
 #   PC-14  a thread the block starts keeps the domain; PC-14c it can write data/
 #   PC-15  a new partner when the ruleset changes (another function scope),
-#          the same one while it does not (decision 22)
+#          the same one while it does not (decision 22); main's block after
+#          the function's runs under the function's narrower ruleset, on its
+#          partner (decision 31)
 #   PC-16  under 16 inherited Landlock layers the block is refused, not run
 #          unconfined; PC-16c under 15 it runs (decision 20)
 #   PC-17  audit mode confines nothing: main thread, ctypes loads
@@ -65,9 +68,23 @@
 #          Landlock; the block's own write beside it is the control
 #   PC-20  os.register_at_fork handlers do not run when NAAb forks a process;
 #          PC-20c they do when Python forks (the control)
-#   PC-21  PINNED (A272): a gc callback registered in a function granted no
-#          FS_WRITE runs under main's rules and writes, with and without
-#          Landlock -- code one block registers is not held by its domain
+#   PC-21  a gc callback registered in a function granted no FS_WRITE cannot
+#          write when main's later block triggers it, with and without
+#          Landlock (A272, decision 31: narrowing sticks); PC-21c main's block
+#          BEFORE the function's writes; PC-21s PINNED, decision 31's cost:
+#          main's own write after it is refused too
+#   PC-21f the callback's mkfifo (no audit event) is refused by the OS: the
+#          confined thread's ruleset, not only the hook, is narrowed;
+#          PC-21fn PINNED without Landlock it is made (as PC-18n)
+#   PC-21a the narrower scope noted by an async fn's block (another thread)
+#          narrows main's next block: its kept wider plan is not reused
+#   PC-21r the same for a gc callback a tool registers while it runs for an
+#          agent role granted no FS_WRITE (the role half of decision 31);
+#          PC-21rc the same run with the role granted FS_WRITE writes
+#   PC-21p a role that blocks ./data: the callback's write there is refused
+#          (with and without Landlock), PC-21pf its mkfifo by the OS
+#   PC-21q a role that blocks ./data/sub, with nothing else beside it: the
+#          noted role's entry is in main's ruleset (mkfifo refused)
 #   PC-22  os_confinement "required" without Landlock: a project that can run
 #          embedded Python is refused at startup, exit 4, naming it (decision
 #          24); PC-22p with python blocked it starts; PC-22c with Landlock the
@@ -111,6 +128,19 @@
 #   M17 notice names the project's directories only   PC-25
 #   (K30/K31 in test_os_confinement.sh's table: the level always DETECT turns
 #   PC-24r red, always HARD PC-24a)
+# Decision 31 (A272, 2026-12-07, same machine; each mutant built in place and
+# this suite run; M18-M21 and M23 before PC-21q was added, M22 after):
+#   M18 notePythonScope() records nothing             PC-15 PC-21 PC-21f PC-21s PC-21n
+#                                                     PC-21sn PC-21a PC-21r PC-21p
+#                                                     PC-21pf PC-21rn PC-21pn
+#   M19 the hook's path judged under this thread's role only   PC-21pn
+#   M20 the hook's gate judged under this thread's scope only  PC-21n PC-21sn PC-21rn
+#   M21 the confined thread's plan ignores the noted scopes    PC-15 PC-21f PC-21a PC-21pf
+#   M22 the plan lists only this thread's role's paths         PC-21q
+#   M23 the noted count left out of the plan's inputs          PC-21a
+# Against master b04b6fe9's build: PC-15 PC-21 PC-21f PC-21s PC-21n PC-21sn
+# PC-21a PC-21r PC-21p PC-21pf PC-21q PC-21rn PC-21pn FAIL, every control passes
+# (PC-08c, PC-21c, PC-21fn, PC-21rc, ...): 61 of 74.
 # Against master 410c9360's build: 26 of 53 arms FAIL, every control passes.
 # Against master 21ee00bd's build: PC-22 PC-24a PC-24r PC-25 FAIL, every
 # control passes (PC-22p PC-22c PC-24c PC-25c).
@@ -388,12 +418,12 @@ _w()
   return r
 }
 main {
-  print("IN-FN " + writer())
   let m = <<python
 open("data/m.txt", "w").write("y")
 "MAIN-WROTE"
 >>
   print(m)
+  print("IN-FN " + writer())
 }
 EOF
 for side in ll noll; do
@@ -603,7 +633,7 @@ str(getattr(globals()["_naab_pc15"], "tag", None))
 EOF
 if need_ll PC-15; then
     go "$D"
-    if has "SEQ main-1 None None"; then ok "PC-15" "the same partner while the ruleset holds; a new one for another function scope, and again on return (decision 22)"
+    if has "SEQ main-1 None reader"; then ok "PC-15" "the same partner while the ruleset holds, a new one for another function scope (decision 22); main's next block, narrowed to reader's ruleset (decision 31), runs on reader's partner"
     else bad "PC-15" "partners did not follow the ruleset" "$(grep '^SEQ' <<<"$OUT") $OUT"; fi
 fi
 
@@ -717,7 +747,10 @@ if need_ll PC-20; then
     else bad "PC-20" "a Python fork handler ran when NAAb forked" "$OUT $(ls "$D/data")"; fi
 fi
 
-echo "=== code registered under one scope, run under another (A272) ==="
+echo "=== code registered under one scope, run under another (A272, decision 31) ==="
+# One program: main's first block writes (before any narrower block ran),
+# reader() -- granted no FS_WRITE -- registers a gc callback that writes, and
+# main's second block triggers it and then writes itself.
 D="$W/c21"; proj "$D" '"functions":{"reader":{"allowed_actions":["FS_READ","BLOCK_CALL"]},"level":"hard"}'
 cat > "$D/p.naab" <<'EOF'
 fn reader() {
@@ -730,6 +763,12 @@ def cb(phase, info):
             open("data/gc_marker", "w").write("x")
         except Exception as e:
             globals()["_pc21_err"] = type(e).__name__
+        import os
+        try:
+            os.mkfifo("data/gc_fifo")
+            globals()["_pc21_fifo"] = "MADE"
+        except Exception as e:
+            globals()["_pc21_fifo"] = type(e).__name__
 gc.callbacks.append(cb)
 try:
     open("data/direct", "w").write("x")
@@ -741,21 +780,197 @@ d
   return r
 }
 main {
+  let b = <<python
+import os
+open("data/main_before", "w").write("x")
+os.mkfifo("data/main_fifo")
+"BEFORE-WROTE"
+>>
+  print(b)
   print("IN-FN " + reader())
   let m = <<python
 import gc
 gc.collect()
-str(globals().get("_pc21_done")) + ":" + str(globals().get("_pc21_err"))
+try:
+    open("data/main_after", "w").write("x")
+    a = "WROTE"
+except PermissionError:
+    a = "REFUSED"
+str(globals().get("_pc21_done")) + ":" + str(globals().get("_pc21_err")) + ":" + a + " FIFO " + str(globals().get("_pc21_fifo"))
 >>
   print("MAIN " + m)
 }
 EOF
 for side in ll noll; do
-    if [ "$side" = ll ]; then need_ll PC-21 || continue; rm -f "$D/data/gc_marker"; go "$D"; tag=PC-21
-    else need_noll PC-21n || continue; rm -f "$D/data/gc_marker"; go "$D" noll; tag=PC-21n; fi
-    if has "IN-FN REFUSED" && [ -e "$D/data/gc_marker" ]; then
-        ok "$tag" "PINNED (A272): a gc callback registered where writing is refused runs under main's rules and writes ($side)"
-    else bad "$tag" "PINNED changed: the registered callback did not write under main ($side) -- update A272 and this arm" "$OUT"; fi
+    if [ "$side" = ll ]; then need_ll PC-21 || continue; tag=PC-21; pre=""
+    else need_noll PC-21n || continue; tag=PC-21n; pre=noll; fi
+    rm -f "$D/data/gc_marker" "$D/data/main_before" "$D/data/main_after" "$D/data/direct" "$D/data/gc_fifo" "$D/data/main_fifo"
+    go "$D" $pre
+    if ! has "IN-FN REFUSED" || ! has "MAIN True:"; then
+        unm "$tag" "the function's own write was not refused, or the callback never ran ($side)"; printf '%s\n' "$OUT" | head -6 | sed 's/^/       -> /'; continue
+    fi
+    if has "MAIN True:PermissionError" && [ ! -e "$D/data/gc_marker" ]; then
+        ok "$tag" "a gc callback registered where writing is refused cannot write when main's later block triggers it ($side)"
+    else bad "$tag" "the registered callback wrote under main's rules ($side)" "$OUT"; fi
+    if has "BEFORE-WROTE" && [ -e "$D/data/main_before" ] && [ -p "$D/data/main_fifo" ]; then
+        ok "${tag/PC-21/PC-21c}" "CONTROL: main's block before any narrower block writes and makes a fifo ($side)"
+    else bad "${tag/PC-21/PC-21c}" "CONTROL: main's first block could not write ($side)" "$OUT"; fi
+    # os.mkfifo raises no audit event: only the confined thread's ruleset can
+    # refuse it, so this half measures the plan, not the hook.
+    if [ "$side" = ll ]; then
+        if has "FIFO PermissionError" && [ ! -e "$D/data/gc_fifo" ]; then
+            ok "PC-21f" "the callback's mkfifo (no audit event) is refused by the OS: main's later block ran under the narrowed ruleset"
+        else bad "PC-21f" "the callback made a fifo under main's later block (the plan was not narrowed)" "$OUT"; fi
+    else
+        if has "FIFO MADE" && [ -p "$D/data/gc_fifo" ]; then
+            ok "PC-21fn" "PINNED: without Landlock the callback's mkfifo is made (no audit event; as PC-18n)"
+        else bad "PC-21fn" "PINNED changed: the fifo was not made without Landlock" "$OUT"; fi
+    fi
+    if has ":REFUSED" && [ ! -e "$D/data/main_after" ]; then
+        ok "${tag/PC-21/PC-21s}" "PINNED (decision 31's cost): main's block after the narrower one is refused the write too ($side)"
+    else bad "${tag/PC-21/PC-21s}" "PINNED changed: main's later block wrote ($side) -- update decision 31's record" "$OUT"; fi
+done
+
+# Another thread notes the narrower scope: reader() runs in an async fn (its
+# own caller, its own partner); main's next block must not keep the wide plan
+# it compiled before.
+D="$W/c21a"; proj "$D" '"functions":{"reader":{"allowed_actions":["FS_READ","BLOCK_CALL"]},"level":"hard"}'
+cat > "$D/p.naab" <<'EOF'
+fn reader() {
+  let r = <<python
+import gc, os
+def cba(phase, info):
+    if phase == "stop" and not globals().get("_pc21a_done"):
+        globals()["_pc21a_done"] = True
+        try:
+            os.mkfifo("data/async_fifo")
+            globals()["_pc21a_fifo"] = "MADE"
+        except Exception as e:
+            globals()["_pc21a_fifo"] = type(e).__name__
+gc.callbacks.append(cba)
+"registered"
+>>
+  return r
+}
+async fn bg() {
+  return reader()
+}
+main {
+  let b = <<python
+open("data/a_before", "w").write("x")
+"A-BEFORE"
+>>
+  print(b)
+  let f = bg()
+  print("BG " + (await f))
+  let m = <<python
+import gc
+gc.collect()
+str(globals().get("_pc21a_done")) + ":" + str(globals().get("_pc21a_fifo"))
+>>
+  print("AMAIN " + m)
+}
+EOF
+if need_ll PC-21a; then
+    rm -f "$D/data/async_fifo" "$D/data/a_before"
+    go "$D"
+    if ! has "BG registered" || ! has "AMAIN True:" || [ ! -e "$D/data/a_before" ]; then
+        unm "PC-21a" "the async route did not run as expected"; printf '%s\n' "$OUT" | head -6 | sed 's/^/       -> /'
+    elif has "AMAIN True:PermissionError" && [ ! -e "$D/data/async_fifo" ]; then
+        ok "PC-21a" "a scope another thread's block noted narrows main's next block: its kept plan is not reused (the callback's mkfifo is refused)"
+    else bad "PC-21a" "main's block reused the plan it compiled before the async fn's narrower block" "$OUT"; fi
+fi
+
+# The role route: a tool run for an agent role granted no FS_WRITE registers
+# the callback; main's later block triggers it. PC-21rc: the same run with the
+# role granted FS_WRITE writes, so the tool, its block and the callback all ran.
+STUB_PORT=""; STUB_PID=""
+source "$SCRIPT_DIR/../helpers/stub_launch.sh"
+trap 'stop_stub 2>/dev/null; rm -rf "${W:?}"' EXIT
+export K=fake-key-pc21
+role_case() {  # DIR AGENT_EXTRA_JSON [noll|-] [SUBDIR] -> OUT
+    local d="$1" sd="$1.stub"
+    mkdir -p "$sd"
+    printf '{"routes": {}, "responses": [{"tool_calls": [{"name": "regcb", "args": {"tag": "t"}}]}, {"content": "DONE"}]}\n' > "$sd/fixture.json"
+    if ! start_stub "$sd/fixture.json" "$sd"; then OUT="STUB-FAILED"; return; fi
+    proj "$d" "" '"agents":{"actor":{"provider":"gemini","model":"stub-model","api_base":"http://127.0.0.1:'"$STUB_PORT"'","api_key_env":"K","max_tokens":100,"max_turns":10,"retry":{"max_attempts":1},"tools_enabled":true,"tools":["regcb"],'"$2"'}}'
+    cat > "$d/p.naab" <<'EOF'
+use agent
+fn regcb(tag) {
+  let r = <<python
+import gc
+def cbr(phase, info):
+    if phase == "stop" and not globals().get("_pc21r_done"):
+        globals()["_pc21r_done"] = True
+        try:
+            open("data/role_marker", "w").write("x")
+        except Exception as e:
+            globals()["_pc21r_err"] = type(e).__name__
+        import os
+        try:
+            os.mkfifo("data/role_fifo")
+            globals()["_pc21r_fifo"] = "MADE"
+        except Exception as e:
+            globals()["_pc21r_fifo"] = type(e).__name__
+gc.callbacks.append(cbr)
+"registered"
+>>
+  return r
+}
+main {
+  agent.register_tool("regcb", regcb, {"description": "register", "parameters": {"tag": {"type": "string", "description": "tag"}}})
+  let h = agent.create("actor")
+  let resp = agent.send(h, "go")
+  print("SENT " + string(resp.get("content")) + " " + string(resp.get("tool_calls_made")))
+  let m = <<python
+import gc
+gc.collect()
+str(globals().get("_pc21r_done")) + ":" + str(globals().get("_pc21r_err")) + " RFIFO " + str(globals().get("_pc21r_fifo"))
+>>
+  print("ROLE-MAIN " + m)
+}
+EOF
+    rm -f "$d/data/role_marker" "$d/data/role_fifo"
+    if [ -n "${4:-}" ]; then   # the callback's files go in data/SUBDIR
+        mkdir -p "$d/data/$4"; sed -i "s#data/role_#data/$4/role_#g" "$d/p.naab"
+    fi
+    local pre=""; [ "${3:-}" = noll ] && pre=noll
+    go "$d" $pre
+    stop_stub
+}
+for side in ll noll; do
+    if [ "$side" = ll ]; then need_ll PC-21r || continue; tag=PC-21r; pre=""
+    else need_noll PC-21rn || continue; tag=PC-21rn; pre=noll; fi
+    D="$W/c21r_$side"; role_case "$D" '"allowed_actions":["FS_READ","FS_WRITE","TOOL_EXEC","AGENT_SEND"]' "${pre:--}"
+    if ! { has "SENT DONE 1" && has "ROLE-MAIN True:None RFIFO MADE" && [ -e "$D/data/role_marker" ]; }; then
+        unm "$tag" "the tool route did not run the callback in the control ($side)"; printf '%s\n' "$OUT" | head -8 | sed 's/^/       -> /'
+        continue
+    fi
+    ok "${tag}c" "CONTROL: a role granted FS_WRITE -- the tool's block registers the callback and main's block runs it, writing and making a fifo ($side)"
+    D="$W/c21rr_$side"; role_case "$D" '"allowed_actions":["FS_READ","TOOL_EXEC","AGENT_SEND"]' "${pre:--}"
+    if has "SENT DONE 1" && has "ROLE-MAIN True:PermissionError" && [ ! -e "$D/data/role_marker" ]; then
+        ok "$tag" "a callback a tool registered for a role granted no FS_WRITE cannot write when main's block triggers it ($side)"
+    else bad "$tag" "the callback the role's tool registered wrote under main ($side)" "$OUT"; fi
+    # The role's paths: blocked_paths ./data, every action granted. The write is
+    # a path judgment (the hook's, and the ruleset's); the fifo the ruleset's.
+    tagp="${tag/PC-21r/PC-21p}"
+    D="$W/c21rp_$side"; role_case "$D" '"allowed_actions":["FS_READ","FS_WRITE","TOOL_EXEC","AGENT_SEND"],"blocked_paths":["./data"]' "${pre:--}"
+    if has "SENT DONE 1" && has "ROLE-MAIN True:PermissionError" && [ ! -e "$D/data/role_marker" ]; then
+        ok "$tagp" "a callback a tool registered for a role that blocks ./data cannot write there when main's block triggers it ($side)"
+    else bad "$tagp" "the callback wrote into the role's blocked path under main ($side)" "$OUT"; fi
+    if [ "$side" = ll ]; then
+        if has "RFIFO PermissionError" && [ ! -e "$D/data/role_fifo" ]; then
+            ok "PC-21pf" "its mkfifo there is refused by the OS: the role's blocked paths are in main's narrowed ruleset"
+        else bad "PC-21pf" "the callback made a fifo in the role's blocked path under main" "$OUT"; fi
+        # The role blocks data/sub, and nothing else lies under data/: the walk
+        # reaches data/sub only if the noted role's entry is listed.
+        D="$W/c21rq"; role_case "$D" '"allowed_actions":["FS_READ","FS_WRITE","TOOL_EXEC","AGENT_SEND"],"blocked_paths":["./data/sub"]' - sub
+        if ! has "SENT DONE 1" || ! has "ROLE-MAIN True:"; then
+            unm "PC-21q" "the tool route did not run the callback"; printf '%s\n' "$OUT" | head -6 | sed 's/^/       -> /'
+        elif has "RFIFO PermissionError" && [ ! -e "$D/data/sub/role_fifo" ]; then
+            ok "PC-21q" "a role's blocked subdirectory with nothing else beside it is in main's narrowed ruleset (the callback's mkfifo there is refused)"
+        else bad "PC-21q" "the callback made a fifo in the role's blocked subdirectory under main" "$OUT"; fi
+    fi
 done
 
 echo "=== audit mode confines nothing ==="

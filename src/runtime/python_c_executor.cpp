@@ -140,7 +140,10 @@ extern "C" int naabPythonAuditPolicy(const char* event, const char* target, int 
             // only the path, so a function granted no FS_WRITE wrote through
             // a <<python>> block.
             if (!gov->filesystemGateDenial(is_write != 0).empty()) return 0;
-            if (!gov->pathPolicyDenial(tgt, is_write != 0).empty()) return 0;
+            // Decision 31 (A272): both judged under every function scope and
+            // role a block has run under, since code one block registers runs
+            // under whichever block triggers it.
+            if (!gov->pythonPathDenial(tgt, is_write != 0).empty()) return 0;
         }
         return 1;
     }
@@ -176,7 +179,7 @@ extern "C" int naabPythonRuntimeReadPolicy(const char* event, const char* path, 
     auto* gov = governance::GovernanceEngine::getCurrent();
     if (!gov) gov = governance::GovernanceEngine::getProcessCurrent();
     if (!gov || !gov->isActive()) return 1;
-    return gov->runtimeReadDenial(path, root).empty() ? 1 : 0;
+    return gov->pythonRuntimeReadDenial(path, root).empty() ? 1 : 0;
 }
 
 // --- Network policy for the socket audit events (A35) ----------------------

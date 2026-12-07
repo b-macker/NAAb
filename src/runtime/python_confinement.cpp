@@ -334,6 +334,9 @@ void runEmbeddedPython(const std::function<void()>& work) {
         work();
         return;
     }
+    // Decision 31 (A272): this block's function scope and role join every
+    // later judgment the hook and the confined thread make from one.
+    engine->notePythonScope();
     // No execute right unless the program may start processes: a fork from
     // the confined thread keeps its domain, and execve then needs EXECUTE.
     const security::SandboxConfig sandbox_now = security::ScopedSandbox::effectiveConfig();
@@ -351,6 +354,7 @@ void runEmbeddedPython(const std::function<void()>& work) {
     gov::GovernanceEngine::ChildConfinementNeeds needs;
     needs.read = existingRuntimeRoots();
     needs.deny.push_back("/proc");  // decision 21
+    needs.every_python_scope = true;  // decision 31
     const auto plan = engine->childConfinementPlan(needs);
     if (!plan.confine) {
         work();

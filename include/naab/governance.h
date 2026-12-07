@@ -3629,6 +3629,11 @@ public:
         // Paths granted no right of any class whatever the policy says: the
         // confined Python thread gets nothing under /proc (decision 21, A269).
         std::vector<std::string> deny;
+        // Decision 31 (A272): the confined Python thread's plan, decided under
+        // this thread's function scope and role AND every one an embedded
+        // Python block has run under (notePythonScope()): a grant holds only
+        // when each of them grants it, and every role's paths apply.
+        bool every_python_scope = false;
     };
     // The Landlock ruleset a child the program starts gets, decided on THIS
     // thread (its role, function stack and manifest) from the live rules.
@@ -3674,6 +3679,26 @@ public:
     // reason. For embedded Python's hook (decision 23, A270), which asked
     // only the path policy. Never throws, records nothing.
     std::string filesystemGateDenial(bool write);
+    // Decision 31 (A272, Bundle 24 PR 6): narrowing sticks. One interpreter
+    // serves every embedded Python block, and code one block registers -- a gc
+    // callback, a finalizer, a profile hook, a module function it replaced --
+    // runs under whichever block later triggers it. So every block notes the
+    // function scope and role it runs under (runEmbeddedPython()), process-wide
+    // and never removed, and each judgment the audit hook and the confined
+    // thread make from a scope or role refuses when this thread's context or
+    // ANY noted one refuses: filesystemGateDenial(), pythonPathDenial(),
+    // pythonRuntimeReadDenial(), and childConfinementPlan() with
+    // needs.every_python_scope.
+    void notePythonScope();
+    size_t pythonScopeCount() const;
+    // judge() under this thread's context, then under each noted one (its
+    // frames and role swapped in on this thread and put back); the first
+    // non-empty answer. role_only: only the role decides (a path rule).
+    std::string underEveryPythonScope(const std::function<std::string()>& judge, bool role_only);
+    // pathPolicyDenial() and runtimeReadDenial() under every noted role: the
+    // hook's path and runtime-read judgments.
+    std::string pythonPathDenial(const std::string& path, bool write);
+    std::string pythonRuntimeReadDenial(const std::string& path, const std::string& root);
     // May a confined child write `path`? For an executor choosing where a
     // child's TMPDIR points.
     bool childMayWrite(const std::string& path);
