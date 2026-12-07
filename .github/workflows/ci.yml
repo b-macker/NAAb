@@ -414,8 +414,10 @@ jobs:
       # every master run from 2026-10-16 on (the earliest whose log is kept),
       # under this job's name. cl is named to CMake, so a missing MSVC fails
       # here instead of building with another compiler, and every line stops
-      # the step on failure (cmd does not). The binary's imports are then read:
-      # the GCC runtime fails the step, and so does a missing MSVC one.
+      # the step on failure (cmd does not). `-k 0` compiles every target it can,
+      # so one run lists every MSVC error, not the first. The binary's imports
+      # are then read: the GCC runtime fails the step, and so does a missing
+      # MSVC one.
       - name: Build with MSVC
         shell: cmd
         run: |
@@ -429,7 +431,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake ^
             -DENABLE_HARDENING=OFF ^
             -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE || exit /b 1
-          ninja -C build naab-lang naab-gov -j%NUMBER_OF_PROCESSORS% || exit /b 1
+          ninja -k 0 -C build naab-lang naab-gov -j%NUMBER_OF_PROCESSORS% || exit /b 1
           dumpbin /dependents build\naab-lang.exe > build\naab-lang.deps.txt || exit /b 1
           type build\naab-lang.deps.txt
           findstr /I /C:"libstdc++" /C:"libgcc" /C:"libwinpthread" build\naab-lang.deps.txt && (echo naab-lang.exe imports the GCC runtime & exit /b 1)
