@@ -408,15 +408,32 @@ jobs:
       - name: Install dependencies via vcpkg
         run: vcpkg install sqlite3 openssl curl --triplet x64-windows
 
+      # Visual Studio is FOUND, not named. The job named VS 2022's vcvars64.bat;
+      # the runner image moved to VS 18, `call` printed "The system cannot find
+      # the path specified", cmd went on, and CMake took C:\mingw64's GCC -- on
+      # every master run from 2026-10-16 on (the earliest whose log is kept),
+      # under this job's name. cl is named to CMake, so a missing MSVC fails
+      # here instead of building with another compiler, and every line stops
+      # the step on failure (cmd does not). The binary's imports are then read:
+      # the GCC runtime fails the step, and so does a missing MSVC one.
       - name: Build with MSVC
         shell: cmd
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
+          if not defined VSINSTALL (echo No Visual Studio with the x64 C++ tools was found & exit /b 1)
+          call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          where cl || exit /b 1
           cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja ^
+            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
             -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake ^
             -DENABLE_HARDENING=OFF ^
-            -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE
-          ninja -C build naab-lang naab-gov -j%NUMBER_OF_PROCESSORS%
+            -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE || exit /b 1
+          ninja -C build naab-lang naab-gov -j%NUMBER_OF_PROCESSORS% || exit /b 1
+          dumpbin /dependents build\naab-lang.exe > build\naab-lang.deps.txt || exit /b 1
+          type build\naab-lang.deps.txt
+          findstr /I /C:"libstdc++" /C:"libgcc" /C:"libwinpthread" build\naab-lang.deps.txt && (echo naab-lang.exe imports the GCC runtime & exit /b 1)
+          findstr /I /C:"MSVCP140" build\naab-lang.deps.txt || (echo naab-lang.exe does not import the MSVC runtime & exit /b 1)
 
       # naab-lang api serves HTTPS on every build (decision 28); this job builds
       # the way the Windows release does, so a build that lost OpenSSL is red here.
