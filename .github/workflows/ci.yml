@@ -429,8 +429,11 @@ jobs:
       # The version line says the TLS server is built, not that it serves: one
       # verified request (A248(c)). Git Bash runs the script; the full suite,
       # test_rest_tls.sh, runs on build-windows' MSYS2 build.
+      # Bounded: the script waits for a server that kill -0 reports gone, and a
+      # wrong report from MSYS would otherwise hold the job to its 6-hour limit.
       - name: HTTPS for naab-lang api answers a request
         shell: bash
+        timeout-minutes: 5
         run: bash tests/api/https_smoke.sh build/naab-lang.exe
 
   # The release builds for macOS (release.yml), and nothing else did: v2.0.0's
@@ -456,6 +459,7 @@ jobs:
           ninja -C build naab-lang naab-gov -j$(sysctl -n hw.ncpu)
 
       - name: Smoke test
+        timeout-minutes: 10
         run: |
           ./build/naab-lang --version
           ./build/naab-gov --version
