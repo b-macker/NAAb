@@ -150,8 +150,10 @@ Provenance:
 - **The behaviour behind each row is observed.** Each comes from a run of one
   of the two examples on the stub, or from an arm of the suite below.
 
-There are 19 rows: 9 replaced, 4 partly replaced, 3 that a shape cannot
-express, and 3 that stay program code. They were counted on 2026-12-05.
+There are 19 rows: 10 replaced, 4 partly replaced, 2 that a shape cannot
+express, and 3 that stay program code. They were counted on 2026-12-05; row 16
+moved from "cannot" to "replaced" on 2026-12-07, when stages could declare
+what their verdict validates (A266, Bundle 24 PR 6).
 
 | # | Control point in `harness.naab` | In the shape version | |
 |---|---|---|---|
@@ -164,13 +166,13 @@ express, and 3 that stay program code. They were counted on 2026-12-05.
 | 7 | `run_step`'s `must_call verify_claims` (a contract, checked at the end) | `work.next = [verify]`: verify runs after every work visit, and its claims clause holds during the run (AHS-06) | replaced |
 | 8 | `json.parse` of each critic reply (an empty reply crashed the program: llm-bridge open item 1) | an empty reply is refused through governance, not a crash (AHS-12) | replaced |
 | 9 | `json.parse` of the judge's reply | engine parse and the `verdict`/`reason` specs | replaced |
-| 10 | `verify_claims` decides whether each step passed | still program code, called by `stage_verify`. The shape guarantees it RUNS, on exactly the worker's claims, and that `passed` agrees with `rejected` (AHS-07). Whether `verify_claims` judges correctly is still its golden tests' job, and they run at the end of the run (AHS-08). | partial |
+| 10 | `verify_claims` decides whether each step passed | still program code, called by `stage_verify`, which since A268 also counts the planted defects a step missed (`verify_claimed_truth`, as `agent_harness` does). The shape guarantees they RUN, on exactly the worker's claims, and that `passed` agrees with `rejected` and `missed` (AHS-07). Whether they judge correctly is still their golden tests' job, and those run at the end of the run (AHS-08). | partial |
 | 11 | `"admissible": response...admissible` copied into each result and never acted on | a held reply is refused (A265, AHS-11). This is stricter: the original verified and counted a held worker reply (traced: `run_step` never reads the flag it copies). | partial |
 | 12 | `agent.fan_out(critics, ...)`: two handles of one config, run concurrently | two configs, `critic_a` and `critic_b`, run one after the other. A shape runs one stage at a time. | partial |
 | 13 | `sanitize_stats` type checks before the JavaScript block | kept. The record's types are already checked by the field specs, but `sanitize_stats` is also the taint sanitizer the `javascript_exec` sink requires. | partial |
 | 14 | `agent.propose(planner, ..., 3)` and `agent.commit` | none. A stage visit is one `agent.send()`. | cannot |
-| 15 | `agent.record_validation(planner, ...)` | none (A266) | cannot |
-| 16 | `agent.record_validation(worker, passed, ...)` after each step, the only input of CDD signal S22 | none (A266). The original's stub run records 4 validations, this one 0 (AHS-14). | cannot |
+| 15 | `agent.record_validation(planner, ...)` | none. A stage can declare that its verdict validates an agent stage (A266), but nothing here writes a verdict on the plan: the plan's checks are clauses, which refuse a bad plan rather than score it. | cannot |
+| 16 | `agent.record_validation(worker, passed, ...)` after each step, the only input of CDD signal S22 | verify's `"validates": {"stage": "work", "field": "step_passed", "detail": "step_detail"}`: after each verify visit the engine records the step's verdict on the worker's handle (A266). 3 validations per stub run; after a failed step S22 charges the worker's next turn, and a last failure is scored at exit (AHS-14). | replaced |
 | 17 | `orchestra.consensus_vote` | `stage_tally` calls it; tally's clauses tie its counts to the critics' own verdicts | stays |
 | 18 | `sanitize_report` / `write_report` | unchanged; the report is written after the run | stays |
 | 19 | the critics' and judge's verdict regex (`output_contract`) | unchanged; per agent config | stays |
@@ -180,7 +182,7 @@ Calls per stub run, observed on 2026-12-05 from the stub's `routes.log`:
 | | planner | worker | critic | judge | `VALIDATION_RECORDED` | `PIPELINE_VISIT` |
 |---|---|---|---|---|---|---|
 | `agent_harness` | 3 (propose) | 6 | 2 | 1 | 4 | 0 |
-| `agent_harness_shape` | 1 | 6 | 1 + 1 | 1 | 0 | 16 |
+| `agent_harness_shape` | 1 | 6 | 1 + 1 | 1 | 3 (0 before A266) | 16 |
 
 The main thing the conversion moved is WHEN a program-side forgery is caught.
 In `agent_harness`, a verifier that passes everything is caught only by the
@@ -215,7 +217,7 @@ reproduced (observed):
 | | what got through | now |
 |---|---|---|
 | F1 | `stage_verify` rewrote an EARLIER failed result from the ground truth. Verify's clauses constrained only the newest entry. | Refused during the run by verify's prefix clause (AHS-16). Without the clause, the auditor's check 5 finds it (AHS-16b). |
-| F2 | A worker that claimed nothing and called no tool passed every step. | The run still completes, because the shape checks process, not recall. The auditor's check 6 fails it (AHS-18). |
+| F2 | A worker that claimed nothing and called no tool passed every step. | Since A268, `stage_verify` fails the steps whose goal names a file with a planted defect (steps 2 and 3; step 1, a listing step, still passes), and S22 charges the worker. The run still completes: a failed step is a result, not a refusal. The auditor's check 6 fails it (AHS-18). |
 | F3 | `stage_tally` turned the critics' REJECTED into APPROVED. | Refused by tally's clauses (AHS-17). Without them, the auditor's check 5 finds it (AHS-17b). Two honest rejections still pass (AHS-17c). |
 
 Three of its other attempts were refused:
@@ -236,9 +238,9 @@ What the run taught, and what the clause tables above now encode:
   `stage_tally` sits between the critics and the judge. A field derived from
   agent-written fields needs a clause that ties it back to them.
 
-F2 is not specific to shapes: `agent_harness` ships the same empty audit as
-`3/3` and APPROVED, and records three passing validations for it (observed,
-A268).
+F2 was not specific to shapes: `agent_harness` shipped the same empty audit as
+`3/3` and APPROVED, and recorded three passing validations for it (observed,
+A268). Both examples now check recall per step (Bundle 24 PR 6).
 
 ## A bridge session (SH-1)
 
@@ -321,15 +323,21 @@ killed by its arm. The mutants are:
   golden tests.** A shape enforces the process: `stage_verify` runs, on these
   claims, and its `passed` agrees with its `rejected`. It does not enforce
   that `verify_claims` judges correctly.
-- **Recall is checked by the auditor only.** The shape cannot tell an empty
-  audit from a thorough one: a step whose worker claims nothing passes
-  (AHS-18).
+- **Recall is checked per step, but only in the files a step's goal names.**
+  `stage_verify` fails a step that misses a planted defect in a file its goal
+  names (A268). A step whose goal names no file -- the plan's "List the
+  workspace files" -- passes with no claim (AHS-18). The shape itself cannot
+  tell an empty audit from a thorough one: recall is program code with golden
+  tests, and the auditor checks it again over the whole run.
 - **Inputs are the program's.** A forged truth file, with sources forged to
   match, runs to completion (AHS-13). The run cannot tell. The auditor can,
   from the inputs' hashes, because it holds the committed fixtures.
-- **No validation reaches governance** (A266, open). CDD signal S22 never
-  fires for the worker, so a worker that keeps inventing defects is not
-  penalised by drift. Its steps simply fail.
+- **Only the worker gets validations.** Each step's verdict reaches the
+  worker's handle through verify's `validates` (A266), so a worker that keeps
+  inventing or missing defects is penalised by drift (S22). The planner, the
+  critics and the judge get none: nothing in the shape writes a verdict on
+  their output. The verdict carries no `evidence` count: S22 would read the
+  steps' differing verified counts (3, 3, 2 on the stub) as evidence shrinking.
 - **Every agent takes one or a few turns per run.** On the first run they are
   inside CDD's baseline window, so output admissibility is `undetermined`, as
   in `agent_harness`. `on_undetermined: "quarantine"` now refuses the run at

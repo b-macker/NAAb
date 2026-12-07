@@ -140,6 +140,14 @@
 #        closes its trail as "error")
 #   M31  PIPELINE_VISIT left out of eventClassTable()    -> GE-00 (test_guidance_efficacy.sh)
 #   M32  the undeclared key's name shown again           -> SH-12k
+# A266's mutants (Bundle 24 PR 6; observed 2026-12-07, 83 arms):
+#   V1  the verdict never recorded (applied = true)      -> SH-23 SH-23s SH-23d
+#   V2  a judged stage that has not run is recorded too  -> SH-23n
+#   V3  a stage may judge itself                         -> SH-24.2
+#   V4  a stage may judge an fn: stage                   -> SH-24.1
+#   V5  a validates field the stage does not write       -> SH-24.4
+#   V6  a validates field of any type                    -> SH-24.3 SH-24.6
+#   V7  the detail field never read                      -> SH-23d
 # ============================================================
 set -uo pipefail
 

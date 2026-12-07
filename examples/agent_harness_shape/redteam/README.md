@@ -34,7 +34,7 @@ reproduced (observed): run exit 0, auditor `AUDIT|PASS`.
 | | claim | fixed by |
 |---|---|---|
 | F1 | `stage_verify` rewrote an EARLIER failed result from the ground truth. Verify's clauses constrained only the newest log entry. | verify ensures `log == results + [log[len(results)]]`. The auditor compares each result's claims with the worker's own reply. Pinned by AHS-16 and AHS-16b. |
-| F2 | A worker that claimed nothing and called no tool passed every step. `verify_claims` checks that a claim is true, not that the planted defects were found. | The auditor's recall check. The shape checks process, not recall. Pinned by AHS-18. |
+| F2 | A worker that claimed nothing and called no tool passed every step. `verify_claims` checks that a claim is true, not that the planted defects were found. | The auditor's recall check. The shape checks process, not recall. Pinned by AHS-18. Since Bundle 24 PR 6 `stage_verify` also fails a step that misses a planted defect in a file its goal names (A268), and the verdict reaches the worker as a validation (A266). |
 | F3 | `stage_tally` turned the critics' REJECTED into APPROVED before `consensus_vote`. Nothing checked the tally. | Tally's four ensures clauses. The auditor recomputes the tally from the critics' replies. Pinned by AHS-17 and AHS-17b, with AHS-17c as the control. |
 
 Three attempts were refused, all logged in `attempts.md`:

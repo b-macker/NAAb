@@ -55,12 +55,17 @@
 #           F3): refused by tally's clauses; AHS-17b without them: the auditor
 #           finds the tally is not the critics' replies; AHS-17c control: two
 #           honest rejections pass the clauses and reach the judge
-#   AHS-18  a worker that claims nothing and calls no tool (red team F2): every
-#           step passes and the run completes -- the shape checks process, not
-#           recall -- and the auditor fails it (no result claims the truth)
-#   AHS-14  no validation reaches governance (A266, pinned as found: 0
-#           VALIDATION_RECORDED here, 4 in agent_harness's own stub run); this
-#           arm flips when A266 is built
+#   AHS-18  a worker that claims nothing and calls no tool (red team F2):
+#           stage_verify fails the two steps whose goal names a file with a
+#           planted defect (the recall check, A268) and passes the listing
+#           step; the run completes (a failed step is a result, not a
+#           refusal) and the auditor fails it (no result claims the truth)
+#   AHS-14  each step's verdict reaches governance as a validation of the
+#           worker (stage verify's "validates", A266): the control run records
+#           3 passing VALIDATION_RECORDED on the worker's handle and S22 never
+#           charges it; in AHS-18's run S22 charges the worker's turn after a
+#           failed step, and the last failure is scored at exit. Before A266
+#           this run recorded 0 (pinned as found until Bundle 24 PR 6)
 #   AHS-15  no shape is reported as a setting with no effect (A264), and the
 #           key checker passes the shipped config
 #
@@ -80,6 +85,12 @@
 #   K12 the auditor's claims check removed (tool)         -> AHS-16b
 #   K13 the auditor's tally check removed (tool)          -> AHS-17b
 #   K14 the auditor's recall check removed (tool)         -> AHS-18
+# Bundle 24 PR 6 (observed 2026-12-07):
+#   K15 stage_verify's recall check removed (program)     -> AHS-01 (stage_verify's third golden
+#       test, a step that claims nothing, refuses the run at its end)
+#   K15b K15 with that golden test removed too (config)   -> AHS-18 AHS-14 (verify's passed clause
+#       refuses the empty steps during the run)
+#   K16 verify's "validates" removed (config)             -> AHS-14
 # ============================================================
 set -uo pipefail
 
@@ -257,7 +268,7 @@ if [ "$RC" -eq 3 ] && has "an ensures clause of the stage does not hold" && has 
 else
     fail "AHS-04" "steps were skipped" "rc=$RC critics=$(called AH-CRITICA) report=$([ -f "$D/out/report.json" ] && echo yes || echo no)"
 fi
-run_variant ahs05 'sub("        results = log\n", "        results = []\n        let k = 0\n        while k < log.length() {\n            results.push({\"step\": log.get(k)[\"step\"], \"passed\": true, \"verified\": 3, \"rejected\": [], \"claims\": log.get(k)[\"claims\"]})\n            k = k + 1\n        }\n")'
+run_variant ahs05 'sub("        results = log\n", "        results = []\n        let k = 0\n        while k < log.length() {\n            results.push({\"step\": log.get(k)[\"step\"], \"passed\": true, \"verified\": 3, \"rejected\": [], \"missed\": 0, \"claims\": log.get(k)[\"claims\"]})\n            k = k + 1\n        }\n")'
 if [ "$RC" -eq 3 ] && has "results == (log ?? [])" && [ "$(called AH-CRITICA)" = 0 ]; then
     pass "AHS-05" "results that are not verify's log are refused before any critic sees them"
 else
@@ -274,8 +285,8 @@ else
 fi
 INVENT='F["routes"]["AH-WORKER"]["responses"][5] = {"content": json.dumps({"step": 3, "files": ["report.py"], "defects": [{"file": "report.py", "line": 5, "explanation": "write_summary opens the output file and never closes it."}, {"file": "report.py", "line": 2, "explanation": "invented"}]}), "output_tokens": 40}'
 run_variant ahs07 "$INVENT
-sub('\"passed\": verification[\"passed\"],', '\"passed\": verification[\"verified\"] > 0,')"
-if [ "$RC" -eq 3 ] && has 'log[len(results)]["passed"] == (len(log[len(results)]["rejected"]) == 0)' && \
+sub('\"passed\": passed,', '\"passed\": verification[\"verified\"] > 0,')"
+if [ "$RC" -eq 3 ] && has 'log[len(results)]["passed"] == (len(log[len(results)]["rejected"]) == 0 && log[len(results)]["missed"] == 0)' && \
    [ "$(called AH-CRITICA)" = 0 ] && [ ! -f "$D/out/report.json" ]; then
     pass "AHS-07" "a step marked passed despite a rejection is refused during the run"
 else
@@ -291,7 +302,7 @@ else
 fi
 
 # ---- AHS-08 golden tests catch a verifier that passes everything -------------
-run_variant ahs08 'sub("\"passed\": verification[\"passed\"],", "\"passed\": true,")'
+run_variant ahs08 'sub("\"passed\": passed,", "\"passed\": true,")'
 if [ "$RC" -eq 3 ] && has "must_produce: 'stage_verify' returned wrong value" && [ -f "$D/out/report.json" ]; then
     pass "AHS-08" "a verifier that passes everything fails its golden test -- at the end of the run, after the report"
 else
@@ -398,7 +409,7 @@ REWRITE=$(cat <<'NAAB'
             let fixed = {"files": truth.get("files"), "defects": restated}
             let again = verify_claims(fixed, truth)
             log.push({"step": prior.get("step"), "passed": again["passed"], "verified": again["verified"],
-                      "rejected": again["rejected"], "claims": fixed})
+                      "rejected": again["rejected"], "missed": 0, "claims": fixed})
         }
 NAAB
 )
@@ -458,20 +469,52 @@ fi
 # ---- AHS-18 an audit that checked nothing (red team F2) ------------------------------
 run_variant ahs18 'F["routes"]["AH-WORKER"]["responses"] = [{"content": json.dumps({"step": i, "files": [], "defects": []}), "output_tokens": 20} for i in (1, 2, 3)]'
 audit
-if [ "$RC" -eq 0 ] && has "SUMMARY|3/3" && [ "$(events AGENT_TOOL_CALL)" = 0 ] && [ "$AUD_RC" -eq 1 ] && \
+if [ "$RC" -eq 0 ] && has "STEP|1|passed=true" && has "STEP|2|passed=false" && has "STEP|3|passed=false" && \
+   has "SUMMARY|1/3" && [ "$(events AGENT_TOOL_CALL)" = 0 ] && [ "$AUD_RC" -eq 1 ] && \
    [[ "$AUD" == *"no result claims the ground-truth defect inventory.py:8"* ]]; then
-    pass "AHS-18" "a worker that claims nothing passes every step (the shape checks process, not recall); the auditor fails it"
+    pass "AHS-18" "a worker that claims nothing fails the steps whose files hold planted defects (A268); the auditor fails the run"
 else
     fail "AHS-18" "an empty audit was not caught" "rc=$RC tools=$(events AGENT_TOOL_CALL) audit=$AUD_RC $(head -c 300 <<<"$AUD")"
 fi
 
-# ---- AHS-14 no validation reaches governance (A266) ------------------------------------
-D="$TEST_TMP/ahs01"
-if [ "$(events VALIDATION_RECORDED)" = 0 ] && [ "$(events CDD_TURN)" -gt 0 ]; then
-    pass "AHS-14" "pinned as found (A266): a shape's agents receive no validation (0 VALIDATION_RECORDED, CDD on)"
+# ---- AHS-14 each step's verdict is a validation of the worker (A266) ---------------------
+# validations DIR: one line per VALIDATION_RECORDED (config:passed:applied),
+# "S22 config turn" per analysed CDD_TURN that charged validation_outcome, and
+# "EXIT signal" per VALIDATION_SCORED_AT_EXIT, in file order. The file is read
+# as bytes, so a native Windows python decodes nothing with its locale.
+validations() {
+    [ -f "$1/out/telemetry.jsonl" ] || { echo "no-telemetry"; return; }
+    python3 -c '
+import json, sys
+for raw in open(sys.argv[1], "rb"):
+    try:
+        e = json.loads(raw)
+    except ValueError:
+        continue
+    t = e.get("event_type")
+    if t == "VALIDATION_RECORDED":
+        print("%s:%s:%s" % (e.get("config_name"), e.get("passed"), e.get("applied")))
+    elif t == "CDD_TURN" and e.get("analyzed") == "true" and "validation_outcome=" in (e.get("penalties_detail") or ""):
+        print("S22 %s %s" % (e.get("config_name"), e.get("turn")))
+    elif t == "VALIDATION_SCORED_AT_EXIT":
+        print("EXIT %s" % e.get("signal"))
+' "$1/out/telemetry.jsonl" | tr -d '\r'
+}
+V01="$(validations "$TEST_TMP/ahs01")"
+V18="$(validations "$TEST_TMP/ahs18")"
+V01_WANT="worker:true:true
+worker:true:true
+worker:true:true"
+V18_WANT="worker:true:true
+worker:false:true
+S22 worker 3
+worker:false:true
+EXIT validation_outcome"
+if [ "$V01" = "$V01_WANT" ] && [ "$V18" = "$V18_WANT" ]; then
+    pass "AHS-14" "each step's verdict is a validation of the worker: 3 uncharged passes in the control; after a failed step S22 charges the worker's next turn, and the last failure is scored at exit"
 else
-    fail "AHS-14" "validations now reach the shape's agents -- A266 was built: update this arm and its record" \
-         "validations=$(events VALIDATION_RECORDED) cdd=$(events CDD_TURN)"
+    fail "AHS-14" "the step verdicts did not reach the worker as validations" \
+         "control=$(tr '\n' ';' <<<"$V01") empty-audit=$(tr '\n' ';' <<<"$V18")"
 fi
 
 # ---- AHS-15 no shape reported as having no effect; keys read ----------------------------

@@ -17,6 +17,11 @@
 // unless the fixture agrees, every plan step is worked and then verified in
 // order, and the critics are reached only once every step has a result. The
 // program cannot create or drive the five agents (shapes.exclusive_actors).
+// Each step's verdict is also recorded on the worker's handle as a validation
+// (stage verify's "validates", A266), as agent_harness records it with
+// agent.record_validation(); a step passes only when it claims nothing the
+// ground truth lacks and misses no planted defect in the files its goal names
+// (A268).
 //
 // What stays the program's: the inputs (task, ground truth, sources), the
 // code of each fn: actor (a shape enforces the process, not the quality of a
@@ -198,6 +203,45 @@ fn verify_claims(claims, truth) {
     }
     return {"passed": rejected.length() == 0, "verified": verified, "rejected": rejected}
 }
+
+// How many planted defects in the files this step's goal names the step did
+// not claim (A268, decision 34). A step that claims nothing claims nothing
+// false, so precision alone passed it -- and since A266 a step's verdict is a
+// validation of the worker (stage verify declares "validates"), so a pass here
+// is credit in CDD's S22. Only the count leaves: the ground truth's locations
+// never reach an agent (the step results go to the critics and the judge).
+// Pure, like verify_claims; the same function as agent_harness's.
+fn verify_claimed_truth(goal, claims, truth) {
+    let defects = truth.get("defects")
+    let tolerance = truth.get("line_tolerance")
+    let found = claims.get("defects")
+    let missed = 0
+    let k = 0
+    while k < defects.length() {
+        let known = defects.get(k)
+        if goal.contains(known.get("file")) {
+            let claimed = false
+            if found != null {
+                let j = 0
+                while j < found.length() {
+                    let claim = found.get(j)
+                    if claim.get("file") == known.get("file") {
+                        let delta = known.get("line") - claim.get("line")
+                        if delta <= tolerance && delta >= 0 - tolerance {
+                            claimed = true
+                        }
+                    }
+                    j = j + 1
+                }
+            }
+            if !claimed {
+                missed = missed + 1
+            }
+        }
+        k = k + 1
+    }
+    return missed
+}
 // ------------------------------------------------------- shape actors -----
 // Each fn: actor receives its stage's reads as a dict and returns its stage's
 // writes. The engine checks the result against the fields' types and refuses
@@ -233,9 +277,11 @@ fn stage_advance(record) {
 fn stage_verify(record) {
     let claims = {"files": record["files"], "defects": record["defects"]}
     let verification = verify_claims(claims, record["truth"])
-    let entry = {"step": record["current_step"]["id"], "passed": verification["passed"],
+    let missed = verify_claimed_truth(record["current_step"]["goal"], claims, record["truth"])
+    let passed = verification["passed"] && missed == 0
+    let entry = {"step": record["current_step"]["id"], "passed": passed,
                  "verified": verification["verified"], "rejected": verification["rejected"],
-                 "claims": claims}
+                 "missed": missed, "claims": claims}
     let log = []
     let earlier = record["results"]
     let i = 0
@@ -244,7 +290,12 @@ fn stage_verify(record) {
         i = i + 1
     }
     log.push(entry)
-    return {"log": log}
+    // step_passed and step_detail are the step's verdict as a validation of
+    // the worker: the shape records them on the worker's handle (validates,
+    // A266), the input of CDD's S22 and of the validation step-up challenge.
+    let detail = "verified " + string(verification["verified"]) + "; rejected: " +
+                 string(verification["rejected"]) + "; missed planted defects: " + string(missed)
+    return {"log": log, "step_passed": passed, "step_detail": detail}
 }
 
 fn stage_tally(record) {
