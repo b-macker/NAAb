@@ -99,6 +99,9 @@ JOBS="$(nproc 2>/dev/null || echo 4)"
 # The baseline has a section per privilege (RLIMIT_NPROC does not bind root);
 # protmap.py picks it from the effective uid the same way.
 if [ "$(id -u)" = 0 ]; then PROFILE=root; else PROFILE=nonroot; fi
+# Printed before any arm: CI's root step (A253) reads it to know the root
+# section was the one compared, whether PM-02 then passes or not.
+echo "  baseline section: $PROFILE (euid $(id -u))"
 
 # One measurement; every arm below reads it.
 mout="$(python3 "$TOOL" --naab "$NAAB" --jobs "$JOBS" --json "$W/cells.json" 2>&1)"; mrc=$?

@@ -140,6 +140,28 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      # The protection map's `root` section (A253). Every step above runs as
+      # the runner's own user (euid 1001), and the non-root job as 1002, so the
+      # suite compared only the `nonroot` section and nothing compared the
+      # `root` one -- where cells differ by privilege (RLIMIT_NPROC does not
+      # bind root). This runs the suite once more, as root, with the runner's
+      # toolchains: sudo resets PATH to secure_path, and without the runner's
+      # PATH and rustup/cargo homes go and rust do not resolve and their cells
+      # are skipped as unmeasurable. The step fails unless the suite says it
+      # compared the root section, so a sudo that did not give root reads red.
+      # Local runs as root compare the same section (docs/protection-map.md).
+      - name: Protection map as root (A253)
+        if: ${{ !cancelled() }}
+        run: |
+          RH="${RUSTUP_HOME:-$HOME/.rustup}"; CH="${CARGO_HOME:-$HOME/.cargo}"
+          test "$(sudo id -u)" -eq 0
+          rc=0
+          out="$(sudo env "PATH=$PATH" HOME=/root RUSTUP_HOME="$RH" CARGO_HOME="$CH" \
+                   bash tests/self-audit/test_protection_map.sh 2>&1)" || rc=$?
+          printf '%s\n' "$out"
+          grep -q "baseline section: root (euid 0)" <<<"$out" || { echo "FAIL: the suite did not run as root"; exit 1; }
+          exit "$rc"
+
   # Every suite must be able to FAIL when the interpreter does nothing.
   #
   # tools/testrunner/dead_gate.py replaces build/naab-lang -- in a scratch copy,
@@ -404,6 +426,13 @@ jobs:
           build\naab-lang.exe version
           build\naab-lang.exe version | findstr /C:"HTTPS for naab-lang api: available"
 
+      # The version line says the TLS server is built, not that it serves: one
+      # verified request (A248(c)). Git Bash runs the script; the full suite,
+      # test_rest_tls.sh, runs on build-windows' MSYS2 build.
+      - name: HTTPS for naab-lang api answers a request
+        shell: bash
+        run: bash tests/api/https_smoke.sh build/naab-lang.exe
+
   # The release builds for macOS (release.yml), and nothing else did: v2.0.0's
   # macOS job was the first macOS compile since v1.8.0 and failed on a
   # pthread_t cast. Same steps as the release, so a PR that breaks it is red here.
@@ -434,6 +463,8 @@ jobs:
           ./build/naab-lang --no-governance hello.naab
           # naab-lang api serves HTTPS on every build (decision 28).
           grep -q "HTTPS for naab-lang api: available" <<<"$(./build/naab-lang version)"
+          # ...and answers one verified request (A248(c)).
+          bash tests/api/https_smoke.sh build/naab-lang
 
   vscode-extension:
     name: VS Code Extension Build
