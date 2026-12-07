@@ -156,6 +156,32 @@ if [ "$FAIL" -ne 0 ]; then
     serve http http
     diag "[HS-D4] the same server over plain HTTP: $R; the server: $SRV"
     sed 's/^/       | /' http/server.log | sed -n '1,8p'
+    # Windows only (Git Bash). The MSVC job's second run read status 127 with
+    # no output on D1-D4 while `version` runs from cmd in the step before; Git
+    # Bash reports a native process that ends with a Windows exception status
+    # (a missing DLL, a fail-fast) as 127. These say which.
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            out="$("$NAAB" version 2>&1)"; rc=$?
+            diag "[HS-D5] version, launched from this bash: status $rc: $(oneline "$out")"
+            out="$(cd plain && env -u NAAB_TRUST_STORE_DIR -u HS_CA_PEM "$NAAB" --no-governance hello.naab 2>&1)"; rc=$?
+            diag "[HS-D6] D2 without this script's two exported variables: status $rc: $(oneline "$out")"
+            if command -v powershell.exe >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+                out="$(HS_EXE="$(cygpath -w "$NAAB")" HS_DIR="$(cygpath -w "$W/plain")" powershell.exe -NoProfile -NonInteractive -Command \
+                    'Set-Location $env:HS_DIR; $o = & $env:HS_EXE --no-governance hello.naab 2>&1; "RAW=0x{0:X8}" -f $LASTEXITCODE; $o | Select-Object -First 3' 2>&1)"
+                diag "[HS-D7] D2 started by PowerShell, its 32-bit exit code: $(oneline "$out")"
+            else
+                diag "[HS-D7] no powershell.exe or cygpath"
+            fi
+            if command -v ldd >/dev/null 2>&1; then
+                out="$(ldd "$NAAB" 2>&1)"
+                diag "[HS-D8] DLLs resolved outside C:/Windows (ldd):"
+                grep -iv '/c/windows/' <<<"$out" | tr -d '\r' | sed 's/^/       | /'
+            else
+                diag "[HS-D8] no ldd"
+            fi
+            ;;
+    esac
     echo "  UNMEASURABLE [HS-02] [HS-03] no HTTPS server answered"
     exit 1
 fi
