@@ -37,10 +37,25 @@ namespace childgroups {
 
 constexpr int kRegistrySlots = 256;
 
-// main(), before anything initializes Python: what SIGINT, SIGTERM and SIGHUP
-// were when naab-lang started -- an inherited SIG_IGN (a background job,
-// nohup) is left alone, and the coverage build's handler is chained to.
+// Before anything initializes Python (main(), and the two places that start
+// it, for the REPL and libnaab): what SIGINT, SIGTERM and SIGHUP were when the
+// process started -- an inherited SIG_IGN (a background job, nohup) is left
+// alone, and the coverage build's handler is chained to -- and SIGPIPE and
+// SIGXFSZ, which CPython's Py_Initialize() sets to SIG_IGN. Idempotent.
 void recordStartupDispositions();
+
+#ifndef _WIN32
+// A277 (Bundle 24 PR 6). In a CHILD, between fork() and exec(): async-signal-
+// safe. Puts SIGPIPE and SIGXFSZ back to the default for each that was not
+// ignored when the process started; an ignored signal survives exec, so every
+// child inherited CPython's SIG_IGN (`yes | head -1` in a block printed
+// "Broken pipe" instead of `yes` dying of SIGPIPE). Python's own `subprocess`
+// restores both the same way. Does nothing in a process that recorded
+// nothing. Every fork child calls it: Spawn::inChild() for the program's
+// children, and the hook, guidance-source, server-worker and package-manager
+// children directly.
+void restoreStartupSignals();
+#endif
 
 // `naab-lang run`: install the handlers. SIGINT replaces CPython's handler
 // (decision 28); each signal is skipped when it was ignored at startup.

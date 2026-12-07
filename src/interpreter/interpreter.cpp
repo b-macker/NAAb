@@ -2,6 +2,7 @@
 // Core interpreter implementation
 
 #include "naab/interpreter.h"
+#include "naab/child_groups.h"
 #include "naab/string_interpolation.h"
 #include "naab/governance.h"  // GovernanceHardError — uncatchable exception
 #include "naab/lexer.h"   // For string interpolation evaluation
@@ -585,6 +586,7 @@ Interpreter::Interpreter()
     // Initialize Python interpreter
 #ifdef NAAB_HAS_PYTHON
     if (!Py_IsInitialized()) {
+        naab::childgroups::recordStartupDispositions();   // A277: before Python ignores SIGPIPE
         Py_Initialize();
         LOG_DEBUG("[INFO] Python interpreter initialized\n");
     }

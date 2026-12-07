@@ -42,6 +42,9 @@ static_assert(std::atomic<pid_t>::is_always_lock_free,
 
 constexpr int kSignals[] = {SIGINT, SIGTERM, SIGHUP};
 struct sigaction g_startup[3];     // what each was when naab-lang started
+// A277: what CPython ignores at startup, and whether each was already ignored.
+constexpr int kRestored[] = {SIGPIPE, SIGXFSZ};
+bool g_restore_ignored[2] = {false, false};
 bool g_recorded = false;
 bool g_ours[3] = {false, false, false};
 
@@ -99,7 +102,23 @@ bool terminalForeground() {
 void recordStartupDispositions() {
     if (g_recorded) return;
     for (int i = 0; i < 3; ++i) ::sigaction(kSignals[i], nullptr, &g_startup[i]);
+    for (int i = 0; i < 2; ++i) {
+        struct sigaction cur {};
+        ::sigaction(kRestored[i], nullptr, &cur);
+        g_restore_ignored[i] = !(cur.sa_flags & SA_SIGINFO) && cur.sa_handler == SIG_IGN;
+    }
     g_recorded = true;
+}
+
+void restoreStartupSignals() {
+    if (!g_recorded) return;
+    for (int i = 0; i < 2; ++i) {
+        if (g_restore_ignored[i]) continue;   // ignored when we started: stays so
+        struct sigaction dfl {};
+        dfl.sa_handler = SIG_DFL;
+        sigemptyset(&dfl.sa_mask);
+        ::sigaction(kRestored[i], &dfl, nullptr);
+    }
 }
 
 void installRunHandlers() {
@@ -148,6 +167,7 @@ Spawn::~Spawn() {
 
 void Spawn::inChild() const {
     if (slot_ >= 0) ::setpgid(0, 0);
+    restoreStartupSignals();   // A277
     if (blocked_) {
         for (int i = 0; i < 3; ++i) {
             if (!g_ours[i]) continue;

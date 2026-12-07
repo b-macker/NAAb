@@ -393,11 +393,12 @@
         "sanitize_stats": "sanitize step results into integer counts per step and totals",
         "render_summary": "render the stats as a markdown table with javascript",
         "verify_claims": "verify claimed files and defects against truth within line tolerance; return passed, verified, rejected",
+        "verify_claimed_truth": "count the truth defects in the files a step goal names that the claims do not match within line tolerance",
         "sanitize_report": "sanitize report text by bounding its length",
         "write_report": "stringify the report, sanitize_report it, write the report and the summary files",
         "stage_static": "analyze_sources and check_fixture against truth; return the static findings, agree and missing",
         "stage_advance": "return the next plan step as current_step, the results so far, and done when every step has a result",
-        "stage_verify": "verify_claims the worker's files and defects against truth and append the step result to the log",
+        "stage_verify": "verify_claims the worker's files and defects against truth, count the truth defects it missed, append the step result to the log, and return the step verdict",
         "stage_tally": "consensus_vote the two critic verdicts into a tally",
         "run_audit": "run_shape the Audit shape with the task, the truth and the sources"
       }
@@ -614,6 +615,91 @@
           }
         ]
       },
+      "verify_claimed_truth": {
+        "description": "Pure recall check: how many planted defects in the files a step goal names the claims did not match",
+        "min_arity": 3,
+        "max_arity": 3,
+        "return_type": "int",
+        "must_produce": [
+          {
+            "args": [
+              "audit a.py",
+              {
+                "files": [
+                  "a.py"
+                ],
+                "defects": [
+                  {
+                    "file": "a.py",
+                    "line": 3
+                  }
+                ]
+              },
+              {
+                "files": [
+                  "a.py"
+                ],
+                "line_tolerance": 1,
+                "defects": [
+                  {
+                    "file": "a.py",
+                    "line": 4
+                  }
+                ]
+              }
+            ],
+            "expect": 0
+          },
+          {
+            "args": [
+              "audit a.py",
+              {
+                "files": [
+                  "a.py"
+                ],
+                "defects": []
+              },
+              {
+                "files": [
+                  "a.py"
+                ],
+                "line_tolerance": 1,
+                "defects": [
+                  {
+                    "file": "a.py",
+                    "line": 4
+                  }
+                ]
+              }
+            ],
+            "expect": 1
+          },
+          {
+            "args": [
+              "audit b.py",
+              {
+                "files": [
+                  "b.py"
+                ],
+                "defects": []
+              },
+              {
+                "files": [
+                  "a.py"
+                ],
+                "line_tolerance": 1,
+                "defects": [
+                  {
+                    "file": "a.py",
+                    "line": 4
+                  }
+                ]
+              }
+            ],
+            "expect": 0
+          }
+        ]
+      },
       "sanitize_report": {
         "description": "Sanitizer bounds the report size",
         "min_arity": 1,
@@ -826,13 +912,16 @@
       "stage_verify": {
         "description": "Shape actor of stage verify: the worker's claims checked against ground truth",
         "must_call": [
-          "verify_claims"
+          "verify_claims",
+          "verify_claimed_truth"
         ],
         "min_arity": 1,
         "max_arity": 1,
         "return_type": "dict",
         "return_keys": [
-          "log"
+          "log",
+          "step_passed",
+          "step_detail"
         ],
         "must_produce": [
           {
@@ -879,6 +968,7 @@
                   "rejected": [
                     "defect not in ground truth: a.py:9"
                   ],
+                  "missed": 0,
                   "claims": {
                     "files": [
                       "a.py"
@@ -892,7 +982,9 @@
                     ]
                   }
                 }
-              ]
+              ],
+              "step_passed": false,
+              "step_detail": "verified 1; rejected: [defect not in ground truth: a.py:9]; missed planted defects: 0"
             }
           },
           {
@@ -933,6 +1025,7 @@
                     "passed": true,
                     "verified": 1,
                     "rejected": [],
+                    "missed": 0,
                     "claims": {
                       "files": [
                         "a.py"
@@ -950,6 +1043,7 @@
                   "passed": true,
                   "verified": 1,
                   "rejected": [],
+                  "missed": 0,
                   "claims": {
                     "files": [
                       "a.py"
@@ -962,6 +1056,7 @@
                   "passed": true,
                   "verified": 2,
                   "rejected": [],
+                  "missed": 0,
                   "claims": {
                     "files": [
                       "a.py"
@@ -975,7 +1070,58 @@
                     ]
                   }
                 }
-              ]
+              ],
+              "step_passed": true,
+              "step_detail": "verified 2; rejected: []; missed planted defects: 0"
+            }
+          },
+          {
+            "args": [
+              {
+                "current_step": {
+                  "id": 1,
+                  "goal": "audit a.py"
+                },
+                "step": 1,
+                "files": [
+                  "a.py"
+                ],
+                "defects": [],
+                "truth": {
+                  "files": [
+                    "a.py"
+                  ],
+                  "line_tolerance": 1,
+                  "defects": [
+                    {
+                      "file": "a.py",
+                      "line": 4,
+                      "kind": "k",
+                      "summary": "s"
+                    }
+                  ]
+                },
+                "results": []
+              }
+            ],
+            "expect": {
+              "log": [
+                {
+                  "step": 1,
+                  "passed": false,
+                  "verified": 1,
+                  "rejected": [],
+                  "missed": 1,
+                  "claims": {
+                    "files": [
+                      "a.py"
+                    ],
+                    "defects": []
+                  }
+                }
+              ],
+              "step_passed": false,
+              "step_detail": "verified 1; rejected: []; missed planted defects: 1"
             }
           }
         ]
@@ -1542,6 +1688,9 @@
                 "type": "array",
                 "items": "string"
               },
+              "missed": {
+                "type": "int"
+              },
               "claims": {
                 "type": "dict",
                 "keys": {
@@ -1615,6 +1764,9 @@
                 "type": "array",
                 "items": "string"
               },
+              "missed": {
+                "type": "int"
+              },
               "claims": {
                 "type": "dict",
                 "keys": {
@@ -1644,6 +1796,12 @@
               }
             }
           }
+        },
+        "step_passed": {
+          "type": "bool"
+        },
+        "step_detail": {
+          "type": "string"
         },
         "verdict_a": {
           "type": "string",
@@ -1758,15 +1916,23 @@
             "results"
           ],
           "writes": [
-            "log"
+            "log",
+            "step_passed",
+            "step_detail"
           ],
           "ensures": [
             "len(log) == len(results) + 1",
             "log == results + [log[len(results)]]",
             "log[len(results)][\"step\"] == current_step[\"id\"]",
             "log[len(results)][\"claims\"] == {\"files\": files, \"defects\": defects}",
-            "log[len(results)][\"passed\"] == (len(log[len(results)][\"rejected\"]) == 0)"
+            "log[len(results)][\"passed\"] == (len(log[len(results)][\"rejected\"]) == 0 && log[len(results)][\"missed\"] == 0)",
+            "step_passed == log[len(results)][\"passed\"]"
           ],
+          "validates": {
+            "stage": "work",
+            "field": "step_passed",
+            "detail": "step_detail"
+          },
           "next": [
             "advance"
           ]

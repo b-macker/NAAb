@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security -- Bundle 24 PR 6: what Bundles 23 and 24 left open (A272-A277, A266, A268, A258, A253, A248; decisions 31-35)
+- **Code one Python block registers runs under every narrower scope it was ever under (A272, decision 31).** A function granted no `FS_WRITE` registered a `gc` callback that wrote a file when `main`'s next block ran `gc.collect()`, under `Governance: PASS`, with Landlock and without. Every block now notes the function scope and role it runs under, and the audit hook and the confined thread refuse what any noted scope refuses. **Behaviour change, accepted:** a Python block in a wider scope that runs after a narrower one is refused what the narrower one could not do.
+- **One embedded Python block runs at a time, process-wide (A273, decision 32).** Concurrent `async fn` blocks shared `__main__` and overwrote each other's bound variables and the executor's own stdout-capture names (four blocks summed to 8, 16 or 4 instead of 10, with tracebacks). **Behaviour change:** blocks no longer overlap while one sleeps; time spent waiting counts toward the waiting block's limit.
+- **Children start with SIGPIPE and SIGXFSZ at their defaults (A277).** The embedded interpreter ignores both in naab-lang, and an ignored signal survives exec.
+- **A failed statement-mode `.exec()` raises (A276)**, so a refusal recorded there is no longer swallowed by a null return.
+- **A batch the telemetry forwarder's final drain could not deliver is reported (A274).**
+- **The end-of-run audits take one lock at a time (A275):** ThreadSanitizer reported a lock-order inversion in every process that reached both audits.
+- **A shape stage can declare what its verdict validates (A266, decision 33):** `"validates": {"stage", "field", "detail", "evidence"}` records the stage's bool as a validation of an agent stage's handle, as `agent.record_validation()` would. A shape's agents had none, so drift signal S22 never fired for them.
+- **Both agent-harness examples check recall per step (A268, decision 34):** an audit that claimed nothing shipped as `3/3` and APPROVED, with three passing validations. A step now fails when it misses a planted defect in a file its goal names. Decision 34's other half, passing each step's verified count as `evidence_count`, is not built: on the stub it charges an honest run (S22 reads 3, 3, 2 as evidence shrinking); returned to the owner.
+- **Tests:**
+  - `test_polyglot_taint_gov006.sh` tests taint, not the sandbox (A258);
+  - CI compares the protection map's `root` section in a step run as root (A253);
+  - `test_rest_tls.sh` TL-15 (a certificate chain) and TL-16 (a shell block cannot read the TLS key under Landlock);
+  - `tests/api/https_smoke.sh`, one verified HTTPS request, on the macOS and MSVC jobs (A248 (b)-(d)).
+- **The MSVC builds use MSVC (A279).** CI's MSVC Build Check and the release's Windows job named Visual Studio 2022's setup script, which the runner image no longer has, and built with MinGW GCC instead, unnoticed. Both now find Visual Studio with vswhere, require `cl`, and check the binary imports the MSVC runtime. `safe_math.h`'s GCC-only overflow builtins have portable versions for MSVC, tested against the builtins.
+- Recorded, the owner's call: A278 (`--server-worker` passed by hand keeps children in naab-lang's group) and A279's other half (the Windows release zip carries none of the DLLs its binaries import).
+
 ### Security -- Bundle 24 PR 5: a limit or a signal stops what a block started; `required` covers embedded Python (A251, A252's signal case; decisions 24-30)
 - **A block's time limit now stops the commands the block started, not only its direct child (A251).** `--timeout`, `limits.timeout.per_block` (HARD, exit 3), a language's `timeout` and an executor's own timeout killed one process. A command that process had started kept running and finished its work after the block had been refused. On master, its marker file appeared about 3 s after the run, beside `Governance: REFUSED (limits.timeout.per_block)`. Each child the program starts now leads a process group of its own, and every kill goes to the group. This covers a subprocess-language block, its compile step, `process.run`'s command, and the persistent shell, Node and Ruby child.
 - **SIGINT, SIGTERM and SIGHUP to `naab-lang run` stop the program's children, and naab-lang dies of the signal (decisions 5 and 28).**

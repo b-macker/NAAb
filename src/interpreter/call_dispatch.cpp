@@ -530,7 +530,9 @@ void Interpreter::visit(ast::CallExpr& node) {
                             auto* js_adapter = dynamic_cast<runtime::JsExecutorAdapter*>(rt.executor.get());
                             if (js_adapter) {
                                 if (is_statement) {
-                                    js_adapter->execute(code, runtime::JsExecutionMode::BLOCK_LIBRARY);
+                                    // A276: a failed statement raises, as an expression does
+                                    if (!js_adapter->execute(code, runtime::JsExecutionMode::BLOCK_LIBRARY))
+                                        throw std::runtime_error(runtime::statementExecFailure(*js_adapter));
                                     result_ = NaabVal::makeNull();
                                 } else {
                                     result_ = js_adapter->executeWithReturn(code);
@@ -542,8 +544,10 @@ void Interpreter::visit(ast::CallExpr& node) {
                             result_ = rt.executor->executeWithReturn(code);
 #endif
                         } else if (is_statement) {
-                            // Statement mode: no return value
-                            rt.executor->execute(code);
+                            // Statement mode: no return value. A276: a failed
+                            // statement raises, as an expression does.
+                            if (!rt.executor->execute(code))
+                                throw std::runtime_error(runtime::statementExecFailure(*rt.executor));
                             result_ = NaabVal::makeNull();
                         } else {
                             // Expression mode: capture return value

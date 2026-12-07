@@ -105,13 +105,26 @@ jobs:
         run: |
           choco install cmake ninja -y
           vcpkg install sqlite3 openssl curl --triplet x64-windows
+      # The same build as ci.yml's MSVC Build Check, which mirrors it: Visual
+      # Studio found by vswhere (the VS 2022 path this named is gone from the
+      # runner image, and the build fell back to C:\mingw64's GCC), cl named to
+      # CMake, every line stopping the step, the binary's runtime checked.
       - name: Build
         shell: cmd
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
+          if not defined VSINSTALL (echo No Visual Studio with the x64 C++ tools was found & exit /b 1)
+          call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          where cl || exit /b 1
           cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja ^
-            -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
-          ninja -C build naab-lang naab-gov -j%NUMBER_OF_PROCESSORS%
+            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
+            -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake || exit /b 1
+          ninja -C build naab-lang naab-gov -j%NUMBER_OF_PROCESSORS% || exit /b 1
+          dumpbin /dependents build\naab-lang.exe > build\naab-lang.deps.txt || exit /b 1
+          type build\naab-lang.deps.txt
+          findstr /I /C:"libstdc++" /C:"libgcc" /C:"libwinpthread" build\naab-lang.deps.txt && (echo naab-lang.exe imports the GCC runtime & exit /b 1)
+          findstr /I /C:"MSVCP140" build\naab-lang.deps.txt || (echo naab-lang.exe does not import the MSVC runtime & exit /b 1)
       - name: Package
         shell: pwsh
         run: |

@@ -1,6 +1,6 @@
 # Plan: OS-level confinement for polyglot code (Bundle 24)
 
-Status (2026-12-06): PR 1, the probe, merged as `8b6904ee` (#413); its CI measured the four Linux runners and the owner decided the gate (decisions 6 and 7). PR 2 merged as `63467c8d` (#415), with decisions 8-10 on what it found. PR 3 merged as `839b9b29` (#416), with decisions 11-16. PR 4 merged as `21ee00bd` (#418), with decisions 17-23 and A261 folded in by the owner. PR 5 builds decisions 24-27 (the three questions PR 4 left for the owner) and the process groups (A251, decisions 5 and 28-30); see "As built" under PR 5.
+Status (2026-12-07): PR 1, the probe, merged as `8b6904ee` (#413); its CI measured the four Linux runners and the owner decided the gate (decisions 6 and 7). PR 2 merged as `63467c8d` (#415), with decisions 8-10 on what it found. PR 3 merged as `839b9b29` (#416), with decisions 11-16. PR 4 merged as `21ee00bd` (#418), with decisions 17-23 and A261 folded in by the owner. PR 5 merged as `b04b6fe9` (#419), with decisions 24-30. PR 6 closes what Bundles 23 and 24 left open, by decisions 31-35; see "As built" under PR 6.
 
 ## Why
 
@@ -44,6 +44,11 @@ NAAb's path, network and exec rules are checked inside NAAb: in the standard lib
 28. **`naab-lang run` takes SIGINT from CPython** (2026-12-06), unless SIGINT was already ignored when naab-lang started (a background job). Ctrl-C then kills the registered child groups and ends the run by SIGINT. The evidence: SIGINT stopped naab-lang in none of the cases measured on `21ee00bd` -- a pure NAAb loop (still running 15 s later), a shell block, a Python block on the confined partner and on the main thread without Landlock, audit mode -- each ran on to exit 0 `Governance: PASS` (observed, one run each, the signal sent to naab-lang alone). `python_c_init()` runs `Py_Initialize()` at startup whatever the program, so SIGINT is caught (`/proc/<pid>/status` SigCgt) by a handler that only sets a flag nothing acts on in time. Review 6's "install only over a default disposition" would have left Ctrl-C doing nothing. The REPL and the servers keep CPython's handler. Python code can no longer catch KeyboardInterrupt -- measured, it never received one.
 29. **In an MCP or REST worker the program's children stay in the worker's group** (2026-12-06, Review 4). The server SIGKILLs that group on cancel, on its deadline and after every normal exit, which already removes what a call leaves behind (traced, `src/api/worker.cpp`); a child in a group of its own would escape it. Inside a call a block timeout then stops only the direct child, and the rest dies when the call ends. `runWorker()` marks its workers, so every server gets this.
 30. **When a child the program started ends, its group is deregistered, not killed** (2026-12-06), before the child is reaped, so a reused group number is never signalled. A background job the child left keeps running, as today: A252's normal-exit case stays open (decision 1). Timeouts and SIGINT, SIGTERM and SIGHUP kill the groups whose child is still running.
+31. **A272: narrowing sticks** (2026-12-06, PR 6). Once an embedded Python block has run under a function scope or a role, every later judgment the audit hook and the confined thread make from a scope or role is made against every scope and role a Python block has run under since the process started, and refuses if any of them refuses. It is never widened. The reason it is not a list of registration routes: a `gc` callback, a finalizer, a weakref callback, a profile hook and a monkeypatched module function are all code one block leaves for another to run, and no list covers the last. The cost, accepted: Python in a wider scope that runs after a narrower block is refused what the narrower one could not do. The one config in the tree that gives Python functions different scopes (`examples/agent_harness`) has a single Python block (traced).
+32. **A273: one embedded Python block runs at a time** (2026-12-06, PR 6), process-wide, and the executor's own stdout-capture names leave the shared namespace. This keeps what `docs/GOVERNANCE-LIMITS.md` 2.3 documents -- a variable one block sets is visible to later blocks -- exactly. The cost, accepted: `async fn`s' Python blocks no longer overlap while one sleeps or waits on I/O, and time spent waiting counts toward the waiting block's time limit.
+33. **A266: a stage can declare what it validates** (2026-12-06, PR 6): `"validates": {"stage": <agent stage>, "field": <bool field this stage writes>}`, with optional `detail` (a string field) and `evidence` (an int field). After the declaring stage's visit commits, the engine records the bool as a validation of that agent stage's handle, as `agent.record_validation()` would. The loader refuses a judged stage that is not an agent stage, a field that is not a bool the declaring stage writes, and a stage that judges itself.
+34. **A268: `examples/agent_harness` checks recall, and says what each pass rested on** (2026-12-06, PR 6): a step fails when a planted defect in its files is never claimed (the shape version's auditor's rule, AHS-18), and each step's validation passes its `verified` count as `evidence_count`. **As built, the recall half only** (2026-12-07): the evidence half, measured on the stub, charges an honest run -- the steps verify 3, 3 and 2 defects, S22 reads the last pass as evidence shrinking, and a failure is scored at exit (coherence 1.0000 -> 0.8500). Not built; returned to the owner (A268).
+35. **The rest of PR 6's scope** (2026-12-06): A274-A277 are fixed as their records propose; A258's suite is rewritten to test taint; A253, the protection map's `root` section, is compared in a CI job run as root; A248's (b)-(d) get arms, and (a), client certificates, stays the owner's call. The `--server-worker` flag passed by hand is recorded as A278, the owner's call.
 
 One choice in PR 3 is mine, reported rather than decided: `security.os_confinement` is ratchet class `startup`, as `security.sandbox_level` is (Review 10). `"required"` is checked once, before the program runs, so a reload that set it would be accepted and enforced nowhere.
 
@@ -341,6 +346,33 @@ An adversarial review of this plan ran on 2026-12-02. Its findings, ranked by co
   - A signal handled on another thread between a fork and its registration misses that child.
   - A block's `signal.signal()` in audit or off mode, on the main thread, displaces the handler.
   - Windows is unchanged.
+
+### PR 6 -- what Bundles 23 and 24 left open (scope by the owner, 2026-12-06)
+
+PR 5 merged as `b04b6fe9` (#419). PR 6 closes the records found while building Bundles 23 and 24, by decisions 31-35:
+
+- **Bundle 24's six:** A275 (lock order), A274 (a final drain's loss reported), A277 (children start with SIGPIPE and SIGXFSZ at their defaults), A276 (a failed statement-mode `.exec()` raises), A273 (decision 32), A272 (decision 31).
+- **Bundle 23's two:** A266 (decision 33), A268 (decision 34).
+- **Smaller:** A258, A253, A248 (b)-(d).
+
+Each is reproduced on master before it is fixed, and each fix has an arm that fails on master beside a control.
+
+**As built (2026-12-07).** One commit per record, in the order the records were taken (`git log b04b6fe9..`). What each changed, and its evidence (observed in this container, root, Landlock ABI 7, unless said otherwise):
+
+- **A277** (`ae6d97f0`): `Spawn::inChild()` resets SIGPIPE and SIGXFSZ unless naab-lang started with them ignored (`restoreStartupSignals()`; hooks, guidance command/MCP sources, the server worker and the package manager's tar too). `test_child_process_groups.sh` PG-14..PG-16.
+- **A274** (`830b1ca5`): a batch the forwarder's worker never took is posted by the final drain, and its loss is reported (`Shutdown drain: N events not forwarded (the webhook did not accept them)`). `test_telemetry_forward.sh` FW-05/FW-06.
+- **A276** (`4ebd9460`): a runtime `.exec()` the engines read as a statement raises when `execute()` returns false (`runtime::statementExecFailure()`), so a DETECT confinement refusal there is no longer recorded and swallowed. `tests/vm/test_statement_exec_failure.sh`.
+- **A273** (`be05c4cd`, decision 32): one block at a time, process-wide (`BlockTurn`); a waiter answers to its time limit; the stdout capture objects are held in C. `tests/vm/test_python_block_turns.sh` (SB-01, SB-01s, SB-02 red on master).
+- **A275** (`f80c0141`): each end-of-run audit snapshots under `audit_data_mutex_` alone. TSan: 3 reports on master, 0 on the branch; `tests/tsan/suites.txt` gains the Python confinement suite.
+- **A272** (`6448fd2a`, decision 31): `notePythonScope()`, `underEveryPythonScope()`, `needs.every_python_scope`; the hook's gate, path and runtime-read judgments and the confined thread's ruleset refuse when any noted scope does. `test_python_confinement.sh` PC-21* (13 subject arms red on master; mutants K1-K6, K5 killed by PC-21q).
+- **A266** (`1487fd30`, decision 33): a stage's `validates`; `recordValidationOnHandle()` shared with `agent.record_validation()`. `test_shapes.sh` SH-23..SH-24, mutants V1-V7 killed. The example (`5138ea17`) records 3 validations per stub run, and S22 charges a failed step (AHS-14).
+- **A268** (`85e5ed23`, `5138ea17`, decision 34, recall half): both examples fail a step that misses a planted defect in a file its goal names. AH-27 (red on master's example), AHS-18; mutants K15, K15b, K16.
+- **A258** (`cf59bbbe`): the V-GOV-006 suite rewritten to reach the `shell_exec` sink (G-00..G-04); T2 kills it where the old suite passed.
+- **A253, A248 (b)-(d)** (`3ef3a774`): the protection map run as root in Build & Test; TL-15/TL-15c (a chain), TL-16/TL-16c/TL-16n (a shell block and the TLS key, with and without Landlock), `tests/api/https_smoke.sh` on the macOS and MSVC jobs. Their first CI runs are this PR's.
+
+- **CI follow-ups, found by this PR's own CI** (`509ce8a2`..`d72dca21`): PG-14/PG-15 measured the runner's start (GitHub's runners start the suite with SIGPIPE ignored), and now start naab-lang through a wrapper (PG-14w; kill line G11). The MSVC job's first https_smoke runs failed, and the script's new diagnostics found the job was not building with MSVC (A279): both Windows MSVC workflows now find Visual Studio with vswhere and check the binary's imports, and `safe_math.h`, the one MSVC compile error, has portable overflow checks. On MSVC 19.52, HS-01..HS-03 pass.
+
+Not built, and returned to the owner: decision 34's evidence half (above). Still the owner's: A278, A248 (a), and A279's release-zip DLLs.
 
 ## Not covered by Bundle 24, by design
 

@@ -20,6 +20,7 @@
 //   * every delivery is logged (GUIDANCE_DELIVERED, sha256 of the text).
 
 #include "naab/governance.h"
+#include "naab/child_groups.h"
 #include "naab/utf8_text.h"
 #include "naab/keyword_extract.h"
 #include "naab/bounded_read.h"
@@ -1941,6 +1942,7 @@ std::string startSourceProcess(const GuidancePathFn& resolvePath, const std::str
     if (pid == 0) {
         // === CHILD: async-signal-safe calls only ===
         ::setpgid(0, 0);                       // its own group: a timeout kills everything it started
+        naab::childgroups::restoreStartupSignals();   // A277
 #ifdef __linux__
         ::prctl(PR_SET_PDEATHSIG, SIGKILL);    // dies with NAAb, even through _exit()
         if (::getppid() != parent) ::_exit(127);

@@ -1,6 +1,7 @@
 // Global Python Interpreter Manager Implementation
 
 #include "naab/python_interpreter_manager.h"
+#include "naab/child_groups.h"
 #include "naab/python_c_wrapper.h"
 #include "naab/resource_limits.h"
 #include <fmt/core.h>
@@ -47,6 +48,9 @@ PythonInterpreterManager::PythonInterpreterManager()
     python_c_set_net_policy(&naabPythonNetPolicy);   // A35: host lists for sockets
     python_c_set_runtime_read_policy(&naabPythonRuntimeReadPolicy);  // the deny side for runtime reads
 
+    // A277: what SIGPIPE and SIGXFSZ were before Py_Initialize() ignores them
+    // (main() has already recorded; the REPL and libnaab come through here).
+    naab::childgroups::recordStartupDispositions();
     if (python_c_init() != 0) {
         throw std::runtime_error("Failed to initialize Python interpreter");
     }

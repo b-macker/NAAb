@@ -134,6 +134,11 @@ Python blocks share a single CPython interpreter (`__main__` module). Variables 
 
 **Mitigation:** Each `<<python` block should be treated as running in a shared namespace. Use unique variable names or `del` cleanup.
 
+Two consequences, decided for Bundle 24 PR 6 (`docs/plan-os-confinement.md` decisions 31 and 32):
+
+- **Blocks run one at a time.** Two blocks that overlapped (async fns, one sleeping with the GIL released) overwrote each other's bound variables (A273). Every embedded block now takes a process-wide turn; a block waiting for it still answers to its time limit, and the wait counts toward that limit.
+- **Code a block leaves behind is held by the narrowest scope that ran.** A monkey-patched function, a `gc` callback or a finalizer runs under whichever later block triggers it. So under governance every block notes the function scope and role it runs under, and the audit hook and the confined thread refuse what ANY noted scope or role refuses (A272). A block in a wider scope that runs after a narrower one is refused what the narrower one could not do.
+
 ---
 
 ## 3. Hallucination Detection

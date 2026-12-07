@@ -2,6 +2,7 @@
 // GitHub-based package management with governance integration
 
 #include "naab/package_manager.h"
+#include "naab/child_groups.h"
 #include "naab/paths.h"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -330,6 +331,7 @@ bool PackageManager::extractTarball(const std::string& tarball_path, const std::
     pid_t pid = fork();
     if (pid == 0) {
         // Child: exec tar directly, no shell involved
+        naab::childgroups::restoreStartupSignals();   // A277
         execlp("tar", "tar", "xzf", tarball_path.c_str(), "-C", temp_dir.c_str(), nullptr);
         _exit(127);
     } else if (pid > 0) {

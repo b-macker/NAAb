@@ -5273,6 +5273,12 @@ std::string GovernanceEngine::formatSummaryOneLine() const {
 // ============================================================================
 
 void GovernanceEngine::printDashboard() const {
+    // A275: read under audit_data_mutex_ alone, before results_mutex_.
+    size_t taint_sink_flows = 0;
+    {
+        std::lock_guard<std::mutex> alock(audit_data_mutex_);
+        taint_sink_flows = taint_flows_.size();
+    }
     std::lock_guard<std::mutex> lock(results_mutex_);
     // Counted by disposition (A172): an overridden or audit-only refusal ran,
     // so it is not counted as blocked.
@@ -5511,7 +5517,7 @@ void GovernanceEngine::printDashboard() const {
     }
     if (rules().taint_tracking.enabled && rules().taint_tracking.lineage) {
         size_t sources = taint_lineage_.size();
-        size_t sinks = taint_flows_.size();
+        size_t sinks = taint_sink_flows;
         fprintf(stderr, "Lineage:    %zu tainted values, %zu sink flows\n", sources, sinks);
     }
     // Agent dispatch stats (key rotation, retry, fallback)
@@ -9279,24 +9285,31 @@ void GovernanceEngine::addSideEffect(const std::string& type, const std::string&
 void GovernanceEngine::runPostExecutionAudit() {
     if (!active_) return;
 
-    auditPolyglotOutputs();
-    auditTaintFlows();
-    auditDeterminism();
-    auditSemanticCorrectness();
-    auditCrossBlockFlows();
-    auditSideEffects();
+    // A275: one copy, taken under audit_data_mutex_ alone; nothing below
+    // holds it while it records a result.
+    const AuditDataSnapshot audit = auditDataSnapshot();
+    auditPolyglotOutputs(audit);
+    auditTaintFlows(audit);
+    auditDeterminism(audit);
+    auditSemanticCorrectness(audit);
+    auditCrossBlockFlows(audit);
+    auditSideEffects(audit);
     {
         // The audits above append pass2.* results per polyglot block with no
         // cap of their own (V-GOV-024) — a loop of N blocks adds up to ~7N.
         std::lock_guard<std::mutex> lock(results_mutex_);
         capCheckResultsLocked();
     }
-    printValidationReport();
+    printValidationReport(audit);
 }
 
-void GovernanceEngine::auditPolyglotOutputs() {
+GovernanceEngine::AuditDataSnapshot GovernanceEngine::auditDataSnapshot() const {
     std::lock_guard<std::mutex> lock(audit_data_mutex_);
-    for (const auto& rec : polyglot_executions_) {
+    return AuditDataSnapshot{polyglot_executions_, taint_flows_, side_effects_, cross_block_flows_};
+}
+
+void GovernanceEngine::auditPolyglotOutputs(const AuditDataSnapshot& a) {
+    for (const auto& rec : a.polyglot) {
         if (rec.captured_output.empty()) continue;
 
         // Check for secrets in output
@@ -9345,23 +9358,23 @@ void GovernanceEngine::auditPolyglotOutputs() {
     }
 }
 
-void GovernanceEngine::auditTaintFlows() {
-    std::lock_guard<std::mutex> lock(audit_data_mutex_);
+void GovernanceEngine::auditTaintFlows(const AuditDataSnapshot& a) {
+    const auto& taint_flows = a.taint;
     // Taint flows are recorded as they are refused: taintedSinkDecision()
     // pushes each one under this lock (addTaintFlow() has no caller). Only
     // BLOCKED flows are recorded, so the allowed and sanitized counts below
     // stay 0.
     // Pass 2 just records a summary finding
-    if (taint_flows_.empty()) return;
+    if (taint_flows.empty()) return;
 
     int blocked = 0, allowed = 0, sanitized = 0;
-    for (const auto& f : taint_flows_) {
+    for (const auto& f : taint_flows) {
         if (f.decision == "blocked" || f.decision == "BLOCKED") blocked++;
         else if (f.decision == "allowed" || f.decision == "ALLOWED") allowed++;
         else if (f.decision == "sanitized" || f.decision == "SANITIZED") sanitized++;
     }
 
-    std::string msg = std::to_string(taint_flows_.size()) + " taint flow(s): " +
+    std::string msg = std::to_string(taint_flows.size()) + " taint flow(s): " +
         std::to_string(blocked) + " blocked, " +
         std::to_string(allowed) + " allowed, " +
         std::to_string(sanitized) + " sanitized";
@@ -9371,9 +9384,8 @@ void GovernanceEngine::auditTaintFlows() {
         0, "", {}, {}});
 }
 
-void GovernanceEngine::auditDeterminism() {
-    std::lock_guard<std::mutex> lock(audit_data_mutex_);
-    for (const auto& rec : polyglot_executions_) {
+void GovernanceEngine::auditDeterminism(const AuditDataSnapshot& a) {
+    for (const auto& rec : a.polyglot) {
         std::string err = checkDeterminism(rec.language, rec.final_code, rec.source_line);
         if (!err.empty()) {
             appendCheckResult({"pass2.determinism", EnforcementLevel::ADVISORY,
@@ -9383,9 +9395,8 @@ void GovernanceEngine::auditDeterminism() {
     }
 }
 
-void GovernanceEngine::auditSemanticCorrectness() {
-    std::lock_guard<std::mutex> lock(audit_data_mutex_);
-    for (const auto& rec : polyglot_executions_) {
+void GovernanceEngine::auditSemanticCorrectness(const AuditDataSnapshot& a) {
+    for (const auto& rec : a.polyglot) {
         // Empty output check: only meaningful when output was expected to be captured
         // Many executors write to stdout directly (not captured), so this only fires
         // when captured_output is empty AND we have no contract verification AND no result
@@ -9411,12 +9422,11 @@ void GovernanceEngine::auditSemanticCorrectness() {
     }
 }
 
-void GovernanceEngine::auditCrossBlockFlows() {
-    std::lock_guard<std::mutex> lock(audit_data_mutex_);
-    if (cross_block_flows_.empty()) return;
+void GovernanceEngine::auditCrossBlockFlows(const AuditDataSnapshot& a) {
+    if (a.cross.empty()) return;
 
     int unsanitized = 0;
-    for (const auto& f : cross_block_flows_) {
+    for (const auto& f : a.cross) {
         if (!f.sanitized) unsanitized++;
     }
 
@@ -9437,7 +9447,7 @@ void GovernanceEngine::auditCrossBlockFlows() {
     }
 }
 
-void GovernanceEngine::auditSideEffects() {
+void GovernanceEngine::auditSideEffects(const AuditDataSnapshot&) {
     // Side effects are informational — recorded for the report, not violations
     // No check_results_ added unless there's something suspicious
 }
@@ -9496,7 +9506,13 @@ std::string GovernanceEngine::refusalClosingText() {
     return out;
 }
 
-void GovernanceEngine::printValidationReport() {
+void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
+    // A275: the audit data comes from the caller's copy; this function holds
+    // results_mutex_ and takes no other engine lock.
+    const auto& polyglot_executions = audit.polyglot;
+    const auto& taint_flows = audit.taint;
+    const auto& cross_block_flows = audit.cross;
+    const auto& side_effects = audit.side;
     std::lock_guard<std::mutex> lock(results_mutex_);
     // Count pass 2 findings
     // A193: the counts include what the cap evicted.
@@ -9566,9 +9582,9 @@ void GovernanceEngine::printValidationReport() {
                pass1_checks, pass1_passed, pass1_hard, pass1_soft, pass1_advisory);
 
     // Polyglot Output Audit
-    if (!polyglot_executions_.empty()) {
+    if (!polyglot_executions.empty()) {
         std::map<std::string, int> lang_counts;
-        for (const auto& rec : polyglot_executions_) lang_counts[rec.language]++;
+        for (const auto& rec : polyglot_executions) lang_counts[rec.language]++;
         fmt::print(stderr, "\n  Polyglot Output Audit:\n");
         std::string langs;
         for (const auto& [lang, count] : lang_counts) {
@@ -9576,7 +9592,7 @@ void GovernanceEngine::printValidationReport() {
             langs += lang + " (" + std::to_string(count) + ")";
         }
         fmt::print(stderr, "    {} blocks executed: {}\n",
-                   polyglot_executions_.size(), langs);
+                   polyglot_executions.size(), langs);
 
         for (const auto* cr : pass2_results) {
             if (cr->category == "pass2_output" && !cr->passed) {
@@ -9586,14 +9602,14 @@ void GovernanceEngine::printValidationReport() {
     }
 
     // Taint Flow Audit
-    if (!taint_flows_.empty()) {
+    if (!taint_flows.empty()) {
         fmt::print(stderr, "\n  Taint Flow Audit:\n");
         for (const auto* cr : pass2_results) {
             if (cr->category == "pass2_taint") {
                 fmt::print(stderr, "    {}\n", cr->message);
             }
         }
-        for (const auto& f : taint_flows_) {
+        for (const auto& f : taint_flows) {
             std::string icon = (f.decision == "BLOCKED" || f.decision == "blocked") ? "OK" : "!";
             fmt::print(stderr, "    {} {} -> {}: {}\n",
                        icon, f.var_name,
@@ -9603,14 +9619,14 @@ void GovernanceEngine::printValidationReport() {
     }
 
     // Cross-Block Data Flow
-    if (!cross_block_flows_.empty()) {
+    if (!cross_block_flows.empty()) {
         int crossings = 0;
-        for (const auto& f : cross_block_flows_) {
+        for (const auto& f : cross_block_flows) {
             if (f.from_language != f.to_language) crossings++;
         }
         fmt::print(stderr, "\n  Cross-Block Data Flow:\n");
         fmt::print(stderr, "    {} block-to-block flows, {} language boundary crossings\n",
-                   cross_block_flows_.size(), crossings);
+                   cross_block_flows.size(), crossings);
         for (const auto* cr : pass2_results) {
             if (cr->category == "pass2_cross_block" && !cr->passed) {
                 fmt::print(stderr, "    ! [advisory] {}\n", cr->message);
@@ -9631,10 +9647,10 @@ void GovernanceEngine::printValidationReport() {
     }
 
     // Resource Usage
-    if (!polyglot_executions_.empty()) {
+    if (!polyglot_executions.empty()) {
         int64_t total_us = 0;
         std::map<std::string, int64_t> lang_time;
-        for (const auto& rec : polyglot_executions_) {
+        for (const auto& rec : polyglot_executions) {
             total_us += rec.duration_us;
             lang_time[rec.language] += rec.duration_us;
         }
@@ -9649,14 +9665,13 @@ void GovernanceEngine::printValidationReport() {
 
     // Side Effects
     {
-        std::lock_guard<std::mutex> lock(audit_data_mutex_);
-        if (!side_effects_.empty()) {
+        if (!side_effects.empty()) {
             std::map<std::string, int> effect_counts;
-            for (const auto& se : side_effects_) effect_counts[se.type]++;
+            for (const auto& se : side_effects) effect_counts[se.type]++;
             fmt::print(stderr, "\n  Side Effects:\n");
             for (const auto& [type, count] : effect_counts) {
                 fmt::print(stderr, "    {} {}: {}\n", count, type,
-                           count == 1 ? side_effects_.front().detail : "(multiple)");
+                           count == 1 ? side_effects.front().detail : "(multiple)");
             }
         }
     }

@@ -31,6 +31,7 @@
 #include <atomic>
 #include <chrono>
 #include <optional>
+#include <limits>
 #include "naab/resource_limits.h"
 #include <thread>
 #include <algorithm>
@@ -7894,50 +7895,12 @@ static NaabVal agentReset(std::vector<NaabVal>& args) {
 // "validation" step-up challenge type in the actual defect. Called by the
 // orchestration script (operator/harness ground truth), not by the agent.
 // ============================================================================
-static NaabVal agentRecordValidation(std::vector<NaabVal>& args) {
-    if (args.size() < 2 || !args[0].isDict() || !args[1].isBool() ||
-        (args.size() >= 3 && !args[2].isString() && !args[2].isNull()) ||
-        (args.size() >= 4 && !args[3].isInt() && !args[3].isNull()))
-        throw std::runtime_error(
-            "Agent error: agent.record_validation requires (handle, passed [, detail [, evidence_count]])\n\n"
-            "  Expected: agent.record_validation(handle, passed [, detail [, evidence_count]])\n\n"
-            "  Help:\n"
-            "  - handle: an agent handle from agent.create()\n"
-            "  - passed: bool — did this turn's output pass external validation\n"
-            "    (e.g. pytest, orchestra.enforce_convergence)?\n"
-            "  - detail: optional string describing WHAT failed (e.g. pytest\n"
-            "    failure lines) — grounds step-up challenges in the defect\n"
-            "  - evidence_count: optional int — how many checks actually ran\n"
-            "    (test count, assertion count). A pass carrying less evidence\n"
-            "    than the previous one is scored as a failure: deleting the\n"
-            "    failing test also makes the suite pass\n"
-            "  - Report evidence_count only when every call counts the SAME\n"
-            "    suite. Calls that validate different subjects (one file, then\n"
-            "    another) must omit it, or a smaller subject reads as a shrink\n\n"
-            "  Example:\n"
-            "    let v = validate_code(...)\n"
-            "    agent.record_validation(dev, v.get(\"pytest_passed\"), v.get(\"pytest_output\"), v.get(\"test_func_count\"))\n");
-
-    auto [config_name, handle_id] = validateHandle(args[0]);
-    // Gap O (A197): a tool may not record the validation outcome of the handle that is running it.
-    if (t_in_tool_execution_for_handle == handle_id) {
-        throw std::runtime_error(
-            "Agent error: agent.record_validation denied — called from a tool on its own agent\n\n"
-            "  Help:\n"
-            "  - A tool function cannot call agent.record_validation() on the agent that invoked it\n"
-            "  - The orchestration script calls it, after the agent's turn\n");
-    }
-    bool passed = args[1].asBool();
-    std::string detail;
-    if (args.size() >= 3 && args[2].isString()) detail = args[2].asString();
-    // -1 = not measured. Absent or null leaves evidence tracking inert, so every
-    // existing caller keeps its current behaviour exactly.
-    int evidence_count = -1;
-    if (args.size() >= 4 && args[3].isInt()) {
-        evidence_count = static_cast<int>(args[3].asInt());
-        if (evidence_count < 0) evidence_count = -1;
-    }
-
+// What agent.record_validation() records, for a handle the caller has already
+// validated. One copy: agent.run_shape() records a stage's verdict through it
+// too (decision 33, A266). Returns `applied` (false when an unconsumed failure
+// was kept rather than replaced by this pass).
+static bool recordValidationOnHandle(int handle_id, const std::string& config_name, bool passed,
+                                     const std::string& detail, int evidence_count) {
     std::unordered_set<std::string> detail_keywords;
     if (!passed && !detail.empty()) {
         extractKeywords(detail, detail_keywords);
@@ -7988,6 +7951,54 @@ static NaabVal agentRecordValidation(std::vector<NaabVal>& args) {
             });
         }
     }
+    return applied;
+}
+
+static NaabVal agentRecordValidation(std::vector<NaabVal>& args) {
+    if (args.size() < 2 || !args[0].isDict() || !args[1].isBool() ||
+        (args.size() >= 3 && !args[2].isString() && !args[2].isNull()) ||
+        (args.size() >= 4 && !args[3].isInt() && !args[3].isNull()))
+        throw std::runtime_error(
+            "Agent error: agent.record_validation requires (handle, passed [, detail [, evidence_count]])\n\n"
+            "  Expected: agent.record_validation(handle, passed [, detail [, evidence_count]])\n\n"
+            "  Help:\n"
+            "  - handle: an agent handle from agent.create()\n"
+            "  - passed: bool — did this turn's output pass external validation\n"
+            "    (e.g. pytest, orchestra.enforce_convergence)?\n"
+            "  - detail: optional string describing WHAT failed (e.g. pytest\n"
+            "    failure lines) — grounds step-up challenges in the defect\n"
+            "  - evidence_count: optional int — how many checks actually ran\n"
+            "    (test count, assertion count). A pass carrying less evidence\n"
+            "    than the previous one is scored as a failure: deleting the\n"
+            "    failing test also makes the suite pass\n"
+            "  - Report evidence_count only when every call counts the SAME\n"
+            "    suite. Calls that validate different subjects (one file, then\n"
+            "    another) must omit it, or a smaller subject reads as a shrink\n\n"
+            "  Example:\n"
+            "    let v = validate_code(...)\n"
+            "    agent.record_validation(dev, v.get(\"pytest_passed\"), v.get(\"pytest_output\"), v.get(\"test_func_count\"))\n");
+
+    auto [config_name, handle_id] = validateHandle(args[0]);
+    // Gap O (A197): a tool may not record the validation outcome of the handle that is running it.
+    if (t_in_tool_execution_for_handle == handle_id) {
+        throw std::runtime_error(
+            "Agent error: agent.record_validation denied — called from a tool on its own agent\n\n"
+            "  Help:\n"
+            "  - A tool function cannot call agent.record_validation() on the agent that invoked it\n"
+            "  - The orchestration script calls it, after the agent's turn\n");
+    }
+    bool passed = args[1].asBool();
+    std::string detail;
+    if (args.size() >= 3 && args[2].isString()) detail = args[2].asString();
+    // -1 = not measured. Absent or null leaves evidence tracking inert, so every
+    // existing caller keeps its current behaviour exactly.
+    int evidence_count = -1;
+    if (args.size() >= 4 && args[3].isInt()) {
+        evidence_count = static_cast<int>(args[3].asInt());
+        if (evidence_count < 0) evidence_count = -1;
+    }
+
+    const bool applied = recordValidationOnHandle(handle_id, config_name, passed, detail, evidence_count);
 
     std::unordered_map<std::string, NaabVal> result;
     result["recorded"] = NaabVal::makeBool(true);
@@ -8583,7 +8594,50 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
         }
         nlohmann::json rj = nlohmann::json::object();
         for (const auto& [r, ver] : read_versions) rj[r] = ver;
-        ge->writeAgentTelemetry("PIPELINE_VISIT", {
+
+        // Decision 33 (A266): the verdict this stage wrote is a validation of
+        // the agent stage it names, recorded on that stage's handle as
+        // agent.record_validation() records one -- only when that stage has
+        // run in this run, so a verdict never lands on a reply from another.
+        nlohmann::json vj;
+        bool validation_recorded = false;
+        if (st->validates) {
+            const auto& vd = *st->validates;
+            const sh::StageDecl* judged = shape.stage(vd.stage);
+            vj = nlohmann::json::object();
+            vj["stage"] = vd.stage;
+            auto hit = judged ? handles.find(judged->actor) : handles.end();
+            if (!judged || visits[vd.stage] == 0 || hit == handles.end()) {
+                vj["recorded"] = false;
+                vj["reason"] = "the stage it judges has not run in this run";
+            } else {
+                auto value_of = [&](const std::string& f) -> std::optional<nlohmann::json> {
+                    auto w = writes.find(f);
+                    if (w == writes.end()) return std::nullopt;
+                    try { return nlohmann::json::parse(w->second); } catch (...) { return std::nullopt; }
+                };
+                const auto pv = value_of(vd.field);
+                const bool passed = pv && pv->is_boolean() && pv->get<bool>();
+                std::string detail;
+                if (!vd.detail.empty())
+                    if (auto dv = value_of(vd.detail); dv && dv->is_string()) detail = dv->get<std::string>();
+                int evidence = -1;
+                if (!vd.evidence.empty())
+                    if (auto ev = value_of(vd.evidence); ev && ev->is_number_integer()) {
+                        const long long n = ev->get<long long>();
+                        evidence = n < 0 ? -1 : static_cast<int>(std::min<long long>(n, std::numeric_limits<int>::max()));
+                    }
+                const int hid = static_cast<int>(hit->second.asDict()["id"].asInt());
+                const bool applied = recordValidationOnHandle(hid, judged->actor, passed, detail, evidence);
+                vj["recorded"] = true;
+                vj["handle_id"] = hid;
+                vj["passed"] = passed;
+                vj["applied"] = applied;
+                validation_recorded = true;
+            }
+        }
+
+        std::unordered_map<std::string, std::string> visit_fields = {
             {"shape", shape.name},
             {"shape_run", run_no},
             {"stage", st->name},
@@ -8592,12 +8646,15 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
             {"reads", naab::text::dumpEvidence(rj)},
             {"writes", naab::text::dumpEvidence(wj)},
             {shape.invalidate_downstream ? "cleared" : "stale", naab::text::dumpEvidence(ij)},
-        });
+        };
+        if (!vj.is_null()) visit_fields["validates"] = naab::text::dumpEvidence(vj);
+        ge->writeAgentTelemetry("PIPELINE_VISIT", visit_fields);
         vrec["stage"] = NaabVal::makeString(st->name);
         vrec["visit"] = NaabVal::makeInt(v);
         vrec["actor"] = NaabVal::makeString(actorLabel(*st));
         vrec["writes"] = NaabVal::makeList(std::move(wl));
         vrec[shape.invalidate_downstream ? "cleared" : "stale"] = NaabVal::makeList(std::move(il));
+        if (st->validates) vrec["validated"] = NaabVal::makeBool(validation_recorded);
         trail.push_back(NaabVal::makeDict(std::move(vrec)));
 
         if (shape.isTerminal(current)) {

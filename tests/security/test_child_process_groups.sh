@@ -40,6 +40,15 @@
 #           lead a process group of their own
 #   PG-13   each child starts with SIGINT/SIGTERM/SIGHUP unblocked (Spawn
 #           blocks them across fork(); exec keeps the mask)
+#   PG-14   a process.run child and a block's shell start with SIGPIPE and
+#           SIGXFSZ at their defaults (A277; CPython ignores both at startup)
+#   PG-14c  naab-lang started with SIGPIPE ignored: it stays so in the
+#           child, while SIGXFSZ gets its default
+#   PG-14w  CONTROL: the start wrapper PG-14/PG-15 use gives naab-lang both
+#           signals at their defaults even when it is itself started with
+#           SIGPIPE ignored (and the probe sees an ignore without it)
+#   PG-15   an operator hook's child, the same
+#   PG-16   a child of an MCP worker, the same (the server ignores SIGPIPE)
 #
 # KILL TABLE (observed 2026-12-06, root, Landlock ABI 7, each mutant built and
 # this suite run once from a worktree at 9a71392e; G1-G9 gave the same table
@@ -58,6 +67,10 @@
 #   G8 the handler does not re-raise          -> PG-04 PG-05 PG-06 PG-07
 #   G9 a group is reserved, never registered  -> PG-04 PG-05 PG-06
 #   G10 inChild() does not restore the mask   -> PG-13   (one run, with PG-13)
+#   G11 restoreStartupSignals() does nothing  -> PG-14 PG-14c PG-15 PG-16
+#       (observed 2026-12-07, one run, the suite started with SIGPIPE ignored
+#       as GitHub's runners start it; PG-14c through SIGXFSZ, left ignored;
+#       the PG-14w control stays green)
 # Not killed by any arm: signals blocked across fork() (a race no arm can
 # time), and inChild()'s reset of the handled signals to their defaults (exec
 # resets a caught signal anyway; it matters only between fork and exec).
@@ -321,6 +334,99 @@ if [ "$RC" -ne 0 ] || [ -z "$SHB" ] || [ -z "$RUNB" ] || ! has "loop-done"; then
 elif [ $(( 0x$SHB & 0x4003 )) -eq 0 ] && [ $(( 0x$RUNB & 0x4003 )) -eq 0 ]; then
     ok "PG-13" "a block's shell and a process.run child start with SIGINT/SIGTERM/SIGHUP unblocked"
 else bad "PG-13" "a child started with a handled signal blocked (sh=$SHB run=$RUNB)" "$OUT"; fi
+
+echo "=== children start with SIGPIPE and SIGXFSZ at their defaults (A277) ==="
+# PG-14 and PG-15 measure what naab-lang does with a disposition it STARTED
+# with at its default, so they set that start themselves: GitHub's runners
+# start the suite with SIGPIPE ignored (build-linux at 377ae976: both arms read
+# 0x1000 while SIGXFSZ was reset, and PG-14c, the ignored start, passed), and
+# bash cannot reset a signal that was ignored when it started (POSIX).
+# python3 dfl.py CMD...: run CMD with SIGPIPE and SIGXFSZ at their defaults.
+cat > "$W/dfl.py" <<'EOF'
+import os, signal, sys
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])
+EOF
+sigline() { grep -o 'SigIgn:[^0-9a-fA-F]*[0-9a-fA-F]\{16\}' <<<"$1" | grep -o '[0-9a-fA-F]\{16\}$'; }
+WRAPPED=$(sigline "$(bash -c "trap '' PIPE; exec python3 \"$W/dfl.py\" /usr/bin/grep SigIgn /proc/self/status" 2>&1)")
+BARE=$(sigline "$(bash -c "trap '' PIPE; exec /usr/bin/grep SigIgn /proc/self/status" 2>&1)")
+DFL_OK=0
+if [ -z "$WRAPPED" ] || [ -z "$BARE" ]; then
+    unm "PG-14w" "the wrapper probe read no SigIgn (wrapped=${WRAPPED:-none} bare=${BARE:-none})"
+elif [ $(( 0x$BARE & 0x1000 )) -ne 0 ] && [ $(( 0x$WRAPPED & 0x1001000 )) -eq 0 ]; then
+    ok "PG-14w" "CONTROL: started with SIGPIPE ignored, the wrapper hands its command both signals at their defaults (without it: $BARE)"
+    DFL_OK=1
+else bad "PG-14w" "CONTROL: the wrapper did not reset an inherited ignore (wrapped=$WRAPPED bare=$BARE)" ""; fi
+# CPython's Py_Initialize() sets SIGPIPE (0x1000 in SigIgn) and SIGXFSZ
+# (0x1000000) to SIG_IGN in naab-lang at startup, and an ignored signal
+# survives exec. Each child reads its own SigIgn; a signal ignored when
+# naab-lang STARTED stays ignored (PG-14c).
+# sigof TAG TEXT: TAG's SigIgn, matched anywhere on a line -- on master the
+# shell's "Broken pipe" stderr notice lands just before "SH-SigIgn:" on the
+# same line, and a line-anchored match read that arm UNMEASURABLE.
+# The MCP probe prints the output JSON-escaped ("\t" for the tab).
+sigof() { grep -o "$1-SigIgn:[^0-9a-fA-F]*[0-9a-fA-F]\{16\}" <<<"$2" | head -1 | grep -o '[0-9a-fA-F]\{16\}$'; }
+cat > "$D/sigign.naab" <<'EOF'
+use process
+main {
+  let b = process.run("/usr/bin/grep", ["SigIgn", "/proc/self/status"])
+  print("RUN-" + b["stdout"])
+  let a = <<sh
+grep SigIgn /proc/self/status | sed 's/^/SH-/'
+yes | head -1 > /dev/null
+echo yes-done
+>>
+  print(a)
+}
+EOF
+OUT=$(cd "$D" && timeout 60 python3 "$W/dfl.py" "$NAAB" sigign.naab 2>&1); RC=$?
+RUNI=$(sigof RUN "$OUT"); SHI=$(sigof SH "$OUT")
+if [ "$DFL_OK" -ne 1 ]; then
+    unm "PG-14" "no start wrapper that gives naab-lang SIGPIPE at its default (PG-14w)"
+elif [ "$RC" -ne 0 ] || [ -z "$RUNI" ] || [ -z "$SHI" ] || ! has "yes-done"; then
+    unm "PG-14" "the probe did not report both children's SigIgn (rc=$RC run=${RUNI:-none} sh=${SHI:-none})"; printf '%s\n' "$OUT" | head -5 | sed 's/^/       -> /'
+elif [ $(( 0x$RUNI & 0x1001000 )) -eq 0 ] && [ $(( 0x$SHI & 0x1001000 )) -eq 0 ] && ! has "Broken pipe"; then
+    ok "PG-14" "a process.run child and a block's shell start with SIGPIPE and SIGXFSZ at their defaults; yes | head -1 ends quietly"
+else bad "PG-14" "a child inherited an ignored SIGPIPE or SIGXFSZ (run=$RUNI sh=$SHI)" "$OUT"; fi
+
+OUT=$(cd "$D" && timeout 60 bash -c "trap '' PIPE; exec \"$NAAB\" sigign.naab" 2>&1); RC=$?
+RUNI=$(sigof RUN "$OUT")
+if [ "$RC" -ne 0 ] || [ -z "$RUNI" ]; then
+    unm "PG-14c" "the probe did not report the child's SigIgn (rc=$RC)"
+elif [ $(( 0x$RUNI & 0x1000 )) -ne 0 ] && [ $(( 0x$RUNI & 0x1000000 )) -eq 0 ]; then
+    ok "PG-14c" "started with SIGPIPE ignored, the child keeps it ignored and gets SIGXFSZ's default"
+else bad "PG-14c" "the startup disposition was not kept (run=$RUNI: want 0x1000 set, 0x1000000 clear)" "$OUT"; fi
+
+H="$W/hook"; mkdir -p "$H/out"
+cat > "$H/govern.json" <<EOF
+{"version": "5.0", "mode": "enforce", "security": {"sandbox_level": "elevated"},
+ "hooks": {"on_complete": {"command": "/bin/sh",
+   "args": ["-c", "grep SigIgn /proc/self/status | sed 's/^/HOOK-/' > $H/out/hook_sigign"], "timeout": 5}}}
+EOF
+printf 'main {\n  print("hooked")\n}\n' > "$H/h.naab"
+HOUT=$(cd "$H" && timeout 60 python3 "$W/dfl.py" "$NAAB" h.naab 2>&1); HRC=$?
+OUT=$(cat "$H/out/hook_sigign" 2>/dev/null); HI=$(sigof HOOK "$OUT")
+if [ "$DFL_OK" -ne 1 ]; then
+    unm "PG-15" "no start wrapper that gives naab-lang SIGPIPE at its default (PG-14w)"
+elif [ "$HRC" -ne 0 ] || [ -z "$HI" ]; then
+    unm "PG-15" "the on_complete hook did not report its SigIgn (rc=$HRC)"; printf '%s\n' "$HOUT" | head -5 | sed 's/^/       -> /'
+elif [ $(( 0x$HI & 0x1001000 )) -eq 0 ]; then ok "PG-15" "an operator hook starts with SIGPIPE and SIGXFSZ at their defaults"
+else bad "PG-15" "the hook inherited an ignored SIGPIPE or SIGXFSZ (SigIgn=$HI)" "$HOUT"; fi
+
+cat > "$W/mcpsig.naab" <<'EOF'
+use process
+main {
+  let b = process.run("/usr/bin/grep", ["SigIgn", "/proc/self/status"])
+  print("MCP-" + b["stdout"])
+}
+EOF
+OUT=$(timeout 90 python3 "$PROBE" mcp "$NAAB" "$D" "$W/mcpsig.naab" 2>&1)
+MI=$(sigof MCP "$OUT")
+if ! has "VERDICT=pass" || [ -z "$MI" ]; then
+    unm "PG-16" "the MCP worker did not report its child's SigIgn"; printf '%s\n' "$OUT" | head -5 | sed 's/^/       -> /'
+elif [ $(( 0x$MI & 0x1001000 )) -eq 0 ]; then ok "PG-16" "through naab-lang mcp, a worker's child starts with SIGPIPE and SIGXFSZ at their defaults"
+else bad "PG-16" "a worker's child inherited an ignored SIGPIPE or SIGXFSZ (SigIgn=$MI)" "$OUT"; fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $UNM unmeasurable"

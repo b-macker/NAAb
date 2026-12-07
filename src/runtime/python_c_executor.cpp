@@ -140,7 +140,10 @@ extern "C" int naabPythonAuditPolicy(const char* event, const char* target, int 
             // only the path, so a function granted no FS_WRITE wrote through
             // a <<python>> block.
             if (!gov->filesystemGateDenial(is_write != 0).empty()) return 0;
-            if (!gov->pathPolicyDenial(tgt, is_write != 0).empty()) return 0;
+            // Decision 31 (A272): both judged under every function scope and
+            // role a block has run under, since code one block registers runs
+            // under whichever block triggers it.
+            if (!gov->pythonPathDenial(tgt, is_write != 0).empty()) return 0;
         }
         return 1;
     }
@@ -176,7 +179,7 @@ extern "C" int naabPythonRuntimeReadPolicy(const char* event, const char* path, 
     auto* gov = governance::GovernanceEngine::getCurrent();
     if (!gov) gov = governance::GovernanceEngine::getProcessCurrent();
     if (!gov || !gov->isActive()) return 1;
-    return gov->runtimeReadDenial(path, root).empty() ? 1 : 0;
+    return gov->pythonRuntimeReadDenial(path, root).empty() ? 1 : 0;
 }
 
 // --- Network policy for the socket audit events (A35) ----------------------
@@ -483,13 +486,23 @@ interpreter::NaabVal PythonCExecutor::executeWithReturnHere(const std::string& c
         throw std::runtime_error("Python execution error: Failed to get globals dict");
     }
 
-    // Redirect sys.stdout to capture print() output
-    PyRun_SimpleString(
-        "import sys as _naab_sys, io as _naab_io\n"
-        "_naab_stdout = _naab_io.StringIO()\n"
-        "_naab_old_stdout = _naab_sys.stdout\n"
-        "_naab_sys.stdout = _naab_stdout\n"
-    );
+    // Redirect sys.stdout to capture print() output. A273 (Bundle 24 PR 6):
+    // the capture objects are held here, not as names in __main__, which every
+    // block shares -- a concurrent block used to overwrite them (NameError
+    // tracebacks), and a block could read or replace the capture itself.
+    PyObject* naab_sio = nullptr;          // the block's StringIO
+    PyObject* naab_old_stdout = nullptr;   // sys.stdout before the block
+    {
+        PyObject* io_mod = PyImport_ImportModule("io");
+        if (io_mod) {
+            naab_sio = PyObject_CallMethod(io_mod, "StringIO", nullptr);
+            Py_DECREF(io_mod);
+        }
+        if (!naab_sio) PyErr_Clear();
+        naab_old_stdout = PySys_GetObject("stdout");   // borrowed
+        Py_XINCREF(naab_old_stdout);
+        if (naab_sio) PySys_SetObject("stdout", naab_sio);
+    }
 
     // V-SC-006-ext: Scrub env vars from embedded Python's os.environ
     // Always scrub NAAb internal secrets; additionally apply policy-based scrubbing
@@ -696,7 +709,26 @@ interpreter::NaabVal PythonCExecutor::executeWithReturnHere(const std::string& c
     }
 
     // Helper lambda: restore stdout and get captured output
-    auto captureAndRestoreStdout = [&globals, &saved_env_hider, env_scrub_applied]() -> std::string {
+    // Put sys.stdout back and drop the capture objects (GIL held). Once only.
+    auto restoreCapturedStdout = [&naab_sio, &naab_old_stdout]() -> std::string {
+        std::string captured;
+        if (naab_sio) {
+            PySys_SetObject("stdout", naab_old_stdout ? naab_old_stdout : Py_None);
+            PyObject* captured_obj = PyObject_CallMethod(naab_sio, "getvalue", nullptr);
+            if (captured_obj && PyUnicode_Check(captured_obj)) {
+                const char* s = PyUnicode_AsUTF8(captured_obj);
+                if (s) captured = s;
+            }
+            if (!captured_obj) PyErr_Clear();
+            Py_XDECREF(captured_obj);
+        }
+        Py_CLEAR(naab_sio);
+        Py_CLEAR(naab_old_stdout);
+        return captured;
+    };
+
+    auto captureAndRestoreStdout = [&globals, &saved_env_hider, env_scrub_applied,
+                                    &restoreCapturedStdout]() -> std::string {
         // V-SC-006-ext: Restore scrubbed env vars
         if (env_scrub_applied) {
             // A32: put _naab_saved_env back in the namespace so the restore
@@ -708,36 +740,24 @@ interpreter::NaabVal PythonCExecutor::executeWithReturnHere(const std::string& c
                 "del _naab_saved_env, _naab_os\n"
             );
         }
-        PyRun_SimpleString("_naab_sys.stdout = _naab_old_stdout");
-        std::string captured;
-        PyObject* captured_obj = PyRun_String("_naab_stdout.getvalue()", Py_eval_input, globals, globals);
-        if (captured_obj && PyUnicode_Check(captured_obj)) {
-            const char* s = PyUnicode_AsUTF8(captured_obj);
-            if (s) captured = s;
-            // Trim trailing newline
-            while (!captured.empty() && (captured.back() == '\n' || captured.back() == '\r')) {
-                captured.pop_back();
-            }
+        (void)globals;
+        std::string captured = restoreCapturedStdout();
+        // Trim trailing newline
+        while (!captured.empty() && (captured.back() == '\n' || captured.back() == '\r')) {
+            captured.pop_back();
         }
-        Py_XDECREF(captured_obj);
-        PyRun_SimpleString("del _naab_stdout, _naab_old_stdout, _naab_io, _naab_sys");
         return captured;
     };
 
     // Helper lambda: restore stdout on error (no capture needed)
-    auto restoreStdoutOnly = [&saved_env_hider]() {
+    auto restoreStdoutOnly = [&saved_env_hider, &restoreCapturedStdout]() {
         // A32: every error throw calls this before releasing the GIL, so put
         // the hidden save dict back here, while the GIL is still held.
         saved_env_hider.reveal();
-        PyRun_SimpleString(
-            "import sys as _naab_sys\n"
-            "if hasattr(_naab_sys, '_naab_old_stdout') and _naab_sys._naab_old_stdout is not None:\n"
-            "    _naab_sys.stdout = _naab_sys._naab_old_stdout\n"
-            "for _n in ['_naab_stdout', '_naab_old_stdout', '_naab_io', '_naab_sys']:\n"
-            "    try:\n"
-            "        exec(f'del {_n}', globals())\n"
-            "    except: pass\n"
-        );
+        // A273: this used to look for the old stdout on the sys MODULE, where
+        // nothing put it, so after a block raised, sys.stdout stayed the
+        // block's StringIO (traced).
+        (void)restoreCapturedStdout();
     };
 
     // Step 1: Try evaluating as a single expression (Py_eval_input)

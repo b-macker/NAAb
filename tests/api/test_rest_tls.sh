@@ -42,6 +42,21 @@
 #          TL-13c CONTROL: a still-warned setting warns in the same run
 #   TL-14  `naab-lang version` says HTTPS is available (every arm above that
 #          serves HTTPS is UNMEASURABLE when it is not)
+#   TL-16  A248(d): a <<sh>> block in an /execute program cannot read the TLS
+#          key where Linux Landlock confines the worker's children (Bundle 24
+#          PR 3): the key is a protected path, so the child gets no read rule
+#          for it. TL-16c CONTROL: the same block reads the certificate.
+#          TL-16n PINNED (CONTRA-013): with Landlock removed
+#          (tools/oscage/no_landlock.py, the server and its worker under it)
+#          the block reads the key -- the limit where Landlock is missing.
+#          UNMEASURABLE without Landlock, or where /execute is 501 (Windows)
+#   TL-15  A248(b): a certificate CHAIN -- a leaf signed by an intermediate
+#          signed by a root, the file holding leaf then intermediate -- is
+#          served whole: a client trusting ONLY the root verifies it, and the
+#          peer is the leaf. TL-15c CONTROL: the leaf alone, same key, is
+#          served (a client trusting root and intermediate reaches it) and the
+#          root-only client then fails -- so TL-15's 200 needed the
+#          intermediate the server sent
 #
 # KILL TABLE (each mutant run 2026-11-27, one build each; each turned its arms red)
 #   K1  makeServer() always builds a plain server          -> TL-01, TL-02, TL-03, TL-04, TL-12
@@ -51,9 +66,11 @@
 #   K4  the A235 refusal removed                           -> TL-10, TL-11 (a refused config
 #       reaches the server only as one that did not load)
 #   K5  the api type checks removed                        -> TL-11
-#   K6  the TLS key not added to the protected paths       -> TL-12
+#   K6  the TLS key not added to the protected paths       -> TL-12 (and TL-16, re-run 2026-12-07)
 #   K7  the two warn-table entries kept                    -> TL-13
 #   K8  the no-passphrase callback removed                 -> TL-08p
+#   K9  (2026-12-07) SSL_CTX_use_certificate_file, the leaf
+#       only, in place of the chain loader                 -> TL-15
 #   H1  (harness, 2026-11-28) the request path passed with its slash, as the
 #       first version did, under TLS_SIMULATE_WINDOWS=1    -> TL-00..TL-04, TL-10c, TL-11c, TL-12
 #       (12 passed, 8 failed: build-windows' result at 769c41e0, reproduced)
@@ -213,7 +230,7 @@ else fail TL-00 "CONTROL: plain server did not start ($S)" "$(head -c 400 "$D/se
 stop_api
 
 if [ "$HAVE_OPENSSL" != 1 ] || [ "$TLS_BUILT" != 1 ]; then
-    for a in TL-01 TL-02 TL-03 TL-04 TL-05a TL-05b TL-06 TL-07 TL-08 TL-08p TL-09 TL-12; do
+    for a in TL-01 TL-02 TL-03 TL-04 TL-05a TL-05b TL-06 TL-07 TL-08 TL-08p TL-09 TL-12 TL-15 TL-15c TL-16 TL-16c TL-16n; do
         unmeasurable "$a" "needs the openssl command and an HTTPS build (openssl=$HAVE_OPENSSL https=$TLS_BUILT)"
     done
 else
@@ -249,6 +266,43 @@ else
         pass TL-04 "started in a subdirectory, the paths still resolve against govern.json's directory"
     else fail TL-04 "relative TLS paths did not resolve against the project ($S)" "$R; $(head -c 400 "$T/sub/server.log")"; fi
     stop_api
+
+    # --- TL-15: a chain with an intermediate (A248(b)) ---
+    # Each certificate from its own config file (no argument starts with "/").
+    # The extensions are what Python's default context checks under
+    # VERIFY_X509_STRICT (3.13+): CA certificates with keyUsage and a
+    # subject key id, every certificate below the root with an authority key id.
+    C="$W/chain"; mkdir -p "$C"
+    printf '[req]\ndistinguished_name=dn\nx509_extensions=v3\nprompt=no\n[dn]\nCN=NAAb test root\n[v3]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n' > "$C/root.cnf"
+    printf '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=NAAb test intermediate\n[v3]\nbasicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n' > "$C/int.cnf"
+    printf '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=127.0.0.1\n[v3]\nsubjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n' > "$C/leaf.cnf"
+    if (cd "$C" && openssl req -x509 -newkey rsa:2048 -nodes -keyout root.key -out root.crt -days 2 -config root.cnf \
+          && openssl req -newkey rsa:2048 -nodes -keyout int.key -out int.csr -config int.cnf \
+          && openssl x509 -req -in int.csr -CA root.crt -CAkey root.key -set_serial 2 -out int.crt -days 2 \
+               -extfile int.cnf -extensions v3 \
+          && openssl req -newkey rsa:2048 -nodes -keyout leaf.key -out leaf.csr -config leaf.cnf \
+          && openssl x509 -req -in leaf.csr -CA int.crt -CAkey int.key -set_serial 3 -out leaf.crt -days 2 \
+               -extfile leaf.cnf -extensions v3) >/dev/null 2>&1; then
+        cat "$C/leaf.crt" "$C/int.crt" > "$C/fullchain.crt"
+        ROOT_PEM="$(cat "$C/root.crt")"; BOTH_PEM="$(cat "$C/root.crt" "$C/int.crt")"
+        LEAF_SHA="$(TLS_CA_PEM="$(cat "$C/leaf.crt")" client certsha)"; LEAF_SHA="${LEAF_SHA%$'\r'}"
+        cfg "$C" '{"key": "k-chain", "tls_cert": "fullchain.crt", "tls_key": "leaf.key"}'
+        P=$(port); S=$(TLS_CA_PEM="$ROOT_PEM" start_api "$C" https "$P")
+        R=$(TLS_CA_PEM="$ROOT_PEM" client https "$P" /health)
+        if [ "$S" = up ] && grep -q "^STATUS 200 PEER $LEAF_SHA" <<<"$R"; then
+            pass TL-15 "a leaf + intermediate chain is served whole: a client trusting only the root verifies it"
+        else fail TL-15 "the chain was not served whole ($S)" "$R; $(head -c 400 "$C/server.log")"; fi
+        stop_api
+        cfg "$C" '{"key": "k-chain", "tls_cert": "leaf.crt", "tls_key": "leaf.key"}'
+        P=$(port); S=$(TLS_CA_PEM="$BOTH_PEM" start_api "$C" https "$P")
+        R=$(TLS_CA_PEM="$ROOT_PEM" client https "$P" /health)
+        if [ "$S" = up ] && grep -q '^ERROR' <<<"$R"; then
+            pass TL-15c "CONTROL: the leaf alone is served, and a client trusting only the root cannot verify it"
+        else fail TL-15c "CONTROL: the root-only client verified a leaf served without its intermediate ($S)" "$R"; fi
+        stop_api
+    else
+        fail TL-15 "could not make a certificate chain with openssl"; unmeasurable TL-15c "no chain"
+    fi
 
     # --- TL-05..09: refusals; the server must exit by itself with 4 ---
     expect_refusal() {  # ID DESC PATTERN
@@ -304,6 +358,48 @@ else
         fi
     else fail TL-12 "the HTTPS server did not start ($S)" "$(head -c 400 "$T/server.log")"; fi
     stop_api
+
+    # --- TL-16: a shell block cannot read the TLS key under Landlock (A248(d)) ---
+    source "$REPO/tests/helpers/landlock.sh"
+    SH_KEY='{"code": "main {\n  let r = <<sh\ncat srv.key\n>>\n  print(\"SH-READ \" + r)\n}"}'
+    SH_CRT='{"code": "main {\n  let r = <<sh\ncat srv.crt\n>>\n  print(\"SH-READ \" + r)\n}"}'
+    LLA="$(ll_abi "$NAAB")"
+    if [ -z "$LLA" ]; then
+        for a in TL-16 TL-16c TL-16n; do unmeasurable "$a" "naab-lang reports no Landlock here"; done
+    else
+        # cfg16 DIR: TL-12's project with shell enabled for the block
+        cfg "$T" '{"key": "k-tls", "tls_cert": "srv.crt", "tls_key": "srv.key"}' ', "languages": {"allowed": ["shell"]}'
+        P=$(port); S=$(start_api "$T" https "$P")
+        if [ "$S" = up ]; then
+            RK=$(client https "$P" /api/v1/execute k-tls "$SH_KEY")
+            RC_=$(client https "$P" /api/v1/execute k-tls "$SH_CRT")
+            if grep -q '^STATUS 501' <<<"$RK"; then
+                for a in TL-16 TL-16c TL-16n; do unmeasurable "$a" "/execute is not available on this platform (501)"; done
+            else
+                if grep -qF "$CRT_MARK" <<<"$RC_"; then
+                    pass TL-16c "CONTROL: a shell block in an /execute program reads the certificate under Landlock"
+                    if ! grep -qF "$KEY_MARK" <<<"$RK"; then
+                        pass TL-16 "a shell block in an /execute program cannot read the TLS key under Landlock"
+                    else fail TL-16 "a shell block read the TLS key under Landlock" "$(head -c 300 <<<"$RK")"; fi
+                else
+                    fail TL-16c "CONTROL: the shell block did not read the certificate, so TL-16 proves nothing" "$RC_"
+                    unmeasurable TL-16 "the shell block did not run"
+                fi
+            fi
+        else fail TL-16c "the HTTPS server did not start ($S)" "$(head -c 400 "$T/server.log")"; fi
+        stop_api
+        if ll_control_usable "$NAAB"; then
+            printf '#!/bin/sh\nexec python3 "%s" "%s" "$@"\n' "$LL_NOLL" "$NAAB" > "$W/naab_noll.sh"; chmod +x "$W/naab_noll.sh"
+            P=$(port); S=$(NAAB="$W/naab_noll.sh" start_api "$T" https "$P")
+            if [ "$S" = up ]; then
+                RK=$(client https "$P" /api/v1/execute k-tls "$SH_KEY")
+                if grep -qF "$KEY_MARK" <<<"$RK"; then
+                    pass TL-16n "PINNED (CONTRA-013): without Landlock a shell block reads the TLS key"
+                else fail TL-16n "PINNED changed: without Landlock the shell block did not read the key -- update A248(d)" "$(head -c 300 <<<"$RK")"; fi
+            else fail TL-16n "the HTTPS server under no_landlock.py did not start ($S)" "$(head -c 400 "$T/server.log")"; fi
+            stop_api
+        else unmeasurable TL-16n "tools/oscage/no_landlock.py cannot remove Landlock here"; fi
+    fi
 fi
 
 # --- TL-10: A235, a govern.json that does not load ----------------------------
