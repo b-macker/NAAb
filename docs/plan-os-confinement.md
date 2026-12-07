@@ -370,7 +370,9 @@ Each is reproduced on master before it is fixed, and each fix has an arm that fa
 - **A258** (`cf59bbbe`): the V-GOV-006 suite rewritten to reach the `shell_exec` sink (G-00..G-04); T2 kills it where the old suite passed.
 - **A253, A248 (b)-(d)** (`3ef3a774`): the protection map run as root in Build & Test; TL-15/TL-15c (a chain), TL-16/TL-16c/TL-16n (a shell block and the TLS key, with and without Landlock), `tests/api/https_smoke.sh` on the macOS and MSVC jobs. Their first CI runs are this PR's.
 
-Not built, and returned to the owner: decision 34's evidence half (above). Still the owner's: A278, A248 (a).
+- **CI follow-ups, found by this PR's own CI** (`509ce8a2`..`d72dca21`): PG-14/PG-15 measured the runner's start (GitHub's runners start the suite with SIGPIPE ignored), and now start naab-lang through a wrapper (PG-14w; kill line G11). The MSVC job's first https_smoke runs failed, and the script's new diagnostics found the job was not building with MSVC (A279): both Windows MSVC workflows now find Visual Studio with vswhere and check the binary's imports, and `safe_math.h`, the one MSVC compile error, has portable overflow checks. On MSVC 19.52, HS-01..HS-03 pass.
+
+Not built, and returned to the owner: decision 34's evidence half (above). Still the owner's: A278, A248 (a), and A279's release-zip DLLs.
 
 ## Not covered by Bundle 24, by design
 

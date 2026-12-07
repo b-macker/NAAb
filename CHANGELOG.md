@@ -21,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - CI compares the protection map's `root` section in a step run as root (A253);
   - `test_rest_tls.sh` TL-15 (a certificate chain) and TL-16 (a shell block cannot read the TLS key under Landlock);
   - `tests/api/https_smoke.sh`, one verified HTTPS request, on the macOS and MSVC jobs (A248 (b)-(d)).
-- Recorded, the owner's call: A278 (`--server-worker` passed by hand keeps children in naab-lang's group).
+- **The MSVC builds use MSVC (A279).** CI's MSVC Build Check and the release's Windows job named Visual Studio 2022's setup script, which the runner image no longer has, and built with MinGW GCC instead, unnoticed. Both now find Visual Studio with vswhere, require `cl`, and check the binary imports the MSVC runtime. `safe_math.h`'s GCC-only overflow builtins have portable versions for MSVC, tested against the builtins.
+- Recorded, the owner's call: A278 (`--server-worker` passed by hand keeps children in naab-lang's group) and A279's other half (the Windows release zip carries none of the DLLs its binaries import).
 
 ### Security -- Bundle 24 PR 5: a limit or a signal stops what a block started; `required` covers embedded Python (A251, A252's signal case; decisions 24-30)
 - **A block's time limit now stops the commands the block started, not only its direct child (A251).** `--timeout`, `limits.timeout.per_block` (HARD, exit 3), a language's `timeout` and an executor's own timeout killed one process. A command that process had started kept running and finished its work after the block had been refused. On master, its marker file appeared about 3 s after the run, beside `Governance: REFUSED (limits.timeout.per_block)`. Each child the program starts now leads a process group of its own, and every kill goes to the group. This covers a subprocess-language block, its compile step, `process.run`'s command, and the persistent shell, Node and Ruby child.
