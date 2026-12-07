@@ -220,6 +220,11 @@ fi
 #   FW-04   a webhook that never answers: the exit waits forward_shutdown_drain_ms
 #           (1 s), not forward_timeout_ms (20 s), and says how many were lost
 #   FW-04c  CONTROL: the stalled sink really received nothing
+#   FW-05   A274: the worker busy on a first batch the sink answers late, the
+#           shutdown's final drain posts the rest and the sink never answers:
+#           the loss is reported, and its count is file lines - received lines
+#   FW-05c  CONTROL: the first batch landed and something was left behind
+#   FW-06   the same with the later POSTs refused (500): reported as not accepted
 # Kill table (each mutant rebuilt, this suite re-run; observed 2026-10-28):
 #   drainAll() a no-op (the pre-fix exit)       -> FW-01, FW-04 red (FW-02 can
 #                                                  pass: a block run's worker may
@@ -380,6 +385,54 @@ if [ "$SINK_OK" = 1 ]; then
         ok "FW-04c CONTROL: the stalled sink received nothing, so FW-04 measured a stall"
     else
         fail "FW-04c the stalled sink should have received nothing"
+    fi
+
+    # A274: the worker is still posting the first batch (the sink answers it
+    # after 1.5 s) when the run ends, so the shutdown's final drain posts the
+    # rest itself, and the sink never answers that. Those events are lost; the
+    # loss must be reported, with the count the file and the sink disagree by.
+    FW5="$WORKDIR/fw5"; mkdir -p "$FW5"
+    fwd_config "$FW5" "$(start_sink "$FW5" --slow-first 1500)" '
+        "forward_shutdown_drain_ms": 3000,
+        "forward_timeout_ms": 20000,' ""
+    printf 'main {\n    print("fw5")\n}\n' > "$FW5/final.naab"
+    run_fw "$FW5" final.naab
+    # Counted with awk, not grep: under pipefail a grep that matches nothing
+    # fails the assignment, and `grep -c || echo 0` prints 0 twice.
+    N5=$(awk 'NF{n++} END{print n+0}' "$FW5/tel.jsonl" 2>/dev/null) || N5=0
+    R5=$(awk 'NF{n++} END{print n+0}' "$FW5/recv.jsonl" 2>/dev/null) || R5=0
+    L5=$(awk '/events not forwarded/{n++} END{print n+0}' <<<"$FW_ERR")
+    C5=$(awk '{for(i=1;i+3<=NF;i++) if($(i+1)=="events" && $(i+2)=="not" && $(i+3)=="forwarded") s+=$i} END{print s+0}' <<<"$FW_ERR")
+    if [ "$FW_RC" -ne 0 ] || [ "$R5" -lt 1 ] || [ "$R5" -ge "$N5" ]; then
+        echo "  UNMEASURABLE FW-05: the first batch did not land, or nothing was left for the final drain (rc=$FW_RC file=$N5 received=$R5)"
+    else
+        ok "FW-05c CONTROL: the sink received the first batch ($R5 of $N5 events) and the rest was left for the shutdown"
+        if [ "$L5" -ge 1 ] && [ "${C5:-0}" -eq $((N5 - R5)) ]; then
+            ok "FW-05 a final-drain batch the webhook never answers is reported lost ($C5 events, = $N5 - $R5)"
+        else
+            fail "FW-05 the final drain lost $((N5 - R5)) events and reported ${C5:-0}"
+            echo "    stderr: $(grep -i telemetry <<<"$FW_ERR")"
+        fi
+    fi
+
+    # The same, with the later POSTs refused (500) before the deadline: the
+    # loss is reported as not accepted rather than as a timeout.
+    FW6="$WORKDIR/fw6"; mkdir -p "$FW6"
+    fwd_config "$FW6" "$(start_sink "$FW6" --slow-first 1500 --refuse-later)" '
+        "forward_shutdown_drain_ms": 3000,
+        "forward_timeout_ms": 20000,' ""
+    printf 'main {\n    print("fw6")\n}\n' > "$FW6/refused.naab"
+    run_fw "$FW6" refused.naab
+    N6=$(awk 'NF{n++} END{print n+0}' "$FW6/tel.jsonl" 2>/dev/null) || N6=0
+    R6=$(awk 'NF{n++} END{print n+0}' "$FW6/recv.jsonl" 2>/dev/null) || R6=0
+    C6=$(awk '/did not accept them/{for(i=1;i+3<=NF;i++) if($(i+1)=="events" && $(i+2)=="not" && $(i+3)=="forwarded") s+=$i} END{print s+0}' <<<"$FW_ERR")
+    if [ "$FW_RC" -ne 0 ] || [ "$R6" -lt 1 ] || [ "$R6" -ge "$N6" ]; then
+        echo "  UNMEASURABLE FW-06: the first batch did not land, or nothing was left for the final drain (rc=$FW_RC file=$N6 received=$R6)"
+    elif [ "${C6:-0}" -eq $((N6 - R6)) ]; then
+        ok "FW-06 a final-drain batch the webhook refuses is reported as not accepted ($C6 events, = $N6 - $R6)"
+    else
+        fail "FW-06 the final drain lost $((N6 - R6)) refused events and reported ${C6:-0} as not accepted"
+        echo "    stderr: $(grep -i telemetry <<<"$FW_ERR")"
     fi
 fi
 
