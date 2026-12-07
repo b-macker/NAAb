@@ -5163,15 +5163,29 @@ private:
     std::vector<SideEffectRecord> side_effects_;
     std::vector<CrossBlockFlow> cross_block_flows_;
 
-    // Pass 2: Sub-audit functions
-    void auditPolyglotOutputs();
-    void auditTaintFlows();
-    void auditDeterminism();
-    void auditSemanticCorrectness();
-    void auditCrossBlockFlows();
-    void auditSideEffects();
+    // Pass 2: Sub-audit functions. A275 (Bundle 24 PR 6): each reads a copy
+    // of the audit data taken under audit_data_mutex_ and records its results
+    // after the lock is released, so audit_data_mutex_ and results_mutex_ are
+    // never held together. The audits held the first while recording (which
+    // takes the second), and the validation report held the second while
+    // taking the first -- a lock-order inversion ThreadSanitizer reported; the
+    // first also ran governance plugin rules and enforce() under it, and the
+    // report read three of the four lists with no lock at all.
+    struct AuditDataSnapshot {
+        std::vector<PolyglotExecutionRecord> polyglot;
+        std::vector<TaintFlowRecord> taint;
+        std::vector<SideEffectRecord> side;
+        std::vector<CrossBlockFlow> cross;
+    };
+    AuditDataSnapshot auditDataSnapshot() const;
+    void auditPolyglotOutputs(const AuditDataSnapshot& a);
+    void auditTaintFlows(const AuditDataSnapshot& a);
+    void auditDeterminism(const AuditDataSnapshot& a);
+    void auditSemanticCorrectness(const AuditDataSnapshot& a);
+    void auditCrossBlockFlows(const AuditDataSnapshot& a);
+    void auditSideEffects(const AuditDataSnapshot& a);
     std::string computeCoverageReport() const;
-    void printValidationReport();
+    void printValidationReport(const AuditDataSnapshot& a);
     std::string checkDeterminism(const std::string& language, const std::string& code, int line);
     std::string checkOutputEntropy(const std::string& output, int line);
     std::string checkErrorDumps(const std::string& output, int line);
