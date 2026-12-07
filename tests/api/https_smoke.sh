@@ -40,7 +40,17 @@ W="$(mktemp -d 2>/dev/null || mktemp -d -t naab_https)"
 # tests/helpers/trust_setup.sh's isolate_trust_store does).
 export NAAB_TRUST_STORE_DIR="$W/no-trust-store"
 PID=""
-cleanup() { [ -n "$PID" ] && kill "$PID" 2>/dev/null; rm -rf "${W:?}"; }
+# Under Git Bash the server is a native process: MSYS's kill may not reach it,
+# so it is also stopped by its Windows process id where MSYS records one.
+cleanup() {
+    if [ -n "$PID" ]; then
+        if [ -r "/proc/$PID/winpid" ] && command -v taskkill >/dev/null 2>&1; then
+            taskkill //F //PID "$(cat "/proc/$PID/winpid")" >/dev/null 2>&1
+        fi
+        kill "$PID" 2>/dev/null
+    fi
+    rm -rf "${W:?}"
+}
 trap cleanup EXIT
 cd "$W" || exit 2
 
