@@ -120,6 +120,18 @@ struct StageDecl {
     int max_visits = 0;               // 0 = no cap of its own
     std::vector<std::string> requires_clauses;
     std::vector<std::string> ensures_clauses;
+    // Decision 33 (A266, Bundle 24 PR 6): after this stage's visit commits,
+    // the bool field `field` is recorded as a validation of agent stage
+    // `stage`'s handle, as agent.record_validation() records one; `detail` (a
+    // string field) and `evidence` (an int field) are optional. Each field is
+    // one this stage writes; `stage` is an agent stage other than this one.
+    struct Validates {
+        std::string stage;
+        std::string field;
+        std::string detail;
+        std::string evidence;
+    };
+    std::optional<Validates> validates;
 };
 
 struct ShapeDecl {

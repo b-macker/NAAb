@@ -166,7 +166,7 @@ std::optional<std::string> parseStage(const std::string& name, const json& j, St
                                       const std::string& where) {
     if (!j.is_object()) return where + " must be an object";
     static const std::set<std::string> kKeys = {"actor", "reads", "optional_reads", "writes", "next",
-                                                "max_visits", "requires", "ensures"};
+                                                "max_visits", "requires", "ensures", "validates"};
     for (auto it = j.begin(); it != j.end(); ++it) {
         if (isAnnotation(it.key())) continue;
         if (!kKeys.count(it.key())) return where + ": unknown key \"" + it.key() + "\"";
@@ -201,6 +201,29 @@ std::optional<std::string> parseStage(const std::string& name, const json& j, St
     }
     if (auto it = j.find("ensures"); it != j.end()) {
         if (auto e = stringList(*it, where + ".ensures", st.ensures_clauses, true)) return e;
+    }
+    if (auto it = j.find("validates"); it != j.end()) {
+        const std::string vw = where + ".validates";
+        if (!it->is_object()) return vw + " must be an object with \"stage\" and \"field\"";
+        static const std::set<std::string> kVKeys = {"stage", "field", "detail", "evidence"};
+        for (auto vi = it->begin(); vi != it->end(); ++vi) {
+            if (isAnnotation(vi.key())) continue;
+            if (!kVKeys.count(vi.key())) return vw + ": unknown key \"" + vi.key() + "\"";
+            if (!vi->is_string() || vi->get_ref<const std::string&>().empty())
+                return vw + "." + vi.key() + " must be a name";
+        }
+        auto name_of = [&](const char* k) {
+            auto f = it->find(k);
+            return f == it->end() ? std::string() : f->get<std::string>();
+        };
+        StageDecl::Validates v;
+        v.stage = name_of("stage");
+        v.field = name_of("field");
+        v.detail = name_of("detail");
+        v.evidence = name_of("evidence");
+        if (v.stage.empty() || v.field.empty())
+            return vw + " needs \"stage\" (the agent stage it judges) and \"field\" (a bool field this stage writes)";
+        st.validates = std::move(v);
     }
     return std::nullopt;
 }
@@ -589,6 +612,35 @@ std::vector<std::string> validateShape(
         }
     }
 
+    // --- what a stage validates (decision 33, A266) ---
+    for (const auto& st : sh.stages) {
+        if (!st.validates) continue;
+        const auto& v = *st.validates;
+        const std::string vw = where + ".stages." + st.name + ".validates";
+        const StageDecl* judged = sh.stage(v.stage);
+        if (!judged)
+            why.push_back(vw + ".stage names no stage: \"" + v.stage + "\"");
+        else if (judged->name == st.name)
+            why.push_back(vw + ".stage is this stage: a stage cannot validate its own output");
+        else if (judged->actor_kind != StageDecl::ActorKind::Agent)
+            why.push_back(vw + ".stage \"" + v.stage +
+                          "\" is not an agent stage: a validation is recorded on an agent's handle");
+        auto written_field = [&](const char* role, const std::string& f, ValueType t, const char* tname) {
+            if (f.empty()) return;
+            const FieldDecl* fd = sh.field(f);
+            if (!fd) {
+                why.push_back(vw + "." + role + " names an undeclared field: \"" + f + "\"");
+                return;
+            }
+            if (fd->spec.type != t) why.push_back(vw + "." + role + " \"" + f + "\" is not a " + tname + " field");
+            if (std::find(st.writes.begin(), st.writes.end(), f) == st.writes.end())
+                why.push_back(vw + "." + role + " \"" + f + "\" is not a field this stage writes");
+        };
+        written_field("field", v.field, ValueType::Bool, "bool");
+        written_field("detail", v.detail, ValueType::String, "string");
+        written_field("evidence", v.evidence, ValueType::Int, "int");
+    }
+
     // --- the clauses ---
     for (const auto& st : sh.stages) {
         const std::string sw = where + ".stages." + st.name;
@@ -872,11 +924,20 @@ json structureObject(const ShapeDecl& s) {
     j["fields"] = fields;
     json stages = json::array();
     for (const auto& st : s.stages) {
-        stages.push_back({{"name", st.name}, {"actor", actorLabel(st)}, {"reads", st.reads},
-                          {"optional_reads", st.optional_reads}, {"writes", st.writes},
-                          {"next", st.next}, {"max_visits", st.max_visits},
-                          {"requires", st.requires_clauses.size()},
-                          {"ensures", st.ensures_clauses.size()}});
+        json so = {{"name", st.name}, {"actor", actorLabel(st)}, {"reads", st.reads},
+                   {"optional_reads", st.optional_reads}, {"writes", st.writes},
+                   {"next", st.next}, {"max_visits", st.max_visits},
+                   {"requires", st.requires_clauses.size()},
+                   {"ensures", st.ensures_clauses.size()}};
+        // Only when declared, so a shape without one keeps its structure and
+        // fingerprint byte for byte.
+        if (st.validates) {
+            json v = {{"stage", st.validates->stage}, {"field", st.validates->field}};
+            if (!st.validates->detail.empty()) v["detail"] = st.validates->detail;
+            if (!st.validates->evidence.empty()) v["evidence"] = st.validates->evidence;
+            so["validates"] = v;
+        }
+        stages.push_back(so);
     }
     j["stages"] = stages;
     return j;
@@ -981,6 +1042,16 @@ std::optional<std::string> parseStructure(const std::string& text, ShapeDecl& ou
         } else {
             return std::string("a stage's actor is neither agent: nor fn:");
         }
+        if (auto vit = s.find("validates"); vit != s.end()) {
+            StageDecl::Validates v;
+            if (!vit->is_object() || !trailName(*vit, "stage", v.stage) || !trailName(*vit, "field", v.field))
+                return std::string("a stage's validates is not one a shape declares");
+            if (vit->contains("detail") && !trailName(*vit, "detail", v.detail))
+                return std::string("a stage's validates is not one a shape declares");
+            if (vit->contains("evidence") && !trailName(*vit, "evidence", v.evidence))
+                return std::string("a stage's validates is not one a shape declares");
+            st.validates = std::move(v);
+        }
         st.max_visits = static_cast<int>(max_visits);
         st.requires_clauses.assign(static_cast<size_t>(requires_n), "?");
         st.ensures_clauses.assign(static_cast<size_t>(ensures_n), "?");
@@ -1000,6 +1071,12 @@ std::optional<std::string> parseStructure(const std::string& text, ShapeDecl& ou
                 if (!field_names.count(f)) return std::string("a stage names a field the structure does not declare");
         for (const auto& w : st.writes)
             if (!writer.emplace(w, st.name).second) return std::string("a field has two writers");
+        if (st.validates) {
+            if (!stage_names.count(st.validates->stage)) return std::string("a stage validates no stage");
+            for (const auto* f : {&st.validates->field, &st.validates->detail, &st.validates->evidence})
+                if (!f->empty() && !field_names.count(*f))
+                    return std::string("a stage's validates names a field the structure does not declare");
+        }
     }
     for (const auto& f : sd.fields) {
         auto w = writer.find(f.name);
