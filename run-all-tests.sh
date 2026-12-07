@@ -3701,6 +3701,20 @@ else
     echo "  test_callback_throw.sh: not found, skipping"
 fi
 
+# A runtime's .exec() read as a statement raises when it fails, on both engines,
+# as an expression does (A276, Bundle 24 PR 6).
+STMTEXEC_SCRIPT="tests/vm/test_statement_exec_failure.sh"
+if [ -f "$STMTEXEC_SCRIPT" ]; then
+    if run_shell_test "$STMTEXEC_SCRIPT" 2>&1; then
+        echo "  test_statement_exec_failure.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_statement_exec_failure.sh")
+    fi
+else
+    echo "  test_statement_exec_failure.sh: not found, skipping"
+fi
+
 # VM: a <<javascript>> block inside an async fn runs on a QuickJS runtime of its own thread (A61).
 ASYNCJS_SCRIPT="tests/vm/test_async_javascript.sh"
 if [ -f "$ASYNCJS_SCRIPT" ]; then

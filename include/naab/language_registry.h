@@ -56,6 +56,18 @@ public:
     virtual bool runsInProcess() const { return false; }
 };
 
+// A276 (Bundle 24 PR 6). A runtime's `.exec()` whose text both engines read
+// as a statement (a prefix list: `if `, `for `, `let `, `def `, ...) runs
+// through execute(), which reports a failure only by returning false: the
+// subprocess executors catch the error themselves. Both engines ignored that
+// result, so a statement that failed returned null as if it had run, while the
+// same failure as an expression raised. They now raise this text instead.
+inline std::string statementExecFailure(const Executor& ex) {
+    const int code = ex.getLastExitCode();
+    return code != 0 ? "the statement did not run successfully (exit code " + std::to_string(code) + ")"
+                     : std::string("the statement did not run successfully");
+}
+
 // Language Registry - manages language-specific executors
 class LanguageRegistry {
 public:
