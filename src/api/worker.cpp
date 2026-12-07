@@ -4,6 +4,7 @@
 #ifndef _WIN32
 
 #include "worker.h"
+#include "naab/child_groups.h"
 
 #include <cerrno>
 #include <chrono>
@@ -146,6 +147,7 @@ WorkerResult runWorker(const std::string& self, const std::string& cwd,
             dup2(evp[1], 3);
         }
         sigaction(SIGPIPE, &dfl, nullptr);
+        naab::childgroups::restoreStartupSignals();   // A277: SIGXFSZ too
         execv(self_c, argv.data());
         _exit(127);
     }
