@@ -113,7 +113,7 @@ SEC='"version":"4.0","security":{"sandbox_level":"elevated"}'
 
 # run DIR CONFIG_BODY PROGRAM [FLAG] [MODE] -> OUT RC CFG_OK SECS D
 run() {
-    D="$T/$1"; mkdir -p "$D"; rm -f "$D"/M*
+    D="$T/$1"; mkdir -p "$D/o"; rm -f "$D"/M* "$D"/o/M*
     printf '{%s,"mode":"%s"%s}\n' "$SEC" "${5:-enforce}" "$2" > "$D/govern.json"
     CFG_OK=0; python3 -c 'import json,sys; json.load(sys.stdin)' < "$D/govern.json" && CFG_OK=1
     printf '%s\n' "$3" > "$D/p.naab"
@@ -123,16 +123,21 @@ run() {
     SECS=$((SECONDS - s))
 }
 has(){ grep -qF -- "$1" <<<"$OUT"; }
-mark(){ [ -e "$D/$1" ]; }
-show(){ echo "cfg=$CFG_OK rc=$RC secs=$SECS markers=[$(cd "$D" && ls M* 2>/dev/null | tr '\n' ' ')] out=$(tail -c 300 <<<"$OUT" | tr '\n' ' ')"; }
+# Every block writes its marker under o/: under Linux Landlock neither a
+# child (Bundle 24 PR 3) nor the confined embedded Python thread (PR 4,
+# decision 19) can create a file beside govern.json. The first program is
+# 35 bytes and 3 lines, the second 83 bytes and 7 lines: RE-04, RE-05 and
+# RE-07's limits sit between them.
+mark(){ [ -e "$D/$1" ] || [ -e "$D/o/$1" ]; }
+show(){ echo "cfg=$CFG_OK rc=$RC secs=$SECS markers=[$(cd "$D" && ls M* o/M* 2>/dev/null | tr '\n' ' ')] out=$(tail -c 300 <<<"$OUT" | tr '\n' ' ')"; }
 
 # ------------------------------------------------------------------
 echo "== codegen refusals go through the engine (A88)"
 # Two calls. The first writes M1, the second (longer, more lines) writes M2.
 CG='use codegen
 main {
-  try { let a = codegen.run("python", "open(\"M1\",\"w\").write(\"x\")\nx = 1\nx") } catch (e) { print("CAUGHT1") }
-  try { let b = codegen.run("python", "open(\"M2\",\"w\").write(\"x\")\n# a longer second program\n# with\n# more\n# lines\ny = 2\ny") } catch (e) { print("CAUGHT2") }
+  try { let a = codegen.run("python", "open(\"o/M1\",\"w\").write(\"x\")\nx = 1\nx") } catch (e) { print("CAUGHT1") }
+  try { let b = codegen.run("python", "open(\"o/M2\",\"w\").write(\"x\")\n# a longer second program\n# with\n# more\n# lines\ny = 2\ny") } catch (e) { print("CAUGHT2") }
   print("DONE")
 }'
 CG_OK=0
@@ -255,7 +260,7 @@ import time
 t = time.time()
 while time.time() - t < 3:
     pass
-open("M","w").write("x")
+open("o/M","w").write("x")
 1
 >>
   } catch (e) { print("CAUGHT") }
@@ -265,7 +270,7 @@ SH='main {
   try {
     let r = <<shell
 sleep 3
-touch M
+touch o/M
 echo hi
 >>
   } catch (e) { print("CAUGHT") }
@@ -283,7 +288,7 @@ n
 }'
 CGT='use codegen
 main {
-  try { let a = codegen.run("python", "import time\nt = time.time()\nwhile time.time() - t < 3:\n    pass\nopen(\"M\",\"w\").write(\"x\")\nx = 1\nx") } catch (e) { print("CAUGHT") }
+  try { let a = codegen.run("python", "import time\nt = time.time()\nwhile time.time() - t < 3:\n    pass\nopen(\"o/M\",\"w\").write(\"x\")\nx = 1\nx") } catch (e) { print("CAUGHT") }
   print("DONE")
 }'
 PB=',"limits":{"timeout":{"per_block":1}}'

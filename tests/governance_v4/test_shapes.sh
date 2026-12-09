@@ -69,6 +69,17 @@
 #   SH-22  taint: a stage message carrying an agent's reply meets an
 #          agent.send sink (22); the record an agent wrote is tainted (22r); a
 #          tainted input reaches generate's message (22i)
+#   SH-23  a stage's verdict is a validation of the agent stage it judges
+#          (decision 33, A266): each validate visit records on generate's
+#          handle (a fail, then a pass); SH-23s CDD's S22 fires on generate's
+#          next turn after the failure; SH-23d detail and evidence reach it;
+#          SH-23n a judged stage that has not run in this run gets nothing,
+#          and the visit says so; SH-23r replay reads the trail; SH-23c
+#          CONTROL: without validates nothing is recorded
+#   SH-24  the loader refuses a judged stage that is not an agent stage, a
+#          stage judging itself, a field that is not a bool this stage writes,
+#          a detail or evidence of the wrong type, an unknown or missing key;
+#          SH-24.0 the twins that load
 #   SH-04i allow_extra_fields: an undeclared key inside a dict input is dropped
 #   SH-12k an undeclared key in a reply is refused without its name being
 #          shown or recorded (F7: a refusal's message is in telemetry)
@@ -129,6 +140,14 @@
 #        closes its trail as "error")
 #   M31  PIPELINE_VISIT left out of eventClassTable()    -> GE-00 (test_guidance_efficacy.sh)
 #   M32  the undeclared key's name shown again           -> SH-12k
+# A266's mutants (Bundle 24 PR 6; observed 2026-12-07, 83 arms):
+#   V1  the verdict never recorded (applied = true)      -> SH-23 SH-23s SH-23d
+#   V2  a judged stage that has not run is recorded too  -> SH-23n
+#   V3  a stage may judge itself                         -> SH-24.2
+#   V4  a stage may judge an fn: stage                   -> SH-24.1
+#   V5  a validates field the stage does not write       -> SH-24.4
+#   V6  a validates field of any type                    -> SH-24.3 SH-24.6
+#   V7  the detail field never read                      -> SH-23d
 # ============================================================
 set -uo pipefail
 
@@ -587,6 +606,51 @@ else
     fail SH-13x "the absent level is not hard" "rc=$RC $(grep -E 'CAUGHT|AFTER' <<<"$OUT" | tr '\n' ' ')"
 fi
 
+# ---- SH-OA a reply output admissibility holds is refused (A265) ---------------------------
+# Output admissibility on, and a reply it cannot judge yet (the agent is in its
+# baseline window) is held: on_undetermined "quarantine". agent.send() returns
+# such a reply marked admissible=false; the shape used to write it into the
+# record and complete. Found converting examples/agent_harness (Bundle 23 PR 4).
+# oa_events: the dispositions OUTPUT_ADMISSIBILITY_EVAL recorded, in order.
+oa_events() {
+    [ -f "$D/tele.jsonl" ] || return 0
+    python3 -c '
+import json, sys
+out = []
+for l in sys.stdin.buffer:
+    try: e = json.loads(l)
+    except Exception: continue
+    if e.get("event_type") == "OUTPUT_ADMISSIBILITY_EVAL": out.append(e.get("disposition", "?"))
+sys.stdout.buffer.write(",".join(out).encode("ascii", "replace"))' < "$D/tele.jsonl"
+}
+oa_extra() {  # $1 = on_undetermined
+    printf '{"context_drift": {"enabled": true}, "behavioral_sequences": {"enabled": true}, "circuit_breaker": {"enabled": true, "output_admissibility": {"enabled": true, "action": "quarantine", "on_undetermined": "%s"}}}' "$1"
+}
+OA_FX="{\"routes\": {\"ROLE-GEN\": {\"responses\": [$GOOD_GEN]}, \"ROLE-PUB\": {\"responses\": [$PUB_OK]}}}"
+EXTRA="$(oa_extra pass)" arm shoac "$OA_FX"
+if [ "$RC" = 0 ] && [ "$(line STATUS)" = completed ] && [ "$(called pub)" = 1 ] && \
+   grep -q '^admitted,admitted' <<<"$(oa_events)"; then
+    pass SH-OAc "control: output admissibility on, every reply admitted -- the run completes"
+else
+    fail SH-OAc "the control did not complete with admissibility on" "rc=$RC status=$(line STATUS) oa=$(oa_events)"
+fi
+EXTRA="$(oa_extra quarantine)" arm shoa "$OA_FX"
+if [ "$RC" = 3 ] && grep -q "output admissibility held the agent's reply" <<<"$OUT" && \
+   [ "$(called gen)" = 1 ] && [ "$(called pub)" = 0 ] && grep -q '^quarantined' <<<"$(oa_events)" && \
+   grep -qx 'shapes.pipe.output' <<<"$(rules)"; then
+    pass SH-OA "a held reply is refused (hard: exit 3); publish is never called"
+else
+    fail SH-OA "a reply output admissibility held was not refused" "rc=$RC gen=$(called gen) pub=$(called pub) oa=$(oa_events) $(grep -E 'STATUS|RECORD' <<<"$OUT" | tr '\n' ' ')"
+fi
+SHAPES="${BASE_SHAPES/\"level\": \"hard\"/\"level\": \"advisory\"}" EXTRA="$(oa_extra quarantine)" arm shoaa "$OA_FX" "$RUN_TESTS
+$CATCH_DRIVER"
+if [ "$RC" = 0 ] && [ "$(line STATUS)" = refused ] && ! grep -q '"code"' <<<"$(line RECORD)" && \
+   [ "$(called pub)" = 0 ] && grep -q '^quarantined' <<<"$(oa_events)"; then
+    pass SH-OAa "advisory: the run returns refused and the held reply never entered the record"
+else
+    fail SH-OAa "the held reply entered the record" "rc=$RC status=$(line STATUS) record=$(line RECORD) oa=$(oa_events)"
+fi
+
 # ---- SH-14 no VM ---------------------------------------------------------------------
 MODE=audit arm sh14 "{\"routes\": {\"ROLE-GEN\": {\"responses\": [$GOOD_GEN]}, \"ROLE-PUB\": {\"responses\": [$PUB_OK]}}}" "" --tree-walk
 # Under audit an AUDIT line carries a refusal's first line only (A83), so the
@@ -924,6 +988,16 @@ PY
     else
         fail SH-T "the template's example shape does not run as documented" "same=$same rc=$RC $(head -c 300 <<<"$OUT")"
     fi
+    # A264: the nested-key check knew shapes.level and shapes.exclusive_actors
+    # only, so every shape NAME was reported as a setting with no effect -- on
+    # the shipped example, while its shape ran. SH-10's unknown-key arms are the
+    # other half: a typo INSIDE a shape is still refused at load.
+    if [ "$RC" = 0 ] && grep -q '^status: completed' <<<"$OUT" && \
+       ! grep -q 'is not a setting the engine reads' <<<"$OUT"; then
+        pass SH-Tw "the example's shape is not reported as a setting with no effect (A264)"
+    else
+        fail SH-Tw "a shape that ran was reported as a setting with no effect" "$(grep -m2 'is not a setting' <<<"$OUT")"
+    fi
 else
     unm SH-T "the stub did not start"
 fi
@@ -1023,5 +1097,132 @@ for k in allow_extra_fields:false inject_prompt:true invalidate_downstream:true;
     if [ "$ok" = y ]; then pass "SH-D.$key" "$key: $val explicit behaves as absent"
     else fail "SH-D.$key" "$key: $val explicit differs from absent" "rc=$RC"; fi
 done
+
+
+# ---- SH-23 a stage's verdict is a validation of the agent stage it judges (A266, decision 33)
+VAL_CDD='{"context_drift": {"enabled": true, "check_interval_turns": 1}, "behavioral_sequences": {"enabled": true}}'
+# vshape STAGE VALIDATES_JSON [BASE]: the base shape with one stage's validates set.
+vshape() {
+    B="${3:-$BASE_SHAPES}" python3 -c '
+import json, os, sys
+s = json.loads(os.environ["B"])
+s["pipe"]["stages"][sys.argv[1]]["validates"] = json.loads(sys.argv[2])
+print(json.dumps(s))' "$1" "$2" | tr -d '\r'
+}
+vrecs() {  # VALIDATION_RECORDED rows: "config passed evidence keywords"
+    [ -f "$D/tele.jsonl" ] || return 0
+    python3 -c '
+import json, sys
+for l in sys.stdin.buffer:
+    try: e = json.loads(l)
+    except Exception: continue
+    if e.get("event_type") == "VALIDATION_RECORDED":
+        print(e.get("config_name"), e.get("passed"), e.get("evidence_count"), e.get("detail_keywords"))' < "$D/tele.jsonl" | tr -d '\r'
+}
+visit_validates() {  # the validates field of each PIPELINE_VISIT of STAGE
+    python3 -c '
+import json, sys
+for l in sys.stdin.buffer:
+    try: e = json.loads(l)
+    except Exception: continue
+    if e.get("event_type") == "PIPELINE_VISIT" and e.get("stage") == sys.argv[1]:
+        print(e.get("validates", "-"))' "$1" < "$D/tele.jsonl" | tr -d '\r'
+}
+VAL_SHAPES=$(vshape validate '{"stage": "generate", "field": "passed"}')
+RETRY_FX="{\"routes\": {\"ROLE-GEN\": {\"responses\": [$BAD_GEN, $GOOD_GEN]}, \"ROLE-PUB\": {\"responses\": [$PUB_OK]}}}"
+
+EXTRA="$VAL_CDD" SHAPES="$BASE_SHAPES" arm sh23c "$RETRY_FX"
+c_status=$(line STATUS); c_v=$(vrecs | grep -c . || true)
+EXTRA="$VAL_CDD" SHAPES="$VAL_SHAPES" arm sh23 "$RETRY_FX"
+v=$(vrecs); rows=$(cdd_rows)
+if [ "$c_status" = completed ] && [ "$c_v" = 0 ]; then
+    pass SH-23c "CONTROL: without validates the same run records no validation (A266 as found)"
+else fail SH-23c "the control run" "status=$c_status validations=$c_v"; fi
+if [ "$(line STATUS)" = completed ] && [ "$(line TRAIL)" = "generate,validate,generate,validate,publish" ] && \
+   [ "$v" = "gen false -1 0
+gen true -1 0" ] && [ "$(visit_validates validate | grep -c '"recorded":true')" = 2 ]; then
+    pass SH-23 "each validate visit records its verdict on generate's handle: a fail, then a pass (VALIDATION_RECORDED)"
+else
+    fail SH-23 "the stage's verdict did not reach the agent it judges" "status=$(line STATUS) trail=$(line TRAIL) v=$(tr '\n' ';' <<<"$v") $(grep -m1 -i error <<<"$OUT")"
+fi
+# S22 (validation_outcome) charges the failure on gen's next analysed turn.
+if grep -q "validation_outcome" <<<"$(sed -n 2p <<<"$rows")" && ! grep -q "validation_outcome" <<<"$(sed -n 1p <<<"$rows")"; then
+    pass SH-23s "CDD's S22 fires on generate's turn after the failed validation, and not before it"
+else
+    fail SH-23s "S22 did not fire on the turn after the failure" "rows=$(tr '\n' ';' <<<"$rows")"
+fi
+# The trail re-derives with validates in its structure.
+if [ -x "$NAAB_GOV" ]; then
+    rp=$("$NAAB_GOV" replay "$D/tele.jsonl" --json 2>&1); rp_rc=$?
+    if [ "$rp_rc" != 1 ] && ! grep -q '"DIVERGED"' <<<"$rp" && grep -q '"shape"' <<<"$rp"; then
+        pass SH-23r "naab-gov replay reads a trail whose structure holds validates, and nothing diverges"
+    else fail SH-23r "replay diverged on a validates trail" "rc=$rp_rc $(grep -m3 -i diverg <<<"$rp")"; fi
+else unm SH-23r "naab-gov not built"; fi
+
+# Detail and evidence pass through.
+D_SHAPES=$(B="$BASE_SHAPES" python3 -c '
+import json, os
+s = json.loads(os.environ["B"])
+p = s["pipe"]
+p["fields"]["summary"] = {"type": "string"}
+p["fields"]["count"] = {"type": "int"}
+p["stages"]["validate"]["writes"] = ["passed", "errors", "summary", "count"]
+p["stages"]["validate"]["validates"] = {"stage": "generate", "field": "passed", "detail": "summary", "evidence": "count"}
+print(json.dumps(s))' | tr -d '\r')
+RUN_TESTS_D='fn run_tests(r) {
+    if (r["code"].contains("GOOD")) {
+        return {"passed": true, "errors": [], "summary": "", "count": 4}
+    }
+    return {"passed": false, "errors": ["bad"], "summary": "parser rejects empty input tokens", "count": 3}
+}'
+EXTRA="$VAL_CDD" SHAPES="$D_SHAPES" arm sh23d "$RETRY_FX" "$RUN_TESTS_D
+$DRIVER"
+v=$(vrecs)
+if [ "$(line STATUS)" = completed ] && [ "$(sed -n 1p <<<"$v" | awk '{print $1, $2, $3}')" = "gen false 3" ] && \
+   [ "$(sed -n 1p <<<"$v" | awk '{print ($4 > 0)}')" = 1 ] && [ "$(sed -n 2p <<<"$v")" = "gen true 4 0" ]; then
+    pass SH-23d "detail and evidence reach the validation (the failure's keywords, evidence 3 then 4)"
+else
+    fail SH-23d "detail or evidence did not reach the validation" "status=$(line STATUS) v=$(tr '\n' ';' <<<"$v") $(grep -m1 -i error <<<"$OUT")"
+fi
+
+# A stage judging one that has not run in this run records nothing.
+N_SHAPES=$(vshape validate '{"stage": "publish", "field": "passed"}')
+EXTRA="$VAL_CDD" SHAPES="$N_SHAPES" arm sh23n "{\"routes\": {\"ROLE-GEN\": {\"responses\": [$GOOD_GEN]}, \"ROLE-PUB\": {\"responses\": [$PUB_OK]}}}"
+if [ "$(line STATUS)" = completed ] && [ -z "$(vrecs)" ] && \
+   grep -q '"recorded":false' <<<"$(visit_validates validate)" && grep -q 'has not run in this run' <<<"$(visit_validates validate)"; then
+    pass SH-23n "a verdict on a stage that has not run in this run is not recorded, and the visit says so"
+else
+    fail SH-23n "a verdict was recorded for a stage that had not run" "status=$(line STATUS) v=$(vrecs | tr '\n' ';') vis=$(visit_validates validate | tr '\n' ';')"
+fi
+
+# ---- SH-24 what the loader refuses in validates (each beside a twin that loads)
+load_case sh24_twin "$VAL_SHAPES"; t1=$RC
+load_case sh24_twin2 "$(vshape publish '{"stage": "generate", "field": "published"}')"; t2=$RC
+if [ "$t1" = 0 ] && grep -q '^LOADED' <<<"$OUT" && [ "$t2" = 0 ]; then
+    pass SH-24.0 "CONTROL: validate judging generate loads, and so does an agent stage judging another"
+    n=0
+    while IFS='|' read -r what stage val; do
+        n=$((n+1))
+        load_case "sh24_$n" "$(vshape "$stage" "$val")"
+        if [ "$RC" = 4 ] && ! grep -q '^LOADED' <<<"$OUT" && grep -q 'validates' <<<"$OUT"; then
+            pass "SH-24.$n" "refused at load: $what"
+        else
+            fail "SH-24.$n" "loaded: $what" "rc=$RC $(grep -m1 -i 'error\|validates' <<<"$OUT")"
+        fi
+    done <<'CASES'
+a judged stage that is not an agent stage|publish|{"stage": "validate", "field": "published"}
+a stage that judges itself|publish|{"stage": "publish", "field": "published"}
+a field that is not a bool|validate|{"stage": "generate", "field": "errors"}
+a field this stage does not write|validate|{"stage": "generate", "field": "published"}
+a judged stage that does not exist|validate|{"stage": "nostage", "field": "passed"}
+a detail that is not a string field|validate|{"stage": "generate", "field": "passed", "detail": "passed"}
+an evidence that is not an int field|validate|{"stage": "generate", "field": "passed", "evidence": "code"}
+an unknown key|validate|{"stage": "generate", "field": "passed", "weight": "x"}
+no field|validate|{"stage": "generate"}
+not an object|validate|"generate"
+CASES
+else
+    fail SH-24.0 "the validates twins do not load; the refusals cannot be read" "rc=$t1/$t2 $(grep -m1 -i error <<<"$OUT")"
+fi
 
 finish

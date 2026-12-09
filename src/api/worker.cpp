@@ -4,6 +4,7 @@
 #ifndef _WIN32
 
 #include "worker.h"
+#include "naab/child_groups.h"
 
 #include <cerrno>
 #include <chrono>
@@ -109,6 +110,9 @@ WorkerResult runWorker(const std::string& self, const std::string& cwd,
     std::vector<std::string> argv_s;
     argv_s.push_back(self);
     argv_s.push_back("run");
+    // Decision 29: the program's children stay in this worker's group, which
+    // this function kills on cancel, on the deadline and after every exit.
+    argv_s.push_back("--server-worker");
     for (const auto& a : args) argv_s.push_back(a);
     std::vector<char*> argv;
     for (auto& a : argv_s) argv.push_back(const_cast<char*>(a.c_str()));
@@ -143,6 +147,7 @@ WorkerResult runWorker(const std::string& self, const std::string& cwd,
             dup2(evp[1], 3);
         }
         sigaction(SIGPIPE, &dfl, nullptr);
+        naab::childgroups::restoreStartupSignals();   // A277: SIGXFSZ too
         execv(self_c, argv.data());
         _exit(127);
     }

@@ -27,11 +27,19 @@
 #   PM-02  the measured map equals the committed baseline. Weaker cells are
 #          regressions; stronger ones mean the committed map is out of date.
 #          Cells this platform cannot measure (toolchain absent) are skipped
-#          and counted.
-#   PM-03  the instrument can report every verdict: the measurement holds at
-#          least one CONTAINED, one TEXT-ONLY and one OPEN cell. A probe that
-#          collapsed to one answer would otherwise pass PM-02 only while the
-#          baseline happened to agree.
+#          and counted. The baseline is measured where naab-lang confines its
+#          children with Linux Landlock ABI 4+ (Bundle 24 PR 3); on a machine
+#          that reports less, the map is a different map and PM-02 reads
+#          UNMEASURABLE rather than comparing it.
+#   PM-03  the instrument can report every verdict: CONTAINED and TEXT-ONLY
+#          from the measurement, OPEN from a small measurement of the same
+#          columns WITHOUT Landlock (tools/oscage/no_landlock.py): with
+#          Landlock no cell of this map stays OPEN. A probe that collapsed to
+#          one answer would otherwise pass PM-02 only while the baseline
+#          happened to agree.
+#   PM-03L the matched control for Landlock's cells: in that subset (shell,
+#          php and go at elevated/shell) every cell OPEN without Landlock is
+#          CONTAINED with it, and at least one is OPEN without it.
 #   PM-04  CONTROL: the comparator reports planted changes in BOTH directions
 #          (a CONTAINED cell rewritten OPEN reads as STRONGER, a TEXT-ONLY cell
 #          rewritten CONTAINED as WEAKER), exactly that cell, and exits non-zero.
@@ -50,8 +58,9 @@
 #          failed on; PM-08c: it skips one this platform cannot measure
 #
 # The baseline has a root and a nonroot section: RLIMIT_NPROC does not bind
-# root, so the same build contains less when run as root (3 cells differ as of 2026-10-09: go read/write/net at standard/shell);
-# the section follows the uid.
+# root, so the same build contains less when run as root (3 cells differed as
+# of 2026-10-09: go read/write/net at standard/shell, before Landlock); the
+# section follows the uid.
 #
 # Linux only: the containment being mapped (rlimits, fork/exec gating) is the
 # POSIX implementation, and the baseline was measured there.
@@ -84,10 +93,15 @@ fi
 
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
+source "$SCRIPT_DIR/../helpers/landlock.sh"
+LL_ABI="$(ll_abi "$NAAB")"
 JOBS="$(nproc 2>/dev/null || echo 4)"
 # The baseline has a section per privilege (RLIMIT_NPROC does not bind root);
 # protmap.py picks it from the effective uid the same way.
 if [ "$(id -u)" = 0 ]; then PROFILE=root; else PROFILE=nonroot; fi
+# Printed before any arm: CI's root step (A253) reads it to know the root
+# section was the one compared, whether PM-02 then passes or not.
+echo "  baseline section: $PROFILE (euid $(id -u))"
 
 # One measurement; every arm below reads it.
 mout="$(python3 "$TOOL" --naab "$NAAB" --jobs "$JOBS" --json "$W/cells.json" 2>&1)"; mrc=$?
@@ -147,18 +161,59 @@ fi
 # --- PM-02 ---
 cout="$(python3 "$TOOL" --cells "$W/cells.json" --baseline "$BASE" 2>&1)"; crc=$?
 summary="$(printf '%s\n' "$cout" | grep '^BASELINE' || true)"
-if [ $crc -eq 0 ] && [ -n "$summary" ]; then
+if [ -z "$LL_ABI" ] || [ "$LL_ABI" -lt 4 ]; then
+    skip PM-02 "UNMEASURABLE: the baseline is the map with Landlock ABI 4+ confining children; naab-lang reports ${LL_ABI:+ABI }${LL_ABI:-no Landlock} here"
+elif [ $crc -eq 0 ] && [ -n "$summary" ]; then
     ok PM-02 "map equals the committed $PROFILE baseline: ${summary#BASELINE }"
 else
     bad PM-02 "map differs from tools/protmap/baseline.json (regenerate it AND docs/protection-map.md if the change is intended)" \
         "$(printf '%s\n' "$cout" | grep -E '^(DIFF|EVIDENCE|BASELINE)')"
 fi
 
+# --- PM-03L: the same columns without Landlock (the matched control) ---
+NL_KINDS=""
+if ll_control_usable "$NAAB"; then
+    mkdir -p "$W/nl"
+    printf '#!/bin/sh\nexec python3 "%s" "%s" "$@"\n' "$LL_NOLL" "$NAAB" > "$W/nl/naab-lang"
+    chmod +x "$W/nl/naab-lang"; ln -s "$GOV" "$W/nl/naab-gov"
+    nout="$(python3 "$TOOL" --naab "$W/nl/naab-lang" --langs shell,php,go --levels elevated/shell \
+            --jobs "$JOBS" --json "$W/cells_nl.json" 2>&1)"; nrc=$?
+    if [ $nrc -ne 0 ] || [ ! -s "$W/cells_nl.json" ]; then
+        bad PM-03L "the no-Landlock measurement did not complete (exit $nrc)" "$nout"
+    else
+        l3="$(python3 - "$W/cells.json" "$W/cells_nl.json" <<'EOF'
+import json, sys
+ll = json.load(open(sys.argv[1]))
+nl = json.load(open(sys.argv[2]))
+opened = [k for k, v in nl.items() if v["verdict"] == "OPEN"]
+wrong = [k + " (" + ll.get(k, {}).get("verdict", "absent") + ")"
+         for k in opened if ll.get(k, {}).get("verdict") != "CONTAINED"]
+print(" ".join(sorted({v["verdict"] for v in nl.values()})))
+print(len(opened))
+print(" ".join(wrong))
+EOF
+)"
+        NL_KINDS="$(sed -n 1p <<<"$l3")"; n_open="$(sed -n 2p <<<"$l3")"; wrong="$(sed -n 3p <<<"$l3")"
+        if [ -z "$LL_ABI" ] || [ "$LL_ABI" -lt 4 ]; then
+            skip PM-03L "UNMEASURABLE: no Landlock ABI 4+ here, so there is nothing to compare the control with"
+        elif [ "${n_open:-0}" -lt 1 ]; then
+            bad PM-03L "without Landlock no cell of shell/php/go at elevated/shell read OPEN -- the control shows nothing"
+        elif [ -n "$wrong" ]; then
+            bad PM-03L "cells OPEN without Landlock are not CONTAINED with it: $wrong"
+        else
+            ok PM-03L "all $n_open cells OPEN without Landlock (shell/php/go, elevated/shell) are CONTAINED with it"
+        fi
+    fi
+else
+    skip PM-03L "UNMEASURABLE: tools/oscage/no_landlock.py cannot remove Landlock for naab-lang here"
+fi
+
 # --- PM-03 ---
 kinds="$(python3 -c "
 import json,sys
 c=json.load(open(sys.argv[1]))
-print(' '.join(sorted({v['verdict'] for v in c.values()})))" "$W/cells.json")"
+print(' '.join(sorted({v['verdict'] for v in c.values()})))" "$W/cells.json") $NL_KINDS"
+kinds="$(tr ' ' '\n' <<<"$kinds" | sed '/^$/d' | sort -u | tr '\n' ' ')"
 miss=""
 for v in CONTAINED TEXT-ONLY OPEN; do
     case " $kinds " in *" $v "*) ;; *) miss="$miss $v" ;; esac

@@ -637,6 +637,8 @@ for dir in "${TEST_DIRS[@]}"; do
         # Exclude runtime-boundary-demo (requires run.sh for govern.json setup)
         # Exclude agent_harness (requires run.sh to start the agent stub; its
         #   behaviour is covered by tests/governance_v4/test_agent_harness_example.sh)
+        # Exclude agent_harness_shape (the same, run as a pipeline shape; covered
+        #   by tests/governance_v4/test_agent_harness_shape.sh)
         # Exclude quickstart (exits 3 by design: the README's hero, refused before
         #   it sends; tests/self-audit/test_readme_claims.sh RC-02 runs it with a
         #   stub model and a control that does send)
@@ -649,6 +651,7 @@ for dir in "${TEST_DIRS[@]}"; do
             -not -path "*/governed_codegen_py/*" \
             -not -path "*/runtime-boundary-demo/*" \
             -not -path "*/agent_harness/*" \
+            -not -path "*/agent_harness_shape/*" \
             -not -path "*/quickstart/*" \
             -print0 | sort -z)
     else
@@ -966,6 +969,20 @@ if [ -f "$TIMEOUTCFG_SCRIPT" ]; then
     fi
 else
     echo "  test_timeout_config.sh: not found, skipping"
+fi
+
+# naab-lang fmt writes the same program or leaves the file alone (A247). It
+# was the formatter's only test and was registered nowhere.
+FMT_SCRIPT="tests/formatter/idempotence_test.sh"
+if [ -f "$FMT_SCRIPT" ]; then
+    if run_shell_test "$FMT_SCRIPT" 2>&1; then
+        echo "  idempotence_test.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("idempotence_test.sh")
+    fi
+else
+    echo "  idempotence_test.sh: not found, skipping"
 fi
 
 # Run options work before the file name as well as after it (A70(a)).
@@ -3684,6 +3701,34 @@ else
     echo "  test_callback_throw.sh: not found, skipping"
 fi
 
+# A runtime's .exec() read as a statement raises when it fails, on both engines,
+# as an expression does (A276, Bundle 24 PR 6).
+STMTEXEC_SCRIPT="tests/vm/test_statement_exec_failure.sh"
+if [ -f "$STMTEXEC_SCRIPT" ]; then
+    if run_shell_test "$STMTEXEC_SCRIPT" 2>&1; then
+        echo "  test_statement_exec_failure.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_statement_exec_failure.sh")
+    fi
+else
+    echo "  test_statement_exec_failure.sh: not found, skipping"
+fi
+
+# Embedded Python blocks run one at a time, so concurrent async fns cannot
+# overwrite each other's bound variables (A273, decision 32, Bundle 24 PR 6).
+PYTURNS_SCRIPT="tests/vm/test_python_block_turns.sh"
+if [ -f "$PYTURNS_SCRIPT" ]; then
+    if run_shell_test "$PYTURNS_SCRIPT" 2>&1; then
+        echo "  test_python_block_turns.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_python_block_turns.sh")
+    fi
+else
+    echo "  test_python_block_turns.sh: not found, skipping"
+fi
+
 # VM: a <<javascript>> block inside an async fn runs on a QuickJS runtime of its own thread (A61).
 ASYNCJS_SCRIPT="tests/vm/test_async_javascript.sh"
 if [ -f "$ASYNCJS_SCRIPT" ]; then
@@ -5837,6 +5882,55 @@ if [ -f "$OSCAGE_SCRIPT" ]; then
     fi
 else
     echo "  test_oscage_probe.sh: not found, skipping"
+fi
+
+OSCONFINE_SCRIPT="tests/security/test_os_confinement.sh"
+if [ -f "$OSCONFINE_SCRIPT" ]; then
+    # Bundle 24 PR 3: the program's child processes are confined by Linux
+    # Landlock. Every arm runs beside a matched control under
+    # tools/oscage/no_landlock.py, which removes Landlock; a kernel without
+    # Landlock prints UNMEASURABLE and exits 0. Only a FAIL exits 1.
+    if run_shell_test "$OSCONFINE_SCRIPT" 2>&1; then
+        echo "  test_os_confinement.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_os_confinement.sh")
+    fi
+else
+    echo "  test_os_confinement.sh: not found, skipping"
+fi
+
+PYCONF_SCRIPT="tests/security/test_python_confinement.sh"
+if [ -f "$PYCONF_SCRIPT" ]; then
+    # Bundle 24 PR 4: embedded Python runs on a Landlock-confined thread under
+    # enforce. Every Landlock arm runs beside a control under
+    # tools/oscage/no_landlock.py; a kernel without Landlock prints
+    # UNMEASURABLE for that side and exits 0. Only a FAIL exits 1.
+    if run_shell_test "$PYCONF_SCRIPT" 2>&1; then
+        echo "  test_python_confinement.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_python_confinement.sh")
+    fi
+else
+    echo "  test_python_confinement.sh: not found, skipping"
+fi
+
+CHGROUPS_SCRIPT="tests/security/test_child_process_groups.sh"
+if [ -f "$CHGROUPS_SCRIPT" ]; then
+    # Bundle 24 PR 5 (A251, decisions 5 and 28-30): each child the program
+    # starts leads a process group; a block's time limit and SIGINT/SIGTERM/
+    # SIGHUP to naab-lang kill the group. Each "stopped" arm reads a marker the
+    # child's own child would write, 4.5 s after the run, beside a left-alone
+    # control. Not Linux: UNMEASURABLE, exit 0. Only a FAIL exits 1.
+    if run_shell_test "$CHGROUPS_SCRIPT" 2>&1; then
+        echo "  test_child_process_groups.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_child_process_groups.sh")
+    fi
+else
+    echo "  test_child_process_groups.sh: not found, skipping"
 fi
 
 SDROP_SCRIPT="tests/security/test_setting_drop_compiled_out.sh"

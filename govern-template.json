@@ -1969,9 +1969,10 @@
     "gc_stats": false
   },
 
-  "_comment_security": "Security posture. CLI flags (--sandbox-level, --allow-network, --strict-types) override when present.",
+  "_comment_security": "Security posture. CLI flags (--sandbox-level, --allow-network, --strict-types) override when present. os_confinement (Linux Landlock, Bundle 24): under mode enforce, a polyglot block that runs as a separate process (shell, php, ruby, node, typescript, go, rust, C++, C#, nim, zig), process.run's commands and embedded Python blocks (on a thread of their own) are confined by the operating system to what the program itself may touch -- capabilities.filesystem's mode, allowed_paths and blocked_paths, the files governance protects, an agent role's and a capability manifest's paths -- plus what their runtime needs to start (the system directories read-only). With network off, their TCP is refused too. 'auto' (the default) confines where the kernel has Landlock and warns where it does not; 'required' refuses to start a run that could reach such a block unconfined. A block or child that cannot be confined is not run: refused at detect under 'auto' (catchable, recorded), at hard under 'required'. Any other value refuses the config. A directory with a protected file in or below it (the project root holds govern.json) cannot have new files created in it by such a block; its subdirectories without one can, and the load line names each such directory. Not covered: UDP, network host lists, chmod and other metadata calls, a hard link made before the run, and NAAb's own process outside a Python block.",
   "security": {
     "sandbox_level": "unrestricted",
+    "os_confinement": "auto",
     "allow_network": false,
     "strict_types": false
   },

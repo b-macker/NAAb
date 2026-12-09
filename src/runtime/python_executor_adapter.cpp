@@ -3,6 +3,7 @@
 
 #include "naab/interpreter.h"  // Phase 2.3: MUST be first for Value definition
 #include "naab/python_executor_adapter.h"
+#include "naab/governance.h"
 #include <fmt/core.h>
 
 namespace naab {
@@ -19,6 +20,8 @@ bool PyExecutorAdapter::execute(const std::string& code) {
     try {
         executor_->execute(code);
         return true;
+    } catch (const governance::GovernanceHardError&) {
+        throw;  // decision 25: a HARD refusal stays one (not a catchable error)
     } catch (const std::exception& e) {
         std::string error_msg = std::string("Python execution error: ") + e.what();
         throw std::runtime_error(error_msg);
@@ -32,6 +35,8 @@ interpreter::NaabVal PyExecutorAdapter::executeWithReturn(
     try {
         auto result = executor_->executeWithReturn(code);
         return result;
+    } catch (const governance::GovernanceHardError&) {
+        throw;  // decision 25: a HARD refusal stays one (not a catchable error)
     } catch (const std::exception& e) {
         std::string error_msg = e.what();
         fmt::print("[PY ADAPTER ERROR] {}\n", error_msg);
@@ -115,6 +120,7 @@ std::string PyExecutorAdapter::getCapturedOutput() {
 // prints it, so lockfiles written before this change compare unchanged when
 // the two interpreters agree.
 std::string PyExecutorAdapter::getRuntimeVersion() const {
+    std::lock_guard<std::mutex> lock(version_mutex_);
     if (!cached_version_.empty()) return cached_version_;
     std::string v = python_c_version();
     v = v.substr(0, v.find(' '));

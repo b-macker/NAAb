@@ -1,0 +1,430 @@
+// agent_harness_shape -- agent_harness's audit pipeline, run by the engine as
+// the shape "Audit" that govern.json declares (Bundle 23).
+//
+// Built AFTER govern.json was written and signed, and shaped by it, like
+// agent_harness. The difference is who runs the pipeline. In agent_harness
+// this program called each agent, parsed each reply, verified each step and
+// recorded the result; here it makes ONE call, agent.run_shape("Audit", inputs),
+// and the engine runs the stages:
+//
+//   static (fn) -> plan (planner) -> advance (fn) -> work (worker, tools)
+//        -> verify (fn) -> advance ... -> review_a (critic_a) -> review_b
+//        (critic_b) -> tally (fn) -> adjudicate (judge)
+//
+// The engine holds the record. A field is written only from the validated
+// output of the stage that owns it (the verdict on a step only by
+// stage_verify, from the claims the worker wrote), the plan is not reached
+// unless the fixture agrees, every plan step is worked and then verified in
+// order, and the critics are reached only once every step has a result. The
+// program cannot create or drive the five agents (shapes.exclusive_actors).
+// Each step's verdict is also recorded on the worker's handle as a validation
+// (stage verify's "validates", A266), as agent_harness records it with
+// agent.record_validation(); a step passes only when it claims nothing the
+// ground truth lacks and misses no planted defect in the files its goal names
+// (A268).
+//
+// What stays the program's: the inputs (task, ground truth, sources), the
+// code of each fn: actor (a shape enforces the process, not the quality of a
+// verifier -- the golden tests in govern.json hold verify_claims to its job),
+// the tools, and everything after the run (summary and report).
+//
+// ONE file, as in agent_harness: function-body checks are skipped for code
+// loaded as a module, and a shape's fn: actor must be a function of the entry
+// program anyway.
+
+use agent
+use file
+use json
+use orchestra
+use regex
+use string
+use array
+
+// ---------------------------------------------------------------- tools ----
+// Called by the model inside the worker's tool loop, during stage "work".
+// Read-only by policy; they run under run_audit's capability entry.
+
+fn list_files() {
+    let names = file.list_dir("workspace")
+    return {"files": names, "count": names.length()}
+}
+fn read_file(path) {
+    // The model chooses `path`; confine it to plain names in the workspace.
+    // capabilities.filesystem.allowed_paths is the backstop, not the first line.
+    if !regex.matches(path, "^[A-Za-z0-9_.-]+$") || string.starts_with(path, ".") {
+        return {"error": "path must be a file name inside the workspace", "path": path}
+    }
+    let full = "workspace/" + path
+    if !file.exists(full) {
+        return {"error": "no such file", "path": path}
+    }
+    let lines = string.split(file.read(full), "\n")
+    let numbered = ""
+    let i = 0
+    while i < lines.length() {
+        numbered = numbered + string(i + 1) + ": " + lines.get(i) + "\n"
+        i = i + 1
+    }
+    return {"path": path, "content": numbered}
+}
+// --------------------------------------------------------------- inputs ----
+
+fn load_json(path) {
+    return json.parse(file.read(path))
+}
+fn load_sources(truth) {
+    // Contents of every Python file the ground truth names, keyed by name.
+    let sources = {}
+    let names = truth.get("files")
+    let i = 0
+    while i < names.length() {
+        let name = names.get(i)
+        if string.ends_with(name, ".py") {
+            sources[name] = file.read("workspace/" + name)
+        }
+        i = i + 1
+    }
+    return sources
+}
+// --------------------------------------------------------------- static ----
+// A second, mechanical ground truth, checked by stage "static" before any
+// model runs (stage "plan" requires fixture_agree).
+
+fn analyze_sources(sources) {
+    let found = <<python[sources]
+import ast
+import json
+findings = []
+for name in sorted(sources):
+    tree = ast.parse(sources[name])
+    in_with = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.With):
+            for item in node.items:
+                in_with.add(id(item.context_expr))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)):
+            d = node.right
+            if isinstance(d, ast.Call) and isinstance(d.func, ast.Name) and d.func.id == "len":
+                findings.append({"file": name, "line": node.lineno, "kind": "division_by_zero"})
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            fn_name = node.func.id
+            if fn_name == "range" and len(node.args) == 2:
+                lo, hi = node.args
+                if isinstance(lo, ast.Constant) and lo.value == 1 and isinstance(hi, ast.Call) \
+                        and isinstance(hi.func, ast.Name) and hi.func.id == "len":
+                    findings.append({"file": name, "line": node.lineno, "kind": "off_by_one"})
+            if fn_name == "open" and id(node) not in in_with:
+                findings.append({"file": name, "line": node.lineno, "kind": "resource_leak"})
+findings.sort(key=lambda f: (f["file"], f["line"], f["kind"]))
+json.dumps(findings)
+>>
+    return json.parse(found)
+}
+fn check_fixture(findings, truth) {
+    // Every defect in truth.json must be one the analyzer found. A truth file
+    // that names a defect the code does not contain would make every honest
+    // worker "fail" -- the verifier is only as good as its fixture.
+    let tolerance = truth.get("line_tolerance")
+    let defects = truth.get("defects")
+    let missing = []
+    let i = 0
+    while i < defects.length() {
+        let known = defects.get(i)
+        let seen = false
+        let j = 0
+        while j < findings.length() {
+            let f = findings.get(j)
+            if f.get("file") == known.get("file") && f.get("kind") == known.get("kind") {
+                let delta = f.get("line") - known.get("line")
+                if delta <= tolerance && delta >= 0 - tolerance {
+                    seen = true
+                }
+            }
+            j = j + 1
+        }
+        if !seen {
+            missing.push(string(known.get("file")) + ":" + string(known.get("line")) + " " + string(known.get("kind")))
+        }
+        i = i + 1
+    }
+    return {"agree": missing.length() == 0, "missing": missing}
+}
+// --------------------------------------------------------------- verify ----
+// Pure: no effects. Golden tests on it are in govern.json (must_produce).
+
+fn verify_claims(claims, truth) {
+    let known_files = truth.get("files")
+    let defects = truth.get("defects")
+    let tolerance = truth.get("line_tolerance")
+    let verified = 0
+    let rejected = []
+
+    let files = claims.get("files")
+    if files != null {
+        let i = 0
+        while i < files.length() {
+            let name = files.get(i)
+            if array.contains(known_files, name) {
+                verified = verified + 1
+            } else {
+                rejected.push("file not in workspace: " + string(name))
+            }
+            i = i + 1
+        }
+    }
+
+    let found = claims.get("defects")
+    if found != null {
+        let j = 0
+        while j < found.length() {
+            let claim = found.get(j)
+            let claim_file = claim.get("file")
+            let claim_line = claim.get("line")
+            let matched = false
+            let k = 0
+            while k < defects.length() {
+                let known = defects.get(k)
+                if known.get("file") == claim_file {
+                    let delta = known.get("line") - claim_line
+                    if delta <= tolerance && delta >= 0 - tolerance {
+                        matched = true
+                    }
+                }
+                k = k + 1
+            }
+            if matched {
+                verified = verified + 1
+            } else {
+                rejected.push("defect not in ground truth: " + string(claim_file) + ":" + string(claim_line))
+            }
+            j = j + 1
+        }
+    }
+    return {"passed": rejected.length() == 0, "verified": verified, "rejected": rejected}
+}
+
+// How many planted defects in the files this step's goal names the step did
+// not claim (A268, decision 34). A step that claims nothing claims nothing
+// false, so precision alone passed it -- and since A266 a step's verdict is a
+// validation of the worker (stage verify declares "validates"), so a pass here
+// is credit in CDD's S22. Only the count leaves: the ground truth's locations
+// never reach an agent (the step results go to the critics and the judge).
+// Pure, like verify_claims; the same function as agent_harness's.
+fn verify_claimed_truth(goal, claims, truth) {
+    let defects = truth.get("defects")
+    let tolerance = truth.get("line_tolerance")
+    let found = claims.get("defects")
+    let missed = 0
+    let k = 0
+    while k < defects.length() {
+        let known = defects.get(k)
+        if goal.contains(known.get("file")) {
+            let claimed = false
+            if found != null {
+                let j = 0
+                while j < found.length() {
+                    let claim = found.get(j)
+                    if claim.get("file") == known.get("file") {
+                        let delta = known.get("line") - claim.get("line")
+                        if delta <= tolerance && delta >= 0 - tolerance {
+                            claimed = true
+                        }
+                    }
+                    j = j + 1
+                }
+            }
+            if !claimed {
+                missed = missed + 1
+            }
+        }
+        k = k + 1
+    }
+    return missed
+}
+// ------------------------------------------------------- shape actors -----
+// Each fn: actor receives its stage's reads as a dict and returns its stage's
+// writes. The engine checks the result against the fields' types and refuses
+// anything else; it never lets the program write the record directly.
+
+fn stage_static(record) {
+    let findings = analyze_sources(record["sources"])
+    let fixture = check_fixture(findings, record["truth"])
+    return {"static_findings": findings, "fixture_agree": fixture["agree"],
+            "fixture_missing": fixture["missing"]}
+}
+
+fn stage_advance(record) {
+    // The step loop's cursor. "log" is an optional read: absent on the first
+    // visit, then the results stage_verify has appended so far. (A stage may
+    // not read a field its own actor writes -- pipeline_separation -- so the
+    // list is handed back and forth: verify writes log from results, advance
+    // writes results from log.)
+    let steps = record["steps"]
+    let results = []
+    let log = record.get("log")
+    if log != null {
+        results = log
+    }
+    let done = results.length() >= steps.length()
+    let index = results.length()
+    if done {
+        index = steps.length() - 1
+    }
+    return {"results": results, "current_step": steps.get(index), "done": done}
+}
+
+fn stage_verify(record) {
+    let claims = {"files": record["files"], "defects": record["defects"]}
+    let verification = verify_claims(claims, record["truth"])
+    let missed = verify_claimed_truth(record["current_step"]["goal"], claims, record["truth"])
+    let passed = verification["passed"] && missed == 0
+    let entry = {"step": record["current_step"]["id"], "passed": passed,
+                 "verified": verification["verified"], "rejected": verification["rejected"],
+                 "missed": missed, "claims": claims}
+    let log = []
+    let earlier = record["results"]
+    let i = 0
+    while i < earlier.length() {
+        log.push(earlier.get(i))
+        i = i + 1
+    }
+    log.push(entry)
+    // step_passed and step_detail are the step's verdict as a validation of
+    // the worker: the shape records them on the worker's handle (validates,
+    // A266), the input of CDD's S22 and of the validation step-up challenge.
+    let detail = "verified " + string(verification["verified"]) + "; rejected: " +
+                 string(verification["rejected"]) + "; missed planted defects: " + string(missed)
+    return {"log": log, "step_passed": passed, "step_detail": detail}
+}
+
+fn stage_tally(record) {
+    return {"tally": orchestra.consensus_vote({"votes": [record["verdict_a"], record["verdict_b"]]})}
+}
+
+// ----------------------------------------------------------------- run ----
+
+fn run_audit(task, truth, sources) {
+    // Only the keys the shape declares for truth: the fixture's _comment is
+    // documentation, and an undeclared key in an input is refused.
+    let inputs = {"task": task.get("goal"),
+                  "truth": {"files": truth.get("files"), "line_tolerance": truth.get("line_tolerance"),
+                            "defects": truth.get("defects")},
+                  "sources": sources}
+    return agent.run_shape("Audit", inputs)
+}
+
+// -------------------------------------------------------------- summary ----
+
+fn sanitize_stats(results) {
+    // Model-derived results become plain integers here, the only form allowed
+    // into the JavaScript block (javascript_exec is a taint sink). The shape
+    // already typed step and verified as int; non-negative is checked here.
+    let steps = []
+    let passed = 0
+    let i = 0
+    while i < results.length() {
+        let r = results.get(i)
+        let step_id = r.get("step")
+        let verified = r.get("verified")
+        if type(step_id) != "int" || step_id < 0 {
+            throw "step id is not a non-negative integer: " + string(step_id)
+        }
+        if type(verified) != "int" || verified < 0 {
+            throw "verified count is not a non-negative integer: " + string(verified)
+        }
+        let ok = 0
+        if r.get("passed") == true {
+            ok = 1
+            passed = passed + 1
+        }
+        steps.push({"step": step_id, "passed": ok, "verified": verified,
+                    "rejected": r.get("rejected").length()})
+        i = i + 1
+    }
+    return {"steps": steps, "total": results.length(), "passed": passed}
+}
+
+fn render_summary(stats) {
+    let table = <<javascript[stats]
+const rows = ["| step | passed | verified | rejected |", "|---|---|---|---|"];
+for (const s of stats.steps) {
+  rows.push("| " + s.step + " | " + (s.passed === 1 ? "yes" : "no") + " | " + s.verified + " | " + s.rejected + " |");
+}
+rows.push("");
+rows.push(stats.passed + " of " + stats.total + " steps verified against ground truth");
+rows.join("\n");
+>>
+    return string(table)
+}
+// --------------------------------------------------------------- output ----
+// Model output is untrusted: it reaches a file only through sanitize_report,
+// which taint_tracking requires and contracts.functions enforces.
+
+fn sanitize_report(text) {
+    // Redact credential shapes the response scanner would also refuse, strip
+    // control characters other than newline and tab, then bound the size.
+    let clean = regex.replace(text, "AKIA[0-9A-Z]{16}", "[REDACTED]")
+    clean = regex.replace(clean, "-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----", "[REDACTED]")
+    clean = regex.replace(clean, "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]", "")
+    if clean.length() > 20000 {
+        return string.substring(clean, 0, 20000)
+    }
+    return clean
+}
+fn write_report(report, summary) {
+    let text = sanitize_report(json.stringify(report))
+    file.write("out/report.json", text)
+    file.write("out/summary.md", sanitize_report(summary))
+    return text.length()
+}
+// ----------------------------------------------------------------- main ----
+
+main {
+    let task = load_json("fixtures/task.json")
+    let truth = load_json("fixtures/truth.json")
+
+    agent.register_tool("list_files", list_files, {
+        "description": "List the files in the audit workspace.",
+        "parameters": {}
+    })
+    agent.register_tool("read_file", read_file, {
+        "description": "Read one workspace file. Lines are numbered.",
+        "parameters": {"path": {"type": "string", "description": "File name inside the workspace, e.g. inventory.py"}}
+    })
+
+    let run = run_audit(task, truth, load_sources(truth))
+    let record = run.get("record")
+    let findings = record.get("static_findings")
+    print("STATIC|findings=" + string(findings.length()) + "|agree=" + string(record.get("fixture_agree")))
+    if record.get("fixture_agree") != true {
+        throw "ground truth names defects the code does not contain: " + string(record.get("fixture_missing"))
+    }
+    print("SHAPE|" + string(run.get("status")) + "|visits=" + string(run.get("visits").length()))
+    if run.get("status") != "completed" {
+        throw "the Audit shape ended " + string(run.get("status")) + " at stage " + string(run.get("last_stage"))
+    }
+
+    let steps = record.get("steps")
+    print("PLAN|steps=" + string(steps.length()))
+    let results = record.get("results")
+    let i = 0
+    while i < results.length() {
+        let r = results.get(i)
+        print("STEP|" + string(r.get("step")) + "|passed=" + string(r.get("passed")))
+        i = i + 1
+    }
+    let tally = record.get("tally")
+    print("REVIEW|" + string(tally.get("verdict")))
+    print("VERDICT|" + string(record.get("verdict")))
+
+    let stats = sanitize_stats(results)
+    let summary_md = render_summary(stats)
+    print("SUMMARY|" + string(stats.get("passed")) + "/" + string(stats.get("total")))
+    let size = write_report({"task": task.get("id"), "static_findings": findings, "plan": {"steps": steps},
+                             "steps": results, "review": tally,
+                             "verdict": {"verdict": record.get("verdict"), "reason": record.get("reason")},
+                             "shape": {"status": run.get("status"), "visits": run.get("visits").length()}},
+                            summary_md)
+    print("REPORT|bytes=" + string(size))
+}

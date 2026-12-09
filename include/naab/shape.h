@@ -120,6 +120,18 @@ struct StageDecl {
     int max_visits = 0;               // 0 = no cap of its own
     std::vector<std::string> requires_clauses;
     std::vector<std::string> ensures_clauses;
+    // Decision 33 (A266, Bundle 24 PR 6): after this stage's visit commits,
+    // the bool field `field` is recorded as a validation of agent stage
+    // `stage`'s handle, as agent.record_validation() records one; `detail` (a
+    // string field) and `evidence` (an int field) are optional. Each field is
+    // one this stage writes; `stage` is an agent stage other than this one.
+    struct Validates {
+        std::string stage;
+        std::string field;
+        std::string detail;
+        std::string evidence;
+    };
+    std::optional<Validates> validates;
 };
 
 struct ShapeDecl {
@@ -168,6 +180,35 @@ std::vector<std::string> validateShape(
     const std::function<bool(const std::string&)>& agent_exists,
     const std::function<std::vector<std::string>(const std::string&)>& agent_contract_fields,
     const std::function<bool(const std::string&, std::vector<std::string>&, std::string&)>& clause_check);
+
+// ---------------------------------------------------------------------------
+// The trail (Bundle 23 PR 3)
+// ---------------------------------------------------------------------------
+
+// "agent:NAME" or "fn:NAME": how a stage's actor is written in govern.json,
+// in refusals and in PIPELINE_VISIT.
+std::string actorLabel(const StageDecl& stage);
+
+// The shape's structure as PIPELINE_RUN_START records it (canonical JSON):
+// entry, terminal, invalidate_downstream; each field's owner, immutable and
+// required_at_entry; each stage's actor, reads, optional_reads, writes, next,
+// max_visits and the NUMBER of its requires and ensures clauses. No clause
+// text and no field type: what `naab-gov replay` needs to re-derive a run's
+// order, caps and invalidations from the trail, and nothing a check matches.
+std::string structureJson(const ShapeDecl& shape);
+
+// The structure read back from a trail, which is untrusted input: nullopt and
+// `out` filled, else why it is not the structure of a shape that loads (it
+// does not parse, nests deeper than 16, holds more than 1000 fields or stages
+// or a name longer than 128 bytes, or names a stage or field it does not
+// declare). Each clause list holds one placeholder per recorded clause.
+std::optional<std::string> parseStructure(const std::string& text, ShapeDecl& out);
+
+// SHA-256 (hex) of the whole declaration -- the structure, every field type,
+// allow_extra_fields, inject_prompt and every clause's text -- in a canonical
+// form, so one declaration always gives one value. PIPELINE_RUN_START records
+// it; `naab-gov context shape:NAME` prints it for the govern.json it reads.
+std::string fingerprint(const ShapeDecl& shape);
 
 // ---------------------------------------------------------------------------
 // The record of one run

@@ -104,6 +104,7 @@ void Lexer::skipWhitespace() {
 }
 
 void Lexer::skipComment() {
+    skipped_comment_lines_.push_back(line_);
     // Handle # style comments (Python)
     if (currentChar() && *currentChar() == '#') {
         while (currentChar() && *currentChar() != '\n') {
@@ -482,6 +483,7 @@ std::string Lexer::readInlineCode() {
 
 std::vector<Token> Lexer::tokenize() {
     tokens_.clear();
+    skipped_comment_lines_.clear();
 
     while (currentChar()) {
         char ch = *currentChar();

@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include "naab/landlock.h"
 #if defined(_MSC_VER)
 #  include <process.h>
 #  ifndef _PID_T_DEFINED
@@ -14,6 +15,7 @@
 #endif
 
 namespace naab {
+namespace governance { class GovernanceEngine; }
 namespace runtime {
 
 // --- Environment Scrubbing Policy (V-SC-006-ext) ---
@@ -151,9 +153,60 @@ struct SubprocessContainment {
     bool no_new_privs = false;        // L4: prctl(PR_SET_NO_NEW_PRIVS)
     bool strip_network_env = false;   // L5: remove proxy env vars
 
+    // OS confinement (Bundle 24 PR 3): what this child needs beyond what the
+    // program's own policy grants, named by the EXECUTOR that starts it --
+    // never taken from program input (a process.run command or argument):
+    // read+execute on its script, binary, toolchain directories; every right
+    // on its own scratch directory. Absolute paths.
+    std::vector<std::string> confine_read;
+    std::vector<std::string> confine_write;
+    // An operator's command (a prerequisite check), not program code: not
+    // confined, as a hook is not.
+    bool operator_child = false;
+
     // Factory: build from current ScopedSandbox + command path
     static SubprocessContainment fromCurrentSandbox(const std::string& command_path);
 };
+
+// The Landlock ruleset for one child the program starts, built in the PARENT
+// before fork() from the thread's governance engine: what the program's own
+// path policy allows, plus `containment`'s needs (os_confinement.cpp decides;
+// landlock.h builds). `ruleset.fd()` is -1 when the child is not confined --
+// no engine, not enforce mode, an operator's child, or no Landlock here under
+// "auto". Refuses (refuseUnconfinedChild, below) when the child must be confined and cannot
+// be: the child is then not started. With build=false only the digest is
+// computed (a persistent child compares it before each block).
+struct PreparedConfinement {
+    naab::oscage::Ruleset ruleset;
+    std::string digest;
+};
+PreparedConfinement prepareChildConfinement(const SubprocessContainment* containment,
+                                            bool build = true);
+
+// Refuse a child that could not be confined (decision 25): through the
+// engine's refuseConfinement() -- HARD under os_confinement "required", else
+// DETECT -- then a std::runtime_error where that returns. Never returns. A null
+// engine means the thread's current one.
+[[noreturn]] void refuseUnconfinedChild(governance::GovernanceEngine* engine,
+                                        const std::string& why);
+
+// True when the thread's governance would confine a child started now
+// (enforce mode, Landlock here). Cheap: no ruleset is compiled.
+bool childConfinementApplies();
+
+// A compile step's containment and environment (Bundle 24 PR 3, decisions 7
+// and 14). No rlimit layers: a compiler starts its own back ends, as before.
+// Under confinement: every right on `scratch`; read+execute on the
+// toolchain's own directories, taken from the LOAD-TIME environment snapshot
+// (a program's env.set() cannot point them elsewhere); and every cache the
+// toolchain would write (TMPDIR, GOCACHE, XDG_CACHE_HOME, Zig's caches)
+// pointed into `scratch`, so a block never writes a cache another build reads.
+// `tool`: "go", "rust", "nim", "zig", "csharp", "cpp", or "".
+struct CompileStep {
+    SubprocessContainment containment;
+    std::map<std::string, std::string> env;
+};
+CompileStep compileStepFor(const std::string& scratch, const std::string& tool);
 
 // The complete environment ("KEY=value" strings) for a child, built in the
 // PARENT before fork(): the inherited environment minus what `policy`

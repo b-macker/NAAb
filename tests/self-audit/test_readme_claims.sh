@@ -748,18 +748,20 @@ fi
 if readme_says "RC-14" 'refuses those languages outright'; then
     SH_PROG='main {
     let r = <<shell
-echo ran > shell_marker.txt
+echo ran > out/shell_marker.txt
 echo done
 >>
     print("AFTER")
 }'
     shell_run() {  # $1=true|false -> SH_RC, SH_MARK
-        local d; d=$(newdir "rc14_$1")
+        # The marker goes under out/: under Linux Landlock a child cannot
+        # create a file beside govern.json (Bundle 24 PR 3).
+        local d; d=$(newdir "rc14_$1"); mkdir -p "$d/out"
         echo "{\"version\": \"5.0\", \"mode\": \"enforce\", \"security\": {\"sandbox_level\": \"elevated\"},
   \"languages\": {\"allowed\": [\"shell\"]}, \"capabilities\": {\"shell\": {\"enabled\": $1}}}" > "$d/govern.json"
         printf '%s\n' "$SH_PROG" > "$d/s.naab"
         run_in "$d" "$NAAB" s.naab >/dev/null; SH_RC=$?
-        SH_MARK=no; [ -f "$d/shell_marker.txt" ] && SH_MARK=yes
+        SH_MARK=no; [ -f "$d/out/shell_marker.txt" ] && SH_MARK=yes
     }
     shell_run true;  ON=("$SH_RC" "$SH_MARK")
     shell_run false; OFF=("$SH_RC" "$SH_MARK")

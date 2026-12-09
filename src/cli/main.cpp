@@ -63,7 +63,8 @@
 #include "naab/limits.h"
 #include "naab/stdlib.h"  // For setPipeMode()
 #include "naab/stdlib_new_modules.h"  // For EnvModule::setArgsProvider
-#include "naab/governance.h"  // For governance report CLI flags
+#include "naab/governance.h"
+#include "naab/landlock.h"  // For governance report CLI flags
 #include "naab/run_limits.h"  // the CLI flags that may only tighten govern.json
 #include "naab/crypto_utils.h"   // V-SC-009: Ed25519 keygen
 #include "naab/trust_store.h"    // V-SC-009: Trust store management
@@ -86,6 +87,7 @@
 #include <filesystem>
 #include <set>
 #include "naab/process_exit.h"
+#include "naab/child_groups.h"   // Bundle 24 PR 5: process groups and run signal handlers
 #ifndef _WIN32
 #  include <unistd.h>  // _exit()
 #  include <fcntl.h>   // --event-stream-fd (MCP worker)
@@ -288,6 +290,25 @@ static std::string selfExecutablePath(const char* argv0) {
     if (self.empty()) self = a0;  // workers are POSIX-only; the servers refuse on Windows
 #endif
     return self;
+}
+
+// Bundle 24 PR 3: what confines this run's child processes, reported once at
+// load; and `security.os_confinement: "required"` refused where it cannot be
+// had, before the program runs. False: the run must stop (exit 4). Both run
+// paths call this one helper, so they cannot disagree.
+static bool osConfinementPreflight(naab::governance::GovernanceEngine& gov, bool quiet) {
+    const std::string refusal = gov.osConfinementRequiredRefusal();
+    if (!refusal.empty()) {
+        fmt::print(stderr, "{}", gov.osConfinementRequiredMessage(refusal));
+        return false;
+    }
+    if (!quiet) {
+        const std::string status = gov.osConfinementStatus();
+        if (!status.empty()) fmt::print(stderr, "[governance] {}\n", status);
+        const std::string effect = gov.osConfinementSideEffect();
+        if (!effect.empty()) fmt::print(stderr, "[governance] {}\n", effect);
+    }
+    return true;
 }
 
 static void applyGovernanceSandbox(
@@ -673,6 +694,11 @@ int main(int argc, char** argv) {
 #endif
     }
 
+    // Bundle 24 PR 5: what SIGINT/SIGTERM/SIGHUP were when naab-lang started,
+    // before initialize_executors() starts Python (whose SIGINT handler
+    // `naab-lang run` replaces, decision 28).
+    naab::childgroups::recordStartupDispositions();
+
     // Phase 7c: Initialize language executors
     initialize_executors();
 
@@ -729,6 +755,12 @@ int main(int argc, char** argv) {
     std::string global_lease_grant;
     std::string global_event_seed;        // --event-seed FILE: replay a caller's earlier events
     int global_event_stream_fd = -1;      // --event-stream-fd N: write recorded events to fd N
+    // Server worker plumbing (Bundle 24 PR 5, decision 29): passed by
+    // runWorker() to every worker. The server kills the worker's whole group,
+    // so the program's children stay in it rather than in groups of their own.
+    // Passed by hand it keeps the children in naab-lang's group, where a block
+    // time limit stops only the direct child (the behaviour before PR 5).
+    bool global_server_worker = false;    // --server-worker
     // `naab-gov contracts` worker plumbing (Bundle 11): call the program's
     // contracted functions with generated inputs instead of running main.
     std::string global_contract_search;   // --contract-search FILE: the cases
@@ -859,6 +891,9 @@ int main(int argc, char** argv) {
         } else if (arg == "--event-stream-fd" && command_arg_index + 1 < argc) {
             try { global_event_stream_fd = std::stoi(argv[++command_arg_index]); }
             catch (...) { global_event_stream_fd = -2; }  // invalid: refused at use
+            command_arg_index++;
+        } else if (arg == "--server-worker") {
+            global_server_worker = true;
             command_arg_index++;
         } else if (arg == "--contract-search" && command_arg_index + 1 < argc) {
             global_contract_search = argv[++command_arg_index];
@@ -1444,6 +1479,7 @@ int main(int argc, char** argv) {
         std::string lease_grant = global_lease_grant;
         std::string event_seed = global_event_seed;
         int event_stream_fd = global_event_stream_fd;
+        bool server_worker = global_server_worker;
         std::string contract_search = global_contract_search;
         std::string governance_report_json = global_governance_report_json;
         std::string governance_report_sarif = global_governance_report_sarif;
@@ -1550,6 +1586,8 @@ int main(int argc, char** argv) {
             } else if (arg == "--event-stream-fd" && i + 1 < argc) {
                 try { event_stream_fd = std::stoi(argv[++i]); }
                 catch (...) { event_stream_fd = -2; }
+            } else if (arg == "--server-worker") {
+                server_worker = true;
             } else if (arg == "--contract-search" && i + 1 < argc) {
                 contract_search = argv[++i];
             } else if (arg == "--") {
@@ -1625,6 +1663,13 @@ int main(int argc, char** argv) {
             fmt::print("Error: Missing file argument. Usage: naab-lang run <file.naab>\n");
             return 1;
         }
+
+        // Bundle 24 PR 5: a server's worker keeps the program's children in
+        // its own group, which the server kills (decision 29); otherwise
+        // SIGINT, SIGTERM and SIGHUP kill the children's groups and then end
+        // the run by the signal (decisions 5, 28). Before anything runs.
+        naab::childgroups::setWorkerMode(server_worker);
+        naab::childgroups::installRunHandlers();
 
         // FIX 22: Helpful error for common flags from other languages (-e, -c, --eval)
         if (!filename.empty() && filename[0] == '-' && filename != "--") {
@@ -2630,6 +2675,12 @@ int main(int argc, char** argv) {
                     }
                 }
 
+                // Bundle 24 PR 3: after every startup overlay (an environment
+                // can raise the mode to enforce), before any program code runs.
+                if (gov_loaded && !lint_only && !osConfinementPreflight(vm_governance, global_quiet)) {
+                    naab::exitProcess(4);
+                }
+
                 // Integrity: check for blocked CLI flags
                 // C4 fix: reuse pre-flight _has_authority (Ed25519/HMAC verified)
                 // instead of bare env var presence check
@@ -3259,6 +3310,9 @@ int main(int argc, char** argv) {
                         shared_governance.getMode() ==
                             naab::governance::GovernanceMode::ENFORCE);
                 }
+                if (gov_loaded && !lint_only && !osConfinementPreflight(shared_governance, global_quiet)) {
+                    naab::exitProcess(4);
+                }
                 // V-LSP-005: lint-only gate for tree-walker path.
                 if (lint_only) {
                     auto* gov = interpreter.getGovernance();
@@ -3657,7 +3711,10 @@ int main(int argc, char** argv) {
         bool check_only = false;
         bool show_diff = false;
         std::string config_file;
-        std::string filename;
+        // A262: every file named is formatted (or checked). The loop kept only
+        // the last name, so `fmt --check src/*.naab` checked one file and
+        // exited 0 whatever the others held.
+        std::vector<std::string> filenames;
 
         for (int i = 2; i < argc; ++i) {
             std::string arg(argv[i]);
@@ -3674,7 +3731,7 @@ int main(int argc, char** argv) {
             } else if (arg.substr(0, 9) == "--config=") {
                 config_file = arg.substr(9);
             } else {
-                filename = arg;
+                filenames.push_back(arg);
             }
         }
 
@@ -3683,11 +3740,12 @@ int main(int argc, char** argv) {
             check_only = true;
         }
 
-        if (filename.empty()) {
+        if (filenames.empty()) {
             fmt::print("Error: No file specified\n");
             return 1;
         }
 
+        auto formatOne = [&](const std::string& filename) -> int {
         try {
             // Read source file
             std::string source = read_file(filename);
@@ -3781,6 +3839,12 @@ int main(int argc, char** argv) {
             fmt::print("Error: {}\n", e.what());
             return 1;
         }
+        };
+        int fmt_rc = 0;
+        for (const auto& f : filenames) {
+            if (formatOne(f) != 0) fmt_rc = 1;
+        }
+        return fmt_rc;
 
     } else if (command == "validate") {
         if (argc < 3) {
@@ -4665,6 +4729,12 @@ int main(int argc, char** argv) {
         // CI asserts this on every platform's build (decision 28).
         fmt::print("HTTPS for naab-lang api: {}\n",
                    naab::api::tlsSupported() ? "available" : "not built (needs OpenSSL 3)");
+        // Bundle 24 PR 3: what this machine offers for OS confinement.
+        {
+            const auto& ll = naab::oscage::support();
+            fmt::print("OS confinement: {}\n",
+                       ll.abi >= 1 ? "Landlock ABI " + std::to_string(ll.abi) : "not available (" + ll.reason + ")");
+        }
 
     } else if (command == "init") {
         // Parse init subflags

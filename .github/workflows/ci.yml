@@ -140,6 +140,28 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      # The protection map's `root` section (A253). Every step above runs as
+      # the runner's own user (euid 1001), and the non-root job as 1002, so the
+      # suite compared only the `nonroot` section and nothing compared the
+      # `root` one -- where cells differ by privilege (RLIMIT_NPROC does not
+      # bind root). This runs the suite once more, as root, with the runner's
+      # toolchains: sudo resets PATH to secure_path, and without the runner's
+      # PATH and rustup/cargo homes go and rust do not resolve and their cells
+      # are skipped as unmeasurable. The step fails unless the suite says it
+      # compared the root section, so a sudo that did not give root reads red.
+      # Local runs as root compare the same section (docs/protection-map.md).
+      - name: Protection map as root (A253)
+        if: ${{ !cancelled() }}
+        run: |
+          RH="${RUSTUP_HOME:-$HOME/.rustup}"; CH="${CARGO_HOME:-$HOME/.cargo}"
+          test "$(sudo id -u)" -eq 0
+          rc=0
+          out="$(sudo env "PATH=$PATH" HOME=/root RUSTUP_HOME="$RH" CARGO_HOME="$CH" \
+                   bash tests/self-audit/test_protection_map.sh 2>&1)" || rc=$?
+          printf '%s\n' "$out"
+          grep -q "baseline section: root (euid 0)" <<<"$out" || { echo "FAIL: the suite did not run as root"; exit 1; }
+          exit "$rc"
+
   # Every suite must be able to FAIL when the interpreter does nothing.
   #
   # tools/testrunner/dead_gate.py replaces build/naab-lang -- in a scratch copy,
@@ -287,10 +309,36 @@ jobs:
           # reason, not because they require privilege. A ceiling of 7 would
           # have left room for six real regressions to land unnoticed, on the
           # strength of a claim the runner had already contradicted.
+          # A261: the runner's Rust toolchain, readable by the test user, so
+          # the protection map's Rust row is measured as an ordinary user. With
+          # no RUSTUP_HOME/CARGO_HOME the rustup shim on PATH found no toolchain
+          # for naabtest, and PM-02 read the row's 32 cells UNMEASURABLE --
+          # which passes. Read and traverse only: nothing here writes to them.
+          RH="${RUSTUP_HOME:-$HOME/.rustup}"; CH="${CARGO_HOME:-$HOME/.cargo}"
+          for d in "$RH" "$CH"; do
+            [ -d "$d" ] || { echo "no Rust toolchain directory at $d (A261: PM-02 below will say so)"; continue; }
+            p="$d"
+            while [ "$p" != "/" ]; do sudo chmod o+x "$p"; p="$(dirname "$p")"; done
+            sudo chmod -R o+rX "$d"
+          done
+          sudo -u naabtest env "PATH=$PATH" HOME=/home/naabtest RUSTUP_HOME="$RH" CARGO_HOME="$CH" \
+            rustc --version || echo "rustc does not run as naabtest (A261: PM-02 below will say so)"
+
           set +e
-          sudo -u naabtest env "PATH=$PATH" HOME=/home/naabtest \
+          sudo -u naabtest env "PATH=$PATH" HOME=/home/naabtest RUSTUP_HOME="$RH" CARGO_HOME="$CH" \
             bash -c "cd '$WORK' && bash run-all-tests.sh" | tee /tmp/nonroot.log
           set -e
+
+          # A261: the non-root map must be measured whole. PM-02 prints
+          # "N match, M differ, K unmeasurable here"; any K is a cell nobody
+          # checked as an ordinary user, and a missing line a broken probe.
+          PM=$(grep -aoE '[0-9]+ match, [0-9]+ differ, [0-9]+ unmeasurable here' /tmp/nonroot.log | tail -1 || true)
+          echo "protection map (non-root): ${PM:-no PM-02 line}"
+          case "$PM" in
+            *" 0 unmeasurable here") ;;
+            "") echo "UNMEASURABLE: PM-02 printed no comparison line (A261)" >&2; exit 1 ;;
+            *) echo "FAIL: PM-02 left cells unmeasured as non-root (A261): $PM" >&2; exit 1 ;;
+          esac
 
           N=$(grep -aoE 'Unexpected fails:[[:space:]]*[0-9]+' /tmp/nonroot.log \
                 | tail -1 | grep -oE '[0-9]+')
@@ -360,15 +408,34 @@ jobs:
       - name: Install dependencies via vcpkg
         run: vcpkg install sqlite3 openssl curl --triplet x64-windows
 
+      # Visual Studio is FOUND, not named. The job named VS 2022's vcvars64.bat;
+      # the runner image moved to VS 18, `call` printed "The system cannot find
+      # the path specified", cmd went on, and CMake took C:\mingw64's GCC -- on
+      # every master run from 2026-10-16 on (the earliest whose log is kept),
+      # under this job's name. cl is named to CMake, so a missing MSVC fails
+      # here instead of building with another compiler, and every line stops
+      # the step on failure (cmd does not). `-k 0` compiles every target it can,
+      # so one run lists every MSVC error, not the first. The binary's imports
+      # are then read: the GCC runtime fails the step, and so does a missing
+      # MSVC one.
       - name: Build with MSVC
         shell: cmd
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
+          if not defined VSINSTALL (echo No Visual Studio with the x64 C++ tools was found & exit /b 1)
+          call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          where cl || exit /b 1
           cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja ^
+            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
             -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake ^
             -DENABLE_HARDENING=OFF ^
-            -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE
-          ninja -C build naab-lang naab-gov -j%NUMBER_OF_PROCESSORS%
+            -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE || exit /b 1
+          ninja -k 0 -C build naab-lang naab-gov -j%NUMBER_OF_PROCESSORS% || exit /b 1
+          dumpbin /dependents build\naab-lang.exe > build\naab-lang.deps.txt || exit /b 1
+          type build\naab-lang.deps.txt
+          findstr /I /C:"libstdc++" /C:"libgcc" /C:"libwinpthread" build\naab-lang.deps.txt && (echo naab-lang.exe imports the GCC runtime & exit /b 1)
+          findstr /I /C:"MSVCP140" build\naab-lang.deps.txt || (echo naab-lang.exe does not import the MSVC runtime & exit /b 1)
 
       # naab-lang api serves HTTPS on every build (decision 28); this job builds
       # the way the Windows release does, so a build that lost OpenSSL is red here.
@@ -377,6 +444,16 @@ jobs:
         run: |
           build\naab-lang.exe version
           build\naab-lang.exe version | findstr /C:"HTTPS for naab-lang api: available"
+
+      # The version line says the TLS server is built, not that it serves: one
+      # verified request (A248(c)). Git Bash runs the script; the full suite,
+      # test_rest_tls.sh, runs on build-windows' MSYS2 build.
+      # Bounded: the script waits for a server that kill -0 reports gone, and a
+      # wrong report from MSYS would otherwise hold the job to its 6-hour limit.
+      - name: HTTPS for naab-lang api answers a request
+        shell: bash
+        timeout-minutes: 5
+        run: bash tests/api/https_smoke.sh build/naab-lang.exe
 
   # The release builds for macOS (release.yml), and nothing else did: v2.0.0's
   # macOS job was the first macOS compile since v1.8.0 and failed on a
@@ -401,6 +478,7 @@ jobs:
           ninja -C build naab-lang naab-gov -j$(sysctl -n hw.ncpu)
 
       - name: Smoke test
+        timeout-minutes: 10
         run: |
           ./build/naab-lang --version
           ./build/naab-gov --version
@@ -408,6 +486,8 @@ jobs:
           ./build/naab-lang --no-governance hello.naab
           # naab-lang api serves HTTPS on every build (decision 28).
           grep -q "HTTPS for naab-lang api: available" <<<"$(./build/naab-lang version)"
+          # ...and answers one verified request (A248(c)).
+          bash tests/api/https_smoke.sh build/naab-lang
 
   vscode-extension:
     name: VS Code Extension Build

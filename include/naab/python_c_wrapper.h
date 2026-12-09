@@ -72,6 +72,18 @@ typedef int (*NaabPyAuditPolicyFn)(const char* event, const char* target, int is
 void python_c_set_audit_policy(NaabPyAuditPolicyFn fn);
 
 /**
+ * The interpreter reading its own runtime (Bundle 24 PR 2): a read of `path`
+ * under one of its module-search roots (`root`, as sys.path, sys.prefix or
+ * sys.base_prefix held it when the hook first looked). Such a read skips the
+ * allowlists -- the interpreter loading its modules is what "you may run
+ * Python" means -- but not the deny side: a blocked path under a root (the
+ * operator's PYTHONPATH naming the project, observed) is still refused.
+ * Return 1 to allow, 0 to deny. Unset: allowed, as before.
+ */
+typedef int (*NaabPyRuntimeReadFn)(const char* event, const char* path, const char* root);
+void python_c_set_runtime_read_policy(NaabPyRuntimeReadFn fn);
+
+/**
  * Network policy for the socket audit events (A35): a lookup
  * (socket.getaddrinfo, gethostbyname, gethostbyname_ex), a reverse lookup
  * (gethostbyaddr, getnameinfo), or a send to an address (socket.connect --
@@ -251,6 +263,30 @@ void python_c_interrupt(unsigned long key, int all);
  * called with or without it. */
 void python_c_running_enter(void);
 void python_c_running_leave(void);
+
+/* The confined Python thread (Bundle 24 PR 4) runs a block for ANOTHER
+ * thread, whose deadline is armed and fires with that thread's key. Set the
+ * key the next python_c_running_enter() on THIS thread registers as the
+ * execution's owner, so python_c_interrupt(owner_key, 0) reaches the confined
+ * thread; 0 means the thread itself, as before. */
+void python_c_set_running_owner(unsigned long owner_key);
+
+/* --- Native code under OS confinement (Bundle 24 PR 4, decision 18) -------
+ * Native code loaded into NAAb runs outside a thread's Landlock domain once it
+ * registers something another thread runs (a C signal or fork handler), and
+ * Landlock cannot stop code being mapped. While `active()` answers nonzero,
+ * the hook refuses: importing ctypes, _ctypes or _cffi_backend (and cffi);
+ * every ctypes.* audit event; and loading an extension module whose file
+ * lies outside the interpreter's own install (sysconfig's stdlib,
+ * platstdlib, purelib and platlib, read once at init). */
+typedef int (*NaabPyConfinedActiveFn)(void);
+void python_c_set_confined_active(NaabPyConfinedActiveFn fn);
+
+/* The interpreter's module-search roots (sys.path entries, prefix,
+ * base_prefix), resolved once with the GIL held: what a confined Python
+ * thread must still read to import its own modules. Returns the count and
+ * sets *out to an array the wrapper owns. */
+int python_c_runtime_roots(const char* const** out);
 
 /**
  * Shutdown Python interpreter (call once from main thread)

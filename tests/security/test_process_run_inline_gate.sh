@@ -26,6 +26,10 @@ SKIP=0
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 NAAB="${NAAB:-$REPO/build/naab-lang}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/naab_procgate.XXXXXX")"
+# Markers go in out/, not the project root: under Landlock (Bundle 24 PR 3,
+# decision 3) a child process cannot create a file directly in a directory that
+# holds govern.json, so a root marker would read every "it runs" control as refused.
+mkdir -p "$WORK/out"
 [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FATAL: could not create work dir" >&2; exit 1; }
 source "$REPO/tests/helpers/trust_setup.sh"
 setup_isolated_trust
@@ -74,9 +78,9 @@ run() {  # run FLAG NAME -> sets OUT, RC
 # which both engines share, so the VM measures it. Under this enforce config
 # --tree-walk is refused before it runs (PI-TW).
 source "$REPO/tests/helpers/tree_walk_refusal.sh"
-rm -f "$WORK"/m01; write_prog p01 python3 "[\"-c\", \"$BAD\"]" m01
+rm -f "$WORK"/out/m01; write_prog p01 python3 "[\"-c\", \"$BAD\"]" out/m01
 run --tree-walk p01
-if tw_refused "$RC" "$OUT" && [ ! -e "$WORK/m01" ]; then
+if tw_refused "$RC" "$OUT" && [ ! -e "$WORK/out/m01" ]; then
     pass "PI-TW" "under this enforce config --tree-walk is refused before the program runs"
 else
     fail "PI-TW" "--tree-walk ran under an enforce config (rc=$RC)" "$(head -3 <<<"$OUT")"
@@ -87,40 +91,40 @@ for eng in ""; do
     echo "=== engine: $tag ==="
 
     # PI-00: reference -- the same code as a <<python>> block
-    rm -f "$WORK"/m00
-    printf 'main {\n    let x = <<python\nimport os\ndef size_of(p):\n    try:\n        return os.path.getsize(p)\n    except Exception:\n        return 0\nopen("m00", "w").write("x")\nsize_of("missing.cpp")\n>>\n    print(x)\n}\n' > "$WORK/p00.naab"
+    rm -f "$WORK"/out/m00
+    printf 'main {\n    let x = <<python\nimport os\ndef size_of(p):\n    try:\n        return os.path.getsize(p)\n    except Exception:\n        return 0\nopen("out/m00", "w").write("x")\nsize_of("missing.cpp")\n>>\n    print(x)\n}\n' > "$WORK/p00.naab"
     run "$eng" p00
-    if [ "$RC" -eq 3 ] && [ ! -e "$WORK/m00" ]; then
+    if [ "$RC" -eq 3 ] && [ ! -e "$WORK/out/m00" ]; then
         pass "PI-00/$tag" "reference: the <<python>> block is HARD-blocked and did not run"
     else
         fail "PI-00/$tag" "reference block not blocked (rc=$RC) -- the config does not exercise the check, every other arm is void" "$(head -3 <<<"$OUT")"
     fi
 
     # PI-01: python3 -c <bad>
-    rm -f "$WORK"/m01
-    write_prog p01 python3 "[\"-c\", \"$BAD\"]" m01
+    rm -f "$WORK"/out/m01
+    write_prog p01 python3 "[\"-c\", \"$BAD\"]" out/m01
     run "$eng" p01
-    if [ "$RC" -eq 3 ] && [ ! -e "$WORK/m01" ]; then
+    if [ "$RC" -eq 3 ] && [ ! -e "$WORK/out/m01" ]; then
         pass "PI-01/$tag" "process.run(\"python3\", [\"-c\", code]) gets the block's check"
     else
-        fail "PI-01/$tag" "inline python ran past the check (rc=$RC, marker $( [ -e "$WORK/m01" ] && echo written || echo absent ))" "$(head -3 <<<"$OUT")"
+        fail "PI-01/$tag" "inline python ran past the check (rc=$RC, marker $( [ -e "$WORK/out/m01" ] && echo written || echo absent ))" "$(head -3 <<<"$OUT")"
     fi
 
     # PI-02: control -- benign inline code still runs
-    rm -f "$WORK"/m02
-    write_prog p02 python3 "[\"-c\", \"$GOOD\"]" m02
+    rm -f "$WORK"/out/m02
+    write_prog p02 python3 "[\"-c\", \"$GOOD\"]" out/m02
     run "$eng" p02
-    if [ "$RC" -eq 0 ] && [ -e "$WORK/m02" ] && [[ "$OUT" == *"EXIT:0"* ]]; then
+    if [ "$RC" -eq 0 ] && [ -e "$WORK/out/m02" ] && [[ "$OUT" == *"EXIT:0"* ]]; then
         pass "PI-02/$tag" "control: benign inline python still runs"
     else
         fail "PI-02/$tag" "benign inline python refused (rc=$RC)" "$(head -3 <<<"$OUT")"
     fi
 
     # PI-03: absolute interpreter path + clustered short flags (-Ic)
-    rm -f "$WORK"/m03
-    write_prog p03 "$PY" "[\"-Ic\", \"$BAD\"]" m03
+    rm -f "$WORK"/out/m03
+    write_prog p03 "$PY" "[\"-Ic\", \"$BAD\"]" out/m03
     run "$eng" p03
-    if [ "$RC" -eq 3 ] && [ ! -e "$WORK/m03" ]; then
+    if [ "$RC" -eq 3 ] && [ ! -e "$WORK/out/m03" ]; then
         pass "PI-03/$tag" "absolute path and a clustered flag (-Ic) do not evade the check"
     else
         fail "PI-03/$tag" "evaded via path/flag spelling (rc=$RC)" "$(head -3 <<<"$OUT")"
@@ -130,17 +134,17 @@ for eng in ""; do
     # python3 -c nested inside sh -c is still one hop away. Stated scope: only
     # the outer interpreter is recognised. Measure that a plain sh -c benign
     # command still runs (the shell mapping must not refuse ordinary use).
-    rm -f "$WORK"/m04
-    write_prog p04 sh '["-c", "echo x > MARK"]' m04
+    rm -f "$WORK"/out/m04
+    write_prog p04 sh '["-c", "echo x > MARK"]' out/m04
     run "$eng" p04
-    if [ "$RC" -eq 0 ] && [ -e "$WORK/m04" ]; then
+    if [ "$RC" -eq 0 ] && [ -e "$WORK/out/m04" ]; then
         pass "PI-04/$tag" "control: benign sh -c still runs"
     else
         fail "PI-04/$tag" "benign sh -c refused (rc=$RC)" "$(head -3 <<<"$OUT")"
     fi
 
     # PI-05: a non-interpreter command carrying the text is not code
-    write_prog p05 echo "[\"-c\", \"$BAD\"]" m05
+    write_prog p05 echo "[\"-c\", \"$BAD\"]" out/m05
     run "$eng" p05
     if [ "$RC" -eq 0 ] && [[ "$OUT" == *"EXIT:0"* ]]; then
         pass "PI-05/$tag" "control: echo -c <text> is not treated as inline code"
@@ -149,11 +153,11 @@ for eng in ""; do
     fi
 
     # PI-06: a script file is outside this gate (scope, not endorsement)
-    rm -f "$WORK"/m06
-    printf "$BAD" | sed 's/MARK/m06/; s/\\"/"/g' > "$WORK/s06.py"
-    write_prog p06 python3 '["s06.py"]' m06
+    rm -f "$WORK"/out/m06
+    printf "$BAD" | sed 's|MARK|out/m06|; s/\\"/"/g' > "$WORK/s06.py"
+    write_prog p06 python3 '["s06.py"]' out/m06
     run "$eng" p06
-    if [ "$RC" -eq 0 ] && [ -e "$WORK/m06" ]; then
+    if [ "$RC" -eq 0 ] && [ -e "$WORK/out/m06" ]; then
         pass "PI-06/$tag" "scope: a script file is not inline code and is not scanned here"
     else
         fail "PI-06/$tag" "script-file behaviour changed (rc=$RC) -- update the stated scope" "$(head -3 <<<"$OUT")"

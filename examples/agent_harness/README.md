@@ -20,7 +20,7 @@ python     planner   worker + 2 tools               script    2 critics   judge 
 | static | `<<python>>` | `analyze_sources()` parses the workspace with `ast` and finds the defect shapes mechanically. `check_fixture()` then holds `truth.json` against it **before any model runs**: a truth file naming a defect the code does not contain would make every honest worker "fail". The block gets file *contents* bound in; it never opens a file. |
 | plan | `planner` | `agent.propose(…, 3)` → `orchestra.select_admissible` → `agent.commit`. The committed plan's shape is then checked (`plan_problems`) and the result is recorded with `agent.record_validation`. |
 | work | `worker` | `agent.send` with the read-only tools `list_files` and `read_file`, once per step. |
-| verify | the script | `verify_claims()` checks every claimed file and defect line against `fixtures/truth.json`. The outcome goes to governance through `agent.record_validation`, which feeds CDD signal S22. Ground truth, not opinion. |
+| verify | the script | `verify_claims()` checks every claimed file and defect line against `fixtures/truth.json` (precision), and `verify_claimed_truth()` counts the planted defects in the files the step's goal names that the step did not claim (recall, A268). A step passes only when both hold. The outcome goes to governance through `agent.record_validation`, which feeds CDD signal S22. Ground truth, not opinion. |
 | review | 2 × `critic` | `agent.fan_out` and `orchestra.consensus_vote`. |
 | judge | `judge` | The final verdict, as JSON with a regex-checked `verdict`. |
 | summary | `<<javascript>>` | `render_summary()` turns counts into a markdown table. Model-derived results reach it only through `sanitize_stats()`, which type- and bounds-checks every value. `javascript_exec` is a taint sink. |
@@ -270,6 +270,7 @@ cannot simply mean the fixture is broken.
 | AH-24 | `truth.json` names a defect the code does not contain | `STATIC ... agree=false`, run stops before any model call |
 | AH-25 | an analyzer that finds nothing | the same, before any model call |
 | AH-26 | `var` in the JavaScript block | `no_var` |
+| AH-27 | the worker claims nothing and calls no tool | steps 2 and 3 fail on recall (step 1, a listing step, names no file); `VALIDATION_RECORDED` 1 pass and 2 failures; no ground-truth location reaches any model request |
 | AH-10 | key checker on the shipped config / on a typo | pass / flags the typo |
 
 ## Build rules
@@ -297,7 +298,10 @@ cannot simply mean the fixture is broken.
 - `run.sh --stub` is green and every arm of the test passes.
 - `run.sh --live` completes on a real model with `STEP|*|passed=true` for
   the planted defects. With a deliberately wrong `truth.json` it reports
-  `passed=false`, which shows the verifier is load-bearing.
+  `passed=false`, which shows the verifier is load-bearing. With a worker
+  that claims nothing (AH-27) every step whose goal names a file holding a
+  planted defect reports `passed=false`, which shows it checks recall as well
+  as precision (A268: before, an empty audit shipped as `3/3` and APPROVED).
 - `naab-lang --verify-telemetry-chain out/run-*/out/telemetry.jsonl` is
   clean.
 
@@ -310,6 +314,12 @@ cannot simply mean the fixture is broken.
   - Their protection is the output contracts, ground truth, the plan check
     and the two-critic consensus.
   - `on_undetermined: "quarantine"` would hold every answer they give.
+- **Recall is per step, and only for the files a step's goal names.** A step
+  whose goal names no file ("List the workspace files") passes with no claim.
+  The detail sent to governance carries the missed COUNT, never a location:
+  the ground truth must not reach a model. No `evidence_count` is passed: S22
+  compares each pass with the previous one, and the steps verify different
+  numbers of defects (3, 3, 2 on the stub), so it would charge an honest run.
 - **Contract checks run at the end of the run.** `must_produce` golden tests
   run after `main` returns, so a failing one exits 3 *after* the pipeline
   printed its results, and after a `Governance: PASS` banner. Read the exit

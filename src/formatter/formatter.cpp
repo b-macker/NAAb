@@ -52,8 +52,199 @@ static std::string unaryOpToString(UnaryOp op) {
     }
 }
 
+// The type the parser gives a parameter or function written without one.
+static bool isParserDefaultType(const ast::Type& t) {
+    const ast::Type d = ast::Type::makeAny();
+    return t.kind == d.kind && t.is_nullable == d.is_nullable &&
+           t.is_reference == d.is_reference && !t.element_type && !t.key_value_types &&
+           t.struct_name.empty() && t.enum_name.empty() && t.module_prefix.empty() &&
+           t.type_arguments.empty() && t.type_parameter_name.empty() && t.union_types.empty();
+}
+
+// The text between the quotes of a string literal whose value (as the lexer
+// decoded it) is `v`. Outside ${...} the characters the lexer decodes are
+// escaped again; a ${...} region is copied as the lexer kept it (it does not
+// decode inside one), and the lexer's marker for an escaped \${ is written
+// back as \$ so the formatted file's literal ${ does not become interpolation.
+// Anything this gets wrong is caught by the fidelity check (A247).
+static std::string stringLiteralBody(const std::string& v) {
+    const std::string marker(interp::kEscapedDollar);
+    std::string out;
+    size_t i = 0;
+    while (i < v.size()) {
+        if (v.compare(i, marker.size(), marker) == 0) {
+            out += "\\$";
+            i += marker.size();
+            continue;
+        }
+        if (v[i] == '$' && i + 1 < v.size() && v[i + 1] == '{') {
+            // copy the interpolation region raw, as readString() keeps it
+            int depth = 0;
+            size_t j = i + 1;
+            for (; j < v.size(); ++j) {
+                char c = v[j];
+                if (c == '{') {
+                    depth++;
+                } else if (c == '}') {
+                    if (--depth == 0) { ++j; break; }
+                } else if (c == '"' || c == '\'') {
+                    char q = c;
+                    for (++j; j < v.size() && v[j] != q; ++j) {
+                        if (v[j] == '\\' && j + 1 < v.size()) ++j;
+                    }
+                }
+            }
+            out.append(v, i, j - i);
+            i = j;
+            continue;
+        }
+        switch (v[i]) {
+            case '"':  out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\t': out += "\\t"; break;
+            case '\r': out += "\\r"; break;
+            case '\0': out += "\\0"; break;
+            case '\x1b': out += "\\e"; break;
+            default:   out += v[i]; break;
+        }
+        ++i;
+    }
+    return out;
+}
+
 // FormatterOptions::defaults() and FormatterOptions::fromFile() are
 // defined in style_config.cpp to avoid duplicate symbol errors.
+
+// ============================================================================
+// Fidelity check (A247)
+// ============================================================================
+
+namespace {
+
+using lexer::TokenType;
+
+bool isCloser(TokenType t) {
+    return t == TokenType::RPAREN || t == TokenType::RBRACKET || t == TokenType::RBRACE;
+}
+
+// The tokens that carry the program. Dropped: newlines and semicolons (the
+// parser takes a newline and a `;` as the same statement separator, and the
+// formatter chooses the layout), the end marker, and a comma whose next token
+// past newlines and semicolons closes a bracket. The parser accepts such a
+// trailing comma only between struct and enum fields (where `,`, `;` and a
+// newline are one separator); anywhere else the formatter's trailing comma
+// does not parse, and refusalReason()'s re-read refuses it. Every other comma
+// is kept. A /// doc comment is a COMMENT token and is kept: governance reads
+// @intent from it.
+std::vector<const lexer::Token*> carriedTokens(const std::vector<lexer::Token>& toks) {
+    std::vector<const lexer::Token*> out;
+    for (size_t i = 0; i < toks.size(); ++i) {
+        const TokenType ty = toks[i].type;
+        if (ty == TokenType::NEWLINE || ty == TokenType::SEMICOLON ||
+            ty == TokenType::END_OF_FILE) {
+            continue;
+        }
+        if (ty == TokenType::COMMA) {
+            size_t j = i + 1;
+            while (j < toks.size() && (toks[j].type == TokenType::NEWLINE ||
+                                       toks[j].type == TokenType::SEMICOLON)) {
+                ++j;
+            }
+            if (j < toks.size() && isCloser(toks[j].type)) continue;
+        }
+        out.push_back(&toks[i]);
+    }
+    return out;
+}
+
+// How a token is named in the refusal: never a string's or a block's text,
+// which can be anything (and long).
+std::string shownToken(const lexer::Token& t) {
+    switch (t.type) {
+        case TokenType::STRING: return "a string literal";
+        case TokenType::INLINE_CODE: return "a polyglot block";
+        case TokenType::COMMENT: return "a /// comment";
+        default: break;
+    }
+    std::string v = t.value.substr(0, 32);
+    for (char& c : v) {
+        if (static_cast<unsigned char>(c) < 0x20) c = ' ';
+    }
+    return "`" + v + "`";
+}
+
+}  // namespace
+
+std::string refusalReason(const std::string& source, const std::string& output,
+                          const FormatterOptions& options, const std::string& filename) {
+    std::string why = unfaithfulPoint(source, output);
+    if (!why.empty()) return why;
+    // The same tokens are not yet the same program: the printer chooses where
+    // lines break, and a break the parser does not accept (a wrapped struct
+    // literal, a trailing comma in a wrapped list) or one that splits
+    // statements differently makes other text. The output, read again, must
+    // parse and print as itself.
+    try {
+        lexer::Lexer relex(output);
+        auto out_tokens = relex.tokenize();
+        parser::Parser reparser(out_tokens);
+        reparser.setSource(output, filename);
+        auto reparsed = reparser.parseProgram();
+        Formatter again(options);
+        again.noteSourceTokens(out_tokens);
+        if (again.formatProgram(*reparsed) != output) {
+            return "The formatted text reads as a different program "
+                   "(formatting it again changes it).";
+        }
+    } catch (const std::exception&) {
+        return "The formatted text does not parse (a line break or comma the "
+               "formatter placed where NAAb does not accept one).";
+    }
+    return "";
+}
+
+std::string unfaithfulPoint(const std::string& source, const std::string& output) {
+    lexer::Lexer source_lexer(source);
+    const std::vector<lexer::Token> source_tokens = source_lexer.tokenize();
+    lexer::Lexer output_lexer(output);
+    std::vector<lexer::Token> output_tokens;
+    try {
+        output_tokens = output_lexer.tokenize();
+    } catch (const std::exception&) {
+        return "the formatted text does not read back as NAAb";
+    }
+
+    const auto a = carriedTokens(source_tokens);
+    const auto b = carriedTokens(output_tokens);
+    const size_t n = std::min(a.size(), b.size());
+    for (size_t i = 0; i < n; ++i) {
+        if (a[i]->type != b[i]->type || a[i]->value != b[i]->value) {
+            return fmt::format("Line {}: the formatted text differs here ({} in the file, {} "
+                               "in the formatted text).",
+                               a[i]->line, shownToken(*a[i]), shownToken(*b[i]));
+        }
+    }
+    if (a.size() > b.size()) {
+        return fmt::format("Line {}: {} and what follows are not in the formatted text.",
+                           a[n]->line, shownToken(*a[n]));
+    }
+    if (b.size() > a.size()) {
+        return fmt::format("Line {}: the formatted text adds {} after it.",
+                           a.empty() ? 1 : a.back()->line, shownToken(*b[n]));
+    }
+
+    const auto& ca = source_lexer.skippedCommentLines();
+    const auto& cb = output_lexer.skippedCommentLines();
+    if (ca.size() != cb.size()) {
+        if (ca.size() > cb.size()) {
+            return fmt::format("Line {}: a comment, and the formatter does not print comments.",
+                               ca[cb.size()]);
+        }
+        return "The formatted text adds a comment the file does not have.";
+    }
+    return "";
+}
 
 // ============================================================================
 // FormatterContext Implementation
@@ -103,12 +294,34 @@ std::string Formatter::format(const std::string& source_code, const std::string&
         auto tokens = lexer.tokenize();
 
         // Parse
+        noteSourceTokens(tokens);
+
         parser::Parser parser(tokens);
         parser.setSource(source_code, filename);
         auto program = parser.parseProgram();
 
         // Format
-        return formatProgram(*program);
+        std::string out = formatProgram(*program);
+
+        // A247: the formatted text must be the same program, or nothing is
+        // returned and the caller writes nothing. The printer works from the
+        // syntax tree and does not print every node (nor any comment), so this
+        // compares what it printed with what was read instead of trusting a
+        // list of the nodes it knows.
+        const std::string why = refusalReason(source_code, out, options_, filename);
+        if (!why.empty()) {
+            last_error_ = fmt::format(
+                "cannot format {} without changing the program\n\n"
+                "  {}\n\n"
+                "  Help:\n"
+                "  - The file was left unchanged.\n"
+                "  - The formatter prints the program from its syntax tree, and it\n"
+                "    does not yet print comments, grouping parentheses or every kind\n"
+                "    of expression; it refuses a file rather than change what it means.\n",
+                filename, why);
+            return "";
+        }
+        return out;
     } catch (const std::exception& e) {
         last_error_ = e.what();
         return "";
@@ -343,8 +556,10 @@ void Formatter::visitFunctionDecl(const ast::FunctionDecl& node) {
         write(")");
     }
 
-    // Return type
-    if (node.getReturnType().kind != ast::TypeKind::Void) {
+    // Return type (A247: an unannotated function's is Type::makeAny(), not
+    // written by its author, so it is not printed)
+    if (node.getReturnType().kind != ast::TypeKind::Void &&
+        !isParserDefaultType(node.getReturnType())) {
         write(" -> ");
         visitType(node.getReturnType());
     }
@@ -480,6 +695,11 @@ void Formatter::visitCompoundStmt(const ast::CompoundStmt& node) {
             case ast::NodeKind::DestructureStmt:  // A246: was "unknown statement"
                 visitDestructureStmt(*dynamic_cast<ast::DestructureStmt*>(stmt.get()));
                 break;
+            case ast::NodeKind::FunctionDeclStmt: {  // A247: was "unknown statement"
+                const auto* fds = dynamic_cast<const ast::FunctionDeclStmt*>(stmt.get());
+                if (fds && fds->getDecl()) visitFunctionDecl(*fds->getDecl());
+                break;
+            }
             case ast::NodeKind::ExportStmt:
                 visitExportStmt(*dynamic_cast<ast::ExportStmt*>(stmt.get()));
                 break;
@@ -511,48 +731,9 @@ void Formatter::visitCompoundStmt(const ast::CompoundStmt& node) {
 void Formatter::visitExprStmt(const ast::ExprStmt& node) {
     writeIndent();
 
-    if (node.getExpr()) {
-        // Visit expression based on its type
-        auto* expr = node.getExpr();
-        switch (expr->getKind()) {
-            case ast::NodeKind::BinaryExpr:
-                visitBinaryExpr(*dynamic_cast<ast::BinaryExpr*>(expr));
-                break;
-            case ast::NodeKind::UnaryExpr:
-                visitUnaryExpr(*dynamic_cast<ast::UnaryExpr*>(expr));
-                break;
-            case ast::NodeKind::CallExpr:
-                visitCallExpr(*dynamic_cast<ast::CallExpr*>(expr));
-                break;
-            case ast::NodeKind::MemberExpr:
-                visitMemberExpr(*dynamic_cast<ast::MemberExpr*>(expr));
-                break;
-            case ast::NodeKind::IdentifierExpr:
-                visitIdentifierExpr(*dynamic_cast<ast::IdentifierExpr*>(expr));
-                break;
-            case ast::NodeKind::LiteralExpr:
-                visitLiteralExpr(*dynamic_cast<ast::LiteralExpr*>(expr));
-                break;
-            case ast::NodeKind::DictExpr:
-                visitDictExpr(*dynamic_cast<ast::DictExpr*>(expr));
-                break;
-            case ast::NodeKind::ListExpr:
-                visitListExpr(*dynamic_cast<ast::ListExpr*>(expr));
-                break;
-            case ast::NodeKind::RangeExpr:
-                visitRangeExpr(*dynamic_cast<ast::RangeExpr*>(expr));
-                break;
-            case ast::NodeKind::StructLiteralExpr:
-                visitStructLiteralExpr(*dynamic_cast<ast::StructLiteralExpr*>(expr));
-                break;
-            case ast::NodeKind::InlineCodeExpr:
-                visitInlineCodeExpr(*dynamic_cast<ast::InlineCodeExpr*>(expr));
-                break;
-            default:
-                write("/* unknown expression */");
-                break;
-        }
-    }
+    // A247: every expression goes through the one dispatcher; a kind it does
+    // not print is caught by the fidelity check, never written as a comment.
+    visitExpressionNode(node.getExpr());
 
     writeSemicolon();
     writeNewline();
@@ -564,25 +745,7 @@ void Formatter::visitReturnStmt(const ast::ReturnStmt& node) {
 
     if (node.getExpr()) {
         writeSpace();
-        // Visit expression (same logic as ExprStmt)
-        auto* expr = node.getExpr();
-        switch (expr->getKind()) {
-            case ast::NodeKind::BinaryExpr:
-                visitBinaryExpr(*dynamic_cast<ast::BinaryExpr*>(expr));
-                break;
-            case ast::NodeKind::CallExpr:
-                visitCallExpr(*dynamic_cast<ast::CallExpr*>(expr));
-                break;
-            case ast::NodeKind::IdentifierExpr:
-                visitIdentifierExpr(*dynamic_cast<ast::IdentifierExpr*>(expr));
-                break;
-            case ast::NodeKind::LiteralExpr:
-                visitLiteralExpr(*dynamic_cast<ast::LiteralExpr*>(expr));
-                break;
-            default:
-                write("/* expression */");
-                break;
-        }
+        visitExpressionNode(node.getExpr());
     }
 
     writeSemicolon();
@@ -593,17 +756,7 @@ void Formatter::visitIfStmt(const ast::IfStmt& node) {
     writeIndent();
     write("if ");
 
-    // Condition (simplified - just handle basic cases)
-    if (node.getCondition()) {
-        auto* cond = node.getCondition();
-        if (cond->getKind() == ast::NodeKind::BinaryExpr) {
-            visitBinaryExpr(*dynamic_cast<ast::BinaryExpr*>(cond));
-        } else if (cond->getKind() == ast::NodeKind::IdentifierExpr) {
-            visitIdentifierExpr(*dynamic_cast<ast::IdentifierExpr*>(cond));
-        } else {
-            write("/* condition */");
-        }
-    }
+    visitExpressionNode(node.getCondition());
 
     writeSpace();
 
@@ -635,17 +788,7 @@ void Formatter::visitForStmt(const ast::ForStmt& node) {
     write(node.getVar());
     write(" in ");
 
-    // Iterator expression (simplified)
-    if (node.getIter()) {
-        auto* iter = node.getIter();
-        if (iter->getKind() == ast::NodeKind::IdentifierExpr) {
-            visitIdentifierExpr(*dynamic_cast<ast::IdentifierExpr*>(iter));
-        } else if (iter->getKind() == ast::NodeKind::RangeExpr) {
-            visitRangeExpr(*dynamic_cast<ast::RangeExpr*>(iter));
-        } else {
-            write("/* iterator */");
-        }
-    }
+    visitExpressionNode(node.getIter());
 
     writeSpace();
 
@@ -661,15 +804,7 @@ void Formatter::visitWhileStmt(const ast::WhileStmt& node) {
     writeIndent();
     write("while ");
 
-    // Condition (simplified)
-    if (node.getCondition()) {
-        auto* cond = node.getCondition();
-        if (cond->getKind() == ast::NodeKind::BinaryExpr) {
-            visitBinaryExpr(*dynamic_cast<ast::BinaryExpr*>(cond));
-        } else {
-            write("/* condition */");
-        }
-    }
+    visitExpressionNode(node.getCondition());
 
     writeSpace();
 
@@ -729,35 +864,7 @@ void Formatter::visitVarDeclStmt(const ast::VarDeclStmt& node) {
     // Initializer
     if (node.getInit()) {
         write(" = ");
-        auto* init = node.getInit();
-
-        // Visit initializer expression
-        switch (init->getKind()) {
-            case ast::NodeKind::LiteralExpr:
-                visitLiteralExpr(*dynamic_cast<ast::LiteralExpr*>(init));
-                break;
-            case ast::NodeKind::BinaryExpr:
-                visitBinaryExpr(*dynamic_cast<ast::BinaryExpr*>(init));
-                break;
-            case ast::NodeKind::CallExpr:
-                visitCallExpr(*dynamic_cast<ast::CallExpr*>(init));
-                break;
-            case ast::NodeKind::IdentifierExpr:
-                visitIdentifierExpr(*dynamic_cast<ast::IdentifierExpr*>(init));
-                break;
-            case ast::NodeKind::ListExpr:
-                visitListExpr(*dynamic_cast<ast::ListExpr*>(init));
-                break;
-            case ast::NodeKind::DictExpr:
-                visitDictExpr(*dynamic_cast<ast::DictExpr*>(init));
-                break;
-            case ast::NodeKind::StructLiteralExpr:
-                visitStructLiteralExpr(*dynamic_cast<ast::StructLiteralExpr*>(init));
-                break;
-            default:
-                write("/* initializer */");
-                break;
-        }
+        visitExpressionNode(node.getInit());
     }
 
     writeSemicolon();
@@ -823,16 +930,7 @@ void Formatter::visitThrowStmt(const ast::ThrowStmt& node) {
     writeIndent();
     write("throw ");
 
-    if (node.getExpr()) {
-        auto* expr = node.getExpr();
-        if (expr->getKind() == ast::NodeKind::LiteralExpr) {
-            visitLiteralExpr(*dynamic_cast<ast::LiteralExpr*>(expr));
-        } else if (expr->getKind() == ast::NodeKind::IdentifierExpr) {
-            visitIdentifierExpr(*dynamic_cast<ast::IdentifierExpr*>(expr));
-        } else {
-            write("/* expression */");
-        }
-    }
+    visitExpressionNode(node.getExpr());
 
     writeSemicolon();
     writeNewline();
@@ -963,20 +1061,11 @@ void Formatter::visitLiteralExpr(const ast::LiteralExpr& node) {
             write(node.getValue());
             break;
 
-        case ast::LiteralKind::String: {
-            // Re-encode a \${ escape: the lexer stores it as kEscapedDollar,
-            // and writing that out unchanged would turn the formatted file's
-            // literal ${ back into live interpolation.
-            std::string v = node.getValue();
-            const std::string marker(interp::kEscapedDollar);
-            for (size_t p = v.find(marker); p != std::string::npos; p = v.find(marker, p + 2)) {
-                v.replace(p, marker.size(), "\\$");
-            }
+        case ast::LiteralKind::String:
             write("\"");
-            write(v);
+            write(stringLiteralBody(node.getValue()));
             write("\"");
             break;
-        }
 
         case ast::LiteralKind::Null:
             write("null");
@@ -1007,7 +1096,7 @@ void Formatter::visitDictExpr(const ast::DictExpr& node) {
 
         for (size_t i = 0; i < entries.size(); ++i) {
             writeIndent();
-            visitExpressionNode(entries[i].first.get());  // Key expression
+            visitDictKey(entries[i].first.get());
             write(": ");
 
             visitExpressionNode(entries[i].second.get());  // Value expression
@@ -1028,7 +1117,7 @@ void Formatter::visitDictExpr(const ast::DictExpr& node) {
         // Single-line
         write("{");
         for (size_t i = 0; i < entries.size(); ++i) {
-            visitExpressionNode(entries[i].first.get());  // Key expression
+            visitDictKey(entries[i].first.get());
             write(": ");
 
             visitExpressionNode(entries[i].second.get());  // Value expression
@@ -1039,6 +1128,29 @@ void Formatter::visitDictExpr(const ast::DictExpr& node) {
         }
         write("}");
     }
+}
+
+void Formatter::noteSourceTokens(const std::vector<lexer::Token>& tokens) {
+    bare_key_positions_.clear();
+    for (size_t i = 0; i + 1 < tokens.size(); ++i) {
+        if (tokens[i].type != lexer::TokenType::STRING && tokens[i + 1].type == lexer::TokenType::COLON)
+            bare_key_positions_.insert({tokens[i].line, tokens[i].column});
+    }
+}
+
+void Formatter::visitDictKey(const ast::Expr* key) {
+    // The parser makes a bare name before ':' a string key (parser.cpp, the
+    // dict literal); a string key at such a position was written bare.
+    if (key && key->getKind() == ast::NodeKind::LiteralExpr) {
+        const auto* lit = static_cast<const ast::LiteralExpr*>(key);
+        const auto loc = lit->getLocation();
+        if (lit->getLiteralKind() == ast::LiteralKind::String &&
+            bare_key_positions_.count({loc.line, loc.column})) {
+            write(lit->getValue());
+            return;
+        }
+    }
+    visitExpressionNode(const_cast<ast::Expr*>(key));
 }
 
 void Formatter::visitListExpr(const ast::ListExpr& node) {
@@ -1304,10 +1416,17 @@ void Formatter::visitType(const ast::Type& type) {
 
 void Formatter::visitParameter(const ast::Parameter& param) {
     write(param.name);
-    write(": ");
-    visitType(param.type);
-
-    // Default value not yet supported in formatter
+    // A247: an unannotated parameter parses to Type::makeAny(); printing it as
+    // `: any?` added text the author never wrote. A written `x: any?` reads the
+    // same and is therefore not reprinted, which the fidelity check refuses.
+    if (!isParserDefaultType(param.type)) {
+        write(": ");
+        visitType(param.type);
+    }
+    if (param.default_value.has_value() && *param.default_value) {
+        write(" = ");  // A247: the default was dropped, so a call omitting it failed
+        visitExpressionNode(param.default_value->get());
+    }
 }
 
 void Formatter::visitStructField(const ast::StructField& field) {

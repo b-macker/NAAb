@@ -29,6 +29,7 @@ fire at all through the bridge.
 | D-B1 | opus | budget 8 | 0 | 0 | Step 1 exact; steps 2-4 failed validation (S22, extra findings rejected by the closed-world ground truth); step 4 quarantined at coherence 0.52 (`OUTPUT_INADMISSIBLE`); verdict REJECTED. Claimed: S10 + S15 fired on the plan-driven topic shift, and critics and judge cited `admissible=false` | replayed (outcome) |
 | D-C1 | sonnet | budget 8 | 1 | 1 | Steps 1-2 passed, 3-4 failed validation. Both critics' replies were refused by the output contract (`CONTRACT_VIOLATION` x2). Under `agent.fan_out` a refusal reaches the script as `{error, success:false, content:""}`, and the harness died on `json.parse("")` | replayed |
 | D-S1 | opus | budget 8 | 0 | 0 | D-B1's models with style profiles; verdict REJECTED. Claimed: no profile changed a JSON-mandated reply, so style is not measurable through this harness | replayed (outcome) |
+| SH-1 | sonnet | shipped (`agent_harness_shape`) | 0 | 0 | The shape example (Bundle 23 PR 4). Planner (haiku) planned 4 steps, two for files the workspace lacks. Worker found all 3 planted defects at step 2; 2 of 4 work visits hit `max_tool_calls_per_turn` and answered in the granted final tool-less turn; step 4 claimed `README.md:3` ("no tests"), rejected by ground truth. Critics and judge (haiku) APPROVED. 19 visits, replay MATCH on every check. | live run in this session; fixture replayed (events identical, 35 of 35) |
 
 "budget 8" is the one named deviation `worker-tool-budget-8`
 (`agents.worker.max_tool_calls_per_turn` 4 -> 8, made in `patch_config.py`). It
@@ -42,6 +43,44 @@ Reproduce a row (needs `build/naab-lang`; prints the exit code and writes
 tools/llm_bridge/run_harness.sh /tmp/rp-A1 --replay tools/llm_bridge/runs/A1/fixture.json
 tools/llm_bridge/run_harness.sh /tmp/rp-DC1 --replay tools/llm_bridge/runs/D-C1/fixture.json --deviation worker-tool-budget-8
 ```
+
+SH-1 differs from the rows above in four ways:
+
+- **Its own session.** It was made in the session that built the shape
+  example, on 2026-12-06. It is not one of the other session's runs.
+- **Persona memory.** Each request went to a fresh persona, so no persona
+  remembered an earlier request.
+- **Two halves.** A first attempt was killed by the director's background
+  time limit after request 10. A second run's requests 1-10 were compared
+  with the first's, all ten were identical, and the first's replies were
+  served again (`runs/SH-1/meta.json`).
+- **The renderer changed mid-session.** It now shows a request in which the
+  caller forbade tool calls (the engine's final turn sends
+  `functionCallingConfig: NONE`). Before the change it did not show this, so
+  a persona could answer the final turn with a tool call, which no provider
+  returns. `respond` now refuses one.
+
+What SH-1 shows:
+
+- **Item 2's decision held under persona output** (observed, one session).
+  Twice a worker spent its 4-call budget, got the final turn, and answered
+  in JSON that the shape accepted. A1, B1 and C1 died at exactly this point.
+- **Item 1 has another route in the shape version.** An empty reply there is
+  refused through governance, not crashed on
+  (`test_agent_harness_shape.sh` AHS-12, stub only). In `agent_harness` it
+  is still open.
+- **A later work visit sees earlier visits' answers, not their tool
+  exchanges.** The history carried from visit to visit holds each visit's
+  final reply only. Two worker personas remarked that the earlier answers
+  were "unverified" and re-listed or re-read files.
+- **Review approved a run with a failed step.** Both critics and the judge
+  approved, calling step 4's rejection the verifier working. Whether a
+  failed step should block the verdict is the example's design, not
+  governance's.
+- **Hand-back versus reply.** On 4 of 15 requests (requests 6, 8, 10 and 11,
+  all from sonnet workers), the persona's hand-back was a note ABOUT its
+  reply. The served reply was its pre-nudge text, as the README's extraction
+  rule says. Before this session that was documented only for haiku.
 
 ## Open items
 

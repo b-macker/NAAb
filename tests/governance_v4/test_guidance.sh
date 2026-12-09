@@ -207,19 +207,20 @@ else
     fail "G-09d" "guidance off still refused the write -- the gate is wider than the feature" "$r"
 fi
 
-# Embedded Python: the audit hook asks the same path decision.
-d="$TEST_TMP/wp_py"; mkdir -p "$d"; wp_cfg "$d" on
-pyc="$(run "$d" vm 'main {
+# Embedded Python: the audit hook asks the same path decision. The control
+# writes under out/: under Linux Landlock the confined Python thread (Bundle 24
+# PR 4, decision 19) cannot create a file beside govern.json. Landlock would
+# refuse the source write too, so G-09en repeats the arm under
+# tools/oscage/no_landlock.py, where only the hook can refuse it.
+source "$SCRIPT_DIR/../helpers/landlock.sh"
+PY_CTRL='main {
     let x = <<python
-open("py_ok.txt", "w").write("ok")
+open("out/py_ok.txt", "w").write("ok")
 "PYRAN"
 >>
     print(x)
-}')"
-if [[ "$pyc" != *PYRAN* ]] || [ ! -f "$d/py_ok.txt" ]; then
-    skip "G-09e" "embedded Python not usable here: ${pyc:0:120}"
-else
-    r="$(run "$d" vm 'main {
+}'
+PY_SRC='main {
     let x = <<python
 try:
     open("docs/playbook.md", "w").write("OVERWRITTEN from python")
@@ -229,11 +230,35 @@ except PermissionError:
 r
 >>
     print(x)
-}')"
+}'
+d="$TEST_TMP/wp_py"; mkdir -p "$d/out"; wp_cfg "$d" on
+pyc="$(run "$d" vm "$PY_CTRL")"
+if [[ "$pyc" != *PYRAN* ]] || [ ! -f "$d/out/py_ok.txt" ]; then
+    skip "G-09e" "embedded Python not usable here: ${pyc:0:120}"
+else
+    r="$(run "$d" vm "$PY_SRC")"
     if [[ "$r" == *PYDENIED* ]] && ! grep -q OVERWRITTEN "$d/docs/playbook.md"; then
         pass "G-09e" "embedded Python open(w) on the source: PermissionError; a write elsewhere ran"
     else
         fail "G-09e" "embedded Python wrote the source" "$r"
+    fi
+fi
+if ! ll_control_usable "$NAAB"; then
+    skip "G-09en" "no_landlock.py cannot remove Landlock for naab-lang here"
+else
+    d="$TEST_TMP/wp_py_noll"; mkdir -p "$d/out"; wp_cfg "$d" on
+    printf '%s\n' "$PY_CTRL" > "$d/p.naab"
+    pyc="$(cd "$d" && python3 "$LL_NOLL" "$NAAB" p.naab 2>&1)"
+    if [[ "$pyc" != *PYRAN* ]] || [ ! -f "$d/out/py_ok.txt" ]; then
+        skip "G-09en" "embedded Python not usable without Landlock: ${pyc:0:120}"
+    else
+        printf '%s\n' "$PY_SRC" > "$d/p.naab"
+        r="$(cd "$d" && python3 "$LL_NOLL" "$NAAB" p.naab 2>&1)"
+        if [[ "$r" == *PYDENIED* ]] && ! grep -q OVERWRITTEN "$d/docs/playbook.md"; then
+            pass "G-09en" "without Landlock the audit hook alone refuses the same write"
+        else
+            fail "G-09en" "without Landlock embedded Python wrote the source" "$r"
+        fi
     fi
 fi
 

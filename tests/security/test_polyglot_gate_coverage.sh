@@ -122,7 +122,11 @@ snippet_for() {  # $1 = language, $2 = marker path
 # Returns 0 when the block EXECUTED (marker written), 1 when it did not.
 run_block() {  # $1=language $2=sandbox level
     local lang="$1" level="$2" body marker
-    marker="$WDIR/marker_${lang}_${level}.txt"
+    # Not beside govern.json: under Linux Landlock (Bundle 24 PR 3) a child
+    # process cannot create a file in the directory that holds it, and
+    # every subprocess language read "does not run at elevated".
+    mkdir -p "$WDIR/out"
+    marker="$WDIR/out/marker_${lang}_${level}.txt"
     rm -f "$marker"
     body="$(snippet_for "$lang" "$marker")" || return 2
     cfg "$level"

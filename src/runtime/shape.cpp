@@ -3,6 +3,7 @@
 #include "naab/shape_vm_hooks.h"
 
 #include "naab/bounded_jsonl.h"
+#include "naab/crypto_utils.h"
 
 #include <nlohmann/json.hpp>
 
@@ -165,7 +166,7 @@ std::optional<std::string> parseStage(const std::string& name, const json& j, St
                                       const std::string& where) {
     if (!j.is_object()) return where + " must be an object";
     static const std::set<std::string> kKeys = {"actor", "reads", "optional_reads", "writes", "next",
-                                                "max_visits", "requires", "ensures"};
+                                                "max_visits", "requires", "ensures", "validates"};
     for (auto it = j.begin(); it != j.end(); ++it) {
         if (isAnnotation(it.key())) continue;
         if (!kKeys.count(it.key())) return where + ": unknown key \"" + it.key() + "\"";
@@ -200,6 +201,29 @@ std::optional<std::string> parseStage(const std::string& name, const json& j, St
     }
     if (auto it = j.find("ensures"); it != j.end()) {
         if (auto e = stringList(*it, where + ".ensures", st.ensures_clauses, true)) return e;
+    }
+    if (auto it = j.find("validates"); it != j.end()) {
+        const std::string vw = where + ".validates";
+        if (!it->is_object()) return vw + " must be an object with \"stage\" and \"field\"";
+        static const std::set<std::string> kVKeys = {"stage", "field", "detail", "evidence"};
+        for (auto vi = it->begin(); vi != it->end(); ++vi) {
+            if (isAnnotation(vi.key())) continue;
+            if (!kVKeys.count(vi.key())) return vw + ": unknown key \"" + vi.key() + "\"";
+            if (!vi->is_string() || vi->get_ref<const std::string&>().empty())
+                return vw + "." + vi.key() + " must be a name";
+        }
+        auto name_of = [&](const char* k) {
+            auto f = it->find(k);
+            return f == it->end() ? std::string() : f->get<std::string>();
+        };
+        StageDecl::Validates v;
+        v.stage = name_of("stage");
+        v.field = name_of("field");
+        v.detail = name_of("detail");
+        v.evidence = name_of("evidence");
+        if (v.stage.empty() || v.field.empty())
+            return vw + " needs \"stage\" (the agent stage it judges) and \"field\" (a bool field this stage writes)";
+        st.validates = std::move(v);
     }
     return std::nullopt;
 }
@@ -384,7 +408,13 @@ std::string schemaText(const ValueSpec& spec) {
         }
         case ValueType::Never:  base = "nothing"; break;
     }
-    if (spec.non_empty) base += ", non-empty";
+    // A list or object says "non-empty" before its contents: written after
+    // them, it read as one of the object's keys ("object with keys: goal
+    // (string), id (integer), non-empty"). Bundle 23 PR 4.
+    if (spec.non_empty) {
+        if (spec.type == ValueType::Array || spec.type == ValueType::Dict) base = "non-empty " + base;
+        else base += ", non-empty";
+    }
     return base;
 }
 
@@ -580,6 +610,35 @@ std::vector<std::string> validateShape(
                     why.push_back(sw + ": agent " + st.actor + "'s output_contract requires \"" + rf +
                                   "\", which this stage does not write, so no reply could pass");
         }
+    }
+
+    // --- what a stage validates (decision 33, A266) ---
+    for (const auto& st : sh.stages) {
+        if (!st.validates) continue;
+        const auto& v = *st.validates;
+        const std::string vw = where + ".stages." + st.name + ".validates";
+        const StageDecl* judged = sh.stage(v.stage);
+        if (!judged)
+            why.push_back(vw + ".stage names no stage: \"" + v.stage + "\"");
+        else if (judged->name == st.name)
+            why.push_back(vw + ".stage is this stage: a stage cannot validate its own output");
+        else if (judged->actor_kind != StageDecl::ActorKind::Agent)
+            why.push_back(vw + ".stage \"" + v.stage +
+                          "\" is not an agent stage: a validation is recorded on an agent's handle");
+        auto written_field = [&](const char* role, const std::string& f, ValueType t, const char* tname) {
+            if (f.empty()) return;
+            const FieldDecl* fd = sh.field(f);
+            if (!fd) {
+                why.push_back(vw + "." + role + " names an undeclared field: \"" + f + "\"");
+                return;
+            }
+            if (fd->spec.type != t) why.push_back(vw + "." + role + " \"" + f + "\" is not a " + tname + " field");
+            if (std::find(st.writes.begin(), st.writes.end(), f) == st.writes.end())
+                why.push_back(vw + "." + role + " \"" + f + "\" is not a field this stage writes");
+        };
+        written_field("field", v.field, ValueType::Bool, "bool");
+        written_field("detail", v.detail, ValueType::String, "string");
+        written_field("evidence", v.evidence, ValueType::Int, "int");
     }
 
     // --- the clauses ---
@@ -828,6 +887,223 @@ long long visitBound(const ShapeDecl& shape) {
         if (st.max_visits > 0) caps += st.max_visits; else ++uncapped;
     }
     return caps + uncapped * (caps + 1);
+}
+
+// ---------------------------------------------------------------------------
+// The trail (Bundle 23 PR 3)
+// ---------------------------------------------------------------------------
+
+std::string actorLabel(const StageDecl& st) {
+    return (st.actor_kind == StageDecl::ActorKind::Agent ? "agent:" : "fn:") + st.actor;
+}
+
+namespace {
+
+json specObject(const ValueSpec& s) {
+    json j = {{"type", valueTypeName(s.type)}, {"non_empty", s.non_empty}};
+    if (s.items) j["items"] = specObject(*s.items);
+    if (s.has_keys) {
+        json k = json::array();
+        for (const auto& [n, sp] : s.keys) k.push_back(json::array({n, specObject(sp)}));
+        j["keys"] = k;
+    }
+    return j;
+}
+
+json structureObject(const ShapeDecl& s) {
+    json j;
+    j["name"] = s.name;
+    j["entry"] = s.entry;
+    j["terminal"] = s.terminal;
+    j["invalidate_downstream"] = s.invalidate_downstream;
+    json fields = json::array();
+    for (const auto& f : s.fields) {
+        fields.push_back({{"name", f.name}, {"owner", f.owner}, {"immutable", f.immutable},
+                          {"required_at_entry", f.required_at_entry}});
+    }
+    j["fields"] = fields;
+    json stages = json::array();
+    for (const auto& st : s.stages) {
+        json so = {{"name", st.name}, {"actor", actorLabel(st)}, {"reads", st.reads},
+                   {"optional_reads", st.optional_reads}, {"writes", st.writes},
+                   {"next", st.next}, {"max_visits", st.max_visits},
+                   {"requires", st.requires_clauses.size()},
+                   {"ensures", st.ensures_clauses.size()}};
+        // Only when declared, so a shape without one keeps its structure and
+        // fingerprint byte for byte.
+        if (st.validates) {
+            json v = {{"stage", st.validates->stage}, {"field", st.validates->field}};
+            if (!st.validates->detail.empty()) v["detail"] = st.validates->detail;
+            if (!st.validates->evidence.empty()) v["evidence"] = st.validates->evidence;
+            so["validates"] = v;
+        }
+        stages.push_back(so);
+    }
+    j["stages"] = stages;
+    return j;
+}
+
+constexpr size_t kTrailMaxNames = 1000;
+constexpr size_t kTrailMaxName = 128;
+
+bool trailName(const json& o, const char* key, std::string& out) {
+    auto it = o.find(key);
+    if (it == o.end() || !it->is_string()) return false;
+    const auto& s = it->get_ref<const std::string&>();
+    if (s.size() > kTrailMaxName) return false;
+    out = s;
+    return true;
+}
+
+bool trailNames(const json& o, const char* key, std::vector<std::string>& out) {
+    auto it = o.find(key);
+    if (it == o.end() || !it->is_array() || it->size() > kTrailMaxNames) return false;
+    out.clear();
+    for (const auto& e : *it) {
+        if (!e.is_string() || e.get_ref<const std::string&>().size() > kTrailMaxName) return false;
+        out.push_back(e.get<std::string>());
+    }
+    return true;
+}
+
+bool trailBool(const json& o, const char* key, bool& out) {
+    auto it = o.find(key);
+    if (it == o.end() || !it->is_boolean()) return false;
+    out = it->get<bool>();
+    return true;
+}
+
+bool trailCount(const json& o, const char* key, long long max, long long& out) {
+    auto it = o.find(key);
+    if (it == o.end() || !it->is_number_integer()) return false;
+    const long long v = it->get<long long>();
+    if (v < 0 || v > max) return false;
+    out = v;
+    return true;
+}
+
+}  // namespace
+
+std::string structureJson(const ShapeDecl& shape) {
+    return structureObject(shape).dump();
+}
+
+std::optional<std::string> parseStructure(const std::string& text, ShapeDecl& out) {
+    if (text.size() > (1u << 20)) return std::string("the structure is larger than 1 MiB");
+    if (!naab::evidence::jsonNestingWithin(text, 16)) return std::string("the structure nests too deep");
+    json j;
+    try {
+        j = json::parse(text);
+    } catch (const json::exception&) {
+        return std::string("the structure is not JSON");
+    }
+    if (!j.is_object()) return std::string("the structure is not an object");
+    ShapeDecl sd;
+    if (!trailName(j, "name", sd.name) || !trailName(j, "entry", sd.entry) ||
+        !trailNames(j, "terminal", sd.terminal) ||
+        !trailBool(j, "invalidate_downstream", sd.invalidate_downstream)) {
+        return std::string("the structure lacks its name, entry, terminal or invalidate_downstream");
+    }
+    auto fit = j.find("fields");
+    auto sit = j.find("stages");
+    if (fit == j.end() || !fit->is_array() || fit->size() > kTrailMaxNames ||
+        sit == j.end() || !sit->is_array() || sit->size() > kTrailMaxNames) {
+        return std::string("the structure lacks its fields or stages");
+    }
+    std::set<std::string> field_names, stage_names;
+    for (const auto& f : *fit) {
+        FieldDecl fd;
+        if (!f.is_object() || !trailName(f, "name", fd.name) || !trailName(f, "owner", fd.owner) ||
+            !trailBool(f, "immutable", fd.immutable) ||
+            !trailBool(f, "required_at_entry", fd.required_at_entry) || fd.name.empty() ||
+            !field_names.insert(fd.name).second) {
+            return std::string("a field of the structure is not one a shape declares");
+        }
+        sd.fields.push_back(std::move(fd));
+    }
+    for (const auto& s : *sit) {
+        StageDecl st;
+        std::string label;
+        long long max_visits = 0, requires_n = 0, ensures_n = 0;
+        if (!s.is_object() || !trailName(s, "name", st.name) || !trailName(s, "actor", label) ||
+            !trailNames(s, "reads", st.reads) || !trailNames(s, "optional_reads", st.optional_reads) ||
+            !trailNames(s, "writes", st.writes) || !trailNames(s, "next", st.next) ||
+            !trailCount(s, "max_visits", 1000000, max_visits) ||
+            !trailCount(s, "requires", 1000, requires_n) || !trailCount(s, "ensures", 1000, ensures_n) ||
+            st.name.empty() || !stage_names.insert(st.name).second) {
+            return std::string("a stage of the structure is not one a shape declares");
+        }
+        if (label.rfind("agent:", 0) == 0) {
+            st.actor_kind = StageDecl::ActorKind::Agent;
+            st.actor = label.substr(6);
+        } else if (label.rfind("fn:", 0) == 0) {
+            st.actor_kind = StageDecl::ActorKind::Fn;
+            st.actor = label.substr(3);
+        } else {
+            return std::string("a stage's actor is neither agent: nor fn:");
+        }
+        if (auto vit = s.find("validates"); vit != s.end()) {
+            StageDecl::Validates v;
+            if (!vit->is_object() || !trailName(*vit, "stage", v.stage) || !trailName(*vit, "field", v.field))
+                return std::string("a stage's validates is not one a shape declares");
+            if (vit->contains("detail") && !trailName(*vit, "detail", v.detail))
+                return std::string("a stage's validates is not one a shape declares");
+            if (vit->contains("evidence") && !trailName(*vit, "evidence", v.evidence))
+                return std::string("a stage's validates is not one a shape declares");
+            st.validates = std::move(v);
+        }
+        st.max_visits = static_cast<int>(max_visits);
+        st.requires_clauses.assign(static_cast<size_t>(requires_n), "?");
+        st.ensures_clauses.assign(static_cast<size_t>(ensures_n), "?");
+        sd.stages.push_back(std::move(st));
+    }
+    // Every name it uses is one it declares, and each field has the one owner
+    // the loader would give it.
+    if (!stage_names.count(sd.entry)) return std::string("the entry is not a stage");
+    for (const auto& t : sd.terminal)
+        if (!stage_names.count(t)) return std::string("a terminal is not a stage");
+    std::map<std::string, std::string> writer;
+    for (const auto& st : sd.stages) {
+        for (const auto& n : st.next)
+            if (!stage_names.count(n)) return std::string("a stage's next names no stage");
+        for (const auto* list : {&st.reads, &st.optional_reads, &st.writes})
+            for (const auto& f : *list)
+                if (!field_names.count(f)) return std::string("a stage names a field the structure does not declare");
+        for (const auto& w : st.writes)
+            if (!writer.emplace(w, st.name).second) return std::string("a field has two writers");
+        if (st.validates) {
+            if (!stage_names.count(st.validates->stage)) return std::string("a stage validates no stage");
+            for (const auto* f : {&st.validates->field, &st.validates->detail, &st.validates->evidence})
+                if (!f->empty() && !field_names.count(*f))
+                    return std::string("a stage's validates names a field the structure does not declare");
+        }
+    }
+    for (const auto& f : sd.fields) {
+        auto w = writer.find(f.name);
+        if ((w == writer.end() ? std::string() : w->second) != f.owner)
+            return std::string("a field's owner is not the stage that writes it");
+    }
+    std::sort(sd.fields.begin(), sd.fields.end(),
+              [](const FieldDecl& a, const FieldDecl& b) { return a.name < b.name; });
+    std::sort(sd.stages.begin(), sd.stages.end(),
+              [](const StageDecl& a, const StageDecl& b) { return a.name < b.name; });
+    out = std::move(sd);
+    return std::nullopt;
+}
+
+std::string fingerprint(const ShapeDecl& shape) {
+    json j = structureObject(shape);
+    j["fingerprint_format"] = 1;
+    j["allow_extra_fields"] = shape.allow_extra_fields;
+    j["inject_prompt"] = shape.inject_prompt;
+    json types = json::object();
+    for (const auto& f : shape.fields) types[f.name] = specObject(f.spec);
+    j["field_types"] = types;
+    json clauses = json::object();
+    for (const auto& st : shape.stages)
+        clauses[st.name] = {{"requires", st.requires_clauses}, {"ensures", st.ensures_clauses}};
+    j["clauses"] = clauses;
+    return security::CryptoUtils::sha256(j.dump());
 }
 
 // ---------------------------------------------------------------------------

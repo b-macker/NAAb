@@ -17,6 +17,8 @@
 #include <time.h>
 #ifndef _WIN32
 #  include <fcntl.h>   // O_ACCMODE / O_WRONLY for audit write-detection
+#  include <limits.h>  // PATH_MAX, for reading a directory descriptor back
+#  include <unistd.h>  // readlink
 #endif
 
 // Global state
@@ -64,12 +66,20 @@ static int naab_timeout_pending_call(void* arg) {
 // GIL -> running_lock: the interrupt takes the GIL first, enter() holds the
 // GIL, and leave() takes only the lock.
 #define NAAB_MAX_RUNNING_PY_THREADS 64
-typedef struct { unsigned long ident; unsigned long long seq; } NaabRunning;
+typedef struct { unsigned long ident; unsigned long owner; unsigned long long seq; } NaabRunning;
 static NaabRunning running[NAAB_MAX_RUNNING_PY_THREADS];
 static int running_count = 0;
 static unsigned long long running_seq = 0;
 static PyThread_type_lock running_lock = NULL;
 static unsigned long main_ident = 0;
+// The thread whose deadline an execution on THIS thread answers to: the
+// confined Python thread runs blocks for its caller (Bundle 24 PR 4), whose
+// deadline fires with the caller's key. 0: the thread itself.
+static __thread unsigned long running_owner = 0;
+
+void python_c_set_running_owner(unsigned long owner_key) {
+    running_owner = owner_key;
+}
 
 void python_c_running_enter(void) {
     if (!running_lock) return;
@@ -80,6 +90,7 @@ void python_c_running_enter(void) {
     PyThread_acquire_lock(running_lock, WAIT_LOCK);
     if (running_count < NAAB_MAX_RUNNING_PY_THREADS) {
         running[running_count].ident = me;
+        running[running_count].owner = running_owner ? running_owner : me;
         running[running_count].seq = ++running_seq;
         ++running_count;
     }
@@ -139,7 +150,7 @@ void python_c_interrupt(unsigned long key, int all) {
     PyGILState_STATE g = PyGILState_Ensure();
     PyThread_acquire_lock(running_lock, WAIT_LOCK);
     for (int i = 0; i < running_count; ++i) {
-        if (!all && running[i].ident != key) continue;
+        if (!all && running[i].ident != key && running[i].owner != key) continue;
         if (running[i].ident == main_ident) main_running = 1;
         else targets[n++] = running[i];
     }
@@ -180,6 +191,12 @@ static NaabPyNetPolicyFn net_policy = NULL;
 
 void python_c_set_net_policy(NaabPyNetPolicyFn fn) {
     net_policy = fn;
+}
+
+static NaabPyRuntimeReadFn runtime_read_policy = NULL;
+
+void python_c_set_runtime_read_policy(NaabPyRuntimeReadFn fn) {
+    runtime_read_policy = fn;
 }
 
 // Cached module-search roots, resolved lazily on the first audit event that
@@ -227,15 +244,91 @@ static void resolve_runtime_roots(void) {
     if (bx && PyUnicode_Check(bx)) add_root(PyUnicode_AsUTF8(bx));
 }
 
-static int is_runtime_path(const char* path) {
-    if (!path || !*path) return 0;
+// The module-search root `path` lies under, or NULL. The match stops at a
+// directory boundary: a root /x/proj does not cover /x/projx/vault -- the raw
+// prefix match it replaced did, so a read there skipped every check (observed
+// with PYTHONPATH naming /x/proj, Bundle 24 PR 2). A root reached here only
+// skips the allowlists; the deny side is still asked (runtime_read_policy).
+static const char* runtime_root_of(const char* path) {
+    if (!path || !*path) return NULL;
     resolve_runtime_roots();
     for (int i = 0; i < runtime_roots_n; i++) {
-        size_t rl = strlen(runtime_roots[i]);
+        const char* root = runtime_roots[i];
+        size_t rl = strlen(root);
         if (rl == 0) continue;
-        if (strncmp(path, runtime_roots[i], rl) == 0) return 1;
+        if (strncmp(path, root, rl) != 0) continue;
+        if (path[rl] == '\0' || path[rl] == '/' || root[rl - 1] == '/') return root;
+    }
+    return NULL;
+}
+
+int python_c_runtime_roots(const char* const** out) {
+    if (out) *out = (const char* const*)runtime_roots;
+    return runtime_roots_n;
+}
+
+// --- Native code under OS confinement (decision 18) ------------------------
+static NaabPyConfinedActiveFn confined_active = NULL;
+
+void python_c_set_confined_active(NaabPyConfinedActiveFn fn) {
+    confined_active = fn;
+}
+
+// The interpreter's own install: sysconfig's stdlib, platstdlib, purelib and
+// platlib, canonical, read once at init (before any block can change
+// sys.path or sysconfig). An extension module from anywhere else is foreign.
+#define NAAB_MAX_NATIVE_ROOTS 8
+static char* native_roots[NAAB_MAX_NATIVE_ROOTS];
+static int native_roots_n = 0;
+
+static void resolve_native_roots(void) {
+    PyObject* sc = PyImport_ImportModule("sysconfig");
+    if (!sc) { PyErr_Clear(); return; }
+    PyObject* paths = PyObject_CallMethod(sc, "get_paths", NULL);
+    Py_DECREF(sc);
+    if (!paths || !PyDict_Check(paths)) { Py_XDECREF(paths); PyErr_Clear(); return; }
+    static const char* const keys[] = {"stdlib", "platstdlib", "purelib", "platlib"};
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+        PyObject* v = PyDict_GetItemString(paths, keys[i]);  // borrowed
+        if (!v || !PyUnicode_Check(v)) continue;
+        const char* c = PyUnicode_AsUTF8(v);
+        if (!c || !*c) continue;
+        char* real = realpath(c, NULL);
+        if (!real) continue;
+        int dup = 0;
+        for (int k = 0; k < native_roots_n; k++)
+            if (strcmp(native_roots[k], real) == 0) dup = 1;
+        if (dup || native_roots_n >= NAAB_MAX_NATIVE_ROOTS) { free(real); continue; }
+        native_roots[native_roots_n++] = real;
+    }
+    Py_DECREF(paths);
+    PyErr_Clear();
+}
+
+static int under_native_root(const char* real) {
+    for (int i = 0; i < native_roots_n; i++) {
+        size_t rl = strlen(native_roots[i]);
+        if (strncmp(real, native_roots[i], rl) == 0 &&
+            (real[rl] == '\0' || real[rl] == '/'))
+            return 1;
     }
     return 0;
+}
+
+// A module whose whole purpose is calling native code the program chooses.
+static int native_bridge_module(const char* m) {
+    if (!m) return 0;
+    if (strcmp(m, "ctypes") == 0 || strncmp(m, "ctypes.", 7) == 0) return 1;
+    if (strcmp(m, "_ctypes") == 0 || strcmp(m, "_cffi_backend") == 0) return 1;
+    if (strcmp(m, "cffi") == 0 || strncmp(m, "cffi.", 5) == 0) return 1;
+    return 0;
+}
+
+static int refuse_native(const char* what) {
+    PyErr_Format(PyExc_PermissionError,
+                 "Governance: %s refused: native code cannot be loaded into a "
+                 "Python block while OS confinement applies", what);
+    return -1;
 }
 
 // Pull argument `idx` out of the audit args tuple as a C long. Returns
@@ -250,6 +343,85 @@ static long audit_long(PyObject* args, Py_ssize_t idx, int* have_val) {
     if (v == -1 && PyErr_Occurred()) { PyErr_Clear(); return 0; }
     *have_val = 1;
     return v;
+}
+
+// A path argument as the bytes the OS will be given (A256). str is encoded
+// with the filesystem encoding and surrogateescape, as os.fsencode() does;
+// bytes are taken as they are. The hook used to read a path only when it was
+// a str, so open(b"vault/s.txt") skipped every check (observed: a blocked file
+// read at sandbox standard). Returns NAAB_PATH_OK with *out a new reference
+// to a bytes object; NAAB_PATH_NONE for an absent slot, None, or an int (a
+// file descriptor: no path to judge -- the descriptor was judged when it was
+// opened); NAAB_PATH_BAD for anything else, for text the encoding cannot
+// represent and for an embedded NUL, which the caller refuses rather than let
+// an unreadable path through. Before the interpreter is initialised (its own
+// start-up; no block has run) a str that does not encode is skipped, as before.
+enum { NAAB_PATH_NONE = 0, NAAB_PATH_OK = 1, NAAB_PATH_BAD = 2 };
+static int audit_path(PyObject* args, Py_ssize_t idx, PyObject** out) {
+    *out = NULL;
+    if (!args || !PyTuple_Check(args) || PyTuple_Size(args) <= idx) return NAAB_PATH_NONE;
+    PyObject* o = PyTuple_GetItem(args, idx);  // borrowed
+    if (!o || o == Py_None || PyLong_Check(o)) return NAAB_PATH_NONE;
+    PyObject* b = NULL;
+    if (PyUnicode_Check(o)) {
+        b = Py_IsInitialized() ? PyUnicode_EncodeFSDefault(o) : PyUnicode_AsUTF8String(o);
+        if (!b) {
+            PyErr_Clear();
+            return Py_IsInitialized() ? NAAB_PATH_BAD : NAAB_PATH_NONE;
+        }
+    } else if (PyBytes_Check(o)) {
+        Py_INCREF(o);
+        b = o;
+    } else {
+        return NAAB_PATH_BAD;
+    }
+    if ((Py_ssize_t)strlen(PyBytes_AS_STRING(b)) != PyBytes_GET_SIZE(b)) {
+        Py_DECREF(b);
+        return NAAB_PATH_BAD;
+    }
+    *out = b;
+    return NAAB_PATH_OK;
+}
+
+// A254: the path the OS will use for a call given a directory descriptor. A
+// relative path is resolved against the descriptor's directory, while the
+// policy resolves a relative path against the working directory -- so
+// os.remove("../vault/s.txt", dir_fd=<fd of data>) was judged as a file
+// outside the project and deleted vault/s.txt (observed at standard and
+// elevated), and shutil.rmtree, which removes with dir_fd, was refused inside
+// an allowed directory. dir_fd < 0 is the working directory (CPython audits an
+// absent dir_fd as -1; AT_FDCWD is negative too). Returns a new reference, or
+// NULL when the descriptor cannot be read back to a directory path -- the
+// caller refuses then.
+static PyObject* at_dir_fd(PyObject* path, long dir_fd) {
+    const char* p = PyBytes_AS_STRING(path);
+    if (dir_fd < 0 || p[0] == '/') {
+        Py_INCREF(path);
+        return path;
+    }
+#if defined(__linux__) || defined(__APPLE__)
+    char dir[PATH_MAX];
+#  if defined(__linux__)
+    char link[64];
+    snprintf(link, sizeof link, "/proc/self/fd/%ld", dir_fd);
+    ssize_t n = readlink(link, dir, sizeof dir - 1);
+    if (n <= 0 || (size_t)n >= sizeof dir - 1) return NULL;
+    dir[n] = '\0';
+    // A directory removed since it was opened reads back "<path> (deleted)".
+    static const char deleted[] = " (deleted)";
+    size_t dl = strlen(deleted);
+    if ((size_t)n >= dl && strcmp(dir + n - dl, deleted) == 0) return NULL;
+#  else
+    if (fcntl((int)dir_fd, F_GETPATH, dir) == -1) return NULL;
+#  endif
+    // A socket, pipe or anonymous inode reads back as no absolute path.
+    if (dir[0] != '/') return NULL;
+    PyObject* joined = PyBytes_FromFormat("%s/%s", dir, p);
+    if (!joined) PyErr_Clear();
+    return joined;
+#else
+    return NULL;   // no way to read a descriptor back: refuse
+#endif
 }
 
 // Pull argument `idx` out of the audit args tuple as a UTF-8 string.
@@ -330,18 +502,161 @@ static int naab_net_event(const char* event, int kind, PyObject* addr,
     return -1;
 }
 
+// Refuse `event`, naming `path` (bytes, may be NULL). Python sees the refusal
+// as PermissionError at the call.
+static int refuse_path(const char* event, PyObject* path) {
+    PyObject* shown = path ? PyUnicode_DecodeFSDefaultAndSize(PyBytes_AS_STRING(path),
+                                                              PyBytes_GET_SIZE(path))
+                           : NULL;
+    if (shown) {
+        PyErr_Format(PyExc_PermissionError, "Governance: %s denied by sandbox policy: %U",
+                     event, shown);
+        Py_DECREF(shown);
+    } else {
+        PyErr_Clear();
+        PyErr_Format(PyExc_PermissionError, "Governance: %s denied by sandbox policy", event);
+    }
+    return -1;
+}
+
+// Judge a path already resolved to what the OS will use. A read under one of
+// the interpreter's module-search roots is the interpreter loading itself: it
+// skips the allowlists but not the deny side (runtime_read_policy). Anything
+// else is asked of the full policy. Returns 0 to allow, -1 refused.
+static int judge_resolved(const char* event, PyObject* path, int is_write) {
+    const char* p = PyBytes_AS_STRING(path);
+    const char* root = is_write ? NULL : runtime_root_of(p);
+    int ok = root ? (runtime_read_policy ? runtime_read_policy(event, p, root) : 1)
+                  : audit_policy(event, p, is_write);
+    return ok ? 0 : refuse_path(event, path);
+}
+
+// Judge one path argument of `event`: slot `path_idx`, with its directory
+// descriptor in slot `dirfd_idx` (-1: the event carries none), as a write or
+// a read. `none_is_cwd`: no path means the working directory (os.listdir(),
+// os.scandir(), os.listxattr()). Returns 0 to allow, -1 refused.
+static int judge_path(const char* event, PyObject* args, Py_ssize_t path_idx,
+                      Py_ssize_t dirfd_idx, int is_write, int none_is_cwd) {
+    PyObject* raw = NULL;
+    int k = audit_path(args, path_idx, &raw);
+    if (k == NAAB_PATH_BAD) {
+        PyErr_Format(PyExc_PermissionError,
+                     "Governance: %s denied: the path argument could not be read", event);
+        return -1;
+    }
+    if (k == NAAB_PATH_NONE) {
+        PyObject* o = (args && PyTuple_Check(args) && PyTuple_Size(args) > path_idx)
+                          ? PyTuple_GetItem(args, path_idx) : NULL;
+        if (!none_is_cwd || (o && o != Py_None)) return 0;   // a descriptor
+        raw = PyBytes_FromString(".");
+        if (!raw) { PyErr_Clear(); return refuse_path(event, NULL); }
+    }
+    long dir_fd = -1;
+    if (dirfd_idx >= 0) {
+        int have = 0;
+        long v = audit_long(args, dirfd_idx, &have);
+        if (have) dir_fd = v;
+    }
+    PyObject* path = at_dir_fd(raw, dir_fd);
+    Py_DECREF(raw);
+    if (!path) {
+        PyErr_Format(PyExc_PermissionError,
+                     "Governance: %s denied: its directory descriptor could not be resolved",
+                     event);
+        return -1;
+    }
+    int rc = judge_resolved(event, path, is_write);
+    Py_DECREF(path);
+    return rc;
+}
+
+// Every audited call that takes one path and is judged by the path policy,
+// with the slot of its directory descriptor (-1: none). Argument layouts are
+// CPython's audit table, each confirmed by measurement (Bundle 24 PR 2:
+// tests/governance_v4/test_python_hook_metadata.sh records the events). Until
+// that PR only open, rename, link, symlink, remove, rmdir and truncate were
+// judged: chmod, chown, utime, mkdir, the xattr calls and the directory
+// listings took effect on a blocked path (observed, A249). os.mkdir was left
+// out by #311 for __pycache__ and makedirs(exist_ok): measured, a refused
+// mkdir there is what the caller already expects (importlib skips the
+// bytecode write, makedirs swallows the error for a directory that exists).
+// Not here because CPython raises no audit event for them: os.mkfifo,
+// os.mknod, os.stat and os.access (a stat of a blocked file is not judged).
+typedef struct {
+    const char* event;
+    Py_ssize_t path_idx;
+    Py_ssize_t dirfd_idx;
+    int is_write;
+    int none_is_cwd;
+} NaabPathEvent;
+
+static const NaabPathEvent kPathEvents[] = {
+    // reads: what is in a directory, or a file's extended attributes
+    {"os.listdir",     0, -1, 0, 1},
+    {"os.scandir",     0, -1, 0, 1},
+    {"os.listxattr",   0, -1, 0, 1},
+    {"os.getxattr",    0, -1, 0, 0},
+    // writes: a change to an existing path's content, metadata or existence
+    {"os.chmod",       0,  2, 1, 0},
+    {"os.chown",       0,  3, 1, 0},
+    {"os.utime",       0,  3, 1, 0},
+    {"os.chflags",     0, -1, 1, 0},
+    {"os.setxattr",    0, -1, 1, 0},
+    {"os.removexattr", 0, -1, 1, 0},
+    {"os.mkdir",       0,  2, 1, 0},
+    // os.unlink audits as os.remove. A bare fd (truncate on a descriptor)
+    // carries no path.
+    {"os.remove",      0,  1, 1, 0},
+    {"os.rmdir",       0,  1, 1, 0},
+    {"os.truncate",    0, -1, 1, 0},
+};
+
 static int naab_audit_hook(const char* event, PyObject* args, void* userData) {
     (void)userData;
     if (!audit_policy || !event) return 0;
 
     const char* target = NULL;
-    int is_write = 0;
     int relevant = 0;
 
+    // Decision 18: under OS confinement no native code the program chooses.
+    // "import" fires as (name, None) before a module is found and, for an
+    // extension module loaded from a file, again as (name, path) -- observed
+    // on CPython 3.13 for _cffi_backend from site-packages.
+    if (strcmp(event, "import") == 0) {
+        if (!confined_active || !confined_active()) return 0;
+        const char* mod = audit_str(args, 0);
+        if (native_bridge_module(mod)) return refuse_native(mod);
+        PyObject* raw = NULL;
+        int k = audit_path(args, 1, &raw);
+        if (k == NAAB_PATH_NONE) return 0;
+        if (k == NAAB_PATH_BAD) return refuse_native("an extension module whose path could not be read");
+        char* real = realpath(PyBytes_AS_STRING(raw), NULL);
+        Py_DECREF(raw);
+        int ok = real && under_native_root(real);
+        free(real);
+        if (ok) return 0;
+        return refuse_native(mod ? mod : "an extension module from outside the interpreter's install");
+    }
+    if (strncmp(event, "ctypes.", 7) == 0) {
+        if (!confined_active || !confined_active()) return 0;
+        return refuse_native(event);
+    }
+
     if (strcmp(event, "open") == 0) {
-        // args: (path, mode, flags) -- path may be an int fd, which audit_str
-        // returns NULL for; a bare fd carries no path to adjudicate.
-        target = audit_str(args, 0);
+        // args: (path, mode, flags) -- path may be an int fd, which carries no
+        // path to adjudicate. The open event carries no dir_fd, so
+        // os.open(path, flags, dir_fd=fd) is judged against the working
+        // directory: that route stays open (A254) until the Python thread is
+        // confined by the OS (Bundle 24 PR 4).
+        PyObject* raw = NULL;
+        int k = audit_path(args, 0, &raw);
+        if (k == NAAB_PATH_NONE) return 0;
+        if (k == NAAB_PATH_BAD) {
+            PyErr_Format(PyExc_PermissionError,
+                         "Governance: %s denied: the path argument could not be read", event);
+            return -1;
+        }
+        int is_write = 0;
         // builtin open() carries a mode STRING (arg 1); os.open() carries
         // mode=None and the O_* access mode in the integer flags (arg 2).
         // Measured: os.open(p, O_WRONLY|O_CREAT) audits ("open", (p, None, int)),
@@ -370,11 +685,9 @@ static int naab_audit_hook(const char* event, PyObject* args, void* userData) {
             if (flags & O_APPEND) is_write = 1;
 #endif
         }
-        if (target) {
-            // The interpreter loading its own modules is not block I/O.
-            if (!is_write && is_runtime_path(target)) return 0;
-            relevant = 1;
-        }
+        int rc = judge_resolved(event, raw, is_write);
+        Py_DECREF(raw);
+        return rc;
     } else if (strcmp(event, "os.system") == 0) {
         target = audit_str(args, 0);
         relevant = 1;
@@ -417,52 +730,38 @@ static int naab_audit_hook(const char* event, PyObject* args, void* userData) {
             return naab_net_event(event, NAAB_NET_SEND, a1, NULL, 0);
         return 0;
     } else if (strcmp(event, "os.rename") == 0) {
-        // (src, dst, ...): os.rename and os.replace both audit here, and
-        // same-filesystem shutil.move routes through os.rename too. The
-        // destination is overwritten and the source is removed, so BOTH paths
-        // are write-intent -- deny on the first the policy refuses. Checked
-        // here rather than at the single-call path below because the event
-        // carries two paths, neither reachable through open().
-        const char* s = audit_str(args, 0);
-        const char* d = audit_str(args, 1);
-        if (s && !audit_policy(event, s, 1)) {
-            PyErr_Format(PyExc_PermissionError,
-                         "Governance: %s denied by sandbox policy: %s", event, s);
-            return -1;
+        // (src, dst, src_dir_fd, dst_dir_fd): os.rename and os.replace both
+        // audit here, and same-filesystem shutil.move routes through os.rename
+        // too. The destination is overwritten and the source is removed, so
+        // BOTH paths are write-intent -- deny on the first the policy refuses.
+        if (judge_path(event, args, 0, 2, 1, 0) < 0) return -1;
+        return judge_path(event, args, 1, 3, 1, 0);
+    } else if (strcmp(event, "os.link") == 0) {
+        // (src, dst, src_dir_fd, dst_dir_fd): a new name (dst) is created for
+        // the source's file. A255: the source is judged too, as a write -- a
+        // hard link from an allowed directory to a blocked file read it and
+        // overwrote it (observed), because the policy judges a name and the
+        // link is a second name for the same file. A source the program may
+        // write gains nothing from a second name.
+        if (judge_path(event, args, 0, 2, 1, 0) < 0) return -1;
+        return judge_path(event, args, 1, 3, 1, 0);
+    } else if (strcmp(event, "os.symlink") == 0) {
+        // (src, dst, dir_fd): a new name (dst) is created. The source is the
+        // link's text, not a file this call touches; a later open through the
+        // link is judged at its canonical target.
+        return judge_path(event, args, 1, 2, 1, 0);
+    } else {
+        for (size_t i = 0; i < sizeof kPathEvents / sizeof kPathEvents[0]; i++) {
+            const NaabPathEvent* pe = &kPathEvents[i];
+            if (strcmp(event, pe->event) == 0)
+                return judge_path(event, args, pe->path_idx, pe->dirfd_idx, pe->is_write,
+                                  pe->none_is_cwd);
         }
-        if (d && !audit_policy(event, d, 1)) {
-            PyErr_Format(PyExc_PermissionError,
-                         "Governance: %s denied by sandbox policy: %s", event, d);
-            return -1;
-        }
-        return 0;
-    } else if (strcmp(event, "os.link") == 0 || strcmp(event, "os.symlink") == 0) {
-        // (src, dst, ...): a new name (dst) is created; src is not modified,
-        // so only the destination is write-intent.
-        const char* d = audit_str(args, 1);
-        if (d && !audit_policy(event, d, 1)) {
-            PyErr_Format(PyExc_PermissionError,
-                         "Governance: %s denied by sandbox policy: %s", event, d);
-            return -1;
-        }
-        return 0;
-    } else if (strcmp(event, "os.remove") == 0 || strcmp(event, "os.rmdir") == 0 ||
-               strcmp(event, "os.truncate") == 0) {
-        // (path, ...): destructive to an existing path -- the target is arg 0.
-        // os.unlink audits as os.remove. A bare fd (truncate on a descriptor)
-        // returns NULL and carries no path to adjudicate.
-        const char* p = audit_str(args, 0);
-        if (p && !audit_policy(event, p, 1)) {
-            PyErr_Format(PyExc_PermissionError,
-                         "Governance: %s denied by sandbox policy: %s", event, p);
-            return -1;
-        }
-        return 0;
     }
 
     if (!relevant) return 0;
 
-    if (audit_policy(event, target, is_write)) return 0;
+    if (audit_policy(event, target, 0)) return 0;
 
     PyErr_Format(PyExc_PermissionError,
                  "Governance: %s denied by sandbox policy%s%s",
@@ -487,6 +786,11 @@ int python_c_init(void) {
     // Initialize Python
     Py_Initialize();
     main_ident = PyThread_get_thread_ident();
+    // Read once, here, before any block runs: the module-search roots (a
+    // block that changed sys.path before its first audited call used to have
+    // its own roots read) and the interpreter's install (decision 18).
+    resolve_runtime_roots();
+    resolve_native_roots();
     running_lock = PyThread_allocate_lock();
     naab_timeout_exc = PyErr_NewException("naab.ExecutionTimeout", PyExc_BaseException, NULL);
 

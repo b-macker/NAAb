@@ -47,7 +47,9 @@ ENFORCE='{"mode":"enforce","security":{"sandbox_level":"elevated"}}'
 
 # run ID CONFIG NIM_BODY -> OUT, RC, DIR (the block's value is printed as VALUE=)
 run() {
-    DIR="$W/$1"; mkdir -p "$DIR"
+    # The block writes into out/, not beside govern.json: under Landlock
+    # (Bundle 24 PR 3, decision 3) a child cannot create a file in that directory.
+    DIR="$W/$1"; mkdir -p "$DIR/out"
     printf '%s\n' "$2" > "$DIR/govern.json"
     printf 'main {\n    let r = <<nim\n%s\n>>\n    print("VALUE=" + string(r))\n}\n' "$3" > "$DIR/p.naab"
     RC=0; OUT=$(cd "$DIR" && timeout 180s "$NAAB" run p.naab 2>&1) || RC=$?
@@ -71,15 +73,15 @@ else
     fail NL-00 "a one-line expression should give 5" "rc=$RC $(brief)"
 fi
 
-run nl01 "$ENFORCE" 'writeFile("nl01.txt", "NL01")'
-if [ "$RC" -eq 0 ] && [ "$(cat "$DIR/nl01.txt" 2>/dev/null)" = "NL01" ]; then
+run nl01 "$ENFORCE" 'writeFile("out/nl01.txt", "NL01")'
+if [ "$RC" -eq 0 ] && [ "$(cat "$DIR/out/nl01.txt" 2>/dev/null)" = "NL01" ]; then
     pass NL-01 "a one-line statement that returns nothing runs"
 else
     fail NL-01 "the one-line statement should run and write its file" "rc=$RC $(brief)"
 fi
 
-run nl02 "$ENFORCE" $'let msg = "NL02"\nwriteFile("nl02.txt", msg)'
-if [ "$RC" -eq 0 ] && [ "$(cat "$DIR/nl02.txt" 2>/dev/null)" = "NL02" ]; then
+run nl02 "$ENFORCE" $'let msg = "NL02"\nwriteFile("out/nl02.txt", msg)'
+if [ "$RC" -eq 0 ] && [ "$(cat "$DIR/out/nl02.txt" 2>/dev/null)" = "NL02" ]; then
     pass NL-02 "a multi-line block ending in a statement runs"
 else
     fail NL-02 "the multi-line block should run its last statement" "rc=$RC $(brief)"
@@ -99,15 +101,15 @@ else
     fail NL-04 "the side-effecting last line should give 1" "rc=$RC $(brief)"
 fi
 
-run nl05 "$ENFORCE" $'block:\n  let m = "NL05"\n  writeFile("nl05.txt", m)'
-if [ "$RC" -eq 0 ] && [ "$(cat "$DIR/nl05.txt" 2>/dev/null)" = "NL05" ]; then
+run nl05 "$ENFORCE" $'block:\n  let m = "NL05"\n  writeFile("out/nl05.txt", m)'
+if [ "$RC" -eq 0 ] && [ "$(cat "$DIR/out/nl05.txt" 2>/dev/null)" = "NL05" ]; then
     pass NL-05 "an indented last line stays in its block"
 else
     fail NL-05 "the indented last line should run inside its block" "rc=$RC $(brief)"
 fi
 
-run nl06 '{"mode":"enforce","security":{"sandbox_level":"elevated"},"languages":{"blocked":["nim"]}}' 'writeFile("nl06.txt", "NL06")'
-if [ "$RC" -eq 3 ] && [ ! -e "$DIR/nl06.txt" ]; then
+run nl06 '{"mode":"enforce","security":{"sandbox_level":"elevated"},"languages":{"blocked":["nim"]}}' 'writeFile("out/nl06.txt", "NL06")'
+if [ "$RC" -eq 3 ] && [ ! -e "$DIR/out/nl06.txt" ]; then
     pass NL-06 "CONTROL: languages.blocked still refuses the block"
 else
     fail NL-06 "a blocked language must be refused before anything runs" "rc=$RC $(brief)"

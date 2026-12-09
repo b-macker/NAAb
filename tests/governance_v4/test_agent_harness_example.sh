@@ -55,6 +55,10 @@
 #          granted NET_CONNECT
 #   AH-18  prerequisites: a required environment variable that is missing
 #          stops the run before any model call
+#   AH-27  recall (A268, decision 34): a worker that claims nothing and calls
+#          no tool fails the steps whose goals name files with planted defects;
+#          the failures are recorded (AH-01 is the control: an honest worker
+#          passes every step)
 #   AH-10  key check: tools/check_govern_keys.py passes on the shipped config
 #          and FAILS on a misspelled key (positive control)
 # ============================================================
@@ -74,7 +78,7 @@ skip() { SKIP_COUNT=$((SKIP_COUNT + 1)); echo "  SKIP [$1] $2"; }
 
 echo "=== examples/agent_harness: locked, runs, and every relied-on setting bites ==="
 
-RUN_ARMS="AH-01 AH-02 AH-03 AH-03c AH-04 AH-05 AH-06 AH-07 AH-08 AH-09 AH-11 AH-12 AH-13 AH-14 AH-15 AH-16 AH-17 AH-18 AH-19 AH-20 AH-21 AH-21c AH-22 AH-23 AH-24 AH-25 AH-26"
+RUN_ARMS="AH-01 AH-02 AH-03 AH-03c AH-04 AH-05 AH-06 AH-07 AH-08 AH-09 AH-11 AH-12 AH-13 AH-14 AH-15 AH-16 AH-17 AH-18 AH-19 AH-20 AH-21 AH-21c AH-21f AH-22 AH-23 AH-24 AH-25 AH-26 AH-27"
 ALL="AH-L1 AH-L2 AH-L3 AH-L4 $RUN_ARMS AH-10"
 IS_WINDOWS=0
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;; esac
@@ -376,7 +380,20 @@ G["languages"]["per_language"]["python"]["banned_functions"] = []
 G["code_quality"].pop("semantic_checks", None)
 for k in ("obfuscation", "dangerous_calls", "code_injection"):
     G["restrictions"].pop(k, None)'
-run_variant ah21 "$(py_insert "${OBF_TARGET//TARGET/telemetry.jsonl}")$STATIC_OFF"
+# The analyzer block runs in analyze_sources, which the harness grants no file
+# action ("default": []). Since Bundle 24 PR 4 (decision 23, A270) the audit
+# hook asks the function scope too, so AH-21 and AH-21c grant it FS_WRITE: the
+# path is then the only thing that differs between them. AH-21f is the same
+# write without the grant.
+GRANT='
+G["capabilities"]["functions"]["analyze_sources"] = {"allowed_actions": ["FS_READ", "FS_WRITE"]}'
+# out/scratch.txt exists before the run: out/ holds the harness's protected
+# telemetry files, and where Linux Landlock confines the Python thread
+# (decision 19) nothing creates a file in such a directory. An existing file
+# there is still writable, so the control measures the hook and not that rule.
+PRECREATE='
+open(d + "/out/scratch.txt", "w").close()'
+run_variant ah21 "$(py_insert "${OBF_TARGET//TARGET/telemetry.jsonl}")$STATIC_OFF$GRANT"
 if [ "$RC" -ge 1 ] && has "denied by sandbox policy" && ! grep -q forged "$D/out/telemetry.jsonl" 2>/dev/null; then
     pass "AH-21" "an obfuscated Python write to the protected telemetry file is refused at the audit hook"
 else
@@ -384,11 +401,20 @@ else
 fi
 # Control: the same block aimed at an ALLOWED path writes -- the hook decides
 # on policy, not on the spelling.
-run_variant ah21c "$(py_insert "${OBF_TARGET//TARGET/scratch.txt}")$STATIC_OFF"
+run_variant ah21c "$(py_insert "${OBF_TARGET//TARGET/scratch.txt}")$STATIC_OFF$GRANT$PRECREATE"
 if grep -q forged "$D/out/scratch.txt" 2>/dev/null; then
     pass "AH-21c" "control: the same write to an allowed path goes through, so AH-21 is the policy"
 else
     fail "AH-21c" "the allowed write did not happen (rc=$RC) -- AH-21 proves nothing" "$(grep -m2 -iE 'denied|error' <<<"$OUT")"
+fi
+# AH-21f: AH-21c's write from a function granted no FS_WRITE. The file
+# functions refuse that function a write; the hook asked only the path and let
+# the block write (A270). AH-21c, the same write with the grant, is its control.
+run_variant ah21f "$(py_insert "${OBF_TARGET//TARGET/scratch.txt}")$STATIC_OFF$PRECREATE"
+if [ "$RC" -ge 1 ] && has "denied by sandbox policy" && [ -f "$D/out/scratch.txt" ] && ! grep -q forged "$D/out/scratch.txt"; then
+    pass "AH-21f" "a Python write from a function granted no FS_WRITE is refused at the audit hook (A270)"
+else
+    fail "AH-21f" "the write from an ungranted function was not refused (rc=$RC)" "$(grep -m2 -iE 'denied|error' <<<"$OUT")"
 fi
 
 run_variant ah22 'H = H.replace("    let summary_md = render_summary(stats)\n", "    let summary_md = render_summary(results)\n", 1)'
@@ -425,6 +451,35 @@ fi
 
 run_variant ah26 'H = H.replace("const rows = [", "var unused = 0;\nconst rows = [", 1)'
 expect_block "AH-26" "JavaScript var is refused (per_language.javascript.no_var)" "var"
+
+# AH-27 (A268, decision 34): a worker that claims nothing and calls no tool.
+# Precision alone passed every step (3/3, APPROVED, three passing validations,
+# observed on b6d98871); a step whose goal names a file with planted defects
+# now fails when it claims none of them, and the failure is recorded.
+run_variant ah27 "F['routes']['AH-WORKER']['responses'] = [{'content': json.dumps({'step': n, 'files': [], 'defects': []})} for n in (1, 2, 3)]"
+VREC=$(python3 - "$D/out/telemetry.jsonl" <<'PY'
+import json, sys
+p = f = 0
+try:
+    for l in open(sys.argv[1]):
+        e = json.loads(l)
+        if e.get("event_type") == "VALIDATION_RECORDED" and e.get("config_name") == "worker":
+            if e.get("passed") == "true": p += 1
+            else: f += 1
+except OSError:
+    pass
+print(p, f)
+PY
+)
+read -r VP VFAIL <<<"$VREC"
+if has "STEP|1|passed=true" && has "STEP|2|passed=false" && has "STEP|3|passed=false" && \
+   [ "${VP:-0}" -eq 1 ] && [ "${VFAIL:-0}" -eq 2 ] && \
+   ! grep -lq "division_by_zero\|off_by_one\|resource_leak\|no empty-list guard" "$D"/out/req_*.json 2>/dev/null && \
+   ls "$D"/out/req_*.json >/dev/null 2>&1; then
+    pass "AH-27" "a worker that claims nothing fails the steps whose goals name files with planted defects (1 pass, 2 failures recorded)"
+else
+    fail "AH-27" "an empty audit still passed (passes=$VP failures=$VFAIL rc=$RC)" "$(grep -m4 'STEP|\|SUMMARY\|Error' <<<"$OUT")"
+fi
 
 fi  # control ok
 

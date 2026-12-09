@@ -927,6 +927,23 @@ static void checkRestrictionTypes(const nlohmann::json& j) {
             refuse(base + "." + key, "true or false", node[key]);
     };
 
+    // Bundle 24 PR 3: security.os_confinement. "required" refuses a run that
+    // would start a child process unconfined; a misspelling read as "auto"
+    // would drop that without a word, so any other value refuses the config.
+    if (j.contains("security") && j["security"].is_object() &&
+        j["security"].contains("os_confinement")) {
+        const auto& v = j["security"]["os_confinement"];
+        std::string oc = v.is_string() ? v.get<std::string>() : std::string();
+        for (auto& ch : oc) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (oc != "auto" && oc != "required") {
+            throw std::runtime_error(
+                "\"security.os_confinement\" must be \"auto\" or \"required\", got " +
+                (v.is_string() ? "\"" + v.get<std::string>() + "\"" : jsonTypeName(v)) + ".\n"
+                "  A requirement the loader cannot read would not be applied, so the\n"
+                "  config is refused rather than loaded without it.");
+        }
+    }
+
     if (j.contains("capabilities")) {
         const auto& cap = j["capabilities"];
         if (!cap.is_object()) refuse("capabilities", "an object", cap);
@@ -1499,6 +1516,13 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
     if (j.contains("security") && j["security"].is_object()) {
         auto& sec = j["security"];
         if (sec.contains("sandbox_level") && sec["sandbox_level"].is_string()) rules_.sandbox_level_config = sec["sandbox_level"].get<std::string>();
+        // Bundle 24 PR 3: "auto" or "required" (any other value refused the
+        // config in checkRestrictionTypes()).
+        if (sec.contains("os_confinement") && sec["os_confinement"].is_string()) {
+            std::string oc = sec["os_confinement"].get<std::string>();
+            for (auto& ch : oc) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            rules_.os_confinement_config = oc;
+        }
         if (sec.contains("allow_network") && sec["allow_network"].is_boolean()) rules_.allow_network_config = sec["allow_network"].get<bool>();
         if (sec.contains("strict_types") && sec["strict_types"].is_boolean()) rules_.strict_types_config = sec["strict_types"].get<bool>();
 
@@ -9319,6 +9343,9 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
             child.sandbox_level_config = base.sandbox_level_config;
         }
     }
+    // --- OS confinement (Bundle 24 PR 3): a parent that requires it holds
+    // the child to it.
+    if (base.os_confinement_config == "required") child.os_confinement_config = "required";
     // --- Flags the parent refuses stay refused.
     unionInto(child.integrity.blocked_flags, base.integrity.blocked_flags);
     // --- Codegen (runtime-generated code): allowed only when both allow it;

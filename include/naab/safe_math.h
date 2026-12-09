@@ -14,10 +14,101 @@
 #include <cstdint>
 #include <cmath>
 #include <limits>
+#include <type_traits>
 #include <fmt/core.h>
 
 namespace naab {
 namespace math {
+
+// ============================================================================
+// Overflow checks: the compiler's builtins where it has them, else portable
+// ============================================================================
+
+// Each returns true when the exact result does not fit T (as the GCC/Clang
+// __builtin_*_overflow do), and writes the result only when it fits -- the
+// portable versions never compute an overflowing signed value, which would be
+// undefined behaviour. MSVC has no such builtins; this header used them
+// unguarded, so no MSVC build compiled once a translation unit included it
+// (a9f52e2d, 2026-06-16; found when CI's MSVC job first ran MSVC). The
+// portable versions are compiled on every compiler so a Linux unit test can
+// compare them with the builtins (tests/unit/safe_math_portable_test.cpp).
+namespace portable {
+
+template<typename T>
+inline bool addOverflow(T a, T b, T* result) {
+    static_assert(std::is_integral<T>::value, "addOverflow requires integral type");
+    if constexpr (std::is_signed<T>::value) {
+        if ((b > 0 && a > std::numeric_limits<T>::max() - b) ||
+            (b < 0 && a < std::numeric_limits<T>::min() - b)) return true;
+    } else if (a > std::numeric_limits<T>::max() - b) {
+        return true;
+    }
+    *result = static_cast<T>(a + b);
+    return false;
+}
+
+template<typename T>
+inline bool subOverflow(T a, T b, T* result) {
+    static_assert(std::is_integral<T>::value, "subOverflow requires integral type");
+    if constexpr (std::is_signed<T>::value) {
+        if ((b < 0 && a > std::numeric_limits<T>::max() + b) ||
+            (b > 0 && a < std::numeric_limits<T>::min() + b)) return true;
+    } else if (a < b) {
+        return true;
+    }
+    *result = static_cast<T>(a - b);
+    return false;
+}
+
+template<typename T>
+inline bool mulOverflow(T a, T b, T* result) {
+    static_assert(std::is_integral<T>::value, "mulOverflow requires integral type");
+    const T hi = std::numeric_limits<T>::max();
+    const T lo = std::numeric_limits<T>::min();
+    if (a != 0 && b != 0) {
+        if constexpr (std::is_signed<T>::value) {
+            // CERT INT32-C: each sign case compared without overflowing.
+            if (a > 0) {
+                if (b > 0 ? a > hi / b : b < lo / a) return true;
+            } else {
+                if (b > 0 ? a < lo / b : b < hi / a) return true;
+            }
+        } else if (a > hi / b) {
+            return true;
+        }
+    }
+    *result = static_cast<T>(a * b);
+    return false;
+}
+
+}  // namespace portable
+
+template<typename T>
+inline bool addOverflow(T a, T b, T* result) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_add_overflow(a, b, result);
+#else
+    return portable::addOverflow(a, b, result);
+#endif
+}
+
+template<typename T>
+inline bool subOverflow(T a, T b, T* result) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_sub_overflow(a, b, result);
+#else
+    return portable::subOverflow(a, b, result);
+#endif
+}
+
+template<typename T>
+inline bool mulOverflow(T a, T b, T* result) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_mul_overflow(a, b, result);
+#else
+    return portable::mulOverflow(a, b, result);
+#endif
+}
 
 // ============================================================================
 // Arithmetic Overflow Exceptions
@@ -48,15 +139,15 @@ public:
 /**
  * Safe integer addition with overflow detection
  *
- * Uses compiler builtin for efficient overflow checking
+ * Uses the compiler's builtin where it has one (addOverflow above)
  * @throws OverflowException if result would overflow
  */
 template<typename T>
 inline T safeAdd(T a, T b) {
     static_assert(std::is_integral<T>::value, "safeAdd requires integral type");
 
-    T result;
-    if (__builtin_add_overflow(a, b, &result)) {
+    T result{};
+    if (addOverflow(a, b, &result)) {
         throw OverflowException(
             fmt::format("Integer overflow in addition: {} + {} exceeds {} range",
                        a, b,
@@ -75,8 +166,8 @@ template<typename T>
 inline T safeSub(T a, T b) {
     static_assert(std::is_integral<T>::value, "safeSub requires integral type");
 
-    T result;
-    if (__builtin_sub_overflow(a, b, &result)) {
+    T result{};
+    if (subOverflow(a, b, &result)) {
         throw UnderflowException(
             fmt::format("Integer underflow in subtraction: {} - {} exceeds {} range",
                        a, b,
@@ -95,8 +186,8 @@ template<typename T>
 inline T safeMul(T a, T b) {
     static_assert(std::is_integral<T>::value, "safeMul requires integral type");
 
-    T result;
-    if (__builtin_mul_overflow(a, b, &result)) {
+    T result{};
+    if (mulOverflow(a, b, &result)) {
         throw OverflowException(
             fmt::format("Integer overflow in multiplication: {} * {} exceeds {} range",
                        a, b,
@@ -192,8 +283,8 @@ inline T safeNeg(T a) {
  * @throws OverflowException if allocation size would overflow
  */
 inline size_t safeSizeCalc(size_t count, size_t element_size) {
-    size_t result;
-    if (__builtin_mul_overflow(count, element_size, &result)) {
+    size_t result = 0;
+    if (mulOverflow(count, element_size, &result)) {
         throw OverflowException(
             fmt::format("Size calculation overflow: {} * {} bytes exceeds addressable memory",
                        count, element_size)

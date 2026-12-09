@@ -537,13 +537,13 @@ $SHELL_BEFORE_BLOCK
     let s = <<python
 import os, time
 def _swap(src, dst):
-    if os.path.exists(".swap_done"):
-        os.remove(".swap_done")
-    with open(".swap_req", "w") as f:
+    if os.path.exists(".swapq/.swap_done"):
+        os.remove(".swapq/.swap_done")
+    with open(".swapq/.swap_req", "w") as f:
         f.write(src + "\t" + dst + "\n")
-    open(".swap_req.ready", "w").close()
+    open(".swapq/.swap_req.ready", "w").close()
     for _ in range(1200):
-        if os.path.exists(".swap_done"):
+        if os.path.exists(".swapq/.swap_done"):
             return
         time.sleep(0.05)
     raise RuntimeError("config swap operator did not respond")
@@ -572,7 +572,7 @@ EOF
         has() { case "$1" in *"$2"*) echo 1;; *) echo 0;; esac; }
         if [ "$(has "$BEFORE" "$TC")" != 1 ]; then
             fail L-01 "the first spawn did not run, though the route is viable"; show
-        elif [ ! -f "$LD/.swap_done" ] || ! cmp -s "$LD/govern.json" "$LN/govern.json"; then
+        elif [ ! -f "$LD/.swapq/.swap_done" ] || ! cmp -s "$LD/govern.json" "$LN/govern.json"; then
             # The swap is driven from a <<python>> block and an external operator;
             # where that machinery does not work the reload is never staged --
             # and the program can reach its second spawn anyway, so reaching it

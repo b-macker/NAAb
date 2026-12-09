@@ -443,6 +443,8 @@ add_library(naab_security
     src/runtime/curl_egress.cpp            # Shared curl proxy/CA/SSRF settings for every outbound connection
     src/runtime/project_context.cpp          # Project context awareness (LLM files, linters, manifests)
     src/runtime/governance_guidance.cpp      # Live guidance (docs/plan-live-guidance.md)
+    src/runtime/os_confinement.cpp           # OS confinement of child processes: the policy (Bundle 24 PR 3)
+    src/runtime/landlock.cpp                 # Linux Landlock mechanics (naab/landlock.h)
     src/runtime/run_history.cpp              # Run history (Bundle 20): what earlier runs refused
     src/runtime/guidance_efficacy.cpp        # Guidance efficacy (Bundle 20 PR 4), read after the run
     src/runtime/utf8_text.cpp                # Evidence text is valid UTF-8 (A207)
@@ -584,6 +586,7 @@ set(NAAB_RUNTIME_SOURCES
     src/runtime/shell_executor.cpp  # Polyglot: Shell executor
     src/runtime/generic_subprocess_executor.cpp  # Polyglot: Generic subprocess executor
     src/runtime/subprocess_helpers.cpp  # Polyglot: Subprocess utility functions
+    src/runtime/child_groups.cpp  # Bundle 24 PR 5: process groups for the program's children, run signal handlers
     # src/runtime/cross_language_bridge.cpp  # Dead code: 0 external references (audit round 2)
     src/runtime/module_resolver.cpp  # Phase 3.1: Module system
     src/runtime/module_system.cpp    # Phase 4.0: Module system (Rust-style)
@@ -629,6 +632,7 @@ endif()
 if(HAVE_PYBIND11)
     list(APPEND NAAB_RUNTIME_SOURCES src/runtime/python_c_wrapper.c)  # Pure C API wrapper (5x faster, no CFI crashes)
     list(APPEND NAAB_RUNTIME_SOURCES src/runtime/python_c_executor.cpp)  # C++ adapter for C wrapper
+    list(APPEND NAAB_RUNTIME_SOURCES src/runtime/python_confinement.cpp)  # the confined Python thread (Bundle 24 PR 4)
     list(APPEND NAAB_RUNTIME_SOURCES src/runtime/python_interpreter_manager.cpp)  # Phase 2: Global Python interpreter
     # list(APPEND NAAB_RUNTIME_SOURCES src/runtime/python_executor.cpp)  # REMOVED: Using pure C API now, no pybind11
     list(APPEND NAAB_RUNTIME_SOURCES src/runtime/python_executor_adapter.cpp)
@@ -1492,6 +1496,8 @@ if(HAVE_GOOGLETEST)
     add_executable(naab_unit_tests
         # FIRST: the block registry is a singleton other tests can initialise
         # lazily; its test asserts it runs before them (A58).
+        tests/unit/formatter_fidelity_test.cpp  # A247: naab-lang fmt's fidelity check
+        tests/unit/safe_math_portable_test.cpp  # safe_math.h's portable overflow checks against the builtins (MSVC)
         tests/unit/block_library_test.cpp       # BlockRegistry and BlockSearchIndex on the fixture (A58)
         tests/unit/lexer_test.cpp
         tests/unit/parser_test.cpp
@@ -1555,6 +1561,7 @@ if(HAVE_GOOGLETEST)
         naab_manifest  # For manifest loader
         naab_block_enricher  # BlockEnricher library detection: cpp_executor_test
         naab_profiling       # profiler_test
+        naab_formatter       # formatter_fidelity_test (A247)
         fmt::fmt
         spdlog::spdlog
     )

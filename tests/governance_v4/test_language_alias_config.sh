@@ -297,17 +297,20 @@ case "$ok1" in *CONTRA-007*) ok AL-11 "allowed [node] + blocked [javascript] is 
 if ! command -v node >/dev/null 2>&1; then
     skip AL-12 "node not installed -- UNMEASURABLE"
 else
-    PROG_CGN=$'use codegen\nmain {\n    let r = codegen.run("node", "require(\'fs\').writeFileSync(\'cg_node.txt\', \'x\')")\n    print("RAN")\n}'
+    PROG_CGN=$'use codegen\nmain {\n    let r = codegen.run("node", "require(\'fs\').writeFileSync(\'out/cg_node.txt\', \'x\')")\n    print("RAN")\n}'
     mk n1 '{"mode":"enforce","security":{"sandbox_level":"elevated"},"codegen":{"enabled":true,"level":"hard","allowed_languages":["node"]}}' "$PROG_CGN"
     mk n2 '{"mode":"enforce","security":{"sandbox_level":"elevated"},"codegen":{"enabled":true,"level":"hard","allowed_languages":["javascript"]}}' "$PROG_CGN"
+    # The file goes in out/, not beside govern.json: under Landlock (Bundle 24
+    # PR 3, decision 3) a child cannot create a file in that directory.
+    mkdir -p "$W/n1/out" "$W/n2/out"
     on1="$(run "$W/n1" "" p.naab)"; rn1=$?
-    if [ -f "$W/n1/cg_node.txt" ]; then
+    if [ -f "$W/n1/out/cg_node.txt" ]; then
         ok AL-12 "codegen.run(\"node\") ran on Node.js (require('fs') wrote its file)"
     else
         bad AL-12 "codegen.run(\"node\") did not reach Node.js (exit $rn1)" "$on1"
     fi
     on2="$(run "$W/n2" "" p.naab)"; rn2=$?
-    if [ ! -f "$W/n2/cg_node.txt" ] && [[ "$on2" == *"is not allowed for dynamic code"* ]]; then
+    if [ ! -f "$W/n2/out/cg_node.txt" ] && [[ "$on2" == *"is not allowed for dynamic code"* ]]; then
         ok AL-12c "codegen.allowed_languages [javascript] refuses codegen.run(\"node\") (exit $rn2)"
     else
         bad AL-12c "allowing QuickJS admitted Node.js through codegen (exit $rn2)" "$on2"

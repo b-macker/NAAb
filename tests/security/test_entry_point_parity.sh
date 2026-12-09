@@ -95,7 +95,7 @@ cleanup() {
     rm -rf "$WDIR"
 }
 trap cleanup EXIT
-mkdir -p "$WDIR/workspace"
+mkdir -p "$WDIR/workspace" "$WDIR/out"
 echo "SECRET" > "$WDIR/workspace/secret.txt"
 
 write_cfg() {  # $1 = full govern.json body
@@ -179,10 +179,12 @@ rest_probe() {  # $1=cfg $2=naab source $3=marker ; returns 0 if it EXECUTED
 # is an MSYS path on the Windows runner -- /tmp/... -- that the native binary
 # cannot open: the write failed on both doors, EP-00 found no marker, and every
 # Windows run skipped the whole suite as UNMEASURABLE. The shell still checks
-# "$WDIR/marker_*", in its own path vocabulary.
+# "$WDIR/marker_*", in its own path vocabulary. The Python marker is under
+# out/: under Linux Landlock the confined Python thread (Bundle 24 PR 4,
+# decision 19) cannot create a file beside govern.json.
 POLY_SRC='main {
     <<python
-open("marker_poly.txt","w").write("x")
+open("out/marker_poly.txt","w").write("x")
 >>
 }'
 PATH_SRC='main {
@@ -230,8 +232,8 @@ fi
 
 # ---- EP-02: sandbox layer, the divergence -------------------------------
 echo "--- EP-02: a sandbox-layer rule (restricted forbids polyglot)"
-cli_probe "$POLY_CFG" "$POLY_SRC" "$WDIR/marker_poly.txt" && CLI_POLY=EXECUTED || CLI_POLY=refused
-rest_probe "$POLY_CFG" "$POLY_SRC" "$WDIR/marker_poly.txt" && REST_POLY=EXECUTED || REST_POLY=refused
+cli_probe "$POLY_CFG" "$POLY_SRC" "$WDIR/out/marker_poly.txt" && CLI_POLY=EXECUTED || CLI_POLY=refused
+rest_probe "$POLY_CFG" "$POLY_SRC" "$WDIR/out/marker_poly.txt" && REST_POLY=EXECUTED || REST_POLY=refused
 if [ "$CLI_POLY" = "$REST_POLY" ]; then
     ok "EP-02" "both doors agree (cli=$CLI_POLY rest=$REST_POLY)"
 else
@@ -243,8 +245,8 @@ fi
 # one door is refusing because it never read the configuration.
 echo "--- EP-04: a permissive sandbox rule must be honoured at both doors"
 PERMIT_CFG='{ "version": "4.0", "mode": "enforce", "security": { "sandbox_level": "elevated" } }'
-cli_probe "$PERMIT_CFG" "$POLY_SRC" "$WDIR/marker_poly.txt" && CLI_OK2=EXECUTED || CLI_OK2=refused
-rest_probe "$PERMIT_CFG" "$POLY_SRC" "$WDIR/marker_poly.txt" && REST_OK2=EXECUTED || REST_OK2=refused
+cli_probe "$PERMIT_CFG" "$POLY_SRC" "$WDIR/out/marker_poly.txt" && CLI_OK2=EXECUTED || CLI_OK2=refused
+rest_probe "$PERMIT_CFG" "$POLY_SRC" "$WDIR/out/marker_poly.txt" && REST_OK2=EXECUTED || REST_OK2=refused
 if [ "$CLI_OK2" = "EXECUTED" ] && [ "$REST_OK2" = "EXECUTED" ]; then
     ok "EP-04" "both doors honour a permissive sandbox rule"
 elif [ "$CLI_OK2" != "EXECUTED" ]; then

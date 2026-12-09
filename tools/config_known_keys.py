@@ -82,6 +82,19 @@ def build():
         raise SystemExit("config_known_keys: only %d paths extracted -- the walk did "
                          "not run against the real loader" % len(known))
 
+    # Named maps the loader hands WHOLE to a parser of their own, which refuses
+    # an unknown key itself (the config does not load, exit 4), so the walker
+    # above never sees their keys. Each is an open map whose entries are opaque
+    # here: "*" with no children. Without this, every config with a pipeline
+    # shape warned that the shape "has no effect" while it ran (A264).
+    with open(tc.LOADER, "r", encoding="utf-8", errors="strict") as f:
+        loader_text = f.read()
+    for section, parser in ((("shapes",), "parseShapesSection"),):
+        if parser not in loader_text:
+            raise SystemExit("config_known_keys: the loader no longer calls %s -- "
+                             "re-check what reads %s" % (parser, ".".join(section)))
+        known.add(section + ("*",))
+
     loader_children = {}
     for k in known:
         loader_children.setdefault(k[:-1], set()).add(k[-1])

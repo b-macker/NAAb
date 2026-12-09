@@ -1,4 +1,5 @@
 #include "naab/interpreter.h"
+#include "naab/governance.h"  // GovernanceHardError (decision 25)
 #include "naab/julia_executor.h"
 #include "naab/subprocess_helpers.h"
 #include "naab/scoped_temp_dir.h"
@@ -128,6 +129,7 @@ bool JuliaExecutor::execute(const std::string& code) {
         std::vector<std::string> exec_args = {temp_jl.string()};
 
         auto containment = SubprocessContainment::fromCurrentSandbox("julia");
+        containment.confine_read.push_back(temp_jl.string());  // Bundle 24 PR 3
         int exec_exit = execute_subprocess_with_pipes(
             "julia", exec_args, exec_stdout, exec_stderr, nullptr, &containment
         );
@@ -143,6 +145,8 @@ bool JuliaExecutor::execute(const std::string& code) {
 
         return (exec_exit == 0);
 
+    } catch (const governance::GovernanceHardError&) {
+        throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const std::exception& e) {
         fmt::print("[ERROR] Julia execution failed: {}\n", e.what());
         return false;
@@ -180,6 +184,7 @@ interpreter::NaabVal JuliaExecutor::executeWithReturn(
         // Execute
         std::string exec_stdout, exec_stderr;
         auto containment = SubprocessContainment::fromCurrentSandbox("julia");
+        containment.confine_read.push_back(temp_jl.string());  // Bundle 24 PR 3
         int exec_exit = execute_subprocess_with_pipes(
             "julia", {temp_jl.string()},
             exec_stdout, exec_stderr, nullptr, &containment

@@ -77,10 +77,12 @@ direct() {
 OUT=""
 # Shell probe: an absolute-path command in a <<sh>> block. Returns 0 if it RAN.
 shell_ran() {
-    local d="$1"; rm -f "$d/marker"
-    printf 'main {\n    <<sh\n/usr/bin/touch %s/marker\n>>\n    print("after")\n}\n' "$d" > "$d/s.naab"
+    # The marker is not beside govern.json: under Linux Landlock a child
+    # cannot create a file in the directory that holds it (Bundle 24 PR 3).
+    local d="$1"; mkdir -p "$d/out"; rm -f "$d/out/marker"
+    printf 'main {\n    <<sh\n/usr/bin/touch %s/out/marker\n>>\n    print("after")\n}\n' "$d" > "$d/s.naab"
     OUT="$(cd "$d" && timeout 60 "$NAAB" s.naab 2>&1)"
-    [ -f "$d/marker" ]
+    [ -f "$d/out/marker" ]
 }
 # Filesystem probe: file.write relative to the program dir. Returns 0 if written.
 fs_wrote() {
@@ -193,13 +195,13 @@ main {
     let s = <<python
 import os, time
 def _swap(src, dst):
-    if os.path.exists(".swap_done"):
-        os.remove(".swap_done")
-    with open(".swap_req", "w") as f:
+    if os.path.exists(".swapq/.swap_done"):
+        os.remove(".swapq/.swap_done")
+    with open(".swapq/.swap_req", "w") as f:
         f.write(src + "\t" + dst + "\n")
-    open(".swap_req.ready", "w").close()
+    open(".swapq/.swap_req.ready", "w").close()
     for _ in range(1200):
-        if os.path.exists(".swap_done"):
+        if os.path.exists(".swapq/.swap_done"):
             return
         time.sleep(0.05)
     raise RuntimeError("config swap operator did not respond")

@@ -193,6 +193,17 @@ TEST(ShapeValue, SchemaText) {
     ValueSpec t; t.type = ValueType::String; t.non_empty = true;
     d.keys = {{"target", t}};
     EXPECT_EQ(schemaText(d), "object with keys: target (string, non-empty)");
+    // A non-empty list or object says so BEFORE its contents: after them,
+    // "non-empty" read as one of the object's keys (agent_harness_shape's
+    // planner was shown "list of object with keys: goal (...), id (integer),
+    // non-empty"; Bundle 23 PR 4).
+    ValueSpec steps; steps.type = ValueType::Array; steps.non_empty = true;
+    steps.items = std::make_shared<ValueSpec>(d);
+    EXPECT_EQ(schemaText(steps), "non-empty list of object with keys: target (string, non-empty)");
+    ValueSpec nd = d; nd.non_empty = true;
+    EXPECT_EQ(schemaText(nd), "non-empty object with keys: target (string, non-empty)");
+    ValueSpec nl; nl.type = ValueType::Array; nl.non_empty = true;
+    EXPECT_EQ(schemaText(nl), "non-empty list");
 }
 
 // --- the section -----------------------------------------------------------------
@@ -576,4 +587,95 @@ TEST(ShapeProperty, F1toF4OverGeneratedShapes) {
     EXPECT_GT(runs_with_invalidation, 10);
     EXPECT_GT(runs_exhausted, 5);
     EXPECT_GT(runs_completed, 10);
+}
+
+// --- the trail (Bundle 23 PR 3) ----------------------------------------------
+// PIPELINE_RUN_START records structureJson() and fingerprint(); naab-gov
+// replay reads the structure back with parseStructure().
+
+namespace {
+std::string replaceOnce(std::string s, const std::string& from, const std::string& to) {
+    auto p = s.find(from);
+    EXPECT_NE(p, std::string::npos) << from;
+    if (p != std::string::npos) s.replace(p, from.size(), to);
+    return s;
+}
+}  // namespace
+
+TEST(ShapeTrail, StructureRoundTrips) {
+    std::vector<ShapeDecl> shapes{parseOk(kSketch).shapes[0]};
+    std::mt19937 rng(7);
+    for (int i = 0; i < 200 && shapes.size() < 60; ++i)
+        if (auto s = randomShape(rng, i % 2 == 0)) shapes.push_back(*s);
+    ASSERT_GE(shapes.size(), 30u);
+    for (const auto& s : shapes) {
+        const std::string text = structureJson(s);
+        ShapeDecl back;
+        auto err = parseStructure(text, back);
+        ASSERT_FALSE(err.has_value()) << *err << "\n" << text;
+        EXPECT_EQ(structureJson(back), text);
+        for (const auto& st : s.stages) {
+            const StageDecl* b = back.stage(st.name);
+            ASSERT_NE(b, nullptr);
+            EXPECT_EQ(b->requires_clauses.size(), st.requires_clauses.size());
+            EXPECT_EQ(actorLabel(*b), actorLabel(st));
+        }
+    }
+}
+
+TEST(ShapeTrail, StructureHoldsNoClauseTextAndNoType) {
+    const std::string text = structureJson(parseOk(kSketch).shapes[0]);
+    EXPECT_EQ(text.find("validation_passed == true"), std::string::npos);
+    EXPECT_EQ(text.find("len(validation_errors)"), std::string::npos);
+    EXPECT_EQ(text.find("\"type\""), std::string::npos);
+    EXPECT_NE(text.find("\"requires\":1"), std::string::npos) << text;  // the count is kept
+}
+
+TEST(ShapeTrail, ParseStructureRefusesWhatNoShapeIs) {
+    const std::string good = structureJson(parseOk(kSketch).shapes[0]);
+    ShapeDecl out;
+    ASSERT_FALSE(parseStructure(good, out).has_value());
+    const std::vector<std::pair<std::string, std::string>> bad = {
+        {"\"entry\":\"parse\"", "\"entry\":\"nowhere\""},
+        {"\"next\":[\"generate\"]", "\"next\":[\"nowhere\"]"},
+        {"\"actor\":\"agent:planner\"", "\"actor\":\"planner\""},
+        {"\"max_visits\":3", "\"max_visits\":-1"},
+        {"\"writes\":[\"parsed_spec\"]", "\"writes\":[\"candidate_code\"]"},   // two writers
+        {"\"owner\":\"parse\"", "\"owner\":\"publish\""},                      // owner is not the writer
+        {"\"reads\":[\"raw_request\"]", "\"reads\":[\"undeclared\"]"},
+    };
+    for (const auto& [from, to] : bad) {
+        ShapeDecl o;
+        EXPECT_TRUE(parseStructure(replaceOnce(good, from, to), o).has_value()) << to;
+    }
+    ShapeDecl o;
+    EXPECT_TRUE(parseStructure("not json", o).has_value());
+    EXPECT_TRUE(parseStructure(std::string(40, '[') + std::string(40, ']'), o).has_value());
+    EXPECT_TRUE(parseStructure(replaceOnce(good, "\"name\":\"parse\"",
+                                           "\"name\":\"" + std::string(200, 'x') + "\""), o).has_value());
+}
+
+TEST(ShapeTrail, FingerprintCoversTheWholeDeclaration) {
+    const std::string base = kSketch;
+    const std::string fp = fingerprint(parseOk(base).shapes[0]);
+    EXPECT_EQ(fp.size(), 64u);
+    EXPECT_EQ(fingerprint(parseOk(base).shapes[0]), fp);
+    const std::vector<std::pair<std::string, std::string>> edits = {
+        {"\"validation_passed == true\"]", "\"validation_passed != false\"]"},        // a requires clause
+        {"\"validation_passed\": { \"type\": \"bool\" }", "\"validation_passed\": { \"type\": \"int\" }"},
+        {"\"allow_extra_fields\": false", "\"allow_extra_fields\": true"},
+        {"\"inject_prompt\": true", "\"inject_prompt\": false"},
+        {"\"max_visits\": 3", "\"max_visits\": 4"},
+        {"\"items\": \"string\" }", "\"items\": \"int\" }"},                          // a nested type
+    };
+    for (const auto& [from, to] : edits) {
+        EXPECT_NE(fingerprint(parseOk(replaceOnce(base, from, to)).shapes[0]), fp) << to;
+    }
+    // The order fields are written in govern.json is not part of it.
+    const std::string reordered = replaceOnce(
+        replaceOnce(base, "\"final_artifact\":    { \"type\": \"string\", \"non_empty\": true }",
+                    "\"final_artifact\":    { \"non_empty\": true, \"type\": \"string\" }"),
+        "\"allow_extra_fields\": false,\n    \"inject_prompt\": true,",
+        "\"inject_prompt\": true,\n    \"allow_extra_fields\": false,");
+    EXPECT_EQ(fingerprint(parseOk(reordered).shapes[0]), fp);
 }

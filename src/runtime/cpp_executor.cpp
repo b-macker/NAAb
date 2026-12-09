@@ -2,6 +2,7 @@
 // Compiles and executes C++ blocks via dynamic loading
 
 #include "naab/cpp_executor.h"
+#include "naab/governance.h"  // GovernanceHardError (decision 25)
 #include "naab/interpreter.h"
 #include "naab/paths.h"
 #include "naab/atomic_file.h"
@@ -285,17 +286,28 @@ bool CppExecutor::compileToSharedLibrary(
         // Compiler needs to fork (e.g., cc1plus) and access system paths
         containment.block_fork = false;
         containment.restrict_path = false;
+        // Bundle 24 PR 3: confined like the block (decision 7): the output's
+        // directory writable, the source and the include directories read.
+        auto lib_step = compileStepFor(std::filesystem::path(so_path).parent_path().string(), "cpp");
+        containment.confine_write = lib_step.containment.confine_write;
+        if (!containment.confine_write.empty()) {
+            containment.confine_read.push_back(std::filesystem::path(source_path).parent_path().string());
+            containment.confine_read.push_back(naab_include);
+            containment.confine_read.push_back(python_include);
+        }
 
         exit_code = execute_subprocess_with_pipes(
             compiler, compile_args,
             compile_stdout, compile_stderr,
-            nullptr, &containment);
+            lib_step.env.empty() ? nullptr : &lib_step.env, &containment);
 
         compiler_output = compile_stdout;
         if (!compile_stderr.empty()) {
             compiler_output += compile_stderr;
         }
 
+    } catch (const governance::GovernanceHardError&) {
+        throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const security::ResourceLimitException& e) {
         fmt::print("[ERROR] Compilation timeout (60s): {}\n", e.what());
         security::AuditLogger::logTimeout("C++ compilation", 60);
@@ -569,6 +581,8 @@ interpreter::NaabVal CppExecutor::callFunction(
     }
 
     // Phase 4.2.5: End of try block
+    } catch (const governance::GovernanceHardError&) {
+        throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const std::exception& ex) {
         // Phase 4.2.5: C++ exception caught - add to stack trace
         error::StackFrame cpp_frame("cpp", ex.what(), "<cpp>", 0);

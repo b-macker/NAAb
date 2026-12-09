@@ -54,8 +54,11 @@
 #   EV-OFF CONTROL: with telemetry/transcript/audit all disabled, no file is
 #          recorded, so a write to a would-be evidence name is NOT blocked by
 #          this gate (the protection follows what the engine actually writes).
-#   EV-SH  DOCUMENTED LIMIT (not a failure): a <<sh>> write reaches an evidence
-#          file; reported UNMEASURABLE where shell is unavailable.
+#   EV-SH  under Linux Landlock (Bundle 24 PR 3) a <<sh>> write to an evidence
+#          file is refused and the block ran; without Landlock on the machine,
+#          the documented limit (CONTRA-013): the write lands
+#   EV-SHn PINNED: under tools/oscage/no_landlock.py the write lands --
+#          EV-SH's matched control. Both UNMEASURABLE where shell is unavailable.
 # ============================================================
 set -u
 
@@ -301,20 +304,56 @@ main { file.write("telemetry.jsonl", "MINE") }'
     && pass "EV-OFF" "with evidence logging disabled, telemetry.jsonl is an ordinary writable file" \
     || fail "EV-OFF" "a name was protected though the engine writes no evidence" "rc=$RC out=${OUT:0:120}"
 
-# EV-SH: documented limit — a <<sh>> write reaches the file (CONTRA-013)
+# EV-SH / EV-SHn: a <<sh>> write to an evidence file. Before Bundle 24 PR 3
+# this was a documented limit (CONTRA-013) and the arm pinned it. Where Linux
+# Landlock exists naab-lang now confines the block, and the evidence files are
+# write-protected in the child's rules, so EV-SH asserts the refusal (the block
+# ran: its marker is in its value) and EV-SHn pins the limit without Landlock
+# (tools/oscage/no_landlock.py), which is also EV-SH's matched control. The
+# old arm read SKIP on a Landlock build -- a silent skip, found by screening the
+# suites that pin CONTRA-013's limit.
 if [ "$SHELL_OK" != 1 ]; then
     skip "EV-SH" "shell executor not usable in this build"
+    skip "EV-SHn" "shell executor not usable in this build"
 else
+    . "$REPO/tests/helpers/landlock.sh"
+    EVSH_PROG='main { let r = <<sh
+echo "RAN-""evsh"
+echo FORGED >> telemetry.jsonl 2>/dev/null
+true
+>>
+print(r) }'
     d="$TEST_TMP/sh"; mk "$d"; seed "$d/telemetry.jsonl"
-    run "$d" vm 'main { <<sh
-echo FORGED >> telemetry.jsonl
->> }'
-    if grep -q FORGED "$d/telemetry.jsonl" 2>/dev/null; then
-        pass "EV-SH" "documented limit confirmed: a <<sh>> write reaches an evidence file (CONTRA-013, out of scope)"
+    run "$d" vm "$EVSH_PROG"
+    if [ -z "$(ll_abi "$NAAB")" ]; then
+        if grep -q FORGED "$d/telemetry.jsonl" 2>/dev/null; then
+            pass "EV-SH" "no Landlock here: documented limit confirmed, a <<sh>> write reaches an evidence file (CONTRA-013)"
+        else
+            skip "EV-SH" "no Landlock, and a <<sh>> write did NOT reach the file (rc=$RC): the documented limit was not reproduced"
+        fi
+        skip "EV-SHn" "no Landlock on this machine: EV-SH measured the unconfined case"
     else
-        # Not a failure of this feature — the shell write was stopped by some
-        # other layer. Report it so the documented limit is not asserted falsely.
-        skip "EV-SH" "a <<sh>> write did NOT reach the file here (rc=$RC); the documented CONTRA-013 limit was not reproduced"
+        if ! grep -q 'RAN-evsh' <<<"$OUT"; then
+            skip "EV-SH" "the shell block did not run (rc=$RC) -- UNMEASURABLE"
+        elif grep -q FORGED "$d/telemetry.jsonl" 2>/dev/null; then
+            fail "EV-SH" "under Landlock a <<sh>> write reached an evidence file" "rc=$RC"
+        else
+            pass "EV-SH" "under Landlock a <<sh>> block ran and its write to an evidence file was refused"
+        fi
+        if ll_control_usable "$NAAB"; then
+            d="$TEST_TMP/shn"; mk "$d"; seed "$d/telemetry.jsonl"
+            printf '%s\n' "$EVSH_PROG" > "$d/p.naab"
+            OUT="$(cd "$d" && python3 "$LL_NOLL" "$NAAB" p.naab 2>&1)"; RC=$?
+            if grep -q FORGED "$d/telemetry.jsonl" 2>/dev/null; then
+                pass "EV-SHn" "PINNED (CONTRA-013): without Landlock a <<sh>> write reaches an evidence file (EV-SH's matched control)"
+            elif ! grep -q 'RAN-evsh' <<<"$OUT"; then
+                skip "EV-SHn" "the shell block did not run without Landlock (rc=$RC) -- UNMEASURABLE"
+            else
+                fail "EV-SHn" "without Landlock the write did not land -- the documented limit changed; update this arm" "rc=$RC"
+            fi
+        else
+            skip "EV-SHn" "no_landlock.py cannot remove Landlock here -- EV-SH has no matched control"
+        fi
     fi
 fi
 

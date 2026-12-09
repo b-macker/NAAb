@@ -168,19 +168,21 @@ setup_isolated_trust
 # run. Deleting them unconditionally meant every post-run question ("which
 # pulse signal fired?", "what did the challenge score against?") needed another
 # full run to answer.
-trap 'teardown_isolated_trust; if [ -n "${KEEP_TMP:-}" ]; then echo "Artifacts kept: $TEST_TMP"; else rm -rf "$TEST_TMP"; fi' EXIT
+OPERATOR_PID=""
+trap '[ -n "$OPERATOR_PID" ] && kill "$OPERATOR_PID" 2>/dev/null; teardown_isolated_trust; if [ -n "${KEEP_TMP:-}" ]; then echo "Artifacts kept: $TEST_TMP"; else rm -rf "$TEST_TMP"; fi' EXIT
 mkdir -p "$TEST_TMP"
 
 # Generate signing key
 "$NAAB" --keygen "$TEST_TMP/test-key.pem" >/dev/null 2>&1
 "$NAAB" --trust-key "$TEST_TMP/test-key.pem.pub" 2>/dev/null
-export NAAB_SIGNING_KEY="$TEST_TMP/test-key.pem"
+# The signing key stays with this launcher and the config operator it starts
+# (decision 15, Bundle 24 PR 3): not exported, so the program never sees it.
+NAAB_SIGNING_KEY="$TEST_TMP/test-key.pem"
 export NAAB_BINARY="$NAAB"
-export NAAB_SIGN_PATH="$TEST_TMP/test-key.pem"  # non-blocked alias for script re-signing
 
 setup_workdir() {
     local workdir="$TEST_TMP/work-$$-$RANDOM"
-    mkdir -p "$workdir/input" "$workdir/memory"
+    mkdir -p "$workdir/input" "$workdir/memory" "$workdir/operator"
     cp "$SCRIPT_DIR/src/govern.json" "$workdir/govern.json"
     cp "$SCRIPT_DIR/src/living-script.naab" "$workdir/"
     (cd "$workdir" && NAAB_SIGNING_KEY="$NAAB_SIGNING_KEY" "$NAAB" --sign-governance >/dev/null 2>&1) || true
@@ -201,6 +203,13 @@ if [ -z "${GK1:-}" ]; then
     done
 else
     WORKDIR=$(setup_workdir)
+    # The config operator (decision 15, Bundle 24 PR 3): rewrites and re-signs
+    # govern.json when the program asks, from outside the program, holding the
+    # key. The program used to do it itself through process.run children,
+    # which OS confinement (Linux Landlock) refuses.
+    python3 "$SCRIPT_DIR/../living-script/operator/config_operator.py" "$WORKDIR" \
+        --naab "$NAAB" --signing-key "$NAAB_SIGNING_KEY" >/dev/null 2>&1 &
+    OPERATOR_PID=$!
     STDERR_FILE="$TEST_TMP/stderr.log"
 
     # Level 5: Place 3 requirement files for feature evolution

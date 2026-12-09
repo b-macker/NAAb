@@ -2,6 +2,7 @@
 // Extracted from governance.cpp lines 5603-7484
 
 #include "naab/run_history.h"
+#include "naab/child_groups.h"
 #include "naab/atomic_file.h"
 #include "naab/bounded_jsonl.h"
 #include "naab/env_snapshot.h"
@@ -342,6 +343,12 @@ std::string GovernanceEngine::chainPrevLocked(FILE* fp) const {
             ? std::string("unset") : config_fingerprint_;
         rs["mandate_digest"] = mandate_digest_.empty()
             ? std::string("unset") : mandate_digest_;
+        // Bundle 24 PR 3: what confined this run's child processes. In the
+        // hashed payload with the identity above.
+        {
+            const std::string oc = osConfinementShort();
+            rs["confinement"] = oc.empty() ? std::string("none") : oc;
+        }
 #ifndef _WIN32
         rs["pid"] = static_cast<long>(getpid());
 #endif
@@ -888,6 +895,7 @@ void GovernanceEngine::fireHook(const HookConfig& hook,
             // running after the hook "timed out" -- the timeout bounded the
             // shell, not the hook.
             setpgid(0, 0);
+            naab::childgroups::restoreStartupSignals();   // A277
 
             // stdin, stdout and stderr all on the null device. stdin too: a
             // hook has no use for the run's input, and an inherited pipe let a

@@ -94,7 +94,7 @@ cat > "$W/proc.naab" <<EOF
 use process
 
 main {
-    let r = process.run("/bin/sh", ["-c", "cat > $W/d3/got_proc.txt"])
+    let r = process.run("/bin/sh", ["-c", "cat > $W/d3/out/got_proc.txt"])
     print("PROC_DONE")
 }
 EOF
@@ -153,9 +153,13 @@ runread "$W/d2"
 stdin_arm ES-02 "$W/d2/got_hook.txt" "a pre_check hook reads nothing; the program reads PIPED_INPUT"
 
 cfg "$W/d3" ""
+# The child writes into out/, not d3 itself: under Landlock (Bundle 24 PR 3,
+# decision 3) a child cannot create a file directly in a directory that holds
+# govern.json, which would read this control as the inheritance failing.
+mkdir -p "$W/d3/out"
 cp "$W/proc.naab" "$W/d3/proc.naab"
 OUT=$(cd "$W/d3" && printf 'PIPED_INPUT\n' | timeout 30 "$NAAB" run proc.naab 2>&1); RC=$?
-if [ "$RC" -eq 0 ] && grep -q '^PIPED_INPUT$' "$W/d3/got_proc.txt" 2>/dev/null; then
+if [ "$RC" -eq 0 ] && grep -q '^PIPED_INPUT$' "$W/d3/out/got_proc.txt" 2>/dev/null; then
     ok ES-03 "CONTROL: a child the program starts still inherits stdin"
 else
     bad ES-03 "CONTROL: process.run's child should read PIPED_INPUT (rc=$RC)" "$OUT"

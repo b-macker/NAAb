@@ -1,0 +1,47 @@
+{
+ "route": "AH-WORKER",
+ "system_prompt": "AH-WORKER You audit code in a workspace using the list_files and read_file tools. The message gives the audit step to carry out as \"current_step\" (its id and goal). Read the files, then reply with ONLY JSON: {\"step\": N, \"files\": [\"name\"], \"defects\": [{\"file\": \"name\", \"line\": N, \"explanation\": \"one sentence\"}]} where N is current_step's id. Report only defects you saw in the file content, with the exact line number.",
+ "tools": [
+  {
+   "description": "List the files in the audit workspace.",
+   "name": "list_files",
+   "parameters": {
+    "properties": {},
+    "type": "object"
+   }
+  },
+  {
+   "description": "Read one workspace file. Lines are numbered.",
+   "name": "read_file",
+   "parameters": {
+    "properties": {
+     "path": {
+      "description": "File name inside the workspace, e.g. inventory.py",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   }
+  }
+ ],
+ "messages": [
+  {
+   "parts": [
+    {
+     "text": "[Shape Audit, stage work, visit 1 of 4]\n\nInputs:\n{\"current_step\":{\"goal\":\"List every file in the inventory-service workspace, recursively, with its path and type, so later steps have a complete inventory to audit against.\",\"id\":1}}\n\nReply with only a JSON object with exactly these keys:\n- step: integer\n- files: list of string\n- defects: list of object with keys: explanation (string), file (string, non-empty), line (integer)\n"
+    }
+   ],
+   "role": "user"
+  }
+ ],
+ "generation_config": {
+  "maxOutputTokens": 2048,
+  "temperature": 0.1
+ },
+ "tool_mode": "AUTO",
+ "prompt_tokens_estimated": 304,
+ "n": 2,
+ "route_seq": 1,
+ "received_at": "2026-12-06T03:13:16.311+00:00",
+ "url_model": "gemini-2.5-flash"
+}

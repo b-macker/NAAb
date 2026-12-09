@@ -7,6 +7,7 @@
 //   ADVISORY  - Warn only. Execution continues.
 
 #include "naab/governance.h"
+#include "naab/landlock.h"
 #include "naab/utf8_text.h"
 #include "naab/governance_message_format.h"
 #include <cctype>
@@ -1631,8 +1632,16 @@ GovernanceEngine::RuleSectionInfo GovernanceEngine::ruleSectionInfo(const Govern
         return none;
     }
     // Pipeline shapes (Bundle 23): every shape's refusals, shapes.<S>.<what>,
-    // are under the one section; its level is shapes.level.
+    // are under the one section; its level is shapes.level -- except
+    // shapes.<S>.separation, which agent.run_shape refuses at
+    // pipeline_separation.level, so it reads that section.
     if (ruleUnderPath(rule_name, "shapes")) {
+        // The last segment is always the refusal kind (a fixed word); a shape
+        // name may hold dots of its own.
+        const std::string suffix = ".separation";
+        if (rule_name.size() > std::string("shapes.").size() + suffix.size() &&
+            rule_name.compare(rule_name.size() - suffix.size(), suffix.size(), suffix) == 0)
+            return ruleSectionInfo(r, "pipeline_separation");
         RuleSectionInfo i;
         i.section = "shapes";
         i.rationale = r.shapes.rationale;
@@ -2611,6 +2620,34 @@ std::string GovernanceEngine::refuseShape(const std::string& shape, const std::s
         formatError(level, message, "", rule, lookupRationale(rule), "", ""));
 }
 
+EnforcementLevel GovernanceEngine::confinementRefusalLevel() const {
+    const auto r = getRulesPtr();
+    return (r && r->os_confinement_config == "required") ? EnforcementLevel::HARD
+                                                          : EnforcementLevel::DETECT;
+}
+
+std::string GovernanceEngine::refuseConfinement(const std::string& what,
+                                                const std::string& why) {
+    // Decision 25: the refusal was a plain std::runtime_error -- catchable at
+    // every setting and recorded as no check, so a run whose Python block was
+    // never run ended "Governance: PASS" (observed, decision 24's evidence).
+    // DETECT keeps "auto" catchable, as it was; "required" asked for the
+    // confinement, so a block it cannot have ends the run.
+    clearTrace();
+    addTrace("security.os_confinement: " + what + " not confined -> refused");
+    const EnforcementLevel level = confinementRefusalLevel();
+    const std::string rule = "security.os_confinement";
+    return enforce(rule, level,
+        formatError(level,
+            fmt::format("OS confinement: {} was not run, because it could not be "
+                        "confined ({})", what, why),
+            "", rule,
+            "Under mode: enforce, Python blocks and the child processes a program "
+            "starts run confined by the operating system with the project's file "
+            "rules; one that cannot be confined is not run",
+            "", ""));
+}
+
 std::string GovernanceEngine::checkLanguageAllowed(
     const std::string& language, int line) {
     clearTrace();
@@ -3145,6 +3182,57 @@ std::string GovernanceEngine::copyMoveDestination(const std::string& src,
 // blocks never call, which let cpp, php and rust run under a restricted
 // sandbox. A rule that must hold at N call sites belongs in one place that all
 // N call.
+// The function-scope verdict for `required` on THIS thread: the outermost
+// frame whose declaration lacks it (its entry and frame names returned), or
+// nullptr when every frame permits it or no frame is declared. One walk, for
+// checkFunctionCapability() and the child confinement compiler
+// (os_confinement.cpp), so the intersection rule has one copy.
+const FunctionCapability* GovernanceEngine::functionScopeBlocker(const std::string& required,
+                                                                 std::string* entry_out,
+                                                                 std::string* frame_out) const {
+    const auto& fns = rules().capabilities.functions;
+    if (fns.empty()) return nullptr;
+    const std::string& fn = currentFunction();
+
+    // Resolve a frame to its declaration, or nullptr when unrestricted. The
+    // top level (the main block, and a module's top-level code as it loads) is
+    // the frame "", and its own entry is "main" (A186, the owner's decision 12
+    // of 2026-11-20): it used to resolve through "default" only, so granting
+    // the top level an action -- `use mod` is a top-level FS_READ -- meant
+    // granting it to every function without an entry.
+    auto resolve = [&](const std::string& name,
+                       std::string& entry_out_r) -> const FunctionCapability* {
+        auto i = fns.find(name.empty() ? std::string("main") : name);
+        if (i != fns.end()) { entry_out_r = i->first; return &i->second; }
+        i = fns.find("default");
+        if (i != fns.end()) { entry_out_r = "default"; return &i->second; }
+        return nullptr;
+    };
+
+    // Walk outermost -> innermost. Any frame lacking `required` removes it from
+    // the effective set; the FIRST such frame is the one to report, since it is
+    // the outermost constraint the operator has to relax.
+    const std::vector<std::string>& stk = functionStack();
+    std::vector<std::string> frames(stk.begin(), stk.end());
+    if (frames.empty()) frames.push_back(fn);  // top level: "main", else "default"
+
+    for (const auto& frame : frames) {
+        std::string entry;
+        const FunctionCapability* cap = resolve(frame, entry);
+        if (!cap) continue;  // unrestricted frame narrows nothing
+        bool has = false;
+        for (const auto& a : cap->allowed_actions) {
+            if (a == required) { has = true; break; }
+        }
+        if (!has) {
+            if (entry_out) *entry_out = entry;
+            if (frame_out) *frame_out = frame;
+            return cap;
+        }
+    }
+    return nullptr;
+}
+
 std::string GovernanceEngine::checkFunctionCapability(
     const std::string& required,
     const std::string& example_bad,
@@ -3182,44 +3270,14 @@ std::string GovernanceEngine::checkFunctionCapability(
     }
 
     if (rules().capabilities.functions.empty()) return "";
-    const auto& fns = rules().capabilities.functions;
     const std::string& fn = currentFunction();
-
-    // Resolve a frame to its declaration, or nullptr when unrestricted. The
-    // top level (the main block, and a module's top-level code as it loads) is
-    // the frame "", and its own entry is "main" (A186, the owner's decision 12
-    // of 2026-11-20): it used to resolve through "default" only, so granting
-    // the top level an action -- `use mod` is a top-level FS_READ -- meant
-    // granting it to every function without an entry.
-    auto resolve = [&](const std::string& name,
-                       std::string& entry_out) -> const FunctionCapability* {
-        auto i = fns.find(name.empty() ? std::string("main") : name);
-        if (i != fns.end()) { entry_out = i->first; return &i->second; }
-        i = fns.find("default");
-        if (i != fns.end()) { entry_out = "default"; return &i->second; }
-        return nullptr;
-    };
-
-    // Walk outermost -> innermost. Any frame lacking `required` removes it from
-    // the effective set; the FIRST such frame is the one to report, since it is
-    // the outermost constraint the operator has to relax.
+    std::string blocking_entry, blocking_frame;
+    const FunctionCapability* blocking =
+        functionScopeBlocker(required, &blocking_entry, &blocking_frame);
+    if (!blocking) return "";
     const std::vector<std::string>& stk = functionStack();
     std::vector<std::string> frames(stk.begin(), stk.end());
-    if (frames.empty()) frames.push_back(fn);  // top level: "main", else "default"
-
-    const FunctionCapability* blocking = nullptr;
-    std::string blocking_entry, blocking_frame;
-    for (const auto& frame : frames) {
-        std::string entry;
-        const FunctionCapability* cap = resolve(frame, entry);
-        if (!cap) continue;  // unrestricted frame narrows nothing
-        bool has = false;
-        for (const auto& a : cap->allowed_actions) {
-            if (a == required) { has = true; break; }
-        }
-        if (!has) { blocking = cap; blocking_entry = entry; blocking_frame = frame; break; }
-    }
-    if (!blocking) return "";
+    if (frames.empty()) frames.push_back(fn);
 
     // Two renderings: `listed` is prose, `quoted` is valid JSON. Building one
     // string and reusing it produced ["FS_READ, FS_WRITE"] -- a single element
@@ -3434,6 +3492,74 @@ std::string GovernanceEngine::pathPolicyDenial(const std::string& filepath, bool
                                                bool program_access) {
     return checkPathAccessImpl(filepath, write ? "write" : "read", /*decide_only=*/true,
                                program_access);
+}
+
+// Bundle 24 PR 2: the embedded interpreter reading its own runtime -- a file
+// under one of its module-search roots (sys.path, sys.prefix, sys.base_prefix
+// as the audit hook found them). The hook used to skip every check for such a
+// read, so the operator's PYTHONPATH naming the project exempted the project's
+// blocked files from Python (observed), and a root's raw-prefix match covered
+// a sibling directory sharing its name's prefix (observed). The allowlists
+// still do not apply: the sandbox refuses absolute paths at `standard`, and an
+// allowed_paths list would otherwise refuse every import. A blocked entry does,
+// except one that is a strict ancestor of the root -- `blocked_paths: ["/"]`
+// beside an allowed `./data` is a shape real configs use, and it must not
+// refuse the interpreter its own library. An entry naming the root itself
+// still applies: a project root that is both blocked and on PYTHONPATH fails
+// closed.
+std::string GovernanceEngine::runtimeReadDenial(const std::string& filepath,
+                                                const std::string& root) {
+    auto canonical = [](const std::string& p) {
+        std::string c;
+        try {
+            std::filesystem::path t(p);
+            if (!p.empty() && t.is_relative()) t = std::filesystem::absolute(t);
+            c = std::filesystem::weakly_canonical(t).string();
+        } catch (...) {
+            c = p;
+        }
+        std::replace(c.begin(), c.end(), '\\', '/');
+        while (c.size() > 1 && c.back() == '/') c.pop_back();
+        return c;
+    };
+    const std::string canon_n = canonical(filepath);
+    const std::string root_n = canonical(root);
+    auto canonAndNorm = [this](const std::string& p) { return resolvePolicyPath(p); };
+    // The blocked entries that apply: all but a strict ancestor of the root.
+    auto applicable = [&](const std::vector<std::string>& blocked) {
+        std::vector<std::string> kept;
+        for (const auto& b : blocked) {
+            std::string rb = canonAndNorm(b);
+            while (rb.size() > 1 && rb.back() == '/') rb.pop_back();
+            if (rb != root_n && pathPrefixMatch(root_n, rb)) continue;
+            kept.push_back(b);
+        }
+        return kept;
+    };
+
+    // The deny side only. decidePathAccess() is not used for the verdict: under
+    // LongestPrefixWins a non-empty allowlist answers NotAllowlisted before it
+    // looks at a blocked entry, so a runtime read outside allowed_paths would
+    // never meet one (the first version did exactly that: with allowed_paths
+    // set, a blocked file under a module root read -- found by a surviving
+    // mutant). The project's rule is decidePathAccess()'s own block step: an
+    // equally or more specific allow entry is an exception inside a block.
+    const auto& fs_paths = rules().capabilities.filesystem;
+    const PathMatch allow_match = longestPathMatch(canon_n, fs_paths.allowed_paths, canonAndNorm);
+    const PathMatch block_match =
+        longestPathMatch(canon_n, applicable(fs_paths.blocked_paths), canonAndNorm);
+    if (block_match.matched &&
+        (!allow_match.matched || block_match.specificity >= allow_match.specificity))
+        return "blocked by governance: " + filepath;
+
+    // A role narrows the project policy deny-first: a block it names refuses.
+    for (const auto& role : rules().agents) {
+        if (role.name != effectiveAgentId()) continue;
+        if (longestPathMatch(canon_n, applicable(role.blocked_paths), canonAndNorm).matched)
+            return "blocked for this agent role: " + filepath;
+        break;
+    }
+    return "";
 }
 
 std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
@@ -5147,6 +5273,12 @@ std::string GovernanceEngine::formatSummaryOneLine() const {
 // ============================================================================
 
 void GovernanceEngine::printDashboard() const {
+    // A275: read under audit_data_mutex_ alone, before results_mutex_.
+    size_t taint_sink_flows = 0;
+    {
+        std::lock_guard<std::mutex> alock(audit_data_mutex_);
+        taint_sink_flows = taint_flows_.size();
+    }
     std::lock_guard<std::mutex> lock(results_mutex_);
     // Counted by disposition (A172): an overridden or audit-only refusal ran,
     // so it is not counted as blocked.
@@ -5176,6 +5308,10 @@ void GovernanceEngine::printDashboard() const {
     if (!active_env_.empty()) config_line += " | Env: " + active_env_;
     if (!rules().sandbox_level_config.empty() && rules().sandbox_level_config != "unrestricted")
         config_line += " | Sandbox: " + rules().sandbox_level_config;
+    {
+        const std::string oc = osConfinementShort();   // Bundle 24 PR 3
+        if (!oc.empty()) config_line += " | OS: " + oc;
+    }
     fprintf(stderr, "%s\n", config_line.c_str());
     int reload_count_snapshot = reload_count_.load(std::memory_order_relaxed);
     if (reload_count_snapshot > 0)
@@ -5381,7 +5517,7 @@ void GovernanceEngine::printDashboard() const {
     }
     if (rules().taint_tracking.enabled && rules().taint_tracking.lineage) {
         size_t sources = taint_lineage_.size();
-        size_t sinks = taint_flows_.size();
+        size_t sinks = taint_sink_flows;
         fprintf(stderr, "Lineage:    %zu tainted values, %zu sink flows\n", sources, sinks);
     }
     // Agent dispatch stats (key rotation, retry, fallback)
@@ -8433,6 +8569,15 @@ void GovernanceEngine::notePrerequisitesNotRun() const {
                "they run when a program runs (naab-lang run), and this command runs none.\n",
                p.checks.size());
 }
+// A prerequisite check is the OPERATOR's command, run at load before any
+// program code, as a hook is: it is not confined like the program's children
+// (Bundle 24 PR 3).
+static const naab::runtime::SubprocessContainment kOperatorChild = [] {
+    naab::runtime::SubprocessContainment c;
+    c.operator_child = true;
+    return c;
+}();
+
 
 std::vector<AttestationResult> GovernanceEngine::runAttestation() {
     attestation_results_.clear();
@@ -8463,7 +8608,7 @@ std::vector<AttestationResult> GovernanceEngine::runAttestation() {
         } else if (check.type == "python_version") {
             std::string out, err;
             int rc = naab::runtime::execute_subprocess_with_pipes(
-                "python3", {"--version"}, out, err, nullptr, nullptr,
+                "python3", {"--version"}, out, err, nullptr, &kOperatorChild,
                 naab::runtime::ChildStdin::Null);
             if (rc == 0) {
                 // "Python 3.11.5\n" → "3.11.5"
@@ -8480,7 +8625,7 @@ std::vector<AttestationResult> GovernanceEngine::runAttestation() {
         } else if (check.type == "tool") {
             std::string out, err;
             int rc = naab::runtime::execute_subprocess_with_pipes(
-                "which", {check.name}, out, err, nullptr, nullptr,
+                "which", {check.name}, out, err, nullptr, &kOperatorChild,
                 naab::runtime::ChildStdin::Null);
             result.passed = (rc == 0);
             result.observed = result.passed ? "installed" : "<not found>";
@@ -8494,7 +8639,7 @@ std::vector<AttestationResult> GovernanceEngine::runAttestation() {
                 int rc = -1;
                 if (mgr == "pip") {
                     rc = naab::runtime::execute_subprocess_with_pipes(
-                        "pip", {"show", pkg}, out, err, nullptr, nullptr,
+                        "pip", {"show", pkg}, out, err, nullptr, &kOperatorChild,
                         naab::runtime::ChildStdin::Null);
                     if (rc == 0) {
                         // Parse "Version: X.Y.Z" from pip show output
@@ -8515,7 +8660,7 @@ std::vector<AttestationResult> GovernanceEngine::runAttestation() {
                     }
                 } else if (mgr == "npm") {
                     rc = naab::runtime::execute_subprocess_with_pipes(
-                        "npm", {"list", pkg, "--depth=0"}, out, err, nullptr, nullptr,
+                        "npm", {"list", pkg, "--depth=0"}, out, err, nullptr, &kOperatorChild,
                         naab::runtime::ChildStdin::Null);
                     result.passed = (rc == 0);
                     result.observed = result.passed ? "installed" : "<not found>";
@@ -8548,6 +8693,7 @@ std::vector<AttestationResult> GovernanceEngine::runAttestation() {
                     // execute_subprocess_with_pipes prepends command_path as argv[0]
                     std::vector<std::string> remaining(cmd_args.begin() + 1, cmd_args.end());
                     auto containment = naab::runtime::SubprocessContainment::fromCurrentSandbox(cmd);
+                    containment.operator_child = true;  // the operator's check, not program code (Bundle 24 PR 3)
                     std::string out, err;
                     // The null device as stdin: a check that a command exists
                     // has no use for the run's input, and an inherited pipe let
@@ -8587,6 +8733,57 @@ std::vector<AttestationResult> GovernanceEngine::runAttestation() {
 // ============================================================================
 // Contradiction Detection
 // ============================================================================
+
+// Can a polyglot block that runs as a separate process run under these rules?
+// CONTRA-013 and CONTRA-015 both ask, because both name what such a block is
+// outside of; one copy so they cannot disagree. Judged by the gates' own
+// rules: `restricted` refuses every polyglot block (#222); shell disabled
+// refuses every separate-process executor (#298); otherwise a runtime runs
+// when the language lists admit it (languageListBlocks/Admits). In-process:
+// QuickJS, SQLite, and Python where this build embeds it -- without pybind11
+// a <<python>> block is a separate process. Written as a lambda inside
+// CONTRA-013 (Bundle 17, F-03) and moved here unchanged (Bundle 24 PR 2).
+bool separateProcessLanguageReachable(const GovernanceRules& r) {
+    if (r.sandbox_level_config == "restricted") return false;
+    if (!r.shell_allowed || !r.capabilities.shell.enabled) return false;
+    auto inProcess = [](const std::string& rt) {
+        if (rt == "javascript" || rt == "sql") return true;
+#ifdef HAVE_PYBIND11
+        if (rt == "python") return true;
+#endif
+        return false;
+    };
+    for (const auto& d : naab::lang::allLanguages()) {
+        if (d.governance_only) continue;
+        std::vector<std::string> runtimes{d.canonical};
+        for (const auto& v : d.runtime_variants) runtimes.push_back(v);
+        for (const auto& rt : runtimes) {
+            if (inProcess(rt)) continue;
+            if (naab::lang::languageListBlocks(r.languages.blocked, rt)) continue;
+            if (!r.languages.allowed.empty() &&
+                !naab::lang::languageListAdmits(r.languages.allowed, rt)) continue;
+            return true;
+        }
+    }
+    return false;
+}
+
+// The other half of what OS confinement covers (Bundle 24 PR 4): an embedded
+// <<python>> block runs on a Landlock-confined thread. Not reachable without
+// pybind11 (a <<python>> block is then a separate process, counted above),
+// under `restricted`, or where the language lists refuse python.
+bool embeddedPythonReachable(const GovernanceRules& r) {
+#ifdef HAVE_PYBIND11
+    if (r.sandbox_level_config == "restricted") return false;
+    if (naab::lang::languageListBlocks(r.languages.blocked, "python")) return false;
+    if (!r.languages.allowed.empty() && !naab::lang::languageListAdmits(r.languages.allowed, "python"))
+        return false;
+    return true;
+#else
+    (void)r;
+    return false;
+#endif
+}
 
 std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     std::vector<ContradictionResult> results;
@@ -8804,12 +9001,18 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     // readable from inside a polyglot block in the SAME program, and governance
     // reports PASS.
     //
-    // The embedded Python executor is now the exception: its audit hook asks
-    // pathPolicyDenial() -- the same decision file.read() gets -- on every
-    // open(), so in-process Python is held at every level
-    // (tests/governance_v4/test_python_path_policy.sh). JavaScript (QuickJS)
-    // has no filesystem API at all. What is left is the SUBPROCESS languages,
-    // which open files in a child process no in-process check can see.
+    // The embedded Python executor's audit hook asks pathPolicyDenial() -- the
+    // same decision file.read() gets -- at every call it sees: open(), the
+    // rename/remove family (#311) and, since Bundle 24 PR 2, chmod, chown,
+    // utime, mkdir, the xattr calls and directory listings
+    // (tests/governance_v4/test_python_path_policy.sh,
+    // test_python_hook_metadata.sh). It is a check, not a wall (A249): it does
+    // not see os.open(..., dir_fd=), a stat, ctypes or _posixsubprocess, and
+    // the text below says so. Under Landlock (Bundle 24 PR 4) the thread
+    // Python runs on is confined with the child's rules and ctypes is refused,
+    // so the confined text names only what Landlock cannot express. JavaScript (QuickJS) has no filesystem API at
+    // all. The SUBPROCESS languages open files in a child process no
+    // in-process check can see.
     // Re-measured per sandbox level after that change:
     //
     //     restricted    every language refused (#222 registry gate)
@@ -8846,50 +9049,129 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
         // language lists admit it (languageListBlocks/Admits). In-process:
         // QuickJS, SQLite, and Python where this build embeds it -- without
         // pybind11 a <<python>> block is a separate process.
-        auto subprocessLanguageRunnable = [&]() -> bool {
-            const auto& r = rules();
-            if (!r.shell_allowed || !r.capabilities.shell.enabled) return false;
-            auto inProcess = [](const std::string& rt) {
-                if (rt == "javascript" || rt == "sql") return true;
-#ifdef HAVE_PYBIND11
-                if (rt == "python") return true;
-#endif
-                return false;
-            };
-            for (const auto& d : naab::lang::allLanguages()) {
-                if (d.governance_only) continue;
-                std::vector<std::string> runtimes{d.canonical};
-                for (const auto& v : d.runtime_variants) runtimes.push_back(v);
-                for (const auto& rt : runtimes) {
-                    if (inProcess(rt)) continue;
-                    if (naab::lang::languageListBlocks(r.languages.blocked, rt)) continue;
-                    if (!r.languages.allowed.empty() &&
-                        !naab::lang::languageListAdmits(r.languages.allowed, rt)) continue;
-                    return true;
-                }
-            }
-            return false;
-        };
-        const bool polyglot_reachable = rules().sandbox_level_config != "restricted" &&
-                                        subprocessLanguageRunnable();
+        const bool polyglot_reachable = separateProcessLanguageReachable(rules());
 
-        if (has_path_policy && polyglot_reachable) {
+        // Bundle 24 PR 3: with OS confinement active (enforce, Landlock ABI 3
+        // or later) the path rules reach a separate-process block too, and the
+        // warning names what is still outside them instead.
+        const bool os_confined = !osConfinementShort().empty() && naab::oscage::support().abi >= 3;
+        if (has_path_policy && polyglot_reachable && os_confined) {
             ContradictionResult c;
             c.pattern_id = "CONTRA-013";
+            // Bundle 24 PR 4: the thread embedded Python runs on is confined
+            // with the same rules (python_confinement.cpp), and ctypes is
+            // refused there, so the dir_fd/ctypes/_posixsubprocess gaps the
+            // text named are closed; what Landlock cannot express remains.
             c.description =
                 "capabilities.filesystem path rules are enforced inside NAAb's "
-                "standard library and the embedded Python executor only. A "
-                "polyglot block that runs as a separate process (shell, ruby, "
-                "node, php and similar) reaches the filesystem through its own "
-                "runtime, so it can read and write paths that file.read() and "
-                "file.write() are blocked on. No operating-system path "
-                "enforcement is implemented";
+                "standard library, and applied by the operating system (Linux "
+                "Landlock) to every polyglot block that runs as a separate "
+                "process and to the thread embedded Python runs on. What remains "
+                "outside them: a separate-process block can still change a "
+                "protected file's permissions, owner or times (chmod, chown, "
+                "utime); any block can reach a protected file through a hard link "
+                "made before the run, and read a file's metadata (stat); and code "
+                "a Python block registers (a gc callback, a finalizer) runs under "
+                "the rules of whichever block triggers it";
+            c.level = governance::EnforcementLevel::ADVISORY;
+            c.resolution =
+                "Keep protected files out of reach by hard links, or block the "
+                "subprocess languages in languages.blocked, or set "
+                "security.sandbox_level to \"restricted\", which refuses polyglot "
+                "execution outright";
+            results.push_back(c);
+        } else if (has_path_policy && polyglot_reachable) {
+            ContradictionResult c;
+            c.pattern_id = "CONTRA-013";
+            // A250(b): the text said the rules held in the embedded Python
+            // executor; its audit hook is a check, not a wall (A249).
+            c.description =
+                "capabilities.filesystem path rules are enforced inside NAAb's "
+                "standard library, and checked in the embedded Python executor "
+                "at each call it sees. A polyglot block that runs as a separate "
+                "process (shell, ruby, node, php and similar) reaches the "
+                "filesystem through its own runtime, so it can read and write "
+                "paths that file.read() and file.write() are blocked on. The "
+                "embedded Python check does not see a file opened relative to a "
+                "directory descriptor (os.open with dir_fd), a stat of a file, or "
+                "what ctypes or _posixsubprocess do. No operating-system "
+                "confinement applies here (it needs Linux Landlock ABI 3 or "
+                "later, under mode enforce)";
             c.level = governance::EnforcementLevel::ADVISORY;
             c.resolution =
                 "Treat these rules as covering NAAb code and embedded Python "
                 "only, block the subprocess languages in languages.blocked, or "
                 "set security.sandbox_level to \"restricted\", which refuses "
                 "polyglot execution outright";
+            results.push_back(c);
+        }
+    }
+
+    // CONTRA-015 (Bundle 24 PR 2, A250(a)): filesystem.mode "read"/"none" and
+    // network.enabled false do not reach a separate-process language either.
+    // CONTRA-013 fired only for path lists. Observed on master f36344e6 at
+    // `elevated` with shell on: under mode "read" and "none" a <<sh>> block
+    // wrote a file while file.write was refused in the same config; under
+    // network.enabled false a bash block connected to a local listener while
+    // embedded Python was refused; at `standard` a PHP block wrote under
+    // "read". Every subject run read Governance: PASS with no warning.
+    // ADVISORY, hardcoded, for CONTRA-013's reason: it names a limit of the
+    // engine, which no edit of these keys removes. Silent whenever no
+    // separate-process language can run (the helper CONTRA-013 shares).
+    {
+        const auto& r = rules();
+        const std::string& fs_mode = r.capabilities.filesystem.mode;
+        // Bundle 24 PR 3: OS confinement enforces the mode on a separate-process
+        // block (Landlock ABI 3+) and refuses its TCP (ABI 4+); then only UDP
+        // is left, and the warning says so instead of falling silent.
+        const int ll_abi = osConfinementShort().empty() ? 0 : naab::oscage::support().abi;
+        const bool fs_narrowed = (fs_mode == "read" || fs_mode == "none") && ll_abi < 3;
+        const bool net_off = !r.network_allowed || !r.capabilities.network.enabled;
+        if (net_off && ll_abi >= 4 && separateProcessLanguageReachable(r)) {
+            ContradictionResult c;
+            c.pattern_id = "CONTRA-015";
+            c.description =
+                "capabilities.network.enabled false refuses connections for NAAb's "
+                "standard library and the in-process languages, and the operating "
+                "system (Linux Landlock) refuses TCP to a polyglot block that runs "
+                "as a separate process. UDP, DNS lookups included, has no Landlock "
+                "rule: such a block can still send and receive datagrams";
+            c.level = governance::EnforcementLevel::ADVISORY;
+            c.resolution =
+                "Block the subprocess languages in languages.blocked, or set "
+                "capabilities.shell.enabled to false, which refuses every "
+                "separate-process language";
+            results.push_back(c);
+        } else if ((fs_narrowed || net_off) && separateProcessLanguageReachable(r)) {
+            std::string what;
+            if (fs_narrowed)
+                what = "capabilities.filesystem.mode \"" + fs_mode + "\" refuses writes";
+            if (net_off) {
+                if (!what.empty()) what += " and ";
+                what += "capabilities.network.enabled false refuses connections";
+            }
+            const std::string outside = (fs_narrowed && net_off) ? "both settings" : "this setting";
+            const std::string can = (fs_narrowed && net_off)
+                                        ? "write files and open network connections"
+                                        : (fs_narrowed ? "write files" : "open network connections");
+            ContradictionResult c;
+            c.pattern_id = "CONTRA-015";
+            c.description =
+                what + " for NAAb's standard library and the in-process languages "
+                "(embedded Python, JavaScript, SQL). A polyglot block that runs as a "
+                "separate process (shell, ruby, node, php and similar) is outside " +
+                outside + ": it can " + can + " through its own runtime. " +
+                (ll_abi >= 3
+                     ? std::string("Its files are confined by the operating system (Linux Landlock "
+                                   "ABI ") + std::to_string(ll_abi) +
+                           "); its network connections are not, which needs ABI 4"
+                     : std::string("No operating-system confinement applies here"));
+            c.level = governance::EnforcementLevel::ADVISORY;
+            c.resolution =
+                "Disable shell (capabilities.shell.enabled: false), which refuses "
+                "every separate-process language, block those languages in "
+                "languages.blocked, or set security.sandbox_level to "
+                "\"restricted\", which refuses polyglot execution outright";
             results.push_back(c);
         }
     }
@@ -9003,24 +9285,31 @@ void GovernanceEngine::addSideEffect(const std::string& type, const std::string&
 void GovernanceEngine::runPostExecutionAudit() {
     if (!active_) return;
 
-    auditPolyglotOutputs();
-    auditTaintFlows();
-    auditDeterminism();
-    auditSemanticCorrectness();
-    auditCrossBlockFlows();
-    auditSideEffects();
+    // A275: one copy, taken under audit_data_mutex_ alone; nothing below
+    // holds it while it records a result.
+    const AuditDataSnapshot audit = auditDataSnapshot();
+    auditPolyglotOutputs(audit);
+    auditTaintFlows(audit);
+    auditDeterminism(audit);
+    auditSemanticCorrectness(audit);
+    auditCrossBlockFlows(audit);
+    auditSideEffects(audit);
     {
         // The audits above append pass2.* results per polyglot block with no
         // cap of their own (V-GOV-024) — a loop of N blocks adds up to ~7N.
         std::lock_guard<std::mutex> lock(results_mutex_);
         capCheckResultsLocked();
     }
-    printValidationReport();
+    printValidationReport(audit);
 }
 
-void GovernanceEngine::auditPolyglotOutputs() {
+GovernanceEngine::AuditDataSnapshot GovernanceEngine::auditDataSnapshot() const {
     std::lock_guard<std::mutex> lock(audit_data_mutex_);
-    for (const auto& rec : polyglot_executions_) {
+    return AuditDataSnapshot{polyglot_executions_, taint_flows_, side_effects_, cross_block_flows_};
+}
+
+void GovernanceEngine::auditPolyglotOutputs(const AuditDataSnapshot& a) {
+    for (const auto& rec : a.polyglot) {
         if (rec.captured_output.empty()) continue;
 
         // Check for secrets in output
@@ -9069,23 +9358,23 @@ void GovernanceEngine::auditPolyglotOutputs() {
     }
 }
 
-void GovernanceEngine::auditTaintFlows() {
-    std::lock_guard<std::mutex> lock(audit_data_mutex_);
+void GovernanceEngine::auditTaintFlows(const AuditDataSnapshot& a) {
+    const auto& taint_flows = a.taint;
     // Taint flows are recorded as they are refused: taintedSinkDecision()
     // pushes each one under this lock (addTaintFlow() has no caller). Only
     // BLOCKED flows are recorded, so the allowed and sanitized counts below
     // stay 0.
     // Pass 2 just records a summary finding
-    if (taint_flows_.empty()) return;
+    if (taint_flows.empty()) return;
 
     int blocked = 0, allowed = 0, sanitized = 0;
-    for (const auto& f : taint_flows_) {
+    for (const auto& f : taint_flows) {
         if (f.decision == "blocked" || f.decision == "BLOCKED") blocked++;
         else if (f.decision == "allowed" || f.decision == "ALLOWED") allowed++;
         else if (f.decision == "sanitized" || f.decision == "SANITIZED") sanitized++;
     }
 
-    std::string msg = std::to_string(taint_flows_.size()) + " taint flow(s): " +
+    std::string msg = std::to_string(taint_flows.size()) + " taint flow(s): " +
         std::to_string(blocked) + " blocked, " +
         std::to_string(allowed) + " allowed, " +
         std::to_string(sanitized) + " sanitized";
@@ -9095,9 +9384,8 @@ void GovernanceEngine::auditTaintFlows() {
         0, "", {}, {}});
 }
 
-void GovernanceEngine::auditDeterminism() {
-    std::lock_guard<std::mutex> lock(audit_data_mutex_);
-    for (const auto& rec : polyglot_executions_) {
+void GovernanceEngine::auditDeterminism(const AuditDataSnapshot& a) {
+    for (const auto& rec : a.polyglot) {
         std::string err = checkDeterminism(rec.language, rec.final_code, rec.source_line);
         if (!err.empty()) {
             appendCheckResult({"pass2.determinism", EnforcementLevel::ADVISORY,
@@ -9107,9 +9395,8 @@ void GovernanceEngine::auditDeterminism() {
     }
 }
 
-void GovernanceEngine::auditSemanticCorrectness() {
-    std::lock_guard<std::mutex> lock(audit_data_mutex_);
-    for (const auto& rec : polyglot_executions_) {
+void GovernanceEngine::auditSemanticCorrectness(const AuditDataSnapshot& a) {
+    for (const auto& rec : a.polyglot) {
         // Empty output check: only meaningful when output was expected to be captured
         // Many executors write to stdout directly (not captured), so this only fires
         // when captured_output is empty AND we have no contract verification AND no result
@@ -9135,12 +9422,11 @@ void GovernanceEngine::auditSemanticCorrectness() {
     }
 }
 
-void GovernanceEngine::auditCrossBlockFlows() {
-    std::lock_guard<std::mutex> lock(audit_data_mutex_);
-    if (cross_block_flows_.empty()) return;
+void GovernanceEngine::auditCrossBlockFlows(const AuditDataSnapshot& a) {
+    if (a.cross.empty()) return;
 
     int unsanitized = 0;
-    for (const auto& f : cross_block_flows_) {
+    for (const auto& f : a.cross) {
         if (!f.sanitized) unsanitized++;
     }
 
@@ -9161,7 +9447,7 @@ void GovernanceEngine::auditCrossBlockFlows() {
     }
 }
 
-void GovernanceEngine::auditSideEffects() {
+void GovernanceEngine::auditSideEffects(const AuditDataSnapshot&) {
     // Side effects are informational — recorded for the report, not violations
     // No check_results_ added unless there's something suspicious
 }
@@ -9220,7 +9506,13 @@ std::string GovernanceEngine::refusalClosingText() {
     return out;
 }
 
-void GovernanceEngine::printValidationReport() {
+void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
+    // A275: the audit data comes from the caller's copy; this function holds
+    // results_mutex_ and takes no other engine lock.
+    const auto& polyglot_executions = audit.polyglot;
+    const auto& taint_flows = audit.taint;
+    const auto& cross_block_flows = audit.cross;
+    const auto& side_effects = audit.side;
     std::lock_guard<std::mutex> lock(results_mutex_);
     // Count pass 2 findings
     // A193: the counts include what the cap evicted.
@@ -9290,9 +9582,9 @@ void GovernanceEngine::printValidationReport() {
                pass1_checks, pass1_passed, pass1_hard, pass1_soft, pass1_advisory);
 
     // Polyglot Output Audit
-    if (!polyglot_executions_.empty()) {
+    if (!polyglot_executions.empty()) {
         std::map<std::string, int> lang_counts;
-        for (const auto& rec : polyglot_executions_) lang_counts[rec.language]++;
+        for (const auto& rec : polyglot_executions) lang_counts[rec.language]++;
         fmt::print(stderr, "\n  Polyglot Output Audit:\n");
         std::string langs;
         for (const auto& [lang, count] : lang_counts) {
@@ -9300,7 +9592,7 @@ void GovernanceEngine::printValidationReport() {
             langs += lang + " (" + std::to_string(count) + ")";
         }
         fmt::print(stderr, "    {} blocks executed: {}\n",
-                   polyglot_executions_.size(), langs);
+                   polyglot_executions.size(), langs);
 
         for (const auto* cr : pass2_results) {
             if (cr->category == "pass2_output" && !cr->passed) {
@@ -9310,14 +9602,14 @@ void GovernanceEngine::printValidationReport() {
     }
 
     // Taint Flow Audit
-    if (!taint_flows_.empty()) {
+    if (!taint_flows.empty()) {
         fmt::print(stderr, "\n  Taint Flow Audit:\n");
         for (const auto* cr : pass2_results) {
             if (cr->category == "pass2_taint") {
                 fmt::print(stderr, "    {}\n", cr->message);
             }
         }
-        for (const auto& f : taint_flows_) {
+        for (const auto& f : taint_flows) {
             std::string icon = (f.decision == "BLOCKED" || f.decision == "blocked") ? "OK" : "!";
             fmt::print(stderr, "    {} {} -> {}: {}\n",
                        icon, f.var_name,
@@ -9327,14 +9619,14 @@ void GovernanceEngine::printValidationReport() {
     }
 
     // Cross-Block Data Flow
-    if (!cross_block_flows_.empty()) {
+    if (!cross_block_flows.empty()) {
         int crossings = 0;
-        for (const auto& f : cross_block_flows_) {
+        for (const auto& f : cross_block_flows) {
             if (f.from_language != f.to_language) crossings++;
         }
         fmt::print(stderr, "\n  Cross-Block Data Flow:\n");
         fmt::print(stderr, "    {} block-to-block flows, {} language boundary crossings\n",
-                   cross_block_flows_.size(), crossings);
+                   cross_block_flows.size(), crossings);
         for (const auto* cr : pass2_results) {
             if (cr->category == "pass2_cross_block" && !cr->passed) {
                 fmt::print(stderr, "    ! [advisory] {}\n", cr->message);
@@ -9355,10 +9647,10 @@ void GovernanceEngine::printValidationReport() {
     }
 
     // Resource Usage
-    if (!polyglot_executions_.empty()) {
+    if (!polyglot_executions.empty()) {
         int64_t total_us = 0;
         std::map<std::string, int64_t> lang_time;
-        for (const auto& rec : polyglot_executions_) {
+        for (const auto& rec : polyglot_executions) {
             total_us += rec.duration_us;
             lang_time[rec.language] += rec.duration_us;
         }
@@ -9373,14 +9665,13 @@ void GovernanceEngine::printValidationReport() {
 
     // Side Effects
     {
-        std::lock_guard<std::mutex> lock(audit_data_mutex_);
-        if (!side_effects_.empty()) {
+        if (!side_effects.empty()) {
             std::map<std::string, int> effect_counts;
-            for (const auto& se : side_effects_) effect_counts[se.type]++;
+            for (const auto& se : side_effects) effect_counts[se.type]++;
             fmt::print(stderr, "\n  Side Effects:\n");
             for (const auto& [type, count] : effect_counts) {
                 fmt::print(stderr, "    {} {}: {}\n", count, type,
-                           count == 1 ? side_effects_.front().detail : "(multiple)");
+                           count == 1 ? side_effects.front().detail : "(multiple)");
             }
         }
     }
@@ -9478,6 +9769,18 @@ bool GovernanceEngine::capabilityManifestActive() {
 const CapabilityManifest* GovernanceEngine::activeCapabilityManifest() {
     if (!capabilityManifestActive()) return nullptr;
     return &g_manifest->m;
+}
+
+void GovernanceEngine::manifestFileLists(std::vector<std::string>& read,
+                                         std::vector<std::string>& write) const {
+    read.clear();
+    write.clear();
+    if (!capabilityManifestActive()) return;
+    const auto& rm = *g_manifest;
+    read = rm.read_abs;
+    write = rm.write_abs;
+    // A module the manifest pins is readable to the program (checkPathAccessImpl).
+    for (const auto& m : rm.modules_abs) read.push_back(m.first);
 }
 
 bool GovernanceEngine::manifestGrants(const std::string& action) {
@@ -9679,6 +9982,11 @@ const std::vector<std::string>& GovernanceEngine::functionStack() const {
     return t_function_stack;
 }
 
+std::vector<std::string> GovernanceEngine::swapFunctionStack(std::vector<std::string> stack) {
+    std::swap(t_function_stack, stack);
+    return stack;
+}
+
 std::string GovernanceEngine::pushActiveToolRole(const std::string& role) {
     std::string prev = t_active_tool_role;
     t_active_tool_role = role;
@@ -9687,6 +9995,10 @@ std::string GovernanceEngine::pushActiveToolRole(const std::string& role) {
 
 void GovernanceEngine::popActiveToolRole(const std::string& prev) {
     t_active_tool_role = prev;
+}
+
+std::string GovernanceEngine::activeToolRole() const {
+    return t_active_tool_role;
 }
 
 void GovernanceEngine::setAgentContext(int handle_id, int turn,

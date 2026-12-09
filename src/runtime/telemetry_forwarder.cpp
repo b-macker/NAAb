@@ -88,6 +88,7 @@ void TelemetryForwarder::shutdownBy(std::chrono::steady_clock::time_point deadli
     // The worker may be posting a batch it already took off the buffer: give
     // it until the deadline (its POST is capped by the same deadline).
     size_t abandoned = 0;
+    size_t rejected = 0;   // A274: a final-drain POST refused before the deadline
     {
         std::unique_lock<std::mutex> lock(mutex_);
         if (!idle_cv_.wait_until(lock, deadline, [this] { return !worker_busy_; }))
@@ -118,13 +119,24 @@ void TelemetryForwarder::shutdownBy(std::chrono::steady_clock::time_point deadli
             if (postBatch(payload)) {
                 events_forwarded_ += static_cast<size_t>(count);
             } else {
+                // A274: the final drain posts a batch itself when the worker
+                // never took it (woken on enqueue, not yet run when drainAll()
+                // came). A POST that fails here is lost with the exit like an
+                // in-flight one, and is reported: it used to reach only
+                // events_dropped_, so a webhook that never answered lost the
+                // run's last events without a word.
                 events_dropped_ += static_cast<size_t>(count);
+                if (std::chrono::steady_clock::now() >= deadline) abandoned += static_cast<size_t>(count);
+                else rejected += static_cast<size_t>(count);
             }
         }
     }
 
     if (abandoned > 0) {
         fprintf(stderr, "[telemetry] Shutdown drain timeout: %zu events not forwarded\n", abandoned);
+    }
+    if (rejected > 0) {
+        fprintf(stderr, "[telemetry] Shutdown drain: %zu events not forwarded (the webhook did not accept them)\n", rejected);
     }
 
     if (worker_.joinable()) {

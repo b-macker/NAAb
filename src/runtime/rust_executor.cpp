@@ -113,12 +113,14 @@ bool RustExecutor::execute(const std::string& code) {
     ofs.close();
 
     std::string compile_stdout, compile_stderr;
+    // Bundle 24 PR 3: confined like the block (decisions 7, 14).
+    auto compile_step_116 = compileStepFor(temp_bin.parent_path().string(), "rust");
     int compile_exit = execute_subprocess_with_pipes(
         "rustc",
         {temp_rs.string(), "-o", temp_bin.string()},
         compile_stdout,
         compile_stderr,
-        nullptr
+        &compile_step_116.env, &compile_step_116.containment
     );
 
     if (compile_exit != 0) {
@@ -129,6 +131,7 @@ bool RustExecutor::execute(const std::string& code) {
     // Execute the binary
     std::string exec_stdout, exec_stderr;
     auto containment = SubprocessContainment::fromCurrentSandbox(temp_bin.string());
+    containment.confine_read.push_back(temp_bin.string());  // Bundle 24 PR 3
     int exec_exit = execute_subprocess_with_pipes(
         temp_bin.string(),
         {},
@@ -299,9 +302,11 @@ interpreter::NaabVal RustExecutor::executeWithReturn(
 
     // Compile
     std::string compile_stdout, compile_stderr;
+    // Bundle 24 PR 3: confined like the block (decisions 7, 14).
+    auto compile_step_302 = compileStepFor(temp_bin.parent_path().string(), "rust");
     int compile_exit = execute_subprocess_with_pipes(
         "rustc", {temp_rs.string(), "-o", temp_bin.string()},
-        compile_stdout, compile_stderr, nullptr
+        compile_stdout, compile_stderr, &compile_step_302.env, &compile_step_302.containment
     );
 
     if (compile_exit != 0) {
@@ -314,6 +319,7 @@ interpreter::NaabVal RustExecutor::executeWithReturn(
     // Execute
     std::string exec_stdout, exec_stderr;
     auto containment = SubprocessContainment::fromCurrentSandbox(temp_bin.string());
+    containment.confine_read.push_back(temp_bin.string());  // Bundle 24 PR 3
     int exec_exit = execute_subprocess_with_pipes(
         temp_bin.string(), {},
         exec_stdout, exec_stderr, nullptr, &containment

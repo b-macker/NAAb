@@ -84,6 +84,13 @@ EXCLUSIVE = {
     "tests/security/test_r24_fixes.sh": "wall-clock bound on an HTTP round trip",
     "tests/security/test_orphan_kill_rt003.sh":
         "its control degrades to SKIP when the child is slow to start under load",
+    # Each cell runs under its language's block time limit (go: 30 s) and
+    # naab-lang --timeout 60. Under Linux Landlock a Go or Zig block compiles
+    # with its own cache (Bundle 24 PR 3, decisions 14 and 16): about 5 s a
+    # Go block at the map's own 4 jobs, and past 30 s once a 4-unit pool ran
+    # beside it (2026-12-04, one go/net cell read UNMEASURABLE and PM-02 failed).
+    "tests/self-audit/test_protection_map.sh":
+        "wall-clock bounds per cell; under Landlock each Go block compiles from scratch",
 }
 
 # State the ENGINE or a TOOLCHAIN writes under HOME, not something a suite

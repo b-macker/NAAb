@@ -24,6 +24,7 @@ WORK="$(mktemp -d)"
 # whenever the ambient trust store holds a key -- isolate it so the result
 # does not depend on what else has run (open-investigations D8; CV-02).
 source "$(dirname "$0")/../helpers/trust_setup.sh"
+source "$(dirname "$0")/../helpers/landlock.sh"
 setup_isolated_trust
 trap 'teardown_isolated_trust; rm -rf "$WORK"' EXIT
 MARK="A32MARKER_7q3z"
@@ -54,6 +55,8 @@ run() {
   local eng="$1" d="$2" prog="$3"
   printf '%s' "$prog" > "$d/p.naab"
   local args=("$NAAB"); [ "$eng" = tw ] && args+=(--tree-walk); args+=("$d/p.naab")
+  # vmnl: the VM without Landlock (tools/oscage/no_landlock.py), Bundle 24 PR 3
+  [ "$eng" = vmnl ] && args=(python3 "$LL_NOLL" "${args[@]}")
   local out; out="$(cd "$d" && "${args[@]}" 2>/dev/null)"; local rc=$?
   printf 'rc=%s|%s' "$rc" "$out"
 }
@@ -105,13 +108,41 @@ open("/proc/self/environ","rb").read().replace(b"\0", b"\n").decode("latin-1")
     if string.contains(t, "A32MARKER_7q3z") { print("V=SEEN") } else { print("V=NONE") }
 }'
 
+# Embedded Python reads no environ file under ANY env policy (Bundle 24 PR 4,
+# decision 21, A269): the hook refuses /proc/<id>/environ by path wherever it
+# judges, and the confined thread is granted nothing under /proc. So the
+# py_open route has no control of its own any more -- the A32 control (no env
+# policy, the route reads the marker) is exactly what decision 21 refuses. Its
+# control is the stdlib route under the same no-policy config: the marker is
+# in the environ file and that config lets a program read it. vmnl repeats it
+# without Landlock, where only the hook can refuse.
+py_environ_route() {
+  local eng="$1" id="py_open"
+  local cd="$WORK/${id}_${eng}_c" gd="$WORK/${id}_${eng}_g"
+  cfg "$cd" control; cfg "$gd" blocked
+  local fr cr gr
+  fr="$(run "$eng" "$cd" "$P_FILE")"
+  if ! seen "$fr"; then skip "$id/$eng" "control: file.read did not see the marker: ${fr#*|}"; return; fi
+  cr="$(run "$eng" "$cd" "$P_PYOPEN")"; gr="$(run "$eng" "$gd" "$P_PYOPEN")"
+  if seen "$cr" || seen "$gr"; then
+    bad "$id/$eng" "embedded Python read the environ file (no policy: ${cr%%|*}, blocked_read: ${gr%%|*})"; return
+  fi
+  if refused "$cr" && refused "$gr" && [[ "$cr" != *V=NONE* ]] && [[ "$gr" != *V=NONE* ]]; then
+    ok "$id/$eng" "file.read sees the marker; embedded Python's open() is refused with no env policy and under blocked_read (decision 21, A269)"
+  else
+    bad "$id/$eng" "embedded Python's open() was not refused: no policy ${cr%%|*} ${cr#*|} / blocked_read ${gr%%|*} ${gr#*|}"
+  fi
+}
+
 echo "== file-reading routes: control reads environ file, blocked_read must withhold"
 for eng in vm; do
   file_route file     "$eng" "$P_FILE"
   file_route io       "$eng" "$P_IO"
   file_route dotenv   "$eng" "$P_DOTENV"
-  file_route py_open  "$eng" "$P_PYOPEN"
+  py_environ_route "$eng"
 done
+if ll_control_usable "$NAAB"; then py_environ_route vmnl
+else skip "py_open/vmnl" "no_landlock.py cannot remove Landlock for naab-lang here"; fi
 
 # Over-block control: with NO env policy, the environ file is readable (the
 # gate must be scoped to env-restricted configs, not an unconditional block).
@@ -211,20 +242,29 @@ else
   bad "tw" "--tree-walk ran under an enforce config (rc=$tw_rc)"
 fi
 
-# Documented CONTRA-013 limit: a <<sh>> child reads its parent's environ file;
-# path policy does not reach a separate process. This arm asserts the route is
-# STILL open so it flips (and forces an A32 update) if someone closes it. The
-# remedy is capabilities.shell.enabled:false or a lease without SHELL_EXEC.
-echo "== documented limit (CONTRA-013): <<sh>> child reads /proc/PPID/environ"
+# A <<sh>> child reading its parent's environ file. Path policy does not
+# reach a separate process (CONTRA-013); since Bundle 24 PR 3 Landlock does,
+# where the kernel has it: a confined child cannot open naab-lang's
+# /proc/<pid>/environ (Landlock scopes ptrace, and the child drops
+# CAP_SYS_ADMIN and CAP_PERFMON). So the route is measured on both sides:
+#   sh_landlock  with Landlock: the block runs and sees nothing
+#   sh_limit     PINNED, not endorsed: without Landlock (no_landlock.py) the
+#                route is still open, as A32 documents; remedy there is
+#                capabilities.shell.enabled:false or a lease without SHELL_EXEC.
+#                It is also sh_landlock's matched control.
+echo "== <<sh>> child reads /proc/PPID/environ: refused under Landlock, open without (A32, CONTRA-013)"
 if command -v sh >/dev/null 2>&1; then
   d="$WORK/sh_limit"; cfg "$d" blocked
-  r="$(run vm "$d" 'use string
+  SH_PROG='use string
 main {
     let t = <<sh
+echo A32SH_RAN
 tr "\0" "\n" < /proc/$PPID/environ | grep NAAB_A32_MARK || true
 >>
     if string.contains(t, "A32MARKER_7q3z") { print("V=SEEN") } else { print("V=NONE") }
-}')"
+    if string.contains(t, "A32SH_RAN") { print("SH=RAN") }
+}'
+  r="$(run vm "$d" "$SH_PROG")"
   cd2="$WORK/sh_ctl"; cfg "$cd2" blocked
   c="$(run vm "$cd2" 'main {
     let t = <<sh
@@ -234,10 +274,30 @@ echo A32SH_OK
 }')"
   if ! case "${c#*|}" in *A32SH_OK*) true;; *) false;; esac; then
     skip "sh_limit" "shell executor not usable here: ${c#*|}"
-  elif seen "$r"; then
-    ok "sh_limit" "documented OPEN (CONTRA-013): <<sh>> reads the environ file; close with shell.enabled:false / no SHELL_EXEC"
+    skip "sh_landlock" "shell executor not usable here"
   else
-    bad "sh_limit" "route is no longer open -- update docs/open-investigations.md A32 and this arm: ${r#*|}"
+    rn=""
+    if ll_control_usable "$NAAB"; then
+      rn="$(run vmnl "$d" "$SH_PROG")"
+      if seen "$rn"; then
+        ok "sh_limit" "PINNED (A32, CONTRA-013): without Landlock <<sh>> reads the environ file; close with shell.enabled:false / no SHELL_EXEC"
+      else
+        bad "sh_limit" "without Landlock the route is no longer open -- update docs/open-investigations.md A32 and this arm: ${rn#*|}"
+      fi
+    else
+      skip "sh_limit" "no_landlock.py cannot remove Landlock here"
+    fi
+    if [ -z "$(ll_abi "$NAAB")" ]; then
+      skip "sh_landlock" "no Landlock on this machine: the route is open, as sh_limit pins"
+    elif ! case "$r" in *SH=RAN*) true;; *) false;; esac; then
+      bad "sh_landlock" "the <<sh>> block did not run: ${r#*|}"
+    elif seen "$r"; then
+      bad "sh_landlock" "a confined <<sh>> child read naab-lang's environ file: ${r#*|}"
+    elif ! seen "$rn"; then
+      skip "sh_landlock" "the refusal is not shown to be Landlock's: the control did not read it either"
+    else
+      ok "sh_landlock" "with Landlock a <<sh>> child cannot read naab-lang's environ file (it ran); without it, it can"
+    fi
   fi
 else
   skip "sh_limit" "no sh on PATH"

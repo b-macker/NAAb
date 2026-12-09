@@ -5,7 +5,15 @@
 #include "naab/interpreter.h"  // For Value definition
 #include "naab/sandbox.h"      // For security sandbox
 #include "naab/resource_limits.h"
-#include "naab/subprocess_helpers.h"  // buildChildEnvironment(), execCandidates(), currentEnvScrubPolicy()
+#include "naab/subprocess_helpers.h"
+#include "naab/child_groups.h"   // Bundle 24 PR 5: the child's process group
+#include <memory>
+#include <map>
+#include <filesystem>
+#include "naab/scoped_temp_dir.h"
+#include "naab/exit_cleanup.h"  // the private TMPDIR outlives this object at _exit()
+#include "naab/paths.h"
+#include "naab/governance.h"  // buildChildEnvironment(), execCandidates(), currentEnvScrubPolicy()
 #include <cstring>       // For strerror
 #include <cerrno>        // For errno
 #include <climits>       // For INT_MIN, INT_MAX
@@ -37,6 +45,7 @@ PersistentProcessExecutor::PersistentProcessExecutor(
 }
 
 PersistentProcessExecutor::~PersistentProcessExecutor() {
+    naab::forgetDirAtExit(child_tmp_dir_);  // child_tmp_'s destructor removes it
     // NOTE: Do NOT call stop() here — it calls getExitCommand() which is
     // pure virtual. By the time the base destructor runs, the derived class
     // is already destroyed. Derived classes must call stop() in their own
@@ -47,9 +56,10 @@ PersistentProcessExecutor::~PersistentProcessExecutor() {
     if (stdout_pipe_fd_ >= 0) { close(stdout_pipe_fd_); stdout_pipe_fd_ = -1; }
     if (stderr_pipe_fd_ >= 0) { close(stderr_pipe_fd_); stderr_pipe_fd_ = -1; }
     if (child_pid_ > 0) {
-        kill(child_pid_, SIGTERM);
+        naab::childgroups::signalChild(child_pid_, own_group_, SIGTERM);
         usleep(50000);
-        waitpid(child_pid_, nullptr, WNOHANG);
+        int st = 0;
+        (void)naab::childgroups::pollChild(child_pid_, &st);
     }
 #endif
 }
@@ -62,6 +72,34 @@ bool PersistentProcessExecutor::start() {
     if (started_ && isAlive()) {
         return true;
     }
+
+    // OS confinement (Bundle 24 PR 3): built here, applied in the child below.
+    // This child serves every block of the run, and Landlock cannot change a
+    // running process's rules: its digest is kept, and the child restarted
+    // when a later block's rules differ (a file NAAb created where the child
+    // holds no right of its own). Built before the pipes exist: a refusal throws
+    // with nothing to clean up, and the child is never started.
+    naab::forgetDirAtExit(child_tmp_dir_);  // removed by the reset below
+    child_tmp_.reset();
+    child_tmp_dir_.clear();
+    SubprocessContainment confine_spec;
+    if (childConfinementApplies()) {
+        auto* engine = governance::GovernanceEngine::getCurrent();
+        const std::string base_tmp = naab::paths::temp_dir();
+        if (engine && !engine->childMayCreateIn(base_tmp)) {
+            child_tmp_ = std::make_unique<ScopedTempDir>(std::filesystem::path(base_tmp), "naab_ctmp_");
+            if (child_tmp_->valid()) {
+                child_tmp_dir_ = child_tmp_->path().string();
+                confine_spec.confine_write.push_back(child_tmp_dir_);
+                // This executor serves the whole run, so it is never destroyed
+                // before the CLI's _exit(): the exit path removes the directory.
+                naab::removeDirAtExit(child_tmp_dir_);
+            }
+        }
+    }
+    PreparedConfinement confinement = prepareChildConfinement(&confine_spec);
+    confine_digest_ = confinement.digest;
+    const int confine_fd = confinement.ruleset.fd();
 
     // Create 3 pipes: stdin, stdout, stderr
     int stdin_pipe[2];   // [0]=read (child), [1]=write (parent)
@@ -87,7 +125,13 @@ bool PersistentProcessExecutor::start() {
     const SubprocessContainment env_containment =
         SubprocessContainment::fromCurrentSandbox(command_);
     const EnvScrubPolicy env_policy = currentEnvScrubPolicy(EnvScrubScope::Program);
-    const std::vector<std::string> env_strings = buildChildEnvironment(env_policy, &env_containment);
+    // Bundle 24 PR 3: as for a one-shot child, a confined child that cannot
+    // create files directly in its TMPDIR (a project inside TMPDIR) gets a
+    // private one, which lives as long as the child.
+    std::map<std::string, std::string> tmp_override;
+    if (!child_tmp_dir_.empty()) tmp_override["TMPDIR"] = child_tmp_dir_;
+    const std::vector<std::string> env_strings = buildChildEnvironment(
+        env_policy, &env_containment, tmp_override.empty() ? nullptr : &tmp_override);
     // Recorded from the same policy the environment was built from, so a
     // reload landing between the two cannot make them disagree.
     env_policy_key_ = childEnvPolicyKey(env_policy, &env_containment);
@@ -102,9 +146,20 @@ bool PersistentProcessExecutor::start() {
     for (const auto& arg : args_) argv.push_back(const_cast<char*>(arg.c_str()));
     argv.push_back(nullptr);
 
+    // Decision 25: as for a one-shot child, a child that cannot apply its
+    // ruleset reports the errno on a close-on-exec pipe before it exits 126.
+    int confine_status[2] = {-1, -1};
+    if (confine_fd >= 0) (void)naab::oscage::openStatusPipe(confine_status);
+
+    // Bundle 24 PR 5 (A251): a group of its own, decided and reserved before
+    // fork(), so the deadline, stop() and naab-lang's signal handlers kill
+    // everything the child starts (decisions 5, 29, 30).
+    naab::childgroups::Spawn group;
+
     pid_t pid = fork();
     if (pid < 0) {
         // Fork failed — close all pipe fds
+        if (confine_status[0] >= 0) { close(confine_status[0]); close(confine_status[1]); }
         close(stdin_pipe[0]); close(stdin_pipe[1]);
         close(stdout_pipe[0]); close(stdout_pipe[1]);
         close(stderr_pipe[0]); close(stderr_pipe[1]);
@@ -116,6 +171,7 @@ bool PersistentProcessExecutor::start() {
     if (pid == 0) {
         // === Child process ===
         // Environment: built in the parent (envp above); nothing here touches it.
+        group.inChild();   // setpgid, signal dispositions, the mask
 
         // Close unused pipe ends
         close(stdin_pipe[1]);   // Parent's write end
@@ -132,6 +188,12 @@ bool PersistentProcessExecutor::start() {
         close(stdout_pipe[1]);
         close(stderr_pipe[1]);
 
+        if (confine_fd >= 0) {
+            if (confine_status[0] >= 0) close(confine_status[0]);
+            const int lerr = naab::oscage::applyInChild(confine_fd);
+            if (lerr != 0) naab::oscage::exitUnconfined(lerr, confine_status[1]);
+        }
+
         // As execvp() would, but with the environment built above: try each
         // PATH candidate in turn (argv/envp were prepared before fork()).
         for (const auto& cand : exec_candidates) {
@@ -146,12 +208,35 @@ bool PersistentProcessExecutor::start() {
     }
 
     // === Parent process ===
+    const bool own_group = group.ownGroup();   // before inParent() fills the slot
+    group.inParent(pid);
     // Close unused pipe ends
     close(stdin_pipe[0]);   // Child's read end
     close(stdout_pipe[1]);  // Child's write end
     close(stderr_pipe[1]);  // Child's write end
 
+    // Decision 25: did the child fail to confine itself? Blocks only until the
+    // child execs or exits.
+    if (confine_status[0] >= 0) {
+        close(confine_status[1]);
+        int child_err = 0;
+        ssize_t got;
+        do {
+            got = ::read(confine_status[0], &child_err, sizeof(child_err));
+        } while (got < 0 && errno == EINTR);
+        close(confine_status[0]);
+        if (got == static_cast<ssize_t>(sizeof(child_err))) {
+            int ignored = 0;
+            naab::childgroups::reap(pid, &ignored);
+            close(stdin_pipe[1]);
+            close(stdout_pipe[0]);
+            close(stderr_pipe[0]);
+            refuseUnconfinedChild(nullptr, naab::oscage::restrictFailureReason(child_err));
+        }
+    }
+
     child_pid_ = pid;
+    own_group_ = own_group;
     stdin_pipe_fd_ = stdin_pipe[1];
     stdout_pipe_fd_ = stdout_pipe[0];
     stderr_pipe_fd_ = stderr_pipe[0];
@@ -213,21 +298,23 @@ void PersistentProcessExecutor::stop() {
 
     // Check if child exited
     if (child_pid_ > 0) {
-        int status;
-        int ret = waitpid(child_pid_, &status, WNOHANG);
+        // A251: SIGTERM and SIGKILL go to the child's group when it has one.
+        // A child that exits on its own leaves the registry before it is
+        // reaped, its group not killed (decision 30).
+        int status = 0;
+        int ret = naab::childgroups::pollChild(child_pid_, &status);
         if (ret == 0) {
             // Still alive — send SIGTERM
-            kill(child_pid_, SIGTERM);
+            naab::childgroups::signalChild(child_pid_, own_group_, SIGTERM);
             usleep(100000); // 100ms
 
-            ret = waitpid(child_pid_, &status, WNOHANG);
+            ret = naab::childgroups::pollChild(child_pid_, &status);
             if (ret == 0) {
-                // Still alive — SIGKILL
-                kill(child_pid_, SIGKILL);
-                waitpid(child_pid_, &status, 0); // Blocking reap
+                // Still alive — SIGKILL, then a blocking reap
+                naab::childgroups::killAndReap(child_pid_, own_group_, &status);
             }
         }
-        // If ret > 0 or ret == -1, child already exited/reaped
+        // If ret == 1 or ret == -1, child already exited/reaped
     }
 
     // Close all fds
@@ -236,6 +323,7 @@ void PersistentProcessExecutor::stop() {
     if (stderr_pipe_fd_ >= 0) { close(stderr_pipe_fd_); stderr_pipe_fd_ = -1; }
 
     child_pid_ = -1;
+    own_group_ = false;
     started_ = false;
 #endif // !_WIN32
 }
@@ -251,15 +339,16 @@ bool PersistentProcessExecutor::isAlive() const {
 #else
     if (child_pid_ <= 0) return false;
 
-    int status;
-    int ret = waitpid(child_pid_, &status, WNOHANG);
+    int status = 0;
+    // An exited child leaves the registry before it is reaped (decision 30).
+    int ret = naab::childgroups::pollChild(child_pid_, &status);
     if (ret == 0) {
         // Child still running
         return true;
     }
-    if (ret > 0 || (ret == -1 && errno == ECHILD)) {
-        // Child exited or already reaped
-        // Can't modify members in const method, but caller will handle
+    if (ret == 1 || ret == -1) {
+        child_pid_ = -1;      // reaped (or not ours): never poll this pid again
+        own_group_ = false;
         return false;
     }
     return false;
@@ -270,6 +359,8 @@ bool PersistentProcessExecutor::execute(const std::string& code) {
     try {
         executeWithReturn(code);
         return true;
+    } catch (const governance::GovernanceHardError&) {
+        throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (...) {
         return false;
     }
@@ -344,6 +435,15 @@ interpreter::NaabVal PersistentProcessExecutor::executeWithReturn(
                        "during the run, so state kept from earlier {} blocks is gone\n",
                        language_id_, language_id_);
             restart();
+        } else if (!now_key.empty()) {
+            const std::string now_digest = prepareChildConfinement(nullptr, /*build=*/false).digest;
+            if (now_digest != confine_digest_) {
+                fmt::print(stderr,
+                           "[governance] Restarted the {} process: what it may touch on disk "
+                           "changed during the run, so state kept from earlier {} blocks is gone\n",
+                           language_id_, language_id_);
+                restart();
+            }
         }
     }
 
@@ -514,9 +614,11 @@ std::string PersistentProcessExecutor::readUntilSentinel(std::string& stderr_tex
         if (remaining_ms <= 0) {
             // Timeout — kill the process
             if (child_pid_ > 0) {
-                kill(child_pid_, SIGKILL);
-                int status;
-                waitpid(child_pid_, &status, 0);
+                // A251: the child's whole group, so what it started dies too.
+                int status = 0;
+                naab::childgroups::killAndReap(child_pid_, own_group_, &status);
+                child_pid_ = -1;
+                own_group_ = false;
             }
             started_ = false;
             throw std::runtime_error(fmt::format(

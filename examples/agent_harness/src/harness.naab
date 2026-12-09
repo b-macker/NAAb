@@ -256,6 +256,44 @@ fn verify_claims(claims, truth) {
     return {"passed": rejected.length() == 0, "verified": verified, "rejected": rejected}
 }
 
+// How many planted defects in the files this step's goal names the step did
+// not claim (A268, decision 34; the shape version's auditor checks the same at
+// run level). A step that claims nothing claims nothing false, so precision
+// alone passed it. Only the count leaves here: the ground truth's locations
+// never reach an agent, and the step results go to the critics and the judge.
+// Pure, like verify_claims.
+fn verify_claimed_truth(goal, claims, truth) {
+    let defects = truth.get("defects")
+    let tolerance = truth.get("line_tolerance")
+    let found = claims.get("defects")
+    let missed = 0
+    let k = 0
+    while k < defects.length() {
+        let known = defects.get(k)
+        if goal.contains(known.get("file")) {
+            let claimed = false
+            if found != null {
+                let j = 0
+                while j < found.length() {
+                    let claim = found.get(j)
+                    if claim.get("file") == known.get("file") {
+                        let delta = known.get("line") - claim.get("line")
+                        if delta <= tolerance && delta >= 0 - tolerance {
+                            claimed = true
+                        }
+                    }
+                    j = j + 1
+                }
+            }
+            if !claimed {
+                missed = missed + 1
+            }
+        }
+        k = k + 1
+    }
+    return missed
+}
+
 // ----------------------------------------------------------------- work ----
 
 fn run_step(worker, step, truth) {
@@ -263,10 +301,14 @@ fn run_step(worker, step, truth) {
     let goal = "Audit step " + string(step_id) + ": " + step.get("goal") + "\nUse the list_files and read_file tools on the workspace. Report the files and the defects you found with file and line."
     let response = agent.send(worker, goal)
     let claims = json.parse(response.get("content"))
-    let verification = verify_claims(claims, truth)
-    let passed = verification.get("passed")
+    let checked = verify_claims(claims, truth)
+    let missed = verify_claimed_truth(step.get("goal"), claims, truth)
+    let passed = checked.get("passed") && missed == 0
+    let verification = {"passed": passed, "verified": checked.get("verified"),
+                        "rejected": checked.get("rejected"), "missed": missed}
     // Ground truth goes to governance: the only input of CDD signal S22.
-    let detail = "verified " + string(verification.get("verified")) + "; rejected: " + string(verification.get("rejected"))
+    let detail = "verified " + string(checked.get("verified")) + "; rejected: " + string(checked.get("rejected")) +
+                 "; missed planted defects: " + string(missed)
     agent.record_validation(worker, passed, detail)
     return {"step": step_id, "claims": claims, "verification": verification,
             "admissible": response.get("admissibility").get("admissible")}

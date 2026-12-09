@@ -1,5 +1,6 @@
 #include "naab/interpreter.h"  // Phase 2.3: MUST be first for Value definition
 #include "naab/csharp_executor.h"
+#include "naab/governance.h"  // GovernanceHardError (decision 25)
 #include "naab/subprocess_helpers.h"
 #include "naab/scoped_temp_dir.h"
 #include <filesystem>
@@ -46,8 +47,10 @@ bool CSharpExecutor::execute(const std::string& code) {
             "-out:" + temp_exe.string()
         };
 
+        // Bundle 24 PR 3: confined like the block (decisions 7, 14).
+        auto compile_step_49 = compileStepFor(temp_exe.parent_path().string(), "csharp");
         int compile_exit = execute_subprocess_with_pipes(
-            "mcs", compile_args, compile_stdout, compile_stderr, nullptr
+            "mcs", compile_args, compile_stdout, compile_stderr, &compile_step_49.env, &compile_step_49.containment
         );
 
         if (compile_exit != 0) {
@@ -61,6 +64,7 @@ bool CSharpExecutor::execute(const std::string& code) {
         std::vector<std::string> exec_args = {temp_exe.string()};
 
         auto containment = SubprocessContainment::fromCurrentSandbox("mono");
+        containment.confine_read.push_back(temp_exe.string());  // Bundle 24 PR 3
         int exec_exit = execute_subprocess_with_pipes(
             "mono", exec_args, exec_stdout, exec_stderr, nullptr, &containment
         );
@@ -79,6 +83,8 @@ bool CSharpExecutor::execute(const std::string& code) {
 
         return (exec_exit == 0);
 
+    } catch (const governance::GovernanceHardError&) {
+        throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const std::exception& e) {
         fmt::print("[ERROR] C# execution failed: {}\n", e.what());
         return false;
@@ -169,9 +175,11 @@ interpreter::NaabVal CSharpExecutor::executeWithReturn(
 
         // Compile
         std::string compile_stdout, compile_stderr;
+        // Bundle 24 PR 3: confined like the block (decisions 7, 14).
+        auto compile_step_172 = compileStepFor(temp_exe.parent_path().string(), "csharp");
         int compile_exit = execute_subprocess_with_pipes(
             "mcs", {temp_cs.string(), "-out:" + temp_exe.string()},
-            compile_stdout, compile_stderr, nullptr
+            compile_stdout, compile_stderr, &compile_step_172.env, &compile_step_172.containment
         );
 
         if (compile_exit == 127) {
@@ -188,6 +196,7 @@ interpreter::NaabVal CSharpExecutor::executeWithReturn(
         // Execute
         std::string exec_stdout, exec_stderr;
         auto containment = SubprocessContainment::fromCurrentSandbox("mono");
+        containment.confine_read.push_back(temp_exe.string());  // Bundle 24 PR 3
         int exec_exit = execute_subprocess_with_pipes(
             "mono", {temp_exe.string()},
             exec_stdout, exec_stderr, nullptr, &containment

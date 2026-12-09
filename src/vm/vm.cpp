@@ -2307,7 +2307,9 @@ interpreter::NaabVal VM::run() {
                                 auto* js_adapter = dynamic_cast<runtime::JsExecutorAdapter*>(rt.executor);
                                 if (js_adapter) {
                                     if (is_statement) {
-                                        js_adapter->execute(code, runtime::JsExecutionMode::BLOCK_LIBRARY);
+                                        // A276: a failed statement raises, as an expression does
+                                        if (!js_adapter->execute(code, runtime::JsExecutionMode::BLOCK_LIBRARY))
+                                            throw std::runtime_error(runtime::statementExecFailure(*js_adapter));
                                         result = interpreter::NaabVal::makeNull();
                                     } else {
                                         result = js_adapter->executeWithReturn(code);
@@ -2319,7 +2321,9 @@ interpreter::NaabVal VM::run() {
                                 result = rt.executor->executeWithReturn(code);
 #endif
                             } else if (is_statement) {
-                                rt.executor->execute(code);
+                                // A276: a failed statement raises, as an expression does
+                                if (!rt.executor->execute(code))
+                                    throw std::runtime_error(runtime::statementExecFailure(*rt.executor));
                                 result = interpreter::NaabVal::makeNull();
                             } else {
                                 result = rt.executor->executeWithReturn(code);
