@@ -9,10 +9,10 @@
 #
 # The scan excludes the loader from the consumer search, which produces FALSE
 # POSITIVES whenever the loader is itself a legitimate consumer -- when it copies
-# a key into a subsystem's config struct rather than merely parsing it. Five
+# a key into a subsystem's config struct rather than merely parsing it. Four
 # entries here are exactly that and ARE live: the telemetry forwarding keys
 # (forward_batch_size, forward_buffer_max, forward_retry_count,
-# forward_timeout_ms, webhook_auth_header) are read at governance_config.cpp
+# forward_timeout_ms; webhook_auth_header was the fifth) are read at governance_config.cpp
 # and handed to TelemetryForwarder, which uses them under shorter names
 # (batch_size, buffer_max, ...). They are kept in the baseline because this
 # file's job is CHANGE DETECTION, and removing known false positives would make
@@ -32,6 +32,12 @@
 # anywhere, comments included. The key was live before and is verified at its
 # effect now (test_telemetry_forward.sh FW-04: a 1000 ms drain bounds an exit
 # whose webhook never answers, and the loss is reported).
+#
+# A seventh, telemetry_output.webhook_auth_header, left the scan on 2026-12-09
+# because a real read joined the forwarder's: unsetKeyVariableSettings()
+# (governance_engine.cpp) reads it to decide whether a literal header covers an
+# unset webhook_auth_env (A239, Bundle 22 PR 2; test_unset_key_variable.sh
+# UK-13 is that read's effect). It was live before, as the fifth entry above.
 #
 # The opposite correction is also live: tightening the rule to count any loader
 # read as consumption drops the set from 77 to 2, because ratchet comparisons and
@@ -164,6 +170,5 @@ telemetry_output.forward_batch_size
 telemetry_output.forward_buffer_max
 telemetry_output.forward_retry_count
 telemetry_output.forward_timeout_ms
-telemetry_output.webhook_auth_header
 trust_policy.check_key_expiry
 trust_policy.check_revocation
