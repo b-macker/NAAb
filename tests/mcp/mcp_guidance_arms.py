@@ -34,6 +34,12 @@ Usage: mcp_guidance_arms.py NAAB WORKDIR
             returns two
     MG-08   malformed arguments are JSON-RPC errors (missing, empty and
             over-long topic; a non-integer max_entries)
+    MG-09   a call reads the run history and never ages it: after a refusal
+            is remembered, the `history` source returns its section, and three
+            calls leave its unseen-run count at 0 (a carry written by each call
+            counted it unseen, and 50 calls would have erased the memory)
+    MG-09c  CONTROL: an ordinary run that does not scan the function moves
+            the count to 1 -- the counter is live in this harness
 
 Prints PASS / FAIL / SKIP (UNMEASURABLE) lines; exits with the FAIL count.
 """
@@ -315,7 +321,53 @@ def main():
         report("PASS", "MG-08", "malformed arguments are JSON-RPC -32602 errors")
     else:
         report("FAIL", "MG-08", "malformed arguments should be refused", " || ".join(bad))
+    mg09()
     return finish()
+
+
+def mg09():
+    d = project("history", {"code_quality": {"no_placeholders": {"enabled": True, "level": "hard"}},
+                            "telemetry": {"enabled": True, "output_file": "telemetry.jsonl",
+                                          "tamper_evidence": {"enabled": True}},
+                            "guidance": {"sources": [{"type": "history"}]}},
+                {"p.naab": "fn total(xs) {\n    // TODO: sum\n    return 0\n}\nmain {\n    print(total([1]))\n}\n",
+                 "q.naab": "main {\n    print(\"Q_RAN\")\n}\n"})
+    r = subprocess.run([NAAB, "run", "p.naab"], cwd=d, capture_output=True, text=True, errors="replace")
+    gov = os.path.join(os.path.dirname(NAAB), "naab-gov")
+
+    def unseen():
+        h = subprocess.run([gov, "history", "telemetry.jsonl", "--json"], cwd=d,
+                           capture_output=True, text=True, errors="replace")
+        try:
+            rem = json.loads(h.stdout).get("remembered", [])
+        except ValueError:
+            return None
+        hits = [x.get("unseen_runs") for x in rem if x.get("rule") == "code_quality.no_placeholders"]
+        return hits[0] if len(hits) == 1 else None
+
+    if r.returncode != 3 or unseen() != 0:
+        report("SKIP", "MG-09", "UNMEASURABLE: the refusal was not remembered (rc=%d, unseen=%s)" % (r.returncode, unseen()))
+        report("SKIP", "MG-09c", "UNMEASURABLE: no remembered refusal to age")
+        return
+    s = Server(d)
+    s.init()
+    heads = []
+    for _ in range(3):
+        st = sc(s.call("naab_guidance", {"topic": "code_quality.no_placeholders"}))
+        heads.append([x.get("heading") for x in st.get("guidance", [])])
+    s.close()
+    after = unseen()
+    if after == 0 and all(h == ["code_quality.no_placeholders"] for h in heads):
+        report("PASS", "MG-09", "three calls return the history section and leave the remembered refusal unaged")
+    else:
+        report("FAIL", "MG-09", "a guidance call should read the history without aging it",
+               "unseen=%s heads=%s" % (after, heads))
+    q = subprocess.run([NAAB, "run", "q.naab"], cwd=d, capture_output=True, text=True, errors="replace")
+    if q.returncode == 0 and unseen() == (after or 0) + 1:
+        report("PASS", "MG-09c", "CONTROL: an ordinary run that does not scan the function ages it by one")
+    else:
+        report("FAIL", "MG-09c", "an ordinary run should age the remembered refusal",
+               "rc=%d unseen=%s" % (q.returncode, unseen()))
 
 
 def finish():

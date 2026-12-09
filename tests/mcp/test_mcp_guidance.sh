@@ -14,6 +14,10 @@
 #   M-G5  the worker ignores the request's topic (a fixed one)             -> MG-01, MG-01c, MG-07 red
 #   M-G6  max_entries not passed to the worker                             -> MG-07 red
 #   M-G7  the topic validation removed in the server                       -> MG-08 red
+#   M-G8  the worker writes the history carry (no keepRunHistoryReadOnly()) -> MG-09 red
+# MG-09 is from this PR's adversarial pass: the first build of the tool wrote
+# a carry per call, aging every remembered refusal (observed: two calls moved
+# its unseen count from 0 to 2; 50 erase it).
 # Not mutated: the server's own output scan of the returned text. It runs the
 # same patterns, under the same keys, as the worker's pull scan (secretFinding
 # / piiFinding share their tables and their gating with checkSecrets /

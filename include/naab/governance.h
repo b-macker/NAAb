@@ -3971,6 +3971,13 @@ public:
     // on; prints one line when history existed and stopped, or was reset.
     void loadRunHistory();
     bool historyActive() const { return history_active_.load(); }
+    // naab-lang mcp's naab_guidance worker (Bundle 22 PR 2): the history is
+    // READ -- the `history` guidance source is built from it -- and never
+    // written. The run checks no program, so a carry it wrote would count it
+    // as a run in which every remembered refusal went unseen, and
+    // kForgetAfterRuns guidance calls would erase the project's memory
+    // (observed before this: two calls moved `unseen` from 0 to 2).
+    void keepRunHistoryReadOnly() { history_writes_.store(false); }
     // The `-- History: ... --` line, or "" when there is nothing to say.
     std::string historyClosingLine() const;
     std::string historyClosingLineFrom(const std::vector<CheckResult>& results) const;
@@ -5270,6 +5277,7 @@ private:
     // history_mutex_.
     std::shared_ptr<const naab::history::RunHistory> run_history_;
     std::atomic<bool> history_active_{false};
+    std::atomic<bool> history_writes_{true};   // keepRunHistoryReadOnly()
     // Bundle 20 PR 4: the telemetry file's size when this run read its history
     // -- where its own lines begin. The carry records it, so the next run
     // judges this run's guidance deliveries exactly once.

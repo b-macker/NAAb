@@ -2008,6 +2008,9 @@ int main(int argc, char** argv) {
                 fflush(nullptr);
                 naab::exitProcess(3);
             }
+            // Read the history, never write it: a carry from this run would
+            // age every remembered refusal by one unseen run.
+            shared_governance.keepRunHistoryReadOnly();
             const int rc = runGuidancePullWorker(shared_governance, gov_loaded, filename);
             fflush(nullptr);
             naab::exitProcess(rc);
