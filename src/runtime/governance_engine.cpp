@@ -8252,6 +8252,13 @@ std::vector<std::string> GovernanceEngine::unsetKeyVariableSettings() const {
     const auto& pv = r.audit.provenance;
     if (pv.sign_records && pv.key_variable_unset && pv.signing_key.empty())
         out.push_back("audit.provenance.signing_key_env");
+    // The webhook posts what the telemetry writer writes; with no credential
+    // from the variable and none written in govern.json, it would post the
+    // run's evidence unauthenticated (A239, Bundle 22 PR 2).
+    const auto& to = r.telemetry_output;
+    if (to.enabled && !to.output_file.empty() && !to.webhook_url.empty() &&
+        to.webhook_auth_variable_unset && to.webhook_auth_header.empty())
+        out.push_back("telemetry.webhook_auth_env");
     return out;
 }
 

@@ -235,7 +235,10 @@ penalises it can learn to avoid the signal rather than the behaviour.
    2026-10-12* -- stricter than the telemetry webhook, which does not consult
    it (screened: `telemetry_forwarder.cpp` has no host-policy reference). A
    command source does NOT -- *decided 2026-10-13*, below.
-4. **Outward**: a `naab_guidance` tool on `naab-lang mcp`.
+4. **Outward**: a `naab_guidance` tool on `naab-lang mcp` (**built**, Bundle 22
+   PR 2, 2026-12-09: a pull through `guidancePull()` in a worker that writes an
+   ordinary chained run, deliveries recorded with channel `mcp`; on by default,
+   `api.mcp_guidance: false` removes it; CLAUDE.md's MCP section).
    Bundle 21 PR 4 (proposed 2026-11-23, `docs/plan-bundles.md`) builds
    `naab-gov context TARGET` first and this tool on the same builder: what
    governs a file, language, rule or role, from govern.json, its `extends`

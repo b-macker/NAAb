@@ -163,6 +163,11 @@ WorkerResult runWorker(const std::string& self, const std::string& cwd,
     const auto deadline = Clock::now() + std::chrono::seconds(timeout_seconds) +
                           std::chrono::seconds(5);
     std::string ev_buf;
+    // A280: the end of each stream is where governance writes its verdict.
+    std::string out_end;                 // stdout's latest bytes, trimmed below
+    std::string err_end;                 // stderr after its head, trimmed below
+    size_t err_after_head = 0;           // stderr bytes past the head, in all
+    const size_t err_tail_cap = kWorkerMaxDiagnostics - kWorkerDiagnosticsHead;
     bool out_open = true, err_open = true, ev_open = true;
     bool exited = false;
     int status = 0;
@@ -206,11 +211,23 @@ WorkerResult runWorker(const std::string& self, const std::string& cwd,
                 if (r.out.size() < kWorkerMaxOutput)
                     r.out.append(p, std::min(k, kWorkerMaxOutput - r.out.size()));
                 if (r.out.size() >= kWorkerMaxOutput) r.out_truncated = true;
+                out_end.append(p, k);
+                if (out_end.size() > 2 * kWorkerOutputTail)
+                    out_end.erase(0, out_end.size() - kWorkerOutputTail);
             });
         if (idx_err >= 0 && (pfds[idx_err].revents & (POLLIN | POLLHUP | POLLERR)))
             readInto(errp[0], err_open, [&](const char* p, size_t k) {
-                if (r.err.size() < kWorkerMaxDiagnostics)
-                    r.err.append(p, std::min(k, kWorkerMaxDiagnostics - r.err.size()));
+                if (r.err.size() < kWorkerDiagnosticsHead) {
+                    const size_t h = std::min(k, kWorkerDiagnosticsHead - r.err.size());
+                    r.err.append(p, h);
+                    p += h;
+                    k -= h;
+                }
+                if (k == 0) return;
+                err_after_head += k;
+                err_end.append(p, k);
+                if (err_end.size() > 2 * err_tail_cap)
+                    err_end.erase(0, err_end.size() - err_tail_cap);
             });
         if (idx_ev >= 0 && (pfds[idx_ev].revents & (POLLIN | POLLHUP | POLLERR))) {
             readInto(evp[0], ev_open, [&](const char* p, size_t k) { ev_buf.append(p, k); });
@@ -252,7 +269,42 @@ WorkerResult runWorker(const std::string& self, const std::string& cwd,
     }
     if (WIFEXITED(status)) r.exit_code = WEXITSTATUS(status);
     else if (WIFSIGNALED(status)) r.term_signal = WTERMSIG(status);
+
+    if (r.out_truncated) {
+        r.out_tail = out_end.size() > kWorkerOutputTail
+            ? out_end.substr(out_end.size() - kWorkerOutputTail) : out_end;
+    }
+    if (err_after_head <= err_tail_cap) {
+        r.err += err_end;   // nothing was left out: head and the rest, whole
+    } else {
+        std::string tail = err_end.substr(err_end.size() - err_tail_cap);
+        size_t omitted = err_after_head - tail.size();
+        // Start the kept end at a line, so no line is shown half.
+        size_t nl = tail.find('\n');
+        if (nl != std::string::npos && nl + 1 < tail.size()) {
+            omitted += nl + 1;
+            tail.erase(0, nl + 1);
+        }
+        if (!r.err.empty() && r.err.back() != '\n') r.err += "\n";
+        r.err += "[" + std::to_string(omitted) + " bytes of the worker's messages omitted]\n";
+        r.err += tail;
+    }
     return r;
+}
+
+void splitTrailingError(const WorkerResult& w, std::string& output, std::string& error) {
+    output = w.out;
+    error.clear();
+    if (!w.started || w.timed_out || w.term_signal != 0 || w.exit_code == 0) return;
+    const std::string& src = w.out_truncated ? w.out_tail : w.out;
+    size_t pos = std::string::npos;
+    if (src.rfind("Error: ", 0) == 0) pos = 0;
+    const size_t nl = src.rfind("\nError: ");
+    if (nl != std::string::npos) pos = nl + 1;
+    if (pos == std::string::npos) return;
+    error = src.substr(pos);
+    // Truncated: what was kept of the program's output ends before the block.
+    if (!w.out_truncated) output.erase(pos);
 }
 
 }  // namespace api

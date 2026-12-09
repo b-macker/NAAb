@@ -24,6 +24,15 @@
 #   UK-09  CONTROL: the feature off (tamper evidence disabled) -> runs, no word
 #   UK-10  CONTROL: a literal key beside the unset variable -> runs, no word
 #   UK-11  CONTROL: sign_records off with the signing variable unset -> runs
+#   UK-12  the webhook credential (`telemetry.webhook_auth_env`) unset, enforce
+#          -> exit 4, the setting named, nothing run or written (Bundle 22
+#          PR 2, the owner's decision of 2026-12-09: the webhook was posted
+#          with no credential and no word)
+#   UK-12c CONTROL: the same config with the variable set -> runs
+#   UK-13  CONTROL: a literal webhook_auth_header beside the unset variable
+#   UK-14  CONTROL: no webhook_url -> the credential is not needed
+#   UK-15  the webhook credential unset under audit -> runs, one warning
+#   UK-16  CONTROL: telemetry off -> nothing is posted, nothing refused
 #
 # Kill table (each mutant applied alone, rebuilt, this suite run; observed
 # 2026-11-29 on the default build):
@@ -33,9 +42,15 @@
 #   M-U4  the literal-key condition dropped                   -> UK-10 red
 #   M-U5  "enforced" from the file's mode only (no --env)     -> UK-07 red
 #   M-U6  an empty variable read as set (telemetry)           -> UK-04 red
+#   M-U7  the webhook line removed (unsetKeyVariableSettings)  -> UK-12, UK-15 red
+#   M-U8  its literal-header condition dropped                -> UK-13 red
+#   M-U9  its webhook_url condition dropped                   -> UK-14 red
+#   M-U10 its telemetry-on condition dropped                  -> UK-16 red
 # Not mutated: the audit and signing feature conditions (UK-11 is their
 # control: sign_records off must refuse nothing).
-# On master (62ed81e8) UK-01..UK-08 are red; the controls pass there.
+# On master (62ed81e8) UK-01..UK-08 are red; the controls pass there. On
+# master e63bc607 UK-12 and UK-15 are red (the webhook arms); their controls
+# pass there.
 # ============================================================
 set -uo pipefail
 
@@ -169,6 +184,52 @@ if [ "$RC" = 0 ] && ran && ! names 'not set'; then
     pass UK-11 "CONTROL: with sign_records off the signing variable is not needed"
 else
     fail UK-11 "an unused signing setting refused or warned" "rc=$RC"
+fi
+
+# ---- UK-12..UK-16: the webhook's credential ---------------------------------------
+# The webhook is a closed loopback port, so a run that does post fails fast and
+# the drain gives up at once: no arm waits on the network.
+hook() {   # hook EXTRA: the telemetry section with a webhook, EXTRA inside it
+    printf ', "telemetry": {"enabled": %s, "output_file": "tele.jsonl", "webhook_url": "http://127.0.0.1:9/hook", "forward_timeout_ms": 200, "forward_retry_count": 0, "forward_shutdown_drain_ms": 200%s}' "${2:-true}" "$1"
+}
+D="$TEST_TMP/uk12"; cfg "$D" enforce "$(hook ', "webhook_auth_env": "'$VAR'"')"; run "$D"
+if [ "$RC" = 4 ] && ! ran && names 'telemetry.webhook_auth_env' && [ ! -e "$D/tele.jsonl" ] \
+        && ! grep -qF "$VAR" <<<"$OUT"; then
+    pass UK-12 "the webhook credential unset under enforce: refused, the setting named, nothing written"
+else
+    fail UK-12 "an unset webhook credential did not refuse the run" "rc=$RC ran=$(ran && echo y || echo n)"
+fi
+D="$TEST_TMP/uk12c"; cfg "$D" enforce "$(hook ', "webhook_auth_env": "'$VAR'"')"
+RC=0; OUT=$(cd "$D" && env "$VAR=Bearer uk12c-credential" timeout 60s "$NAAB" run t.naab 2>&1) || RC=$?
+if [ "$RC" = 0 ] && ran && ! names 'not set'; then
+    pass UK-12c "CONTROL: with the variable set the same config runs"
+else
+    fail UK-12c "the webhook config does not run with its credential; UK-12 cannot be read" "rc=$RC"
+fi
+D="$TEST_TMP/uk13"; cfg "$D" enforce "$(hook ', "webhook_auth_header": "Bearer uk13-literal", "webhook_auth_env": "'$VAR'"')"; run "$D"
+if [ "$RC" = 0 ] && ran && ! names 'not set'; then
+    pass UK-13 "CONTROL: a literal webhook header covers the unset variable"
+else
+    fail UK-13 "a webhook with a literal credential was refused" "rc=$RC"
+fi
+D="$TEST_TMP/uk14"; cfg "$D" enforce ', "telemetry": {"enabled": true, "output_file": "tele.jsonl", "webhook_auth_env": "'$VAR'"}'; run "$D"
+if [ "$RC" = 0 ] && ran && ! names 'not set'; then
+    pass UK-14 "CONTROL: with no webhook the credential is not needed"
+else
+    fail UK-14 "a credential with no webhook refused or warned" "rc=$RC"
+fi
+D="$TEST_TMP/uk15"; cfg "$D" audit "$(hook ', "webhook_auth_env": "'$VAR'"')"; run "$D"
+NW=$(grep -c 'is not set' <<<"$OUT")
+if [ "$RC" = 0 ] && ran && [ "$NW" = 1 ] && names 'telemetry.webhook_auth_env'; then
+    pass UK-15 "under audit the run posts without a credential and says so once"
+else
+    fail UK-15 "audit mode did not warn about the webhook credential" "rc=$RC warnings=$NW"
+fi
+D="$TEST_TMP/uk16"; cfg "$D" enforce "$(hook ', "webhook_auth_env": "'$VAR'"' false)"; run "$D"
+if [ "$RC" = 0 ] && ran && ! names 'not set'; then
+    pass UK-16 "CONTROL: with telemetry off nothing is posted and nothing refused"
+else
+    fail UK-16 "a webhook that posts nothing refused or warned" "rc=$RC"
 fi
 
 echo ""

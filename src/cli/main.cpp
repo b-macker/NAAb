@@ -657,6 +657,54 @@ static void flushGovernanceOnFatalExit() {
     }
 }
 
+// Bundle 22 PR 2 (the owner's decisions of 2026-11-28): the worker behind
+// `naab-lang mcp`'s naab_guidance tool. The server writes the caller's request
+// -- {topic, source, max_entries} -- to a file beside its programs and starts
+// `naab-lang run --server-worker --guidance-pull -- FILE`: an ordinary run of
+// this project (the same discovery, run history and guidance sources, its
+// connectors fetched as for a program) that runs no program. It pulls through
+// the pull channel governance.guidance() uses -- the policy-gated read, the
+// secret/PII scan that withholds an entry, the per-entry cap -- records each
+// delivery with channel "mcp", seals the run with its RunEnd, and prints one
+// JSON line. Nothing from the request reaches a source: a connector source is
+// fetched whole, as for any run, and selected locally.
+static int runGuidancePullWorker(naab::governance::GovernanceEngine& gov, bool gov_loaded,
+                                 const std::string& request_path) {
+    using json = nlohmann::json;
+    std::ifstream in(request_path, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    json req = json::parse(text, nullptr, false);
+    if (!in.good() && !in.eof()) req = json();
+    if (req.is_discarded() || !req.is_object() || !req.contains("topic") ||
+        !req["topic"].is_string() ||
+        (req.contains("source") && !req["source"].is_string()) ||
+        (req.contains("max_entries") && !req["max_entries"].is_number_integer())) {
+        fprintf(stderr, "Error: --guidance-pull: the request is not a guidance request\n");
+        return 4;
+    }
+    const std::string topic = req["topic"].get<std::string>();
+    const std::string source = req.value("source", std::string());
+    const int max_entries = req.value("max_entries", 3);
+    json out{{"enabled", false}, {"guidance", json::array()}};
+    if (gov_loaded && gov.guidanceEnabled()) {
+        out["enabled"] = true;
+        for (const auto& d : gov.guidancePull(topic, source, max_entries, true, "mcp")) {
+            out["guidance"].push_back(json{{"source", d.source}, {"section", d.section},
+                                           {"heading", d.heading}, {"text", d.text},
+                                           {"sha256", d.sha256}});
+        }
+    }
+    // The run's chained events -- the deliveries, its history carry -- and
+    // the RunEnd that seals them. Not writeReports(): a pull checks no
+    // program, and would replace the project's last JSON/SARIF report.
+    if (gov_loaded) {
+        try { gov.writeTelemetry(); } catch (...) {}
+    }
+    fmt::print("{}\n", out.dump(-1, ' ', false, json::error_handler_t::replace));
+    fflush(stdout);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     // Enable ANSI colours + UTF-8 console on Windows; no-op on POSIX.
     naab::platform::enableAnsiConsole();
@@ -764,6 +812,9 @@ int main(int argc, char** argv) {
     // `naab-gov contracts` worker plumbing (Bundle 11): call the program's
     // contracted functions with generated inputs instead of running main.
     std::string global_contract_search;   // --contract-search FILE: the cases
+    // `naab-lang mcp` worker plumbing (Bundle 22 PR 2): the file is the
+    // naab_guidance tool's request, not a program (runGuidancePullWorker()).
+    bool global_guidance_pull = false;    // --guidance-pull
     unsigned int global_timeout = 0;       // --timeout: override default 30s (0 = use default)
 
     while (command_arg_index < argc) {
@@ -897,6 +948,9 @@ int main(int argc, char** argv) {
             command_arg_index++;
         } else if (arg == "--contract-search" && command_arg_index + 1 < argc) {
             global_contract_search = argv[++command_arg_index];
+            command_arg_index++;
+        } else if (arg == "--guidance-pull") {
+            global_guidance_pull = true;
             command_arg_index++;
         } else if (arg == "--signing-key" && command_arg_index + 1 < argc) {
             // V-SC-009: Override NAAB_SIGNING_KEY for this invocation
@@ -1481,6 +1535,7 @@ int main(int argc, char** argv) {
         int event_stream_fd = global_event_stream_fd;
         bool server_worker = global_server_worker;
         std::string contract_search = global_contract_search;
+        bool guidance_pull = global_guidance_pull;
         std::string governance_report_json = global_governance_report_json;
         std::string governance_report_sarif = global_governance_report_sarif;
         std::string governance_report_junit = global_governance_report_junit;
@@ -1590,6 +1645,8 @@ int main(int argc, char** argv) {
                 server_worker = true;
             } else if (arg == "--contract-search" && i + 1 < argc) {
                 contract_search = argv[++i];
+            } else if (arg == "--guidance-pull") {
+                guidance_pull = true;
             } else if (arg == "--") {
                 // V-LSP-004: end-of-flags — remaining args are positional
                 while (++i < argc) {
@@ -1905,7 +1962,8 @@ int main(int argc, char** argv) {
                         "  Expected: the variable set to the key before the run\n\n"
                         "  Help:\n"
                         "  - Without the key the evidence would be written unkeyed or\n"
-                        "    unsigned. Nothing was run.\n"
+                        "    unsigned, or posted to the webhook without its credential.\n"
+                        "    Nothing was run.\n"
                         "  - Set the variable the setting names (for signing, to the path\n"
                         "    of the key file), or remove the setting from govern.json.\n",
                         names.c_str());
@@ -1914,7 +1972,8 @@ int main(int argc, char** argv) {
                 }
                 fprintf(stderr,
                     "[governance] Warning: a key setting names a variable that is not set,\n"
-                    "  so its evidence is written unkeyed or unsigned in this run:\n%s",
+                    "  so its evidence is written unkeyed or unsigned, or posted without\n"
+                    "  its credential, in this run:\n%s",
                     names.c_str());
             }
         }
@@ -1931,6 +1990,28 @@ int main(int argc, char** argv) {
         // Run history (Bundle 20): what earlier runs refused, before compile.
         // Reads nothing unless it was allowed above and telemetry's chain is on.
         if (gov_loaded) shared_governance.loadRunHistory();
+
+        // naab-lang mcp's naab_guidance worker: everything above is the run's
+        // own startup (the config and every refusal of it, the history the
+        // `history` source is built from, the guidance connectors); it pulls
+        // guidance instead of running a program.
+        if (guidance_pull) {
+            if (lint_only || !contract_search.empty()) {
+                fprintf(stderr, "Error: --guidance-pull runs no program; it takes no other worker mode\n");
+                fflush(nullptr);
+                naab::exitProcess(4);
+            }
+            if (!gov_loaded && naab::governance::g_governance_hard_block) {
+                fprintf(stderr,
+                    "[governance] INTEGRITY BLOCK: Governance configuration is tamper-protected.\n"
+                    "  Execution is blocked. Only the project owner can authorize changes.\n");
+                fflush(nullptr);
+                naab::exitProcess(3);
+            }
+            const int rc = runGuidancePullWorker(shared_governance, gov_loaded, filename);
+            fflush(nullptr);
+            naab::exitProcess(rc);
+        }
 
         // Pre-flight authority — persists to VM-path check below
         bool _has_authority = false;
