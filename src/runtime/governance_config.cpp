@@ -1131,6 +1131,8 @@ static void checkRestrictionTypes(const nlohmann::json& j) {
         for (const char* k : {"key", "tls_cert", "tls_key"})
             if (api.contains(k) && !api[k].is_string())
                 refuse(std::string("api.") + k, "a string", api[k]);
+        if (api.contains("mcp_guidance") && !api["mcp_guidance"].is_boolean())
+            refuse("api.mcp_guidance", "true or false", api["mcp_guidance"]);
         if (api.contains("keys")) {
             const auto& keys = api["keys"];
             if (!keys.is_array()) refuse("api.keys", "a list of key objects", keys);
@@ -1545,6 +1547,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
         if (api.contains("rate_limit") && api["rate_limit"].is_number_integer()) rules_.api.rate_limit = api["rate_limit"].get<int>();
         if (api.contains("max_body") && api["max_body"].is_number_unsigned()) rules_.api.max_body = api["max_body"].get<size_t>();
         if (api.contains("max_concurrent") && api["max_concurrent"].is_number_integer()) rules_.api.max_concurrent = std::max(0, api["max_concurrent"].get<int>());
+        if (api.contains("mcp_guidance") && api["mcp_guidance"].is_boolean()) rules_.api.mcp_guidance = api["mcp_guidance"].get<bool>();
         if (api.contains("tls_cert") && api["tls_cert"].is_string()) rules_.api.tls_cert_path = api["tls_cert"].get<std::string>();
         if (api.contains("tls_key") && api["tls_key"].is_string()) rules_.api.tls_key_path = api["tls_key"].get<std::string>();
         if (api.contains("keys") && api["keys"].is_array()) {
@@ -4136,6 +4139,8 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
             // forged events to the operator's webhook.
             if (!env_name.empty()) rules_.key_env_names.push_back(env_name);
             const char* env_val = std::getenv(env_name.c_str());
+            if (!env_name.empty() && (!env_val || env_val[0] == '\0'))
+                rules_.telemetry_output.webhook_auth_variable_unset = true;   // A239
             if (env_val) {
                 // H2: raw value — user provides full scheme ("Bearer xxx", "Basic xxx", etc.)
                 std::string val(env_val);

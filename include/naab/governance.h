@@ -2649,6 +2649,10 @@ struct TelemetryOutputConfig {
     // --- Forwarding (webhook/SIEM) ---
     std::string webhook_url;            // POST endpoint for JSON event batches
     std::string webhook_auth_header;    // full header value, e.g. "Bearer xxx"
+    // A239 (Bundle 22 PR 2, the owner's decision of 2026-12-09): `webhook_auth_env`
+    // named a variable that was not set, or set to the empty string, when the
+    // config was read -- the webhook would be posted with no credential.
+    bool webhook_auth_variable_unset = false;
     std::string webhook_auth_env;       // env var name for auth header value
     int forward_batch_size = 10;        // events per POST request
     int forward_timeout_ms = 5000;      // per-request timeout
@@ -3052,6 +3056,10 @@ struct GovernanceRules {
         // from one caller still run one at a time while sequence detection
         // is on (docs/plan-mcp-service.md).
         int max_concurrent = 0;
+        // `naab-lang mcp` offers naab_guidance (Bundle 22 PR 2, the owner's
+        // decision of 2026-11-28: on by default, switched off here). Read by
+        // the MCP server per call; no program's run reads it.
+        bool mcp_guidance = true;
         std::string tls_cert_path;           // PEM cert for HTTPS
         std::string tls_key_path;            // PEM key for HTTPS
     };
@@ -3796,8 +3804,11 @@ public:
     // ("source#slug" / "#slug") or keyword overlap.
     // `record` false selects without writing GUIDANCE_DELIVERED/WITHHELD:
     // naab-gov context reports what a pull would return and writes nothing.
+    // `channel` is the recorded channel: "script" for governance.guidance(),
+    // "mcp" for naab-lang mcp's naab_guidance tool (its pull worker).
     std::vector<GuidanceDelivery> guidancePull(const std::string& topic,
-        const std::string& source_filter, int max_entries, bool record = true);
+        const std::string& source_filter, int max_entries, bool record = true,
+        const std::string& channel = "script");
     // What a refusal of `rule_name` would show at the terminal as guidance:
     // the sections selected and the ones withheld ({trigger, ref, reason}).
     // Writes no telemetry (naab-gov context).
@@ -3960,6 +3971,13 @@ public:
     // on; prints one line when history existed and stopped, or was reset.
     void loadRunHistory();
     bool historyActive() const { return history_active_.load(); }
+    // naab-lang mcp's naab_guidance worker (Bundle 22 PR 2): the history is
+    // READ -- the `history` guidance source is built from it -- and never
+    // written. The run checks no program, so a carry it wrote would count it
+    // as a run in which every remembered refusal went unseen, and
+    // kForgetAfterRuns guidance calls would erase the project's memory
+    // (observed before this: two calls moved `unseen` from 0 to 2).
+    void keepRunHistoryReadOnly() { history_writes_.store(false); }
     // The `-- History: ... --` line, or "" when there is nothing to say.
     std::string historyClosingLine() const;
     std::string historyClosingLineFrom(const std::vector<CheckResult>& results) const;
@@ -5259,6 +5277,7 @@ private:
     // history_mutex_.
     std::shared_ptr<const naab::history::RunHistory> run_history_;
     std::atomic<bool> history_active_{false};
+    std::atomic<bool> history_writes_{true};   // keepRunHistoryReadOnly()
     // Bundle 20 PR 4: the telemetry file's size when this run read its history
     // -- where its own lines begin. The carry records it, so the next run
     // judges this run's guidance deliveries exactly once.

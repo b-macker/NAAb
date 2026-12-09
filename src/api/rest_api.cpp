@@ -290,9 +290,13 @@ public:
                 // The CLI prints a fatal error to stdout after the program's
                 // own output, as a block starting "Error: " on a new line; the
                 // last one is the error that ended the run. Split it off so
-                // "output" stays what the program printed.
-                std::string output = w.out;
+                // "output" stays what the program printed -- one helper, shared
+                // with naab-lang mcp, which reads the block from the stream's
+                // end when the program's output filled the capture (A280).
+                std::string output;
                 std::string error_msg;
+                std::string trailing_error;
+                splitTrailingError(w, output, trailing_error);
                 int exit_code = 0;
                 if (!w.started) {
                     exit_code = 1;
@@ -306,13 +310,8 @@ public:
                 } else {
                     exit_code = w.exit_code;
                     if (exit_code != 0) {
-                        size_t pos = std::string::npos;
-                        if (output.rfind("Error: ", 0) == 0) pos = 0;
-                        size_t nl = output.rfind("\nError: ");
-                        if (nl != std::string::npos) pos = nl + 1;
-                        if (pos != std::string::npos) {
-                            error_msg = output.substr(pos);
-                            output.erase(pos);
+                        if (!trailing_error.empty()) {
+                            error_msg = trailing_error;
                         } else {
                             // Not on stdout: the worker's own stderr, without
                             // the lines every run prints.

@@ -103,7 +103,8 @@ const char* const kInstructions =
     "narrow what a call may do, naab_propose to check a program without running it, "
     "and naab_commit to run exactly the proposed program. naab_run does both in one "
     "call. Every execution returns a signed attestation when the project configures "
-    "a signing key.";
+    "a signing key. naab_guidance returns the project's own guidance for a topic or "
+    "rule, and a refusal's findings start with the reason the terminal shows.";
 
 std::string dumpJson(const json& j) {
     return j.dump(-1, ' ', false, json::error_handler_t::replace);
@@ -234,6 +235,33 @@ json findingsFrom(const std::string& text) {
     return f;
 }
 
+// The block the CLI printed for the error that ended the run -- a refusal's
+// message, its `Why:` line and its project guidance -- comes first in
+// `findings`, whole, so a caller is told what the terminal shows; the worker's
+// other messages follow under the head/tail cut above. Bundle 22 PR 2 (the
+// owner's decision of 2026-11-28): naab_run and naab_commit used to return the
+// block only inside `output`, among the program's own lines, and lost it there
+// after 1 MiB of program output (A280). A block longer than the whole cut keeps
+// its own first kFindingsHead and last kFindingsTail lines.
+json findingsWith(const std::string& block, const std::string& rest) {
+    json f = json::array();
+    std::vector<std::string> lines;
+    std::istringstream ss(block);
+    std::string line;
+    while (std::getline(ss, line))
+        if (!line.empty()) lines.push_back(line);
+    if (lines.size() <= kFindingsHead + kFindingsTail) {
+        for (auto& l : lines) f.push_back(l);
+    } else {
+        for (size_t i = 0; i < kFindingsHead; ++i) f.push_back(lines[i]);
+        f.push_back("[" + std::to_string(lines.size() - kFindingsHead - kFindingsTail) +
+                    " lines omitted]");
+        for (size_t i = lines.size() - kFindingsTail; i < lines.size(); ++i) f.push_back(lines[i]);
+    }
+    for (auto& l : findingsFrom(rest)) f.push_back(l);
+    return f;
+}
+
 // Reads newline-delimited messages from a descriptor without ever holding more
 // than kMaxMessage bytes of one line: std::getline would buffer a line of any
 // size, so one endless line from a client exhausted memory before the size
@@ -323,7 +351,7 @@ private:
     void handleLine(const std::string& line);
     void handleRequest(const json& msg);
     void handleNotification(const json& msg);
-    json toolList() const;
+    json toolList();
     json callTool(const std::string& name, const json& args, const json& progress_token,
                   const std::string& id_key, uint64_t ticket, bool v2026);
 
@@ -333,6 +361,7 @@ private:
     json toolExecute(const std::string& tool, const json& args, const json& progress_token,
                      const std::string& id_key, uint64_t ticket);
     json toolVerify(const json& args);
+    json toolGuidance(const json& args);
 
     // --- helpers ---
     bool loadPolicy(Policy& p, std::string& error);
@@ -621,8 +650,11 @@ json Server::toolPropose(const json& args) {
     // The CLI prints a HARD block on STDOUT, and findings came from stderr
     // alone: a blocked propose answered findings [] (A43(b)). No program runs
     // under --lint-only, so stdout carries only what the CLI says; it goes
-    // through the same secret/PII scan as naab_run's stderr.
-    json findings = findingsFrom(w.out + "\n" + w.err);
+    // through the same secret/PII scan as naab_run's stderr. The block that
+    // ended the run comes first, whole (findingsWith()).
+    std::string before, block;
+    splitTrailingError(w, before, block);
+    json findings = findingsWith(block, before + "\n" + w.err);
     withholdFindings(policy, findings, verdict);
     json out{{"verdict", verdict}, {"exit_code", w.exit_code},
              {"findings", findings},
@@ -787,8 +819,11 @@ json Server::execute(const std::string& tool, const std::string& program, const 
     if (w.cancelled) return json{{"__cancelled__", true}};
 
     std::string verdict = verdictFor(w);
-    std::string output = w.out;
-    json findings = findingsFrom(w.err);
+    // `output` is what the program printed; the block that ended the run --
+    // a refusal's reason, `Why:` and guidance -- leads `findings` (A280).
+    std::string output, block;
+    splitTrailingError(w, output, block);
+    json findings = findingsWith(block, w.err);
     std::string why;
     if (!output.empty() && scanOutput(policy, output, why)) {
         verdict = "blocked";
@@ -936,8 +971,106 @@ json Server::toolVerify(const json& args) {
                            {"reason", "the signature does not match the content"}}, false);
 }
 
+// --- naab_guidance ----------------------------------------------------------
+// Bundle 22 PR 2 (the owner's decisions of 2026-11-28): the project's guidance
+// for a topic, as governance.guidance() returns it to a program -- selected,
+// scanned and capped by the pull channel -- in a worker that writes an ordinary
+// chained run, so every call is recorded (GUIDANCE_DELIVERED, channel "mcp").
+// On by default; `api.mcp_guidance: false` switches it off. The text goes to a
+// model provider through the caller, so it passes this server's output scan
+// too (no_secrets, no_pii), as naab_run's output does.
+constexpr size_t kMaxGuidanceTopic = 2000;
+constexpr size_t kMaxGuidanceSourceName = 256;
+
+json Server::toolGuidance(const json& args) {
+    if (!args.contains("topic") || !args["topic"].is_string())
+        throw RpcError{-32602, "naab_guidance: 'topic' must be a string", nullptr};
+    std::string topic = args["topic"].get<std::string>();
+    if (topic.find_first_not_of(" \t\r\n") == std::string::npos)
+        throw RpcError{-32602, "naab_guidance: 'topic' must not be empty", nullptr};
+    if (topic.size() > kMaxGuidanceTopic)
+        throw RpcError{-32602, "naab_guidance: 'topic' is longer than 2000 bytes", nullptr};
+    json req{{"topic", topic}};
+    if (args.contains("source") && !args["source"].is_null()) {
+        if (!args["source"].is_string() || args["source"].get<std::string>().size() > kMaxGuidanceSourceName)
+            throw RpcError{-32602, "naab_guidance: 'source' must be a source name", nullptr};
+        req["source"] = args["source"];
+    }
+    int max_entries = 3;
+    if (args.contains("max_entries")) {
+        if (!args["max_entries"].is_number_integer())
+            throw RpcError{-32602, "naab_guidance: 'max_entries' must be an integer", nullptr};
+        max_entries = std::clamp(args["max_entries"].get<int>(), 1, 10);
+    }
+    req["max_entries"] = max_entries;
+
+    Policy policy;
+    std::string err;
+    if (!loadPolicy(policy, err))
+        return toolResult(json{{"verdict", "error"}, {"reason", err}}, true);
+    if (!policy.engine->getRules().api.mcp_guidance)
+        return toolResult(json{{"verdict", "refused"},
+                               {"reason", "the project has switched this tool off"}}, true);
+
+    std::string path = writeProgram(dumpJson(req));
+    if (path.empty())
+        return toolResult(json{{"verdict", "error"}, {"reason", "could not write the request file"}}, true);
+    auto fl = std::make_shared<InFlight>();
+    acquireSlot(policy.max_concurrent);
+    WorkerResult w = runWorker(self_, cwd_, {"--guidance-pull", "--", path}, policy.timeout_seconds, fl,
+                               eventSink([](const json&) {}));
+    releaseSlot();
+    unlink(path.c_str());
+
+    std::string verdict = verdictFor(w);
+    std::string before, block;
+    splitTrailingError(w, before, block);
+    json findings = findingsWith(block, w.err);
+    json reply;
+    if (verdict == "pass") {
+        // The worker prints one JSON line, last; anything else is not a reply.
+        std::string last;
+        std::istringstream ss(w.out);
+        std::string line;
+        while (std::getline(ss, line))
+            if (!line.empty()) last = line;
+        reply = json::parse(last, nullptr, false);
+        if (reply.is_discarded() || !reply.is_object() || !reply.contains("guidance") ||
+            !reply["guidance"].is_array() || !reply.contains("enabled") || !reply["enabled"].is_boolean()) {
+            verdict = "error";
+            reply = json();
+            findings.push_back("the guidance worker gave no reply");
+        }
+    }
+    json guidance = json::array();
+    if (verdict == "pass") {
+        for (const auto& g : reply["guidance"]) {
+            if (!g.is_object()) continue;
+            json e;
+            for (const char* k : {"source", "section", "heading", "text", "sha256"})
+                e[k] = g.contains(k) && g[k].is_string() ? g[k] : json("");
+            guidance.push_back(std::move(e));
+        }
+        std::string joined;
+        for (const auto& g : guidance)
+            joined += g["heading"].get<std::string>() + "\n" + g["text"].get<std::string>() + "\n";
+        std::string why;
+        if (!joined.empty() && scanOutput(policy, joined, why)) {
+            verdict = "blocked";
+            guidance = json::array();
+            findings.push_back("guidance withheld: " + why);
+        }
+    }
+    withholdFindings(policy, findings, verdict);
+    json out{{"verdict", verdict}, {"guidance", guidance}, {"findings", findings},
+             {"policy_sha256", policy.sha}};
+    if (verdict == "pass" && !reply["enabled"].get<bool>())
+        out["note"] = "this project configures no guidance sources";
+    return toolResult(out, verdict != "pass");
+}
+
 // --- protocol ---------------------------------------------------------------
-json Server::toolList() const {
+json Server::toolList() {
     auto schema = [](json props, std::vector<std::string> required) {
         json s{{"type", "object"}, {"properties", std::move(props)}, {"additionalProperties", false}};
         if (!required.empty()) s["required"] = required;
@@ -978,6 +1111,25 @@ json Server::toolList() const {
                         "and the trusted keys."},
         {"inputSchema", schema({{"attestation", {{"type", "object"}}}}, {"attestation"})},
         {"annotations", {{"readOnlyHint", true}, {"openWorldHint", false}}}});
+    // Listed unless the project switches it off. A config that does not load
+    // lists it, and a call then answers with the load error.
+    Policy policy;
+    std::string err;
+    if (!loadPolicy(policy, err) || policy.engine->getRules().api.mcp_guidance) {
+        tools.push_back({{"name", "naab_guidance"},
+            {"title", "Project guidance for a topic"},
+            {"description", "Return the project's own guidance for a topic -- the sections of its "
+                            "playbooks, databases and run history that a refusal of that rule or "
+                            "topic would show. A topic is keywords, a rule name "
+                            "(\"code_quality.no_placeholders\") or a section anchor "
+                            "(\"SOURCE#section-slug\"). Every call is recorded."},
+            {"inputSchema", schema({{"topic", {{"type", "string"}, {"maxLength", kMaxGuidanceTopic}}},
+                                    {"source", {{"type", "string"}}},
+                                    {"max_entries", {{"type", "integer"}, {"minimum", 1}, {"maximum", 10}}}},
+                                   {"topic"})},
+            // A project's https guidance sources are fetched by the worker.
+            {"annotations", {{"readOnlyHint", true}, {"openWorldHint", true}}}});
+    }
     return json{{"tools", tools}};
 }
 
@@ -988,6 +1140,7 @@ json Server::callTool(const std::string& name, const json& args, const json& pro
     if (name == "naab_commit" || name == "naab_run")
         return toolExecute(name, args, progress_token, id_key, ticket);
     if (name == "naab_verify_attestation") return toolVerify(args);
+    if (name == "naab_guidance") return toolGuidance(args);
     throw RpcError{-32602, "unknown tool: " + name, nullptr};
 }
 

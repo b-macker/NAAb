@@ -1894,7 +1894,8 @@ void GovernanceEngine::writeTelemetry() const {
     }
 
     // Bundle 20: this run's history events and carry, before RunEnd counts them.
-    if (history_active_.load()) {
+    // Not from a run that only reads the history (keepRunHistoryReadOnly()).
+    if (history_active_.load() && history_writes_.load()) {
         try { events_written += writeHistoryLocked(fp.get(), timestamp, results_snapshot); }
         catch (...) {}
     }

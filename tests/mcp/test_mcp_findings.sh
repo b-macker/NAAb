@@ -15,6 +15,13 @@
 #   propose without withholdFindings()                      -> MF-04 red
 #   naab_run without withholdFindings()                     -> test_mcp_stdio.sh MC-18e red
 #
+# MF-05..MF-08 (Bundle 22 PR 2, A280): on master e63bc607 MF-05, MF-06 and
+# MF-07 are red; MF-05c and MF-08 pass there (propose already led with the
+# block, A43(b): MF-08 pins it). Kill table (observed 2026-12-09):
+#   execute()'s findings from stderr alone (no findingsWith())  -> MF-05, MF-06, MF-07 red
+#   splitTrailingError() reads only the kept head of stdout     -> MF-06 red (and RW-07)
+#   stderr kept as its first 64 KiB only (no head/tail)         -> MF-07 red
+#
 # POSIX only, like the server's worker spawning: elsewhere UNMEASURABLE.
 
 set -uo pipefail
