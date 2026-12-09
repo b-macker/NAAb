@@ -34,6 +34,25 @@ Usage: mcp_findings_arms.py NAAB WORKDIR
     MF-04c  CONTROL: without no_pii the same propose carries that line -- the
             channel delivers it, so MF-04's absence is the scan's
 
+Bundle 22 PR 2 (the owner's decision of 2026-11-28: a refusal the MCP tools
+return carries what the terminal refusal carries -- the rationale and the
+refusal's guidance -- inside the findings' cut), and A280:
+
+    MF-05   a runtime refusal through naab_run: findings START with the
+            refusal's message and carry its `Why:` line and its project
+            guidance; `output` holds only what the program printed (it used to
+            hold the whole block, and findings only the summary line)
+    MF-05c  CONTROL: the same project and program reading an allowed file
+            passes -- the refusal is the blocked path's
+    MF-06   the same refusal after more than 1 MiB of program output: the
+            reason, `Why:` and guidance still reach findings (the capture kept
+            only the first 1 MiB of stdout, and the CLI prints the block last)
+    MF-07   after 70 KB of program stderr, findings still carry the refused
+            summary line and mark the bytes left out (the capture kept only the
+            first 64 KiB of stderr, before the line cut ran)
+    MF-08   naab_propose's refusal block, with `Why:` and guidance, leads its
+            findings too
+
 Prints PASS / FAIL / SKIP (UNMEASURABLE) lines; exits with the FAIL count.
 """
 import json
@@ -209,7 +228,81 @@ def main():
         else:
             report("FAIL", arm, "the propose findings channel %s" % ("should carry the line" if want else "should be scanned"),
                    brief(st).replace(SSN, "<SSN>"))
+    mf_refusal_arms()
     return finish()
+
+
+PLAYBOOK = ("# Playbook\n\n## Blocked paths\n\n"
+            "Read settings through settings.load(); the vault is off limits.\n\n"
+            "## No placeholders\n\nFinish the function, never leave a stub.\n")
+VAULT_READ = 'print(file.read("vault.txt"))'
+BIG = 'let s = "' + "y" * 1000 + '"\n    let i = 0\n    while i < 1100 {\n        print(s)\n        i = i + 1\n    }'
+NOISY = ('let s = "' + "z" * 1000 + '"\n    let i = 0\n    while i < 70 {\n'
+         '        io.write_error(s + "\\n")\n        i = i + 1\n    }')
+
+
+def refusal_project():
+    d = project("refusal", {
+        "capabilities": {"filesystem": {"mode": "read", "blocked_paths": ["vault.txt"],
+                                        "rationale": "The vault holds customer records."}},
+        "code_quality": {"no_placeholders": {"enabled": True, "level": "hard",
+                                             "rationale": "Stubs shipped twice."}},
+        "guidance": {"sources": ["playbook.md"]}})
+    for name, text in (("playbook.md", PLAYBOOK), ("vault.txt", "v"), ("open.txt", "OPEN_FILE_OK")):
+        with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+            f.write(text)
+    return d
+
+
+def carries(findings, why, guide):
+    f = [x for x in findings if isinstance(x, str)]
+    return any(why in x for x in f) and any(guide in x for x in f)
+
+
+def mf_refusal_arms():
+    d = refusal_project()
+    s = Server(d)
+    s.init()
+    ctl = s.call("naab_run", 'use file\nmain {\n    print(file.read("open.txt"))\n}\n')
+    if ctl.get("verdict") == "pass" and "OPEN_FILE_OK" in ctl.get("output", ""):
+        report("PASS", "MF-05c", "CONTROL: reading an allowed file passes in the same project")
+    else:
+        report("FAIL", "MF-05c", "the allowed read should pass", brief(ctl))
+
+    why, guide = "Why: The vault holds customer records.", "settings.load()"
+    st = s.call("naab_run", 'use file\nmain {\n    print("BEFORE")\n    %s\n}\n' % VAULT_READ)
+    f = st.get("findings", [])
+    first = f[0] if f and isinstance(f[0], str) else ""
+    if (st.get("verdict") == "blocked" and first.startswith("Error: ") and "Governance error" in first
+            and carries(f, why, guide) and st.get("output", "").strip() == "BEFORE"):
+        report("PASS", "MF-05", "a naab_run refusal leads findings with its message, Why: and guidance; output is the program's")
+    else:
+        report("FAIL", "MF-05", "the refusal's reason should lead findings", brief(st))
+
+    st = s.call("naab_run", 'use file\nmain {\n    %s\n    %s\n}\n' % (BIG, VAULT_READ))
+    if (st.get("verdict") == "blocked" and st.get("output_truncated") is True
+            and carries(st.get("findings", []), why, guide)):
+        report("PASS", "MF-06", "after 1 MiB of program output the reason, Why: and guidance still reach findings")
+    else:
+        report("FAIL", "MF-06", "the reason should survive a full output capture",
+               brief({k: v for k, v in st.items() if k != "output"}))
+
+    st = s.call("naab_run", 'use io\nuse file\nmain {\n    %s\n    %s\n}\n' % (NOISY, VAULT_READ))
+    f = [x for x in st.get("findings", []) if isinstance(x, str)]
+    if (st.get("verdict") == "blocked" and any("REFUSED" in x for x in f)
+            and any("bytes of the worker's messages omitted" in x for x in f) and carries(f, why, guide)):
+        report("PASS", "MF-07", "after 70 KB of program stderr the refused summary survives and the gap is marked")
+    else:
+        report("FAIL", "MF-07", "the summary should survive a full stderr capture", brief(f[-6:]))
+
+    st = s.call("naab_propose", TODO_PROG)
+    f = [x for x in st.get("findings", []) if isinstance(x, str)]
+    if (st.get("verdict") == "blocked" and f and f[0].startswith("Error: ")
+            and carries(f, "Why: Stubs shipped twice.", "never leave a stub")):
+        report("PASS", "MF-08", "naab_propose's refusal block, with Why: and guidance, leads its findings")
+    else:
+        report("FAIL", "MF-08", "propose's refusal block should lead findings", brief(st))
+    s.close()
 
 
 def finish():

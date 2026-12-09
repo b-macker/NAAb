@@ -1990,7 +1990,9 @@
     "tls_cert": "",
     "tls_key": "",
     "_comment_max_concurrent": "naab-lang mcp: worker processes running at once (0 = one per CPU core). Concurrency only -- commits from one caller still run one at a time, in arrival order, while behavioral_sequences is enabled, so a sequence split across concurrent calls is still seen.",
-    "max_concurrent": 0
+    "max_concurrent": 0,
+    "_comment_mcp_guidance": "naab-lang mcp offers naab_guidance: the project's own guidance for a topic or rule, as governance.guidance() returns it to a program (selected, scanned for secrets and personal data, capped), each call recorded as a run in telemetry. false removes the tool.",
+    "mcp_guidance": true
   },
 
   "_comment_runtime_versions": "Runtime version pinning — advisory/soft/hard when version doesn't match, checked for every block that runs on either engine (and codegen). Each executor reports the version of what actually runs the block: embedded python and in-process javascript (QuickJS, a date such as 2021-03-27) and sql their linked library, every subprocess runtime its own binary's version line (node, ruby, bash, go, rustc, g++, php, tsx, nim, zig, julia, mcs). A version that cannot be read (toolchain absent, or the sandbox forbids starting processes) is reported at the pin's level as unverifiable, never a pass. The javascript 18 entry below is a Node version and does not match QuickJS -- pin node for Node.js. Optional per-entry message: custom mismatch text (empty = auto-generated).",

@@ -5244,6 +5244,19 @@ else
     echo "  test_mcp_findings.sh: not found, skipping"
 fi
 
+# Bundle 22 PR 2: naab-lang mcp's naab_guidance tool
+MCP_GUIDANCE_SCRIPT="tests/mcp/test_mcp_guidance.sh"
+if [ -f "$MCP_GUIDANCE_SCRIPT" ]; then
+    if run_shell_test "$MCP_GUIDANCE_SCRIPT" 2>&1; then
+        echo "  test_mcp_guidance.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_mcp_guidance.sh")
+    fi
+else
+    echo "  test_mcp_guidance.sh: not found, skipping"
+fi
+
 SEC_TIMEOUT_REACH_SCRIPT="tests/security/test_timeout_reach.sh"
 if [ -f "$SEC_TIMEOUT_REACH_SCRIPT" ]; then
     if run_shell_test "$SEC_TIMEOUT_REACH_SCRIPT" 2>&1; then

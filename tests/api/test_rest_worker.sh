@@ -20,6 +20,10 @@
 #   RW-04   a failing request: "output" keeps what the program printed,
 #           "error" carries the error, exit_code 1
 #   RW-05   no program file is left in the server's directory
+#   RW-07   a failing request after more than 1 MiB of output: "error" still
+#           carries the error (A280: the capture kept the first 1 MiB of
+#           stdout, and the CLI prints the error after the program's output,
+#           so it was cut and "error" fell back to the worker's banners)
 #   RW-06   a server whose directory resolves to no govern.json refuses a
 #           request (exit_code 4), as a file run does ...
 #   RW-06c  CONTROL ... and runs it when the operator started the server with
@@ -30,6 +34,9 @@
 #   in-process tree-walker (master)    RW-01, RW-03, RW-06 (RW-00/02/06c pass)
 #   the waiver not passed to workers   RW-06c
 #   the program file left behind       RW-05
+#   splitTrailingError() reads only the kept head of stdout (the capture
+#   before A280)                       RW-07 (and test_mcp_findings.sh MF-06)
+# On master e63bc607 RW-07 is red; RW-04, its control, passes there.
 # ============================================================
 set -uo pipefail
 
@@ -184,6 +191,23 @@ if [ "$(field exit_code)" = 1 ] && grep -q BEFORE <<<"$o" && ! grep -q 'Error' <
     ok "RW-04" "a failing request: output keeps the print, error carries the error, exit_code 1"
 else
     bad "RW-04" "output and error should be kept apart" "$RESP"
+fi
+
+# --- RW-07: the error after more than 1 MiB of output (A280) ----------------
+execute "$SRV_PORT" 'main {
+    let s = "'"$(printf 'y%.0s' $(seq 1 1000))"'"
+    let i = 0
+    while i < 1100 {
+        print(s)
+        i = i + 1
+    }
+    let x = [1, 2][5]
+}'
+e="$(field error)"
+if [ "$(field exit_code)" = 1 ] && [ "$(field output_truncated)" = True ] && grep -qi 'out of bounds' <<<"$e"; then
+    ok "RW-07" "after 1 MiB of output the error still reaches \"error\" (read from the stream's end)"
+else
+    bad "RW-07" "the error should survive a full output capture" "exit=$(field exit_code) truncated=$(field output_truncated) error=$(head -c 300 <<<"$e")"
 fi
 
 # --- RW-05: no program file left behind -------------------------------------

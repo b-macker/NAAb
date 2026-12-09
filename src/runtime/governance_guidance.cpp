@@ -1372,7 +1372,8 @@ void GovernanceEngine::emitGuidanceTerminal(const GuidanceTerminal& g) {
 
 std::vector<GuidanceDelivery> GovernanceEngine::guidancePull(const std::string& topic,
                                                              const std::string& source_filter,
-                                                             int max_entries, bool record) {
+                                                             int max_entries, bool record,
+                                                             const std::string& channel) {
     std::vector<GuidanceDelivery> out;
     if (!guidanceEnabled() || topic.empty()) return out;
     // Hold the rules for the whole call: a mid-run reload swaps rules_ptr_
@@ -1428,7 +1429,7 @@ std::vector<GuidanceDelivery> GovernanceEngine::guidancePull(const std::string& 
     for (const auto& d : out) {
         writeAgentTelemetry("GUIDANCE_DELIVERED", {
             {"delivery_id", d.id},
-            {"channel", "script"}, {"trigger", "pull"},
+            {"channel", channel}, {"trigger", "pull"},
             {"source", d.source}, {"file", d.file}, {"section", d.section},
             {"heading", d.heading},
             {"select", d.select}, {"chars", std::to_string(d.text.size())},
@@ -1441,7 +1442,7 @@ std::vector<GuidanceDelivery> GovernanceEngine::guidancePull(const std::string& 
     }
     for (const auto& [ref, reason] : withheld) {
         writeAgentTelemetry("GUIDANCE_WITHHELD", {
-            {"channel", "script"}, {"trigger", "pull"}, {"ref", ref}, {"reason", reason},
+            {"channel", channel}, {"trigger", "pull"}, {"ref", ref}, {"reason", reason},
         });
     }
     return out;

@@ -82,6 +82,7 @@
 --governance-sarif	governance-evidence	writes a SARIF governance report to a path; observes only
 --governance-telemetry	governance-evidence	writes telemetry events to a JSONL path; recorded as a startup output, the program cannot write it
 --governance-verbose	governance-evidence	shows detailed governance check results; observes only
+--guidance-pull	run-policy	MCP worker plumbing (Bundle 22 PR 2), passed by naab-lang mcp's naab_guidance: the file is a guidance request, not a program. An ordinary run of the project under the same govern.json (discovery, A239, the history read and never written) that runs no program, pulls through the pull channel and records each delivery; refuses a malformed request or another worker mode. Gives nothing governance.guidance() does not give a program
 --help	neutral	print usage; no govern.json bearing
 --hmac-key	governance-admin	HMAC key for --verify-telemetry-chain (verifies tamper-evident evidence)
 --iterations	neutral	calibrate/benchmark iteration count; no govern.json bearing

@@ -344,14 +344,16 @@ column where the project has **enabled** shell; the four are Python's env read
    starts (`docs/plan-os-confinement.md`). Measured with ABI 7: as root, the
    39 OPEN cells became contained and no other cell changed; as an ordinary
    user (`nobody`), 30 of the 36 OPEN cells were measured contained, and the 6
-   Rust cells are **inferred, not measured**: rustc lives under `/root`
-   (mode 700) here, a `chmod` of `/root` for the run was refused by this
-   session's permission check and not worked around, and the October root and
-   non-root sections agreed on all 32 Rust cells while Landlock does not
-   depend on the uid. No CI job measures them either: the non-root job's user
-   has no Rust toolchain it can run (traced from `ci.yml`), so PM-02 reads its
-   32 Rust cells UNMEASURABLE there
-   and passes whatever they hold (A261). Below ABI 4 the
+   Rust cells were **inferred, not measured**, that day: rustc lives under
+   `/root` (mode 700) here, a `chmod` of `/root` for the run was refused by
+   that session's permission check and not worked around, and the October
+   root and non-root sections agreed on all 32 Rust cells while Landlock does
+   not depend on the uid. **Measured since** (A261, fixed in Bundle 24 PR 4):
+   CI's non-root job now runs rustc as its test user, and on master
+   `e63bc607` (2026-12-07, one run, observed in the job log) PM-02 read
+   `323 match, 0 differ, 0 unmeasurable here` -- the six cells hold the value
+   the inference gave them, and the step fails if a run leaves any cell
+   unmeasured. Below ABI 4 the
    network cells would not be contained (Landlock has no TCP rules there), so
    PM-02 reads UNMEASURABLE on such a kernel, and PM-03L checks the OPEN
    cells of a no-Landlock run instead. Still open by design: UDP and host

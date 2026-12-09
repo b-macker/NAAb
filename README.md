@@ -306,7 +306,7 @@ naab-lang app.naab --agent-id analyzer --governance-dashboard   # and print the 
 
 ### MCP server
 
-`naab-lang mcp` serves governed execution over the Model Context Protocol on stdio, with the tools `naab_lease`, `naab_propose`, `naab_commit`, `naab_run` and `naab_verify_attestation`. No user code runs in the server process: every call runs in a fresh worker. It is not available on Windows yet. See [docs/plan-mcp-service.md](docs/plan-mcp-service.md).
+`naab-lang mcp` serves governed execution over the Model Context Protocol on stdio, with the tools `naab_lease`, `naab_propose`, `naab_commit`, `naab_run`, `naab_verify_attestation` and `naab_guidance`. No user code runs in the server process: every call runs in a fresh worker. A refusal comes back with the reason the terminal shows (its `Why:` line and the project's guidance), and `naab_guidance` returns the project's guidance for a topic or rule; `"api": {"mcp_guidance": false}` removes that tool. It is not available on Windows yet. See [docs/plan-mcp-service.md](docs/plan-mcp-service.md).
 
 ### Polyglot blocks
 

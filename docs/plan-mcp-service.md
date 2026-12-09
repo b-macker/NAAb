@@ -106,6 +106,13 @@ carried a `progressToken`). Errors use the JSON-RPC codes -32700, -32600,
 | `naab_commit` | `token` | `verdict`, `exit_code`, `output`, `governance`, `attestation` |
 | `naab_run` | `code`, `lease_id?` | propose and commit in one call (still checked first); same output as commit |
 | `naab_verify_attestation` | `attestation` | `valid`, `reason`, `key_fingerprint` |
+| `naab_guidance` | `topic`, `source?`, `max_entries?` (1..10, default 3) | `verdict`, `guidance` (`source`, `section`, `heading`, `text`, `sha256` per entry: the pull channel's selection, scan and cap), `findings`, `policy_sha256`, `note` when the project has no guidance sources. Runs `naab-lang run --server-worker --guidance-pull -- REQUEST`, an ordinary chained run that runs no program; each delivery is recorded with channel `mcp`. Listed unless `api.mcp_guidance` is false (Bundle 22 PR 2) |
+
+Since Bundle 22 PR 2 (A280), `naab_commit` / `naab_run` `findings` START with the
+block the CLI printed for the error that ended the run -- a refusal's message,
+its `Why:` line and its project guidance -- and `output` is what the program
+printed. The worker keeps each stream's end as well as its head, so the block
+survives any amount of program output.
 
 A call without a lease runs under the project policy alone (no narrowing). A
 lease can only narrow: `granted` is the requested set intersected with what the
