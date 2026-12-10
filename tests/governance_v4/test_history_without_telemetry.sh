@@ -38,9 +38,10 @@
 #          and the refusal is still remembered
 #   HT-06  a forged carry line (its hash does not recompute) is not read
 #   HT-07  naab-gov history reads the private log (a report, exit 0, the repair)
-#   HT-08  .naab_cache/ is git-ignored in this repository, and `naab-lang init`
-#          writes a .gitignore holding it; HT-08c an existing .gitignore is left
-#          byte for byte, with one line suggesting the entry
+#   HT-08  `naab-lang init` writes a .gitignore holding .naab_cache/; HT-08r
+#          .naab_cache/ is git-ignored in this repository (UNMEASURABLE where
+#          git cannot answer, as on build-windows); HT-08c an existing
+#          .gitignore is left byte for byte, with one line suggesting the entry
 #   HT-09  runs to repair (item 7): refused twice then repaired -- naab-gov
 #          history reports "repaired after 2 refused run(s)" and the help shown
 #          (text and JSON); HT-09n those counts never reach the refusal or the
@@ -59,6 +60,11 @@
 #   T-M6  the 1 MiB bound removed                          -> HT-05 red
 #   T-M7  the closing line names the telemetry file        -> HT-01 red
 #   T-M8  init writes no .gitignore                        -> HT-08 red
+#   R-M1  (repository, not engine) .naab_cache/ removed from .gitignore
+#                                                          -> HT-08r red;
+#         a `git` that cannot run (a stub first on PATH, exit 128)
+#                                                          -> HT-08r UNMEASURABLE,
+#         not FAIL (observed 2026-12-10)
 #   T-M9  the run count not carried from run to run        -> HT-09 red
 #   L-M1  the writer opens the log eagerly (before knowing it has a line to
 #         seal)                                            -> HT-10 red (and
@@ -67,7 +73,8 @@
 #         run (observed 2026-12-10).
 # On master's engine (`e63bc607`, the build #421 was compared against; observed
 # 2026-12-10): HT-01, HT-03, HT-04 (no private log exists there to protect),
-# HT-05, HT-06, HT-07, HT-08, HT-08c and HT-09 fail; the controls HT-00,
+# HT-05, HT-06, HT-07, HT-08, HT-08r (master's .gitignore has no entry), HT-08c
+# and HT-09 fail; the controls HT-00,
 # HT-01c, HT-01h, HT-02, HT-04c and HT-09n pass on both.
 #
 # Not covered: Windows (build-windows runs it; nothing here is POSIX-only but
@@ -283,13 +290,27 @@ else
 fi
 
 # ---- HT-08 / HT-08c version control ----------------------------------------------------------
-IGN=0; git -C "$REPO" check-ignore -q tests/adversarial/.naab_cache/history.jsonl 2>/dev/null && IGN=1
 J="$TEST_TMP/j"; mkdir -p "$J"
 (cd "$J" && "$NAAB" init --governance-preset standard >/dev/null 2>&1)
-if [ "$IGN" = 1 ] && [ -f "$J/.gitignore" ] && grep -qxF '.naab_cache/' "$J/.gitignore"; then
-    pass HT-08 ".naab_cache/ is git-ignored here, and init writes a .gitignore holding it"
+if [ -f "$J/.gitignore" ] && grep -qxF '.naab_cache/' "$J/.gitignore"; then
+    pass HT-08 "init writes a .gitignore holding .naab_cache/"
 else
-    fail HT-08 ".naab_cache/ would reach version control" "repo-ignored=$IGN init-gitignore=$([ -f "$J/.gitignore" ] && echo yes || echo no)"
+    fail HT-08 "init wrote no .gitignore holding .naab_cache/" "init-gitignore=$([ -f "$J/.gitignore" ] && echo yes || echo no)"
+fi
+# HT-08r asks git, and `git check-ignore` exits non-zero BOTH for "not ignored"
+# and for "could not run". On build-windows (4b3404b9) it was the second -- the
+# same run's CV-04 said "git cannot answer here" -- and HT-08 read the failed
+# call as "would reach version control". Ask git once on a path it must know
+# (the CV-04 probe) and report UNMEASURABLE when it cannot answer.
+if git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+   && git -C "$REPO" ls-files --error-unmatch run-all-tests.sh >/dev/null 2>&1; then
+    if git -C "$REPO" check-ignore -q tests/adversarial/.naab_cache/history.jsonl 2>/dev/null; then
+        pass HT-08r ".naab_cache/ is git-ignored in this repository"
+    else
+        fail HT-08r ".naab_cache/ would reach version control in this repository"
+    fi
+else
+    unm HT-08r "git cannot answer here; whether this repository ignores .naab_cache/ was not checked"
 fi
 K="$TEST_TMP/k"; mkdir -p "$K"; printf 'build/\n' > "$K/.gitignore"; S0=$(cksum < "$K/.gitignore")
 KO=$(cd "$K" && "$NAAB" init --governance-preset standard 2>&1) || true
