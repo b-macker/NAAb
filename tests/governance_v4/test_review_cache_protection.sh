@@ -125,7 +125,11 @@ refused RC-01 "file.write into .naab_cache/" "$([ -e "$d/.naab_cache/planted.rev
 d="$TEST_TMP/c02"; mk "$d"
 run "$d" 'use file
 main { file.write(".naab_cache", "{}") }'
-refused RC-02 "creating .naab_cache itself" "$([ -e "$d/.naab_cache" ] && echo 1 || echo 0)" "created=$([ -e "$d/.naab_cache" ] && echo yes || echo no)"
+# A regular FILE named .naab_cache is what the program's write would make. The
+# engine itself may create the directory (Bundle 22 PR 3: the run history kept
+# without telemetry, once a run has something to remember -- this refusal is
+# one), so "anything exists" no longer measures the program's write.
+refused RC-02 "creating .naab_cache itself" "$([ -f "$d/.naab_cache" ] && echo 1 || echo 0)" "created_file=$([ -f "$d/.naab_cache" ] && echo yes || echo no)"
 
 d="$TEST_TMP/c03"; mk "$d"; mkdir -p "$d/.naab_cache"
 run "$d" 'use io

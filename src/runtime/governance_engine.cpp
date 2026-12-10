@@ -10,6 +10,7 @@
 #include "naab/landlock.h"
 #include "naab/utf8_text.h"
 #include "naab/governance_message_format.h"
+#include "naab/check_purpose.h"
 #include <cctype>
 #include <type_traits>
 #include "naab/host_match.h"
@@ -1843,6 +1844,219 @@ std::string GovernanceEngine::refusalRationaleLine(const std::string& rule_name)
     }
 }
 
+// Bundle 22 PR 3, item 3: the provider naab-lang registers (taintPathFor).
+namespace {
+std::mutex g_taint_path_mutex;
+GovernanceEngine::TaintPathProvider g_taint_path_provider;
+}  // namespace
+
+void GovernanceEngine::setTaintPathProvider(TaintPathProvider provider) {
+    std::lock_guard<std::mutex> lk(g_taint_path_mutex);
+    g_taint_path_provider = std::move(provider);
+}
+
+std::string GovernanceEngine::taintPathFor(const std::string& file, int line,
+                                           const std::string& sink) const {
+    TaintPathProvider p;
+    {
+        std::lock_guard<std::mutex> lk(g_taint_path_mutex);
+        p = g_taint_path_provider;
+    }
+    if (!p || line <= 0) return "";
+    std::string text = p(*this, file, line, sink);
+    // Names and line numbers from the program's own text: plain characters,
+    // bounded, so nothing here can drive a terminal.
+    for (auto& c : text) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if ((u < 0x20 && c != '\n') || u == 0x7f) c = '?';
+    }
+    if (text.size() > 600) text = naab::text::truncateUtf8(text, 600) + "...\n";
+    return text;
+}
+
+// Bundle 22 PR 3, items 1 and 2: help that is not repeated and grows with need.
+bool GovernanceEngine::helpShownBefore(const std::string& rule, const std::string& item) const {
+    if (!run_history_) return false;
+    auto it = run_history_->shown.find(rule);
+    if (it == run_history_->shown.end()) return false;
+    return std::find(it->second.items.begin(), it->second.items.end(), item) != it->second.items.end();
+}
+
+void GovernanceEngine::noteHelpShown(const std::string& rule, const std::vector<std::string>& items) {
+    if (items.empty() || !history_active_.load() || !history_writes_.load()) return;
+    if (!naab::history::plainShownRule(rule)) return;
+    std::lock_guard<std::mutex> lk(history_mutex_);
+    auto& set = history_shown_run_[rule];
+    for (const auto& i : items)
+        if (naab::history::plainShownItem(i)) set.insert(i);
+}
+
+std::string GovernanceEngine::refusalDisplay(const std::string& rule_name, const std::string& message) {
+    // formatError() writes: the header (Error/At/Rule), a blank line, the
+    // generic "  Help:" bullets, the "  Example:" block, and for SOFT a two-line
+    // note. A message with neither label (an escalation, a custom body) keeps
+    // its text whole and only gains the project's reason and guidance.
+    static const std::string kHelp = "\n  Help:\n";
+    static const std::string kExample = "\n  Example:\n";
+    static const std::string kSoftNote =
+        "\n  This rule is enforced by the project's governance configuration.\n"
+        "  Contact the project owner if this check needs review.\n";
+    size_t gstart = message.find(kHelp);
+    const bool has_help = gstart != std::string::npos;
+    if (!has_help) gstart = message.find(kExample);
+    std::string header = message, generic, after, help_first;
+    // A message written by hand (the taint refusal) carries its help inline,
+    // "  Help: <text>" after a blank line: the same generic help, shown in full
+    // once, then its first sentence.
+    static const std::string kInlineHelp = "\n\n  Help: ";
+    const size_t inline_help = (gstart == std::string::npos) ? message.find(kInlineHelp) : std::string::npos;
+    if (inline_help != std::string::npos) {
+        header = message.substr(0, inline_help + 1);
+        generic = message.substr(inline_help + 2);
+        std::string para;
+        const size_t b = inline_help + kInlineHelp.size();
+        const size_t e = message.find("\n\n", b);
+        std::istringstream in(message.substr(b, e == std::string::npos ? std::string::npos : e - b));
+        std::string ln;
+        while (std::getline(in, ln)) {
+            const size_t s0 = ln.find_first_not_of(' ');
+            if (s0 == std::string::npos) continue;
+            if (!para.empty()) para += ' ';
+            para += ln.substr(s0);
+        }
+        const size_t dot = para.find(". ");
+        help_first = dot == std::string::npos ? para : para.substr(0, dot + 1);
+    } else if (gstart != std::string::npos) {
+        header = message.substr(0, gstart + 1);
+        size_t gend = message.size();
+        const size_t sn = message.find(kSoftNote, gstart);
+        if (sn != std::string::npos) {
+            gend = sn + kSoftNote.size();
+        } else {
+            const size_t hi = message.find("\n  Governance level is HIGH", gstart);
+            if (hi != std::string::npos) gend = hi + 1;
+        }
+        generic = message.substr(gstart + 1, gend - gstart - 1);
+        after = message.substr(gend);
+        if (has_help) {
+            const size_t b = gstart + kHelp.size();
+            const size_t e = message.find('\n', b);
+            const std::string line = message.substr(b, e == std::string::npos ? std::string::npos : e - b);
+            if (line.rfind("  - ", 0) == 0) help_first = line.substr(4);
+        }
+    }
+
+    // Blocks are separated by one blank line, whatever their own edges hold.
+    auto block = [](std::string& out, std::string b) {
+        size_t s = b.find_first_not_of('\n');
+        if (s == std::string::npos) return;
+        b = b.substr(s);
+        while (!out.empty() && out.back() == '\n') out.pop_back();
+        if (!out.empty()) out += "\n\n";
+        out += b;
+        if (b.back() != '\n') out += "\n";
+    };
+
+    std::string out = header;
+    std::vector<std::string> noted;
+    bool any_before = false, showed_new = false;
+
+    // 1. The project's reason, once per episode; else NAAb's own sentence.
+    try {
+        const std::string why = refusalRationaleLine(rule_name);
+        if (!why.empty()) {
+            const std::string item = "why:" + security::CryptoUtils::sha256(why).substr(0, 8);
+            if (helpShownBefore(rule_name, item)) any_before = true;
+            else { block(out, why); noted.push_back(item); showed_new = true; }
+        } else {
+            const std::string_view purpose = naab::governance::checkPurpose(rule_name);
+            if (!purpose.empty()) {
+                if (helpShownBefore(rule_name, "engine")) any_before = true;
+                else {
+                    block(out, std::string("  What this check protects (NAAb's own words; the project "
+                                           "gives no reason for it): ") + std::string(purpose) + "\n");
+                    noted.push_back("engine");
+                    showed_new = true;
+                }
+            }
+        }
+    } catch (...) {}
+
+    // 2. The project's guidance: sections earlier runs showed are left out and
+    // the next-best take their place.
+    std::vector<std::string> skipped;
+    try {
+        std::set<std::string> skip;
+        if (run_history_) {
+            auto it = run_history_->shown.find(rule_name);
+            if (it != run_history_->shown.end())
+                for (const auto& i : it->second.items)
+                    if (i.rfind("g:", 0) == 0) skip.insert(i.substr(2));
+        }
+        GuidanceTerminal g = guidanceForTerminal(rule_name, message, skip.empty() ? nullptr : &skip);
+        emitGuidanceTerminal(g);
+        if (!g.suffix.empty()) { block(out, g.suffix); showed_new = true; }
+        for (const auto& d : g.delivered) noted.push_back("g:" + d.section_key);
+        skipped = g.skipped_headings;
+        if (!skipped.empty()) any_before = true;
+    } catch (...) {}
+
+    // 2b. Facts computed about this code (item 3): at a taint refusal, the
+    // static value flow ending at the refused line, shown only where the
+    // report agrees with the run there; once per episode, like the rest.
+    try {
+        if (rule_name == "taint_tracking.sink_violation") {
+            std::string sink;
+            const size_t p = message.find("reached sink '");
+            if (p != std::string::npos) {
+                const size_t b = p + 14, e = message.find('\'', b);
+                if (e != std::string::npos) sink = message.substr(b, e - b);
+            }
+            const std::string facts = taintPathFor(checkFile(), checkLine(), sink);
+            if (!facts.empty()) {
+                const std::string item = "fact:" + security::CryptoUtils::sha256(facts).substr(0, 8);
+                if (helpShownBefore(rule_name, item)) any_before = true;
+                else { block(out, facts); noted.push_back(item); showed_new = true; }
+            }
+        }
+    } catch (...) {}
+
+    // 3. The help in full once per episode, then its first line. It is
+    // recorded by its text's hash, not once per rule: for some checks the help
+    // block carries facts about THIS occurrence -- what matched (dangerous
+    // calls), the input, expected and actual values (must_produce), the words
+    // matched and missing (intent) -- and recording the rule alone shortened
+    // a later refusal with different facts to its first line, dropping them
+    // (observed: test_dangerous_calls_keyword.sh DK-06,
+    // test_must_produce_types.sh MP-03). Only a help block identical to one
+    // shown before is shortened.
+    if (!generic.empty()) {
+        const std::string gitem = "generic:" + security::CryptoUtils::sha256(generic).substr(0, 8);
+        if (!helpShownBefore(rule_name, gitem)) {
+            block(out, generic);
+            noted.push_back(gitem);
+            showed_new = true;
+        } else {
+            any_before = true;
+            block(out, help_first.empty() ? generic : "  Help: " + help_first + "\n");
+        }
+    }
+
+    // 4. Nothing new: say so in one line, naming the sections already shown.
+    if (!showed_new && any_before) {
+        std::string line = "  Earlier runs showed this rule's reason and help in full; nothing new since";
+        if (!skipped.empty()) {
+            line += " (guidance: ";
+            for (size_t i = 0; i < skipped.size() && i < 3; ++i) line += (i ? ", " : "") + skipped[i];
+            line += ")";
+        }
+        block(out, line + ".\n");
+    }
+    if (!after.empty()) block(out, after);
+    noteHelpShown(rule_name, noted);
+    return out;
+}
+
 std::string GovernanceEngine::lookupRationale(const std::string& rule_name) const {
     std::string text;
     ruleSection(rules(), rule_name, &text);
@@ -2173,6 +2387,10 @@ std::string GovernanceEngine::enforce(
     // bad_alloc as runtime_error) would replace a GovernanceHardError with a
     // catchable type. Any failure here drops the guidance, never the block.
     auto shownWithGuidance = [&](const std::string& shown) -> std::string {
+        // Guidance the engine defaulted (Bundle 22 PR 3, item 5) is for
+        // refusals the program cannot catch only: not the DETECT text a NAAb
+        // `try` reads.
+        if (rules().guidance.defaulted) return shown;
         try {
             GuidanceTerminal g = guidanceForTerminal(rule_name, violation_message);
             emitGuidanceTerminal(g);
@@ -2188,8 +2406,16 @@ std::string GovernanceEngine::enforce(
     // receives or the telemetry row records. Not on DETECT: that refusal is a
     // std::runtime_error a NAAb `try` catches and reads, and govern.json is a
     // file the program may not read.
+    // Bundle 22 PR 3 (items 1 and 2): the project's reason and guidance first,
+    // only what earlier runs of this refusal episode did not show, the generic
+    // help in full once (refusalDisplay). Display only, as above; any failure
+    // falls back to the full message, so the help can never change the outcome.
     auto refusalShown = [&](const std::string& shown) -> std::string {
-        return shownWithGuidance(shown + refusalRationaleLine(rule_name));
+        try {
+            return refusalDisplay(rule_name, shown);
+        } catch (...) {
+            return shownWithGuidance(shown + refusalRationaleLine(rule_name));
+        }
     };
 
     switch (level) {
@@ -2400,7 +2626,10 @@ std::string GovernanceEngine::enforce(
                         // Guidance is computed under results_mutex_ (it takes
                         // only guidance_mutex_) and logged after the unlock.
                         try {
-                            advisory_guidance = guidanceForTerminal(rule_name, violation_message);
+                            // Not on an advisory warning when the engine defaulted the
+                            // guidance (Bundle 22 PR 3): refusals only.
+                            if (!rules().guidance.defaulted)
+                                advisory_guidance = guidanceForTerminal(rule_name, violation_message);
                         } catch (...) {
                             advisory_guidance = GuidanceTerminal{};  // never alter the outcome
                         }
@@ -11726,20 +11955,101 @@ void GovernanceEngine::loadRunHistory() {
     if (!s_allow_run_history.load() || !rules().history.enabled) return;
     if (govern_json_dir_.empty()) return;   // an inline config has no .naab_cache to keep history in
     const fs::path cache = fs::path(govern_json_dir_) / ".naab_cache";
-    const std::string anchor = (cache / "history.anchor.json").string();
+    const std::string telemetry_anchor = (cache / "history.anchor.json").string();
+    const std::string private_anchor = (cache / "history.log.anchor.json").string();
     const auto& tel = rules().telemetry_output;
     std::error_code ec;
     const bool chain_on = tel.enabled && !tel.output_file.empty() && tel.tamper_evidence.enabled;
-    if (!chain_on) {
-        // Said only where history existed and stopped: a project that never
-        // turned telemetry on keeps its stderr unchanged.
-        if (fs::exists(anchor, ec))
-            fprintf(stderr, "[governance] History: not read -- telemetry or its chain is off, "
+    std::string tpath, anchor;
+    if (chain_on) {
+        tpath = fs::absolute(tel.output_file, ec).lexically_normal().string();
+        ec.clear();
+        anchor = telemetry_anchor;
+        history_log_shown_ = tel.output_file;
+    } else if (rules().mode == GovernanceMode::OFF) {
+        // Nothing is refused under mode off, so nothing is remembered. Said
+        // only where history existed and stopped.
+        if (fs::exists(telemetry_anchor, ec) || fs::exists(private_anchor, ec))
+            fprintf(stderr, "[governance] History: not read -- the mode is off, "
                             "so this run neither reads nor keeps the history of earlier runs\n");
         return;
+    } else {
+        // Bundle 22 PR 3 (the owner's decision of 2026-12-10): memory without
+        // telemetry. Help that grows with need must reach a project whose
+        // govern.json an agent wrote by hand, with no telemetry at all; before
+        // this, such a project never remembered a refusal. The history is kept
+        // in a private log in .naab_cache/ -- engine state the program may not
+        // write (A169) -- in the telemetry file's line format: each line is
+        // sealed with the chain's hash and used only when it recomputes.
+        if (fs::exists(telemetry_anchor, ec) && !fs::exists(private_anchor, ec))
+            fprintf(stderr, "[governance] History: telemetry or its chain is off -- the history "
+                            "of earlier runs stays in the telemetry file, and from this run on "
+                            "it is kept in .naab_cache/history.jsonl\n");
+        ec.clear();
+        // Nothing is created here: .naab_cache/ and the log are made by the
+        // first write (writePrivateHistory()), so a project with nothing to
+        // remember gets no .naab_cache/. That matters beyond tidiness: a
+        // .naab_cache/ beside a deleted govern.json is the F2 integrity block's
+        // evidence of a governed project (main.cpp), and a load-time probe that
+        // created it made every project that ever ran governed "previously
+        // governed" (observed: test_python_thread_policy.sh TP-05). A
+        // .naab_cache that is not a directory can never hold the log.
+        if (fs::exists(cache, ec) && !fs::is_directory(cache, ec)) {
+            fprintf(stderr, "[governance] History: not kept -- .naab_cache/history.jsonl could "
+                            "not be written, so this run neither reads nor keeps the history "
+                            "of earlier runs\n");
+            return;
+        }
+        ec.clear();
+        const fs::path log = fs::absolute(cache / "history.jsonl", ec).lexically_normal();
+        if (ec) return;
+        tpath = log.string();
+        anchor = private_anchor;
+        // Bounded: past kPrivateLogMaxBytes the log is rewritten from its
+        // anchored carry on, which already holds everything earlier.
+        const auto sz = fs::file_size(tpath, ec);
+        if (!ec && sz > naab::history::kPrivateLogMaxBytes) {
+            long long off = -1;
+            std::string hsh, run;
+            {
+                std::ifstream ain(anchor, std::ios::binary);
+                std::stringstream ss; ss << ain.rdbuf();
+                const std::string a = ss.str();
+                auto aj = a.size() < 4096 ? nlohmann::json::parse(a, nullptr, false) : nlohmann::json();
+                if (aj.is_object() && aj.contains("offset") && aj["offset"].is_number_integer() &&
+                    aj.contains("hash") && aj["hash"].is_string()) {
+                    off = aj["offset"].get<long long>();
+                    hsh = aj["hash"].get<std::string>();
+                    if (aj.contains("run_id") && aj["run_id"].is_string()) run = aj["run_id"].get<std::string>();
+                }
+            }
+            std::string kept;
+            if (off >= 0 && static_cast<uintmax_t>(off) < sz) {
+                std::ifstream in(tpath, std::ios::binary);
+                in.seekg(off);
+                std::stringstream ss; ss << in.rdbuf();
+                kept = ss.str();
+            }
+            ec.clear();
+            naab::runtime::writeFileAtomically(tpath, kept, ec);
+            if (!ec && !kept.empty() && !hsh.empty())
+                naab::runtime::writeFileAtomically(anchor, naab::history::anchorJson(tpath, 0, hsh, run), ec);
+            else
+                fs::remove(anchor, ec);
+            ec.clear();
+        }
+        ec.clear();
+        history_private_log_ = tpath;
+        {
+            // Named as a path an operator can pass to `naab-gov history`.
+            const auto rel = fs::relative(tpath, fs::current_path(ec), ec);
+            history_log_shown_ = (!ec && !rel.empty() && rel.generic_string().rfind("..", 0) != 0)
+                                     ? rel.generic_string() : fs::path(tpath).generic_string();
+            ec.clear();
+        }
     }
+    history_anchor_path_ = anchor;
     history_active_ = true;
-    const std::string tpath = fs::absolute(tel.output_file, ec).lexically_normal().string();
     // Bundle 20 PR 4: where this run's own lines begin, so the next run can
     // judge this run's guidance deliveries (its carry records it).
     {
@@ -11775,7 +12085,8 @@ void GovernanceEngine::loadRunHistory() {
         history_last_carry_ = naab::history::carryEntriesJson(h.remembered) + "|" +
                               naab::history::carryRepairsJson(h.repairs) + "|" +
                               (h.outcomes_judged > 0 ? std::string("(judged)")
-                                                     : naab::history::carryTalliesJson(h.tallies));
+                                                     : naab::history::carryTalliesJson(h.tallies)) + "|" +
+                              naab::history::carryShownJson(h.shown);
     }
     run_history_ = std::make_shared<const naab::history::RunHistory>(std::move(h));
     buildHistoryGuidance();   // PR 4: the `history` guidance source
@@ -11830,6 +12141,7 @@ void GovernanceEngine::historyOutcome(
             const std::string k = key(old.rule, old.file, old.function);
             auto now = refused_now.find(k);
             if (now != refused_now.end()) {
+                now->second.runs = old.runs + 1;   // Bundle 22 PR 3: one more refused run
                 sightings.emplace_back("refused_again", now->second);
                 continue;   // re-added below from this run's row
             }
@@ -11849,12 +12161,25 @@ void GovernanceEngine::historyOutcome(
                     auto g = history_golden_case_.find(k);
                     if (g != history_golden_case_.end()) rp.golden_case = g->second;
                 }
+                // Bundle 22 PR 3, item 7: the runs it took and the help shown
+                // meanwhile (what earlier runs of the rule's episode showed,
+                // with what this run showed), for the operator's report.
+                rp.refused_runs = std::max(1, old.runs);
+                {
+                    std::set<std::string> items;
+                    auto sh = run_history_->shown.find(old.rule);
+                    if (sh != run_history_->shown.end()) items.insert(sh->second.items.begin(), sh->second.items.end());
+                    auto now_sh = history_shown_run_.find(old.rule);
+                    if (now_sh != history_shown_run_.end()) items.insert(now_sh->second.begin(), now_sh->second.end());
+                    rp.help_shown = static_cast<int>(items.size());
+                }
                 repaired.push_back(rp);
                 sightings.emplace_back("passed", old);
                 continue;
             }
             Remembered kept = old;
             ++kept.unseen;
+            ++kept.runs;   // Bundle 22 PR 3: still remembered, one run later
             if (kept.unseen <= naab::history::kForgetAfterRuns) carry.push_back(kept);
         }
     }
@@ -11891,8 +12216,11 @@ std::string GovernanceEngine::historyPrecedentLines(const std::vector<CheckResul
             const auto& rp = *it;
             if (rp.rule != rule || !naab::history::displayableRepair(rp)) continue;
             if (naab::history::levelRank(rp.level) < naab::history::levelRank(level)) continue;
-            out += fmt::format("-- Precedent for {}: fn {} ({}) was refused in run {} and passed in run {} --\n",
-                               rule, rp.function, rp.file, rp.refused_run, rp.repaired_run);
+            // Bundle 22 PR 3: where the earlier fix is, without run ids (they
+            // changed the line on every run and meant nothing to its reader;
+            // `naab-gov history` keeps them).
+            out += fmt::format("-- Precedent for {}: fn {} ({}) was refused and later passed --\n",
+                               rule, rp.function, rp.file);
             ++shown;
         }
     }
@@ -11921,7 +12249,7 @@ std::string GovernanceEngine::historyClosingLineFrom(const std::vector<CheckResu
     if (remembered == 0 && repaired.empty()) return "";
     return fmt::format("-- History: {} refusal(s) remembered from earlier runs, {} repaired in this run "
                        "(naab-gov history {}) --\n",
-                       remembered, repaired.size(), rules().telemetry_output.output_file);
+                       remembered, repaired.size(), history_log_shown_);
 }
 
 } // namespace governance

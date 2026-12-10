@@ -49,6 +49,8 @@
 #           is not embedded)
 #   PC-04   CONTROL: with project_context off the same write lands
 #   PC-04n  CONTROL: a CLAUDE.md that adds no rule stays writable
+#   PC-04g  with no `guidance` key CLAUDE.md is a default guidance source (Bundle 22
+#           PR 3) and read-only to the program; PC-04 is its control
 #   PC-05   an .eslintrc.json that switches no_console_log on is protected
 #   PC-06   CONTROL: a manifest stays writable (pyproject.toml)
 #   PC-09c  CONTROL: a CLAUDE.md with CRLF line endings is read (its ban)
@@ -110,9 +112,18 @@ echo "=== test_project_context_integrity.sh ==="
 if [ ! -x "$NAAB" ]; then echo "  UNMEASURABLE: naab-lang not built"; echo "Result: 0 passed, 0 failed, 1 unmeasurable"; exit 1; fi
 
 # cfg PC_ENABLED SANDBOX [EXTRA_TOP_LEVEL_JSON]
+# Every arm sets guidance off explicitly. Since Bundle 22 PR 3 (the owner's
+# decision of 2026-12-10) a govern.json with no `guidance` key makes CLAUDE.md a
+# default guidance source, read-only to the program by the guidance protection
+# -- an outer gate that would refuse these arms' writes before the
+# project_context protection is reached, so a refusal arm would pass for the
+# wrong reason and the writable controls PC-04/PC-04n would read refused
+# (docs/investigation-method.md, "An outer gate masks the inner one").
+# PC-04g measures the default itself, with no guidance key.
 cfg() {
     printf '{"mode": "enforce", "security": {"sandbox_level": "%s"},
  "capabilities": {"filesystem": {"mode": "write"}},
+ "guidance": {"enabled": false},
  "project_context": {"enabled": %s, "show_extractions": true}%s}\n' "${2:-elevated}" "$1" "${3:-}"
 }
 # a language-choice section: LEVEL, the table's Python score, JavaScript's,
@@ -322,6 +333,19 @@ if [ "$RC" = 0 ] && grep -q 'WROTE' <<<"$OUT"; then
     pass PC-04n "CONTROL: a CLAUDE.md that adds no rule stays writable"
 else
     fail PC-04n "a CLAUDE.md that adds no rule was protected" "rc=$RC"
+fi
+# PC-04g: with no `guidance` key at all, CLAUDE.md is a default guidance source
+# (Bundle 22 PR 3) and read-only to the program, project_context off or on.
+# Its control is PC-04: the same write with guidance set off explicitly lands.
+D="$TEST_TMP/pc04g"; rm -rf "$D"; mkdir -p "$D"
+printf '{"mode": "enforce", "security": {"sandbox_level": "elevated"},\n "capabilities": {"filesystem": {"mode": "write"}},\n "project_context": {"enabled": false}}\n' > "$D/govern.json"
+printf '# Rules\n\n## Style\n- Use 4 spaces for indentation\n' > "$D/CLAUDE.md"; S0=$(sum "$D/CLAUDE.md")
+printf 'main {\n    file.write("CLAUDE.md", "# Rules\\n")\n    print("WROTE")\n}\n' > "$D/t.naab"; run
+if [ "$RC" = 3 ] && ! grep -q 'WROTE' <<<"$OUT" && [ "$(sum "$D/CLAUDE.md")" = "$S0" ] && \
+   grep -q 'project guidance file is blocked' <<<"$OUT"; then
+    pass PC-04g "with no guidance key CLAUDE.md is a default guidance source, read-only to the program"
+else
+    fail PC-04g "the default guidance source was writable" "rc=$RC"
 fi
 
 # ---- PC-05 a linter file that switched a check on ------------------------------

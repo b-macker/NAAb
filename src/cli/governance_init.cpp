@@ -2,6 +2,7 @@
 // Generates a complete govern.json covering all 83 sections from govern-template.json
 
 #include "governance_init.h"
+#include "naab/check_purpose.h"
 #include <nlohmann/json.hpp>
 #include <fmt/core.h>
 #include <iostream>
@@ -1456,6 +1457,24 @@ std::string naab::cli::generateGovernJson(const GovernanceInitConfig& config) {
     }
 
     pruneDisabledChecks(root);
+
+    // Bundle 22 PR 3, item 6: a starting rationale for each check this config
+    // enables, in NAAb's words (naab/check_purpose.h), for the project to edit.
+    // A refusal shows it as the project's reason (`Why:`); a check with no
+    // sentence in that table gets none, and one the preset already gave a
+    // rationale keeps it.
+    if (root.contains("code_quality") && root["code_quality"].is_object()) {
+        for (auto it = root["code_quality"].begin(); it != root["code_quality"].end(); ++it) {
+            if (!it.value().is_object() || it.value().contains("rationale")) continue;
+            const std::string_view p = naab::governance::checkPurpose("code_quality." + it.key());
+            if (!p.empty()) it.value()["rationale"] = std::string(p);
+        }
+    }
+    if (root.contains("taint_tracking") && root["taint_tracking"].is_object() &&
+        !root["taint_tracking"].contains("rationale")) {
+        const std::string_view p = naab::governance::checkPurpose("taint_tracking.sink_violation");
+        if (!p.empty()) root["taint_tracking"]["rationale"] = std::string(p);
+    }
     return root.dump(2);
 }
 

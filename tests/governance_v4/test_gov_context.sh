@@ -35,6 +35,12 @@
 #   CX-11g CONTROL: the guidance a pull and a refusal select is not empty
 #   CX-12  runs none of the program: a file target's main writes nothing
 #   CX-13  --json is valid JSON with verdict REPORT
+#   CX-14  (Bundle 22 PR 3) no guidance key: a rule lists the instruction-file
+#          section its refusal shows, marked defaulted; CX-14c CONTROL: with
+#          guidance switched off the same rule reads off
+#   CX-15  (Bundle 22 PR 3) no telemetry: the refusal a run kept in
+#          .naab_cache/history.jsonl is listed for its rule; CX-15c CONTROL: a
+#          project no run has kept history for reads UNMEASURABLE
 #
 # KILL TABLE (each mutant applied alone, naab-lang and naab-gov rebuilt, this
 # suite run; observed 2026-11-28 on the default build; the arms that turned red):
@@ -45,6 +51,10 @@
 #   C6  the language verdict ignores languages.blocked -> CX-05
 #   C7  the history filter keeps every rule            -> CX-10
 #   C8  writesSection() always false                   -> CX-01 CX-02
+#   Bundle 22 PR 3 (observed 2026-12-10, same method):
+#   C9  a rule's guidance gated on the pull's switch   -> CX-14
+#   C10 the private history log never read             -> CX-15
+#   C11 defaulted guidance not marked                  -> CX-14
 #   (C4, the rationale shown unfiltered, is caught by test_rationale_sections.sh
 #   RS-03..RS-06, which read it through naab-gov context.)
 # ============================================================
@@ -349,6 +359,46 @@ if [ "$(jq_py "$TEST_TMP/cx01/ctx.json" 'j["verdict"]')" = "REPORT" ]; then
     pass "CX-13" "--json is valid JSON with verdict REPORT"
 else
     fail "CX-13" "--json is not a valid report" "$(head -c 200 "$TEST_TMP/cx01/ctx.json")"
+fi
+
+# ------------------------------------------------------------------
+# CX-14 / CX-15 -- Bundle 22 PR 3: what a refusal shows now, and where the
+# history now lives, in a project whose govern.json has no guidance key and no
+# telemetry (the shape an agent writes by hand)
+# ------------------------------------------------------------------
+d="$TEST_TMP/cx14"; mkdir -p "$d"
+echo '{"version":"3.0","mode":"enforce","security":{"sandbox_level":"elevated"},"code_quality":{"no_placeholders":{"enabled":true,"level":"hard"}}}' > "$d/govern.json"
+printf '# P\n\n## No placeholders\n\nWrite the pricing rule out in full.\n' > "$d/CLAUDE.md"
+ctxj "$d" rule:code_quality.no_placeholders
+CX14=$(jq_py "$d/ctx.json" '(j["guidance"].get("defaulted"), [s["source"] + " > " + s["heading"] for s in j["guidance"].get("sections", [])])')
+if [ "$(cat "$d/ctx_rc")" = 0 ] && [ "$CX14" = "(True, ['CLAUDE.md > No placeholders'])" ]; then
+    pass "CX-14" "no guidance key: a rule lists the instruction-file section its refusal shows, marked defaulted"
+else
+    fail "CX-14" "context does not show the guidance a refusal shows" "rc=$(cat "$d/ctx_rc") $CX14"
+fi
+d2="$TEST_TMP/cx14c"; mkdir -p "$d2"
+echo '{"version":"3.0","mode":"enforce","security":{"sandbox_level":"elevated"},"code_quality":{"no_placeholders":{"enabled":true,"level":"hard"}},"guidance":{"enabled":false}}' > "$d2/govern.json"
+cp "$d/CLAUDE.md" "$d2/"
+ctxj "$d2" rule:code_quality.no_placeholders
+if [ "$(jq_py "$d2/ctx.json" 'j["guidance"].get("off")')" = "True" ]; then
+    pass "CX-14c" "CONTROL: with guidance switched off the same rule reads guidance off"
+else
+    fail "CX-14c" "guidance switched off did not read off" "$(jq_py "$d2/ctx.json" 'j["guidance"]')"
+fi
+printf 'fn total(xs) {\n    // TODO: tax\n    return 0\n}\nmain {\n    print(total([1]))\n}\n' > "$d/p.naab"
+(cd "$d" && "$NAAB" run p.naab > run.txt 2>&1; echo $? > run_rc)
+ctxj "$d" rule:code_quality.no_placeholders
+CX15=$(jq_py "$d/ctx.json" '[r["function"] for r in j["history"].get("remembered", [])]')
+if [ "$(cat "$d/run_rc")" = 3 ] && [ -s "$d/.naab_cache/history.jsonl" ] && [ "$CX15" = "['total']" ]; then
+    pass "CX-15" "no telemetry: the refusal kept in .naab_cache/history.jsonl is listed for its rule"
+else
+    fail "CX-15" "the history the run kept is not read" "run_rc=$(cat "$d/run_rc") $CX15 $(jq_py "$d/ctx.json" 'j["history"].get("unmeasurable")')"
+fi
+ctxj "$d2" rule:code_quality.no_placeholders
+if [ "$(jq_py "$d2/ctx.json" '"unmeasurable" in j["history"]')" = "True" ]; then
+    pass "CX-15c" "CONTROL: a project no run has kept history for reads UNMEASURABLE"
+else
+    fail "CX-15c" "a project with no history read as having one" "$(jq_py "$d2/ctx.json" 'j["history"]')"
 fi
 
 echo ""

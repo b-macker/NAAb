@@ -171,8 +171,9 @@ D="$TEST_TMP/d"; os_cfg "$D"; printf '%s' "$STUB" > "$D/t.naab"; runp "$D"; D1=$
 printf '%s%s' "$LOOP" $'main {\n    print(validate([1, 2]))\n}\n' > "$D/t.naab"; runp "$D"; D2=$RC
 printf '%s%s' "$LOOP" "$CHECK" > "$D/t.naab"; runp "$D"; D3=$RC; D3OUT=$OUT
 if [ "$D1" = 3 ] && [ "$D2" = 0 ] && [ "$D3" = 3 ] && \
-   grep -qE '^-- Precedent for code_quality\.no_oversimplification: fn validate \(t\.naab\) was refused in run [0-9-]+ and passed in run [0-9-]+ --$' <<<"$D3OUT"; then
-    pass RM-04 "a later refusal names the function that passed the rule, and the runs"
+   grep -qE '^-- Precedent for code_quality\.no_oversimplification: fn validate \(t\.naab\) was refused and later passed --$' <<<"$D3OUT"; then
+    # Bundle 22 PR 3: the line names where the fix is, without run ids.
+    pass RM-04 "a later refusal names the function that passed the rule"
 else
     fail RM-04 "no precedent after a real repair" "runs=$D1/$D2/$D3 $(grep -c Precedent <<<"$D3OUT")"
 fi

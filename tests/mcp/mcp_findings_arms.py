@@ -53,6 +53,14 @@ refusal's guidance -- inside the findings' cut), and A280:
     MF-08   naab_propose's refusal block, with `Why:` and guidance, leads its
             findings too
 
+Bundle 22 PR 3 (a refusal shows only what earlier runs of the project did not):
+MF-05..MF-08 run with history off, because they measure the capture, not that.
+
+    MF-09   the same naab_run refusal twice in a project that keeps history:
+            the first is shown whole (Why: and guidance -- its control), the
+            second still leads with the refusal and its rule, says the reason
+            and help were shown before, and repeats neither
+
 Prints PASS / FAIL / SKIP (UNMEASURABLE) lines; exits with the FAIL count.
 """
 import json
@@ -241,15 +249,25 @@ NOISY = ('let s = "' + "z" * 1000 + '"\n    let i = 0\n    while i < 70 {\n'
          '        io.write_error(s + "\\n")\n        i = i + 1\n    }')
 
 
-def refusal_project():
-    d = project("refusal", {
+def refusal_project(name="refusal", history=False):
+    # History off by default: MF-05..MF-07 refuse the same rule in one project
+    # to measure the worker capture's head and tail, so each refusal must be
+    # shown whole. Since Bundle 22 PR 3 a later refusal of a rule in a project
+    # shows only what earlier runs did not (the rule's first help line, no
+    # repeated Why: or guidance) -- intended, and pinned through MCP by MF-09,
+    # which turns history on; with it on here the second and third arms would
+    # measure that, not the capture.
+    extra = {
         "capabilities": {"filesystem": {"mode": "read", "blocked_paths": ["vault.txt"],
                                         "rationale": "The vault holds customer records."}},
         "code_quality": {"no_placeholders": {"enabled": True, "level": "hard",
                                              "rationale": "Stubs shipped twice."}},
-        "guidance": {"sources": ["playbook.md"]}})
-    for name, text in (("playbook.md", PLAYBOOK), ("vault.txt", "v"), ("open.txt", "OPEN_FILE_OK")):
-        with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+        "guidance": {"sources": ["playbook.md"]}}
+    if not history:
+        extra["history"] = {"enabled": False}
+    d = project(name, extra)
+    for fname, text in (("playbook.md", PLAYBOOK), ("vault.txt", "v"), ("open.txt", "OPEN_FILE_OK")):
+        with open(os.path.join(d, fname), "w", encoding="utf-8") as f:
             f.write(text)
     return d
 
@@ -303,6 +321,29 @@ def mf_refusal_arms():
     else:
         report("FAIL", "MF-08", "propose's refusal block should lead findings", brief(st))
     s.close()
+
+    # MF-09: the same refusal twice in a project that keeps history. Each call
+    # is a fresh worker, so what the second one knows came from the first
+    # one's run history (.naab_cache), not from the server.
+    d = refusal_project("refusal_hist", history=True)
+    s = Server(d)
+    s.init()
+    prog = 'use file\nmain {\n    %s\n}\n' % VAULT_READ
+    one = s.call("naab_run", prog)
+    two = s.call("naab_run", prog)
+    s.close()
+    f1 = [x for x in one.get("findings", []) if isinstance(x, str)]
+    f2 = [x for x in two.get("findings", []) if isinstance(x, str)]
+    full_first = one.get("verdict") == "blocked" and carries(f1, why, guide)
+    if not full_first:
+        report("FAIL", "MF-09", "the first refusal should be shown whole", brief(one))
+    elif (two.get("verdict") == "blocked" and f2 and f2[0].startswith("Error: ")
+          and "Governance error" in f2[0]
+          and any("Earlier runs showed this rule's reason and help in full" in x for x in f2)
+          and not any(why in x for x in f2) and not any(guide in x for x in f2)):
+        report("PASS", "MF-09", "a repeat refusal comes back compact: no repeated Why: or guidance, and says so")
+    else:
+        report("FAIL", "MF-09", "the second refusal should show only what is new", brief(two))
 
 
 def finish():

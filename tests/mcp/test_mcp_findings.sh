@@ -22,6 +22,13 @@
 #   splitTrailingError() reads only the kept head of stdout     -> MF-06 red (and RW-07)
 #   stderr kept as its first 64 KiB only (no head/tail)         -> MF-07 red
 #
+# MF-09 (Bundle 22 PR 3): a repeat refusal in a project that keeps history comes
+# back compact. Red on master `48121ea3` (observed 2026-12-10; MF-05..MF-08
+# pass there with history off): its second refusal is shown whole. Killed by test_refusal_help.sh's mutants E-M1 (no refusalDisplay),
+# E-M2 (nothing counts as shown) and E-M4 (the carry records nothing shown),
+# observed 2026-12-10. MF-05..MF-08 now run with history off, since they measure
+# the capture and a repeat refusal of their rule is compacted by design.
+#
 # POSIX only, like the server's worker spawning: elsewhere UNMEASURABLE.
 
 set -uo pipefail

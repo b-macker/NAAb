@@ -261,7 +261,7 @@ json historyFor(Ctx& c, const std::string& telemetry, const std::string& key,
                 const std::function<bool(const std::string& rule, const std::string& file)>& keep) {
     json h;
     if (telemetry.empty()) {
-        h["unmeasurable"] = "no telemetry file: telemetry is off in govern.json and none was given";
+        h["unmeasurable"] = "no history file: telemetry is off in govern.json, no run has kept .naab_cache/history.jsonl yet, and none was given";
         return h;
     }
     h["telemetry"] = plain(relTo(c.config_dir, telemetry));
@@ -493,6 +493,9 @@ void printReport(const json& out) {
     } else {
         std::cout << g["sections"].size() << " section(s)";
         if (g.contains("withheld")) std::cout << ", " << g["withheld"].get<size_t>() << " withheld";
+        if (g.contains("defaulted"))
+            std::cout << " (no guidance key: the project's instruction files and the run history, "
+                         "shown at refusals only)";
         std::cout << "\n";
         for (const auto& s : g["sections"])
             std::cout << "  " << s["source"].get<std::string>() << " > " << s["heading"].get<std::string>() << "\n";
@@ -546,7 +549,8 @@ void usage() {
         "          name is a file when one exists, else an agent role, a language or\n"
         "          a rule\n"
         "  --config PATH     the govern.json to read (else the one a run would find)\n"
-        "  --telemetry FILE  the run history's telemetry file (else govern.json's)\n"
+        "  --telemetry FILE  the run history's file (else govern.json's telemetry file, or\n"
+        "                    .naab_cache/history.jsonl when its chain is off)\n"
         "  --env NAME        the environment (else governance.default_env)\n"
         "  --agent-id NAME   the agent id a run would have (else govern.json's)\n"
         "  --hmac-key VALUE  the key the telemetry chain was sealed with\n"
@@ -645,10 +649,22 @@ int cmdContext(const std::vector<std::string>& args) {
     std::vector<std::string> notes;
     c.chain = readChain(loaded, notes);
     if (!key_given) key = GovernanceEngine::telemetryChainKeyFromEnvironment();
-    if (telemetry.empty() && rules.telemetry_output.enabled && !rules.telemetry_output.output_file.empty()) {
-        fs::path t = rules.telemetry_output.output_file;
-        if (t.is_relative()) t = c.config_dir / t;
-        telemetry = t.lexically_normal().string();
+    if (telemetry.empty()) {
+        // Where a run keeps the history (Bundle 22 PR 3, loadRunHistory()): the
+        // telemetry file when its chain is on, else the private log in
+        // .naab_cache/. A telemetry file with its chain off is still read when no
+        // private log exists yet, as before (it may hold an older history).
+        const auto& tel = rules.telemetry_output;
+        const bool chain_on = tel.enabled && !tel.output_file.empty() && tel.tamper_evidence.enabled;
+        const fs::path priv = c.config_dir / ".naab_cache" / "history.jsonl";
+        std::error_code pec;
+        if (!chain_on && fs::is_regular_file(priv, pec)) {
+            telemetry = priv.lexically_normal().string();
+        } else if (tel.enabled && !tel.output_file.empty()) {
+            fs::path t = tel.output_file;
+            if (t.is_relative()) t = c.config_dir / t;
+            telemetry = t.lexically_normal().string();
+        }
     }
 
     json out;
@@ -666,7 +682,12 @@ int cmdContext(const std::vector<std::string>& args) {
         if (rule_names.insert(r).second) rule_entries.push_back(ruleEntry(c, r));
     };
     json guidance;
-    if (!engine.guidanceEnabled()) guidance["off"] = true;
+    // A rule's or a file's guidance is what its refusals show: the terminal
+    // channel, which guidance the engine defaulted reaches too (Bundle 22 PR 3).
+    // A language's or a role's is the pull, which defaulted guidance does not.
+    const bool refusal_channel = kind == "rule" || kind == "file";
+    if (!(refusal_channel ? engine.guidanceTerminalEnabled() : engine.guidanceEnabled())) guidance["off"] = true;
+    const bool guidance_defaulted = refusal_channel && rules.guidance.defaulted && !guidance.contains("off");
 
     if (kind == "rule") {
         const auto info = GovernanceEngine::ruleSectionInfo(rules, name);
@@ -900,6 +921,7 @@ int cmdContext(const std::vector<std::string>& args) {
         });
     }
     out["rules"] = rule_entries;
+    if (guidance_defaulted) guidance["defaulted"] = true;
     out["guidance"] = guidance;
     out["not_shown"] = notShown();
     out["not_judged"] = notJudged();
