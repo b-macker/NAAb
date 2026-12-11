@@ -18,7 +18,9 @@
 # tools/testrunner/parallel.py counts (SKIP_RE: SKIP|SKIPPED|UNMEASURABLE|XFAIL
 # as whole words, case-sensitive, and ZERO_COUNT_RE: a counter reading zero,
 # "SKIP: 0", is not a skip), so "skipping" in prose and SKIPPING are not
-# counted. parallel.py counts OCCURRENCES and this counts LINES (a line saying
+# counted. Nor is a line whose first verdict word is PASS or FAIL ("PASS [X]
+# a dead interpreter reads UNMEASURABLE" describes what the arm checked), unless
+# it carries a counter that is not zero (A284). parallel.py counts OCCURRENCES and this counts LINES (a line saying
 # "SKIP ... UNMEASURABLE" is one arm here, two markers there);
 # tests/self-audit/test_skip_tally.sh checks the two agree on which lines
 # carry a marker.
@@ -40,6 +42,15 @@ skip_tally_lines() {
         gsub(/\r/, "")
         # A zero counter ("FAIL: 0  SKIP: 0") names the marker, skips nothing.
         if ($0 ~ /(SKIP|SKIPPED|UNMEASURABLE|XFAIL)[^A-Za-z0-9_]?[^A-Za-z0-9_]?[^A-Za-z0-9_]?[:=] *0([^0-9]|$)/) next
+        # A line whose FIRST verdict word is PASS or FAIL is the verdict of an arm;
+        # a skip word later on it describes what the arm checked (A284). A
+        # counter that is not zero ("UNMEASURABLE=180") still counts.
+        if (match($0, /(^|[^A-Za-z0-9_])(PASS|PASSED|FAIL|FAILED|SKIP|SKIPPED|UNMEASURABLE|XFAIL)([^A-Za-z0-9_]|$)/)) {
+            first = substr($0, RSTART, RLENGTH)
+            gsub(/[^A-Z]/, "", first)
+            if ((first == "PASS" || first == "PASSED" || first == "FAIL" || first == "FAILED") &&
+                $0 !~ /(SKIP|SKIPPED|UNMEASURABLE|XFAIL)[^A-Za-z0-9_]?[^A-Za-z0-9_]?[^A-Za-z0-9_]?[:=] *[1-9]/) next
+        }
         if ($0 ~ /(^|[^A-Za-z0-9_])(SKIP|SKIPPED|UNMEASURABLE|XFAIL)([^A-Za-z0-9_]|$)/) {
             sub(/^[ \t]+/, "")
             print substr($0, 1, 200)

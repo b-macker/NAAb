@@ -73,7 +73,7 @@ def load_allowlist(path):
 def classify(results, allow):
     """-> dict of lists: flagged (gate failures), stale, and the passing groups."""
     seen = set()
-    r = {"failed": [], "skipped": [], "allowed": [], "flagged": [], "stale": []}
+    r = {"failed": [], "skipped": [], "allowed": [], "flagged": [], "stale": [], "kept": []}
     for u in results["results"]:
         key = u["key"]
         seen.add(key)
@@ -81,8 +81,18 @@ def classify(results, allow):
         if not clean:
             (r["skipped"] if u["verdict"] in ("PASS", "SKIP-TIMEOUT") else r["failed"]).append(key)
             if key in allow:
-                r["stale"].append((key, "no longer passes clean (%s, %d skip markers)"
-                                   % (u["verdict"], u.get("skip_markers", 0))))
+                why = "%s, %d skip markers" % (u["verdict"], u.get("skip_markers", 0))
+                # A tool or structural suite never runs naab-lang, so a skip in
+                # this run (a file the gate's copy lacks: PE-00 reads
+                # compile_commands.json) does not make its reason false. Only a
+                # suite that now FAILS against a dead interpreter -- it does
+                # test naab-lang -- or a weak entry that stopped passing clean
+                # has an entry to remove (A284: this branch called six tool
+                # entries stale, on skips counted in their PASS lines).
+                if u["verdict"] == "PASS" and allow[key][0] in ("tool", "structural"):
+                    r["kept"].append((key, why))
+                else:
+                    r["stale"].append((key, "no longer passes clean (%s)" % why))
         elif key in allow:
             r["allowed"].append(key)
         else:
@@ -121,6 +131,12 @@ def report(r, allow, results):
         out("Known weak (allowlisted, still need a positive control):")
         for k in weak:
             out("  - %s: %s" % (k, allow[k][1]))
+    if r["kept"]:
+        out("")
+        out("Allowlisted, skipping in this run (kept: a %s entry's reason does not" % "tool or structural")
+        out("depend on the run; nothing to remove):")
+        for k, why in r["kept"]:
+            out("  - %s: %s" % (k, why))
     if r["stale"]:
         out("")
         out("STALE allowlist entries (not a failure -- remove them):")

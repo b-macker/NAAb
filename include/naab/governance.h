@@ -5323,6 +5323,21 @@ private:
     std::string taintPathFor(const std::string& file, int line, const std::string& sink) const;
     bool helpShownBefore(const std::string& rule, const std::string& item) const;
     void noteHelpShown(const std::string& rule, const std::vector<std::string>& items);
+public:
+    // Bundle 22 PR 4: the engine-limit notices (CONTRA-013/015) shown in full
+    // once per project, then as one line. They are raised while the config
+    // loads, before the run history is read, so naab-lang run asks THIS engine
+    // to hold them (holdEngineLimitNotices(true) before the load) and prints
+    // them once the history is read (flushHeldLimitNotices()). Display only:
+    // the check result, telemetry, the reports and the summary line keep
+    // every one. flushGroupedAdvisories() flushes too, so an early exit loses
+    // nothing; an engine that was not asked prints at once, as before.
+    void holdEngineLimitNotices(bool on) { hold_limit_notices_ = on; }
+    void flushHeldLimitNotices();
+private:
+    bool hold_limit_notices_ = false;
+    std::vector<std::pair<std::string, std::string>> held_limit_notices_;  // rule, text
+    std::mutex held_limit_mutex_;
     // Writes this run's history events to the private log (writeTelemetry()
     // calls it where it would write them to the telemetry file).
     void writePrivateHistory(const std::string& timestamp,

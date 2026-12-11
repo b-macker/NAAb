@@ -308,6 +308,30 @@ naab-lang app.naab --agent-id analyzer --governance-dashboard   # and print the 
 
 `naab-lang mcp` serves governed execution over the Model Context Protocol on stdio, with the tools `naab_lease`, `naab_propose`, `naab_commit`, `naab_run`, `naab_verify_attestation` and `naab_guidance`. No user code runs in the server process: every call runs in a fresh worker. A refusal comes back with the reason the terminal shows (its `Why:` line and the project's guidance), and `naab_guidance` returns the project's guidance for a topic or rule; `"api": {"mcp_guidance": false}` removes that tool. It is not available on Windows yet. See [docs/plan-mcp-service.md](docs/plan-mcp-service.md).
 
+**Connecting a client.** The server speaks MCP on stdio, and its project is the directory it starts in: discovery finds that directory's `govern.json`, as a run does. A client that takes the usual server entry starts it like this (adjust the path):
+
+```json
+{
+  "mcpServers": {
+    "naab": {
+      "command": "sh",
+      "args": ["-c", "cd /path/to/your/project && exec naab-lang mcp"]
+    }
+  }
+}
+```
+
+### REST API
+
+`naab-lang api [PORT]` (default 8080) serves the same governed execution over HTTP: `POST /api/v1/execute` (body `{"code": "..."}`) runs a program in a fresh worker under the `govern.json` beside the server, `POST /api/v1/check` checks code without running it, `GET /api/v1/blocks` and `GET /api/v1/blocks/search` list the block library, `GET /api/v1/stats` reports counts, and `GET /health` answers without a key. Keys go in `govern.json`, each with the endpoints it may use, and a client sends one as `Authorization: Bearer KEY` or `X-API-Key: KEY`:
+
+```json
+{"api": {"keys": [{"key": "...", "name": "ci", "scopes": ["check"]}],
+         "tls_cert": "server.pem", "tls_key": "server.key"}}
+```
+
+The scopes are `execute`, `check`, `blocks` and `stats`. With `tls_cert` and `tls_key` the server speaks HTTPS only, and it refuses to start rather than fall back to plain HTTP. `/api/v1/execute` is not available on Windows yet.
+
 ### Polyglot blocks
 
 One file can mix languages; NAAb variables pass into a block and its result comes back as a value. Every block is checked against the policy before it runs.
@@ -343,7 +367,27 @@ A language runs only if `govern.json` allows it and its compiler or interpreter 
 
 ### Tooling
 
-- **`naab-gov`:** a standalone governance CLI (`make naab-gov`) for linting files and working with `govern.json` without running a program.
+- **`naab-gov`:** a standalone governance CLI (`make naab-gov`) that works on files and on `govern.json` without running a program. Who each command is for, and where it already runs:
+
+| Command | For | Runs |
+|---|---|---|
+| `naab-gov lint` | anyone, before committing a `.naab` file | in CI: the Governance Check lints every module it does not run |
+| `naab-gov check` | a tool checking one block of code in one language | in the nightly measurement (`governance-measure.yml`) |
+| `naab-gov scan` | a reviewer scanning a directory for code-quality issues (SARIF) | by hand |
+| `naab-gov languages` | a tool that needs the language table (JSON) | in the test runner, to judge a missing toolchain |
+| `naab-gov ratchet` | an operator about to edit a running program's `govern.json`: would the reload accept it? | by hand |
+| `naab-gov diff` | a reviewer of a `govern.json` edit: what it newly allows or refuses | in CI: the Governance Check's PR comment, on every PR that changes one |
+| `naab-gov contracts` | the author of contract clauses (`requires`/`ensures`): a counterexample search | inside `patch-check`; by hand |
+| `naab-gov manifest` | an operator who requires a signed capability manifest (`infer`, `sign`, `check`) | named by a manifest refusal |
+| `naab-gov taint` | an operator measuring information flows before enforcing them | by hand; its analysis supplies the path a taint refusal shows |
+| `naab-gov replay` | an auditor: do recorded decisions match their recorded evidence? | by hand; in `examples/agent_harness_shape` |
+| `naab-gov explain` | an operator who wants a model's explanation of the findings (the model decides nothing) | by hand |
+| `naab-gov patch-check` | a project gating a patch an agent wrote (governance files, existing tests, contracts) | by hand or in that project's CI |
+| `naab-gov heal` | an operator reading a run's telemetry for advisory levels that repeated | by hand |
+| `naab-gov history` | the operator: what earlier runs refused and what repaired it | named at the end of every run that has history |
+| `naab-gov efficacy` | the operator: whether guidance sections were followed by the signal stopping | named in the end-of-run guidance block |
+| `naab-gov claims` | an operator checking how a reply's claims were read | by hand |
+| `naab-gov context` | a person or agent asking what governs a file, rule, language, role or shape | by hand |
 - **`naab-lsp`:** a Language Server (`make naab-lsp`) that powers the [VS Code extension](vscode-naab/).
 - **Governance C API:** embed the engine in other agent frameworks through `bindings/` (C#, Go, Java, Python, Rust).
 - **Telemetry:** JSONL events with a tamper-evident hash chain, forwarding to a webhook or SIEM, and SARIF, JUnit and JSON reports.

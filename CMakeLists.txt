@@ -1499,6 +1499,7 @@ if(HAVE_GOOGLETEST)
         tests/unit/formatter_fidelity_test.cpp  # A247: naab-lang fmt's fidelity check
         tests/unit/safe_math_portable_test.cpp  # safe_math.h's portable overflow checks against the builtins (MSVC)
         tests/unit/block_library_test.cpp       # BlockRegistry and BlockSearchIndex on the fixture (A58)
+        tests/unit/python_confinement_test.cpp  # A281: a thread with no engine runs Python confined, with the run's engine
         tests/unit/lexer_test.cpp
         tests/unit/parser_test.cpp
         tests/unit/interpreter_test.cpp

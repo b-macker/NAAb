@@ -66,3 +66,5 @@ tests/self-audit/test_reentrant_time.sh	structural	scans src/ and include/ for g
 tests/governance_v4/test_reload_extends.sh	tool	tests naab-gov ratchet (the reload decision, evaluateReload); never runs naab-lang
 tests/self-audit/test_govmeasure.sh	tool	tests tools/govmeasure (the measurement scorer) with a stand-in checker and naab-gov check; never runs naab-lang
 tests/self-audit/test_setting_drop_tool.sh	tool	tests tools/testrunner/setting_drop.py's decisions (helper selection, broad loaders, re-probe verdicts) on synthetic inputs; never runs naab-lang
+tests/self-audit/test_govern_diff_report.sh	tool	tests the PR comment's govern.json diff report (.github/scripts/govern_diff_report.sh) with the real naab-gov; never runs naab-lang
+tests/cli/test_readme_operator_tools.sh	tool	checks the README's operator-tools table against naab-gov --help and the REST section against rest_api.cpp; never runs naab-lang

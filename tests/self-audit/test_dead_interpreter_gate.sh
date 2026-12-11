@@ -16,6 +16,11 @@
 #          the gate (they can fail / they said they could not measure)
 #   DG-03  an allowlisted unit that no longer passes clean is reported STALE
 #          but does not fail the gate (skips depend on the machine's tools)
+#   DG-08  a tool or structural entry whose suite passed with skips in this run is
+#          KEPT, not called stale: its reason does not depend on the run (A284:
+#          the gate called six such entries stale, on skips counted in their PASS
+#          lines, and told whoever read it to remove them)
+#   DG-08c CONTROL: a weak entry that passed with skips is still stale
 #   DG-04  an incomplete run fails the gate even with nothing flagged
 #   DG-05  an allowlist line without a valid kind or a reason is refused
 #   DG-06  every entry in the real allowlist names a REGISTERED unit: listed now,
@@ -33,6 +38,9 @@
 #          measured without a staged new suite.
 #   DG-07c CONTROL: before the overlay the worktree differs from the working
 #          tree in every one of those paths, so DG-07 has something to fail on
+#
+# Kill table for DG-08 (observed 2026-12-11): K3, classify() calling every
+# allowlisted unit that did not pass clean stale again -> DG-08 red.
 # ============================================================
 set -uo pipefail
 
@@ -48,7 +56,7 @@ skip() { SKIP=$((SKIP+1)); echo "  SKIP [$1] $2"; }
 echo "=== The dead-interpreter gate decides correctly ==="
 
 if ! command -v python3 >/dev/null 2>&1; then
-    for id in DG-01 DG-01c DG-02 DG-03 DG-04 DG-05 DG-06 DG-06c; do skip "$id" "python3 unavailable (UNMEASURABLE)"; done
+    for id in DG-01 DG-01c DG-02 DG-03 DG-08 DG-08c DG-04 DG-05 DG-06 DG-06c; do skip "$id" "python3 unavailable (UNMEASURABLE)"; done
     echo ""; echo "Results: $PASS passed, $FAIL failed, $SKIP skipped"; exit 0
 fi
 
@@ -99,6 +107,20 @@ classify "$W/r3.json" "$W/tool.txt"; rc=$?
 if [ "$rc" -eq 0 ] && grep -q "STALE" "$W/out" && grep -q "u/tool.sh: no longer passes clean" "$W/out"; then
     ok "DG-03" "a stale allowlist entry is reported without failing the gate"
 else bad "DG-03" "stale entry mishandled" "rc=$rc; $(tail -3 "$W/out")"; fi
+
+# --- DG-08 / DG-08c (A284) ------------------------------------------------------------
+# A tool entry whose suite skipped in this run keeps its entry (the reason does not
+# depend on the run); a weak entry that skipped is stale (it changed).
+printf 'u/weak.sh%sweak%scannot fail yet\n' "$T" "$T" >> "$W/tool.txt"
+results "$W/r8.json" 2 "u/tool.sh:PASS:2" "u/weak.sh:PASS:1"
+classify "$W/r8.json" "$W/tool.txt"; rc=$?
+if [ "$rc" -eq 0 ] && grep -q "skipping in this run (kept" "$W/out" && grep -q "u/tool.sh: PASS, 2 skip markers" "$W/out" \
+   && ! grep -q "u/tool.sh: no longer passes clean" "$W/out"; then
+    ok "DG-08" "a tool entry whose suite skipped is kept, not called stale"
+else bad "DG-08" "a skipping tool entry was called stale, or not listed" "rc=$rc; $(tail -6 "$W/out")"; fi
+if grep -q "u/weak.sh: no longer passes clean" "$W/out"; then
+    ok "DG-08c" "CONTROL: a weak entry whose suite skipped is still stale"
+else bad "DG-08c" "a changed weak entry was not reported stale" "$(tail -6 "$W/out")"; fi
 
 # --- DG-04 ---------------------------------------------------------------------------
 results "$W/r4.json" 2 "u/strong.sh:FAIL:0"

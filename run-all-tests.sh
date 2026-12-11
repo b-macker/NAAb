@@ -986,6 +986,20 @@ else
 fi
 
 # Run options work before the file name as well as after it (A70(a)).
+READMETOOLS_SCRIPT="tests/cli/test_readme_operator_tools.sh"
+if [ -f "$READMETOOLS_SCRIPT" ]; then
+    # Bundle 22 PR 4: every naab-gov command has a README row naming its user,
+    # and the README's REST section names every path the server serves.
+    if run_shell_test "$READMETOOLS_SCRIPT" 2>&1; then
+        echo "  test_readme_operator_tools.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_readme_operator_tools.sh")
+    fi
+else
+    echo "  test_readme_operator_tools.sh: not found, skipping"
+fi
+
 FLAGPOS_SCRIPT="tests/cli/test_flag_position.sh"
 if [ -f "$FLAGPOS_SCRIPT" ]; then
     if run_shell_test "$FLAGPOS_SCRIPT" 2>&1; then
@@ -5877,6 +5891,20 @@ if [ -f "$DEADGATE_SCRIPT" ]; then
     fi
 else
     echo "  test_dead_interpreter_gate.sh: not found, skipping"
+fi
+
+GOVDIFF_SCRIPT="tests/self-audit/test_govern_diff_report.sh"
+if [ -f "$GOVDIFF_SCRIPT" ]; then
+    # Bundle 22 PR 4: the Governance Check's govern.json diff report (the PR
+    # comment's section), on a git repository the suite builds.
+    if run_shell_test "$GOVDIFF_SCRIPT" 2>&1; then
+        echo "  test_govern_diff_report.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_govern_diff_report.sh")
+    fi
+else
+    echo "  test_govern_diff_report.sh: not found, skipping"
 fi
 
 OSCAGE_SCRIPT="tests/self-audit/test_oscage_probe.sh"

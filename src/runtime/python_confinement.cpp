@@ -330,6 +330,12 @@ void runEmbeddedPython(const std::function<void()>& work) {
     }
     BlockTurn turn;   // A273: one block at a time
     gov::GovernanceEngine* engine = gov::GovernanceEngine::getCurrent();
+    // A281: a thread that holds no engine of its own (no route reaches here
+    // today; a new one would) takes the run's engine, as the audit hook does
+    // for a thread a block spawns (A85). Before, such a block ran on the
+    // caller, unconfined, with no message. Only a process that never made an
+    // engine current -- an ungoverned run, which confines nothing -- runs here.
+    if (!engine) engine = gov::GovernanceEngine::getProcessCurrent();
     if (!engine) {
         work();
         return;
