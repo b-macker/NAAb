@@ -101,7 +101,10 @@ if not hit:
     print("<no result>")
 else:
     v = hit[0].get(sys.argv[3], "<absent>")
-    print(v if isinstance(v, str) else json.dumps(v))
+    # Bytes, not print(): the message holds non-ASCII marks, and a native
+    # Windows python encodes stdout as cp1252, which cannot write them -- the
+    # reader died and RR-06 compared an empty message (build-windows, A285).
+    sys.stdout.buffer.write(((v if isinstance(v, str) else json.dumps(v)) + "\n").encode("utf-8"))
 PY
 }
 
@@ -229,7 +232,10 @@ fi
 d="$TEST_TMP/rr01"
 rat=$(report_field "$d" "capabilities.env_vars.blocked_read" rationale)
 msg=$(report_field "$d" "capabilities.env_vars.blocked_read" message)
-if [ "$rat" = "RR_MARK_HARD" ] && [ "${msg#<}" = "$msg" ] && [ "${msg/Why:/}" = "$msg" ]; then
+# The message must be the refusal's (it names the variable): an empty one -- a
+# reader that could not print it -- has no Why line either (A285).
+if [ "$rat" = "RR_MARK_HARD" ] && [ "${msg#<}" = "$msg" ] && [ "${msg/NAAB_RR_VAR/}" != "$msg" ] \
+   && [ "${msg/Why:/}" = "$msg" ]; then
     pass "RR-06" "the JSON report records the rationale, and its message has no Why line"
 else
     fail "RR-06" "the report lacks the rationale or carries the line" "rationale=[$rat] message has Why: $([ "${msg/Why:/}" = "$msg" ] && echo no || echo yes)"

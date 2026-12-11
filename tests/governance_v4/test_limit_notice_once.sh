@@ -41,6 +41,13 @@
 #   N-M5  the summary's warning lines dropped with the
 #         held text (results not recorded)                -> (not applied: the
 #         hold sits after the result is recorded; LN-01s/LN-01t pin it)
+#
+# The full-text marker (FULL13) changed after build-windows (1d010370): the
+# Landlock full text holds both the old and the new marker and the one line
+# neither, so on Linux every arm's verdict under each mutant above is the same
+# (traced, not re-run). Without Landlock (naab-lang and naab-gov run through
+# tools/oscage/no_landlock.py) the old marker turned LN-00 LN-02 LN-05c LN-05
+# LN-06 red and the new one passes every arm but LN-03 (observed).
 # ============================================================
 set -uo pipefail
 
@@ -66,7 +73,11 @@ if [ ! -x "$NAAB" ] || [ ! -x "$GOV" ]; then
     echo "  UNMEASURABLE: naab-lang or naab-gov not built"; echo "Result: 0 passed, 0 failed, 1 unmeasurable"; exit 1
 fi
 
-FULL13='What remains outside them'          # only CONTRA-013's full text says this
+# Both full texts of CONTRA-013 (with Landlock, and without it: macOS, Windows,
+# an older kernel) say this, and the one line does not. The first version took
+# 'What remains outside them', which only the Landlock text says, and on
+# build-windows read every full notice as shortened (6 arms red, 1d010370).
+FULL13="path rules are enforced inside NAAb's standard library"
 LINE13='WARNING contradiction.CONTRA-013 [ADVISORY]: capabilities.filesystem path rules do not reach'
 LINE15='WARNING contradiction.CONTRA-015 [ADVISORY]: a capability this config switches off'
 HEAD15='[governance] WARNING contradiction.CONTRA-015'
