@@ -1272,6 +1272,13 @@ struct GuidanceRuleConfig {
 
 struct GuidanceConfig {
     bool enabled = false;
+    // Bundle 22 PR 3, item 5 (the owner's decision of 2026-12-10): govern.json
+    // has no `guidance` key, so the engine made one -- the project's own
+    // instruction files that exist beside it, and the history -- for refusals
+    // the program cannot catch only. Defaulted guidance reaches no agent, no
+    // advisory warning, no catchable refusal and no pull; its sources are
+    // still read-only to the program, as every guidance source is.
+    bool defaulted = false;
     int max_chars_per_turn = 1500;   // agent channel, per request
     int max_chars_terminal = 800;    // terminal channel, per block message
     int max_source_kb = 256;         // per source file
@@ -3789,6 +3796,12 @@ public:
 
     // --- Guidance (docs/plan-live-guidance.md, governance_guidance.cpp) ---
     bool guidanceEnabled() const;
+    bool guidanceTerminalEnabled() const;   // Bundle 22 PR 3: defaulted guidance included
+    // Bundle 22 PR 3, item 3 (see taintPathFor): set once per process, before
+    // the program runs.
+    using TaintPathProvider = std::function<std::string(const GovernanceEngine&, const std::string& file,
+                                                        int line, const std::string& sink)>;
+    static void setTaintPathProvider(TaintPathProvider provider);
     // Agent channel. A trigger observed for a handle (a paid drift signal, a
     // failed validation) queues guidance for that handle's NEXT send; the text
     // is resolved at delivery, so an edit in between is what arrives.
@@ -3967,8 +3980,11 @@ public:
     // external guidance and prerequisites switches. naab-gov, lint and the
     // contract-search worker never read history.
     static void allowRunHistory(bool on);
-    // Reads the history when it is allowed, enabled and the telemetry chain is
-    // on; prints one line when history existed and stopped, or was reset.
+    // Reads the history when it is allowed and enabled: from the telemetry file
+    // when its chain is on, else (Bundle 22 PR 3, the owner's decision of
+    // 2026-12-10) from a private chained log in .naab_cache/, except under
+    // mode off. Prints one line when history existed and stopped, moved to the
+    // private log, could not be kept, or was reset.
     void loadRunHistory();
     bool historyActive() const { return history_active_.load(); }
     // naab-lang mcp's naab_guidance worker (Bundle 22 PR 2): the history is
@@ -5282,6 +5298,38 @@ private:
     // -- where its own lines begin. The carry records it, so the next run
     // judges this run's guidance deliveries exactly once.
     long long history_from_offset_ = -1;
+    // Bundle 22 PR 3 (the owner's decision of 2026-12-10): memory without
+    // telemetry. history_private_log_ is the private chained log in
+    // .naab_cache/ when the telemetry chain is off ("" = the telemetry file
+    // holds the history); history_anchor_path_ is the anchor of whichever file
+    // holds it; history_log_shown_ is that file as the closing line names it.
+    // Set once in loadRunHistory(), before any reader.
+    std::string history_private_log_;
+    std::string history_anchor_path_;
+    std::string history_log_shown_;
+    // Bundle 22 PR 3, items 1 and 2: the help this run's refusals showed, per
+    // rule (items as in naab::history::ShownEntry). Guarded by history_mutex_.
+    mutable std::map<std::string, std::set<std::string>> history_shown_run_;
+    // The refusal as a person or agent reads it: the project's reason and
+    // guidance first, only what earlier runs of this episode did not show,
+    // the engine's generic help in full once, then its first line. Display
+    // only: what is recorded, signed and hooked keeps the full message.
+    std::string refusalDisplay(const std::string& rule_name, const std::string& message);
+    // Bundle 22 PR 3, item 3: at a taint refusal, the static value flow that ends
+    // at the refused line, from the analysis `naab-gov taint` runs. The engine
+    // cannot name the parser or the analysis (they sit in the interpreter
+    // library), so naab-lang registers the provider once, with the exact text
+    // the run parsed; "" when there is none, or the report does not agree.
+    std::string taintPathFor(const std::string& file, int line, const std::string& sink) const;
+    bool helpShownBefore(const std::string& rule, const std::string& item) const;
+    void noteHelpShown(const std::string& rule, const std::vector<std::string>& items);
+    // Writes this run's history events to the private log (writeTelemetry()
+    // calls it where it would write them to the telemetry file).
+    void writePrivateHistory(const std::string& timestamp,
+                             const std::vector<CheckResult>& results) const;
+    // Bundle 22 PR 3, item 5: the guidance the engine makes when govern.json
+    // has no `guidance` key (GuidanceConfig::defaulted).
+    void applyDefaultGuidance(bool has_guidance_key, GovernanceRules& r) const;
     mutable std::mutex history_mutex_;
     // rule \x1f file \x1f function -> {strictest level a pass was recorded at, sha256}
     mutable std::map<std::string, std::pair<std::string, std::string>> history_passed_;
@@ -5302,8 +5350,11 @@ private:
     // Writes this run's HISTORY_SUBJECT sightings and, when it changed, the
     // HISTORY_CARRY, sealed on the telemetry file writeTelemetry() holds.
     // Returns the lines it wrote (the stderr total counts them).
+    // With no fp, `open` is called at the first line to seal (the private log
+    // that does not exist yet: a run with nothing to record creates nothing).
     long long writeHistoryLocked(FILE* fp, const std::string& timestamp,
-                                 const std::vector<CheckResult>& results) const;
+                                 const std::vector<CheckResult>& results,
+                                 const std::function<FILE*()>& open = {}) const;
     // What this run does to the remembered set, from the results so far.
     void historyOutcome(const std::vector<CheckResult>& results,
                         std::vector<naab::history::Remembered>& carry,
@@ -5448,9 +5499,16 @@ private:
         std::string suffix;                       // "" when nothing applies
         std::vector<GuidanceDelivery> delivered;
         std::vector<std::vector<std::string>> withheld;  // {trigger, ref, reason}
+        // Bundle 22 PR 3: sections left out because earlier runs of this
+        // refusal episode showed them (their headings, for the one line that
+        // says so).
+        std::vector<std::string> skipped_headings;
     };
+    // `skip_keys` (Bundle 22 PR 3): section keys earlier runs showed; those are
+    // left out and the next-best sections take their place.
     GuidanceTerminal guidanceForTerminal(const std::string& rule_name,
-                                         const std::string& violation_message);
+                                         const std::string& violation_message,
+                                         const std::set<std::string>* skip_keys = nullptr);
     void emitGuidanceTerminal(const GuidanceTerminal& g);
     // End-of-run block listing what reached agents (flushGroupedAdvisories,
     // which every exit path calls). Prints once; nothing when nothing was sent.

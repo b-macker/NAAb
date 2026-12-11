@@ -31,6 +31,7 @@
 #include "naab/crypto_utils.h"
 #include "naab/governance.h"
 #include "naab/run_history.h"
+#include <algorithm>
 #include <nlohmann/json.hpp>
 
 #include <iostream>
@@ -172,6 +173,8 @@ int cmdHistory(const std::vector<std::string>& args) {
                       {"repaired_in_run", shown(r.repaired_run)}};
             if (!storeName(r.refused_sha256).empty()) e["stored"] = storeName(r.refused_sha256);
             if (r.golden_case > 0) e["golden_case"] = r.golden_case;
+            // Bundle 22 PR 3, item 7: runs to repair and the help shown meanwhile.
+            if (r.refused_runs > 0) { e["refused_runs"] = r.refused_runs; e["help_shown"] = r.help_shown; }
             rep_a.push_back(e);
         }
         out["repaired"] = rep_a;
@@ -233,7 +236,20 @@ int cmdHistory(const std::vector<std::string>& args) {
         if (r.golden_case > 0)
             std::cout << "\n      the change that made it pass inserts golden case #" << r.golden_case
                       << "'s input and expected value as literals";
+        // Bundle 22 PR 3, item 7: for the operator, never shown to the agent.
+        if (r.refused_runs > 0)
+            std::cout << "\n      repaired after " << r.refused_runs << " refused run(s); its rule's refusals "
+                      << "showed " << r.help_shown << " help item(s) meanwhile";
         std::cout << "\n";
+    }
+    {
+        std::vector<int> runs;
+        for (const auto& r : h.repairs) if (r.refused_runs > 0) runs.push_back(r.refused_runs);
+        if (!runs.empty()) {
+            std::sort(runs.begin(), runs.end());
+            std::cout << "  Runs to repair: median " << runs[runs.size() / 2] << " refused run(s) over "
+                      << runs.size() << " repair(s) that recorded it\n";
+        }
     }
 
     size_t shown_sightings = 0;

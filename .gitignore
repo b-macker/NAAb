@@ -32,6 +32,11 @@ cmake_install.cmake
 !cmake/*.cmake
 *_autogen/
 
+# NAAb engine state: the run history and caches. Since Bundle 22 PR 3 every
+# governed run writes it beside its govern.json, telemetry or not, and several
+# tracked govern.json files sit where in-tree tests run.
+.naab_cache/
+
 # Testing
 Testing/
 CTestTestfile.cmake

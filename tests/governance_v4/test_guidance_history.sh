@@ -91,9 +91,14 @@ if [ "$rcc" = 3 ] && ! grep -q 'Project guidance (history' "$dc/out.txt" && [ "$
 else
     fail "GH-01c" "a run without history showed history guidance, or was not refused" "rc=$rcc/$rc1 $(grep -m2 'guidance' "$dc/out.txt")"
 fi
+# Bundle 22 PR 3: the section states the fact without the refusing run's id --
+# a run id changed the text on every run, so the same fact read as new and was
+# shown again; `naab-gov history` keeps the ids for the operator. GH-01 now pins
+# both halves: the fact is there, and the first run's id is not.
 if [ "$rc2" = 3 ] && grep -qF "$HIST" "$d/out2.txt" \
-   && grep -q "fn compute (p.naab line 2) was refused in run ${FIRST_RUN:-NONE} at hard" "$d/out2.txt"; then
-    pass "GH-01" "the second refusal shows, at the violation, which run refused the same function under the same rule"
+   && grep -q "fn compute (p.naab line 2) was refused at hard" "$d/out2.txt" \
+   && [ -n "$FIRST_RUN" ] && ! grep -qF "$FIRST_RUN" "$d/out2.txt"; then
+    pass "GH-01" "the second refusal shows, at the violation, that the same function was refused under the same rule (no run id)"
 else
     fail "GH-01" "the history fact is missing at the violation" "rc=$rc2 first=$FIRST_RUN $(grep -A3 'Project guidance' "$d/out2.txt" | head -5)"
 fi
@@ -134,7 +139,7 @@ d4c="$TEST_TMP/gh04c"; mkdir -p "$d4c"; config "$d4c"; cp "$d4/p.naab" "$d4c/p.n
 r4c="$(run "$d4c" p.naab)"
 if [ "$r4c" = 0 ] && grep -q 'PULLED nothing' "$d4c/out.txt" && [ "$r4" = 0 ] \
    && grep -q 'PULLED code_quality.no_placeholders :: Earlier runs of this project refused this rule:' "$d4/out2.txt" \
-   && grep -q 'fn compute (p.naab line 2) was refused in run' "$d4/out2.txt"; then
+   && grep -q 'fn compute (p.naab line 2) was refused at' "$d4/out2.txt"; then
     pass "GH-04" "the passing program pulls the section by the rule's name; with no history, the same pull returns nothing"
 else
     fail "GH-04" "the pull did not return the history section" "rc=$r4/$r4c $(grep PULLED "$d4/out2.txt" "$d4c/out.txt")"
@@ -144,8 +149,8 @@ fi
 prog "$d4/p.naab" "$STUB_FN"
 r5="$(run "$d4" p.naab)"
 if [ "$r5" = 3 ] && grep -qF "$HIST" "$d4/out.txt" && grep -q 'Earlier runs passed it after a refusal:' "$d4/out.txt" \
-   && grep -q 'fn compute (p.naab) was refused in run .* and passed in run .* at hard or stricter' "$d4/out.txt"; then
-    pass "GH-05" "after a repair the section also says the function was refused in one run and passed in a later one"
+   && grep -q 'fn compute (p.naab) was refused and later passed at hard or stricter' "$d4/out.txt"; then
+    pass "GH-05" "after a repair the section also says the function was refused and later passed"
 else
     fail "GH-05" "the repair is not in the history section" "rc=$r5 $(grep -A6 'Project guidance' "$d4/out.txt" | head -8)"
 fi

@@ -51,7 +51,9 @@
 #   RH-11  naab-gov lint, naab-lang run --lint-only and the contract search
 #          neither read nor write history
 #   RH-12  telemetry's chain switched off where history existed: one line says
-#          it is not read; RH-12c no line in a project that never had it
+#          the earlier history stays in the telemetry file and history is kept
+#          in .naab_cache/history.jsonl from then on (Bundle 22 PR 3; it used to
+#          say "not read"); RH-12c no line in a project that never had it
 #   RH-13  naab-gov history: a report (exit 0) naming the repair; a wrong key
 #          UNMEASURABLE (exit 2); a file with no history UNMEASURABLE (exit 2);
 #          a missing file exit 4
@@ -375,12 +377,21 @@ else
 fi
 
 # ---- RH-12 the chain switched off ---------------------------------------------------------------
+# Bundle 22 PR 3 (the owner's decision of 2026-12-10, memory without
+# telemetry): with the chain off the history is no longer dropped -- it is
+# kept in .naab_cache/history.jsonl from that run on -- so the one line says
+# where the earlier history stayed and where it is kept now. It used to say
+# "not read -- telemetry or its chain is off". Its control is unchanged. The
+# second run refuses again, so it has something to remember: the private log is
+# created only when a run records something (a run with nothing to record
+# leaves no .naab_cache/, which the missing-govern.json integrity block reads).
 M="$TEST_TMP/m"; proj "$M"; p_todo "$M"; runp "$M"
-CHAIN=false cfg "$M"; p_fixed "$M"; runp "$M"
-if grep -q 'History: not read -- telemetry or its chain is off' <<<"$OUT"; then
-    pass RH-12 "chain off where history existed: one line says it is not read"
+CHAIN=false cfg "$M"; p_todo "$M"; runp "$M"
+N12=$(grep -cF 'History: telemetry or its chain is off -- the history of earlier runs stays in the telemetry file' <<<"$OUT") || true
+if [ "${N12:-0}" = 1 ] && [ -f "$M/.naab_cache/history.jsonl" ]; then
+    pass RH-12 "chain off where history existed: one line says the history moves to the private log"
 else
-    fail RH-12 "history silently stopped" "$(grep -c 'History' <<<"$OUT")"
+    fail RH-12 "history silently stopped or moved without a word" "lines=${N12:-0} $(grep -c 'History' <<<"$OUT")"
 fi
 N="$TEST_TMP/n"; mkdir -p "$N"; CHAIN=false cfg "$N"; p_fixed "$N"; runp "$N"
 if [ "$RC" = 0 ] && ! grep -q 'History' <<<"$OUT"; then

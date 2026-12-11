@@ -243,6 +243,30 @@ penalises it can learn to avoid the signal rather than the behaviour.
    `naab-gov context TARGET` first and this tool on the same builder: what
    governs a file, language, rule or role, from govern.json, its `extends`
    chain, `project_context` and the guidance sources, report only.
+5. **Default sources and repeats** (**built**, Bundle 22 PR 3, the owner's
+   decisions of 2026-12-10). A govern.json with NO `guidance` key now gets
+   default guidance: those present of `CLAUDE.md`, `AGENTS.md`, `gemini.md`,
+   `.github/copilot-instructions.md` and `README.md` beside it, plus the
+   `history` source, under one automatic `violation:*` rule, max 3 entries.
+   That is the selection a sources list gets: a section named for the rule,
+   else a strong keyword match. Help that depended on an operator writing a
+   `guidance` block missed every project whose govern.json an agent wrote by
+   hand, and the project's own words were already in those files. It reaches
+   **refusals the program cannot catch only** (`GuidanceConfig::defaulted`).
+   It does not reach an agent's request, the pull, an advisory warning, or a
+   DETECT refusal a NAAb `try` reads. Any `guidance` key, `"enabled": false`
+   included, keeps the configuration as written. Like every source, those
+   files are read-only to the program: the decision of 2026-10-12 (no
+   self-instruction loop) applies, and it changed
+   `test_project_context_integrity.sh` (PC-04 and PC-04n pinned CLAUDE.md
+   writable; their configs now set `"guidance": {"enabled": false}`, and
+   PC-04g pins the new default).
+   In the same PR a refusal stops repeating guidance: a section an earlier
+   run showed for the rule (by its `section_key`, slice 2's identity) is
+   skipped, and the next-best is taken. The rule's own count still caps it,
+   and the history's text lost its run ids, so a fact reads as the same fact
+   from run to run. Tests: `tests/governance_v4/test_default_guidance.sh`,
+   `test_refusal_help.sh`.
 
 ## Alignment review after slice 1 (2026-10-12, #309 merged as `76c9617e`)
 

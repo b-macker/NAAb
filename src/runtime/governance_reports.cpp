@@ -1623,7 +1623,15 @@ void GovernanceEngine::writeTelemetry() const {
     // A copy taken under results_mutex_: async fns and agent.batch workers
     // record while this runs, and the vector may reallocate under a reader (A86).
     const std::vector<CheckResult> results_snapshot = getCheckResults();
-    if (!rules().telemetry_output.enabled || rules().telemetry_output.output_file.empty()) return;
+    if (!rules().telemetry_output.enabled || rules().telemetry_output.output_file.empty()) {
+        // Bundle 22 PR 3: with no telemetry the history still goes to its
+        // private log (memory without telemetry, the owner's decision of
+        // 2026-12-10). Every exit path writes reports, so every exit reaches it.
+        if (!history_private_log_.empty() && history_active_.load() && history_writes_.load()) {
+            try { writePrivateHistory(isoTimestampNow(), results_snapshot); } catch (...) {}
+        }
+        return;
+    }
 
     // Use C FILE* + flock for atomic multi-process writes.
     // RAII wrapper ensures fclose+unlock even if json serialization throws.
@@ -1896,8 +1904,13 @@ void GovernanceEngine::writeTelemetry() const {
     // Bundle 20: this run's history events and carry, before RunEnd counts them.
     // Not from a run that only reads the history (keepRunHistoryReadOnly()).
     if (history_active_.load() && history_writes_.load()) {
-        try { events_written += writeHistoryLocked(fp.get(), timestamp, results_snapshot); }
-        catch (...) {}
+        if (!history_private_log_.empty()) {
+            // Telemetry on, its chain off: the history lives in the private log.
+            try { writePrivateHistory(timestamp, results_snapshot); } catch (...) {}
+        } else {
+            try { events_written += writeHistoryLocked(fp.get(), timestamp, results_snapshot); }
+            catch (...) {}
+        }
     }
 
     // RunEnd anchor: declares this run's chained event count so the verifier
@@ -3664,14 +3677,36 @@ std::string GovernanceEngine::checkPluginRules(
 // offset is this line's). HISTORY_SUBJECT once per sighting; HISTORY_CARRY
 // whenever what is remembered changed, then the anchor names it.
 long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& timestamp,
-                                               const std::vector<CheckResult>& results) const {
+                                               const std::vector<CheckResult>& results,
+                                               const std::function<FILE*()>& open) const {
     namespace fs = std::filesystem;
-    if (!fp || govern_json_dir_.empty()) return 0;
+    if ((!fp && !open) || govern_json_dir_.empty()) return 0;
     const auto& te = rules().telemetry_output.tamper_evidence;
     long long written = 0;
+    // Bundle 22 PR 3: the private log (memory without telemetry) is sealed
+    // against its own tail, always, with the chain's hash; it touches no
+    // telemetry chain state and forwards nothing to the webhook.
+    const bool priv = !history_private_log_.empty();
     auto seal = [&](nlohmann::json& ev) -> std::pair<long long, std::string> {
         std::unique_lock<std::mutex> hlock(telemetry_hash_mutex_, std::defer_lock);
         std::string h;
+        if (priv) {
+            if (!fp) fp = open ? open() : nullptr;   // the log made at its first line
+            if (!fp) return {-1, ""};
+            hlock.lock();
+            fflush(fp);
+            std::string prev = readLastChainedHash(history_private_log_);
+            if (prev.empty()) prev = te.chain_genesis;
+            ev["prev_hash"] = prev;
+            h = computeHash(naab::text::dumpEvidence(ev), te);
+            ev["hash"] = h;
+            fseek(fp, 0, SEEK_END);
+            const long long offset = static_cast<long long>(ftell(fp));
+            const std::string line = naab::text::dumpEvidence(ev) + "\n";
+            if (checkedWrite(fp, line, telemetry_write_failures_)) ++written;
+            fflush(fp);
+            return {offset, h};
+        }
         if (te.enabled) {
             hlock.lock();
             ev["prev_hash"] = chainPrevLocked(fp);
@@ -3692,9 +3727,12 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
 
     std::error_code path_ec;
     const fs::path cache = fs::path(govern_json_dir_) / ".naab_cache";
-    const std::string tpath = fs::absolute(rules().telemetry_output.output_file, path_ec)
-                                  .lexically_normal().string();
-    const std::string anchor_path = (cache / "history.anchor.json").string();
+    const std::string tpath = priv ? history_private_log_
+                                   : fs::absolute(rules().telemetry_output.output_file, path_ec)
+                                         .lexically_normal().string();
+    const std::string anchor_path = !history_anchor_path_.empty()
+                                        ? history_anchor_path_
+                                        : (cache / "history.anchor.json").string();
 
     // Two runs at once: each read the history when it started, so the later
     // carry would drop what the other run refused. Under the telemetry file's
@@ -3733,6 +3771,7 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
     std::string carry_text;
     std::vector<naab::history::Repair> repairs_out;
     std::vector<naab::guidance::SectionTally> tallies;
+    std::map<std::string, naab::history::ShownEntry> shown_out;
     {
         std::lock_guard<std::mutex> lk(history_mutex_);
         historyOutcome(results, carry, repaired, sightings);
@@ -3752,9 +3791,37 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
         if (run_history_) tallies = run_history_->tallies;
         if (!history_other_.carry_run.empty())
             naab::guidance::mergeTallies(tallies, history_other_.tallies);
+        // Bundle 22 PR 3 (items 1 and 2): what refusals of each rule showed,
+        // so the next refusal shows only what is new. Each entry ages by one
+        // run unless its rule refused in this one; an episode ends when the
+        // rule is repaired with no refusal of it left remembered, or after
+        // kShownForgetRuns idle runs.
+        if (run_history_) shown_out = run_history_->shown;
+        if (!history_other_.carry_run.empty()) naab::history::mergeShown(shown_out, history_other_.shown);
+        std::set<std::string> refused_now;
+        for (const auto& r : results)
+            if (!r.passed && dispositionOf(r) == "refused") refused_now.insert(r.rule_name);
+        for (auto& [rule, e] : shown_out) e.idle = refused_now.count(rule) ? 0 : e.idle + 1;
+        for (const auto& [rule, items] : history_shown_run_) {
+            auto& e = shown_out[rule];
+            e.idle = 0;
+            for (const auto& i : items)
+                if (std::find(e.items.begin(), e.items.end(), i) == e.items.end()) e.items.push_back(i);
+        }
+        {
+            std::set<std::string> still, fixed;
+            for (const auto& c : carry) still.insert(c.rule);
+            for (const auto& r : repaired) fixed.insert(r.rule);
+            for (auto it = shown_out.begin(); it != shown_out.end();) {
+                const bool ended = it->second.idle > naab::history::kShownForgetRuns ||
+                                   (fixed.count(it->first) && !still.count(it->first));
+                it = ended ? shown_out.erase(it) : std::next(it);
+            }
+        }
         carry_text = naab::history::carryEntriesJson(carry) + "|" +
                      naab::history::carryRepairsJson(repairs_out) + "|" +
-                     naab::history::carryTalliesJson(tallies);
+                     naab::history::carryTalliesJson(tallies) + "|" +
+                     naab::history::carryShownJson(shown_out);
     }
 
     auto once = [&](const std::string& k) {
@@ -3806,7 +3873,9 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
                          // next run judges its guidance deliveries from here)
                          // and the per-section efficacy totals.
                          {"from_offset", history_from_offset_},
-                         {"guidance", nlohmann::json::parse(naab::history::carryTalliesJson(tallies))}};
+                         {"guidance", nlohmann::json::parse(naab::history::carryTalliesJson(tallies))},
+                         // Bundle 22 PR 3: what each rule's refusals showed.
+                         {"shown", nlohmann::json::parse(naab::history::carryShownJson(shown_out))}};
     const auto [offset, h] = seal(ev);
     if (h.empty() || offset < 0) return written;
     std::error_code ec;
@@ -3814,6 +3883,47 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
     naab::runtime::writeFileAtomically(anchor_path,
                                        naab::history::anchorJson(tpath, offset, h, run_id_), ec);
     return written;
+}
+
+// Bundle 22 PR 3: the private log's writer. The same writer, under the same
+// cross-process lock a telemetry file takes (two runs at once merge their
+// carries under it), on .naab_cache/history.jsonl instead of the telemetry file.
+void GovernanceEngine::writePrivateHistory(const std::string& timestamp,
+                                           const std::vector<CheckResult>& results) const {
+    if (history_private_log_.empty()) return;
+    auto fp_deleter = [](FILE* f) {
+        fflush(f);   // the sealed lines reach the file before the lock goes (A164)
+        unlockEvidenceFile(f);
+        fclose(f);
+    };
+    // .naab_cache/ and the log are created here, never at load
+    // (loadRunHistory()), and only for a line to seal: a project with nothing
+    // to remember gets no .naab_cache/, which the F2 integrity block reads as
+    // the sign of a governed project. An existing log is opened and locked
+    // first, so two runs merge their carries under its lock; two FIRST runs of
+    // a project at once can lose a carry (memory lost, never wrong).
+    namespace fs = std::filesystem;
+    std::unique_ptr<FILE, decltype(fp_deleter)> fp(nullptr, fp_deleter);
+    auto openLog = [&]() -> FILE* {
+        if (fp) return fp.get();
+        std::error_code ec;
+        fs::create_directories(fs::path(history_private_log_).parent_path(), ec);
+        FILE* f = fopen(history_private_log_.c_str(), "a");
+        if (!f) {
+            // Memory lost, never the run; said once.
+            static std::atomic<bool> said{false};
+            if (!said.exchange(true))
+                fprintf(stderr, "[governance] History: not kept -- .naab_cache/history.jsonl could "
+                                "not be written, so this run's refusals are not remembered\n");
+            return nullptr;
+        }
+        lockEvidenceFile(f);
+        fp.reset(f);
+        return f;
+    };
+    std::error_code ec;
+    if (fs::exists(history_private_log_, ec) && !openLog()) return;
+    writeHistoryLocked(fp.get(), timestamp, results, openLog);
 }
 
 } // namespace governance

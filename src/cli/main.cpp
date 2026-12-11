@@ -16,6 +16,7 @@
 #include "naab/paths.h"
 #include "naab/lexer.h"
 #include "naab/parser.h"
+#include "naab/taint_flow.h"   // Bundle 22 PR 3: the taint path at a refusal
 #include "naab/interpreter.h"
 #include "naab/vm.h"
 #include "naab/compiler.h"
@@ -2205,6 +2206,45 @@ int main(int argc, char** argv) {
         try {
             // Read source file
             std::string source = read_file(filename);
+
+            // Bundle 22 PR 3, item 3: at a taint refusal, the static value flow
+            // ending at the refused line, from the analysis `naab-gov taint`
+            // runs over exactly this text (never a re-read of the file, A45).
+            // Display only; "" where the report finds no value flow there.
+            naab::governance::GovernanceEngine::setTaintPathProvider(
+                [prog_text = source, prog_path = filename](
+                    const naab::governance::GovernanceEngine& eng, const std::string& file,
+                    int line, const std::string& sink) -> std::string {
+                    namespace fs = std::filesystem;
+                    if (!file.empty() && fs::path(file).filename() != fs::path(prog_path).filename())
+                        return "";
+                    naab::lexer::Lexer lex(prog_text);
+                    auto toks = lex.tokenize();
+                    naab::parser::Parser parser(toks);
+                    parser.setSource(prog_text, prog_path);
+                    auto program = parser.parseProgram();
+                    if (!program) return "";
+                    naab::taint::FlowPolicy policy;
+                    policy.is_source = [&eng](const std::string& n) { return eng.isTaintSource(n); };
+                    policy.is_sanitizer = [&eng](const std::string& n) { return eng.isSanitizer(n); };
+                    policy.is_sink = [&eng](const std::string& n) { return eng.isTaintSink(n); };
+                    naab::stdlib::StdLib lib;
+                    policy.is_stdlib_module = [&lib](const std::string& n) { return lib.hasModule(n); };
+                    const auto report = naab::taint::analyzeProgram(*program, policy);
+                    for (const auto& f : report.findings) {
+                        if (f.kind != naab::taint::FlowFinding::Kind::Value || f.line != line) continue;
+                        if (!sink.empty() && sink.rfind(f.sink, 0) != 0 && f.sink.rfind(sink, 0) != 0)
+                            continue;
+                        std::string out = "  Where the untrusted data comes from (NAAb's static report of this "
+                                          "program, not a trace of the run):\n    " +
+                                          f.origin + " reaches '" + f.sink + "' at line " +
+                                          std::to_string(f.line);
+                        if (!f.function.empty() && f.function != "main") out += ", in function " + f.function;
+                        if (!f.via.empty()) out += ", " + f.via;
+                        return out + "\n";
+                    }
+                    return "";
+                });
 
             // The signed capability manifest (Bundle 11 PR 2): judged against
             // this text, before anything of the program runs and before the
@@ -5073,6 +5113,26 @@ int main(int argc, char** argv) {
                 auto config = naab::cli::runInteractiveSetup(is_tty);
                 if (!naab::cli::writeGovernJson("govern.json", config, force)) {
                     return 1;
+                }
+            }
+
+            // Bundle 22 PR 3: every run keeps its history in .naab_cache/
+            // (engine state, written with or without telemetry), so a new
+            // project gets a .gitignore that keeps it out of version control.
+            // An existing .gitignore is never edited, as naab.toml is kept (A176).
+            {
+                namespace fs = std::filesystem;
+                std::error_code gi_ec;
+                if (!fs::exists(".gitignore", gi_ec)) {
+                    std::ofstream gi(".gitignore");
+                    gi << "# NAAb engine state: the run history and caches\n.naab_cache/\n";
+                    if (gi) fmt::print("✓ Created .gitignore (keeps .naab_cache/ out of version control)\n");
+                } else {
+                    std::ifstream gin(".gitignore", std::ios::binary);
+                    std::stringstream gss; gss << gin.rdbuf();
+                    if (gss.str().find(".naab_cache") == std::string::npos)
+                        fmt::print("  .gitignore exists (kept): add .naab_cache/ to it to keep "
+                                   "NAAb's engine state out of version control\n");
                 }
             }
 

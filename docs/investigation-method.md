@@ -863,6 +863,61 @@ subject's nouns before writing machinery for it. Commit messages hold knowledge
 the reference docs never absorbed — and when you find it there, copy a pointer
 into the reference doc.
 
+### Name the consumer before you build
+
+Before building a capability — a feature, a tool, a subcommand, a workflow, a
+server — name the problem it solves, its consumer (the person, process or
+system that will use it), what activates it and when, and where its output is
+read. The consumer has to run it on input nobody wrote for its test: a real
+project's run, the content of a pull request, a nightly dataset, an operator's
+own evidence. A test is not a consumer. Neither is another tool with no
+consumer of its own: unused tools that justify each other are still unused.
+
+Precedent: a gate-mutation harness was merged and reverted 51 minutes later
+(#240). Its workflow could only be started by hand, and "a manual job nobody
+triggers is dead code that still has to be maintained". CLAUDE.md kept that as a
+reason not to revive the harness; nothing turned it into a rule. A quieter
+shape: `naab-verify-audit`, the only verifier of the audit trail, was a declared
+executable no workflow built, and it stopped compiling unnoticed (`ci.yml`: "an
+unbuilt target reads as a shipped feature"). A current one (screened, master
+`48121ea3`, 2026-12-10): the MCP server had six tools and its own suites, and no
+client was configured anywhere in the repository; 10 of naab-gov's 17
+subcommands ran only in their own tests or inside other naab-gov commands.
+
+Name the consumer when the plan is locked, beside the blast radius. A capability
+you meet with no consumer is an open item, not a settled fact: wire it to one,
+keep it as a hand tool whose user and doc are named, fold it into something that
+is used, or remove it — one item at a time ("Before destructive action"), with
+who decides each written down ("A pinned list is a holding pen").
+
+### Tested is not integrated, and integrated is not valuable
+
+A capability is done in four stages, and each needs its own evidence: built (it
+compiles and is reachable), tested (it works on input you wrote), integrated (it
+runs, unprompted, on input you did not write, on the path that matters) and
+valuable (something measurable changed because it ran). A passing test is
+authored evidence ("Name the provenance of every number"), so it can show the
+first two stages and never the last two. Report the stage reached, not the one
+hoped for: "integrated, value undetermined until N projects have run it" is a
+publishable state; "done" on tests alone is not.
+
+Precedent: asked how to keep work from going unused, the check first proposed
+was "after merging, confirm it fired in a CI log". Every feature's own test fires
+it in CI, so the check could not fail. The same answer proposed integrating two
+verifiers by running them "on the trails CI already produces"; those trails were
+fixtures the suite wrote in temporary directories, so it would have added one
+more test. Registered suites already ran both verifiers on every pull request,
+on trails the suites had written.
+
+Protective mechanisms are exempt from frequency, not from evidence. A guard, a
+refusal or a recovery path is a legitimate capability if it never fires in a
+year: its consumer is the condition it guards, and how often that condition
+occurs says nothing about whether it is needed. Its evidence is a positive
+control on the path that matters — it fires on the input it exists for, and its
+test fails when it is removed ("Validate changes by reverting them") — not a
+count of firings. Removing one because it rarely fires is a loosening, and is
+reported as one.
+
 ### When a correct fix breaks a test, ask whether the test depended on the bug
 
 Closing the Python audit-hook hole failed six reload suites. They swapped
@@ -1346,6 +1401,7 @@ Before saying "done":
 
 - [ ] Walked the plan's item list and found each item's artifact in the tree
 - [ ] Everything built that the tests load
+- [ ] Each new capability's stage stated — built / tested / integrated / valuable — with evidence for each; "integrated" means it ran on input you did not write
 - [ ] Work committed and pushed
 
 Before changing code — the history pass:
@@ -1376,3 +1432,4 @@ Before adding a feature:
 - [ ] Every claim you will write into a reference doc has a test that pins it
 - [ ] Every refusal you will assert is paired with a success through the same fixture
 - [ ] An outside instrument (a different model, author or workload) is planned to exercise it
+- [ ] Purpose, consumer, activation and where its output is read named; the consumer runs it on input nobody wrote for its test, and is not another unused tool

@@ -19,6 +19,7 @@
 //     withholds that entry rather than blocking the run;
 //   * every delivery is logged (GUIDANCE_DELIVERED, sha256 of the text).
 
+#include "naab/bypass_flags.h"
 #include "naab/governance.h"
 #include "naab/child_groups.h"
 #include "naab/utf8_text.h"
@@ -334,7 +335,14 @@ static const GuidanceDoc* guidanceLoadDoc(GovernanceEngine& eng,
                                           const GuidanceSourceConfig& src,
                                           std::string& why_not);
 
+// The agent channels and the pull. Guidance the engine defaulted (item 5)
+// reaches none of them: it is for refusals the program cannot catch only.
 bool GovernanceEngine::guidanceEnabled() const {
+    return isActive() && rules().guidance.enabled && !rules().guidance.defaulted;
+}
+
+// The terminal channel, defaulted guidance included (Bundle 22 PR 3).
+bool GovernanceEngine::guidanceTerminalEnabled() const {
     return isActive() && rules().guidance.enabled;
 }
 
@@ -631,8 +639,24 @@ static std::vector<Candidate> guidanceSelect(GovernanceEngine& eng,
                                              const GuidanceRuleConfig& rule,
                                              const std::unordered_set<std::string>& kw,
                                              const TriggerCtx& ctx,
-                                             std::vector<std::pair<std::string, std::string>>& misses) {
+                                             std::vector<std::pair<std::string, std::string>>& misses,
+                                             bool withhold_bypass = false) {
     std::vector<Candidate> named, anchors, queried, scored;
+    // A283 (the owner's decision of 2026-12-10): guidance the engine DEFAULTED
+    // never shows a section whose heading or text names a bypass flag -- the
+    // engine chose that text, and its own refusal text may never name one
+    // (naab/bypass_flags.h). The section is reported withheld and selection
+    // looks on, so the next match takes its place. Sources an operator lists
+    // are not filtered (the guidance bypass filter is paused).
+    std::set<std::string> bypass_withheld;
+    auto bypassSection = [&](const std::string& sname, const std::string& slug,
+                             const std::string& heading, const std::string& text) {
+        if (!withhold_bypass) return false;
+        if (!naab::governance::namesBypassFlag(heading) && !naab::governance::namesBypassFlag(text)) return false;
+        const std::string ref = sname + "#" + slug;
+        if (bypass_withheld.insert(ref).second) misses.push_back({ref, "bypass_flag"});
+        return true;
+    };
     // Keeps fetched (connector) documents alive for the whole selection; the
     // fetcher may swap its cache meanwhile without invalidating them.
     std::vector<std::shared_ptr<const GuidanceDoc>> hold;
@@ -707,8 +731,9 @@ static std::vector<Candidate> guidanceSelect(GovernanceEngine& eng,
                 const std::string hn = normName(s.heading), tn = normName(s.topic);
                 for (const auto& k : names) {
                     if (k == hn || (!tn.empty() && k == tn)) {
-                        named.push_back({sname, src->path, s.slug, s.heading,
-                                         s.own.empty() ? s.body : s.own, "name", 0.0});
+                        const std::string& text = s.own.empty() ? s.body : s.own;
+                        if (bypassSection(sname, s.slug, s.heading, text)) break;   // look on
+                        named.push_back({sname, src->path, s.slug, s.heading, text, "name", 0.0});
                         got = true;
                         break;
                     }
@@ -727,6 +752,7 @@ static std::vector<Candidate> guidanceSelect(GovernanceEngine& eng,
                 else if (s.own_kw.count(k)) score += 1.0;
             }
             if (score > 0.0) {
+                if (bypassSection(sname, s.slug, s.heading, s.own)) continue;
                 Candidate c{sname, src->path, s.slug, s.heading, s.own, "keywords", score};
                 scored.push_back(std::move(c));
             }
@@ -1270,9 +1296,10 @@ std::vector<GuidanceDelivery> GovernanceEngine::guidanceForRefusal(const std::st
 }
 
 GovernanceEngine::GuidanceTerminal GovernanceEngine::guidanceForTerminal(
-    const std::string& rule_name, const std::string& violation_message) {
+    const std::string& rule_name, const std::string& violation_message,
+    const std::set<std::string>* skip_keys) {
     GuidanceTerminal g;
-    if (!guidanceEnabled()) return g;
+    if (!guidanceTerminalEnabled()) return g;
     // Hold the rules for the whole call: a mid-run reload swaps rules_ptr_
     // and could free the object a bare rules() reference points into.
     const auto rules_hold = rulesPtr();
@@ -1308,11 +1335,29 @@ GovernanceEngine::GuidanceTerminal GovernanceEngine::guidanceForTerminal(
             if (!rc.agents.empty() && (agent_ctx.empty() || !agentMatches(rc, agent_ctx))) continue;
             std::vector<std::pair<std::string, std::string>> misses;
             TriggerCtx ctx{"violation", rule_name, agent_ctx, rule_name};
-            auto cands = guidanceSelect(*this, st, gc, rc, kw, ctx, misses);
+            // Bundle 22 PR 3: sections earlier runs of this refusal episode
+            // showed are left out, so select that many more and let the
+            // next-best take their place, up to the rule's own count.
+            GuidanceRuleConfig rcx = rc;
+            if (skip_keys && !skip_keys->empty())
+                rcx.max_entries = rc.max_entries + static_cast<int>(std::min<size_t>(skip_keys->size(), 32));
+            auto cands = guidanceSelect(*this, st, gc, rcx, kw, ctx, misses, gc.defaulted);
             for (const auto& m : misses) g.withheld.push_back({rc.on, m.first, m.second});
+            int taken = 0;
             for (auto& c : cands) {
                 const std::string key = c.source + "#" + c.slug;
                 if (!seen.insert(key).second) continue;
+                if (skip_keys && !skip_keys->empty()) {
+                    GuidanceDelivery probe;
+                    probe.source = c.source; probe.heading = c.heading; probe.text = c.body;
+                    stampIdentity(probe, c.body);
+                    if (skip_keys->count(probe.section_key)) {
+                        g.skipped_headings.push_back(c.heading);
+                        continue;
+                    }
+                }
+                if (taken >= rc.max_entries) break;
+                ++taken;
                 const std::string reason = guidanceScan(*this, c.body);
                 if (!reason.empty()) { g.withheld.push_back({rc.on, key, reason}); continue; }
                 if (used >= budget) { g.withheld.push_back({rc.on, key, "budget"}); continue; }
@@ -2742,14 +2787,20 @@ void GovernanceEngine::buildHistoryGuidance() {
     for (const auto& r : run_history_->remembered) {
         if (!naab::history::displayableRemembered(r)) continue;
         auto& v = by_rule[r.rule].first;
-        v.push_back("- fn " + r.function + " (" + r.file + " line " + std::to_string(r.line) +
-                    ") was refused in run " + r.origin_run + " at " + r.level);
+        // Bundle 22 PR 3: facts an agent can act on -- the function, its file
+        // and line, the level -- with no run ids: a run id changed the text on
+        // every run, so the same fact read as new and was shown again (observed
+        // building item 2). `naab-gov history` keeps them for the operator.
+        // A refusal with no line (a must_produce result) names its file only.
+        v.push_back("- fn " + r.function + " (" + r.file +
+                    (r.line > 0 ? " line " + std::to_string(r.line) : std::string()) +
+                    ") was refused at " + r.level);
     }
     for (const auto& rp : run_history_->repairs) {
         if (!naab::history::displayableRepair(rp)) continue;
         auto& v = by_rule[rp.rule].second;
-        v.push_back("- fn " + rp.function + " (" + rp.file + ") was refused in run " + rp.refused_run +
-                    " and passed in run " + rp.repaired_run + " at " + rp.level + " or stricter");
+        v.push_back("- fn " + rp.function + " (" + rp.file + ") was refused and later passed at " +
+                    rp.level + " or stricter");
     }
     auto doc = std::make_shared<GuidanceDoc>();
     doc->loaded = true;

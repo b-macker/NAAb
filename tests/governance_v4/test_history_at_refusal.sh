@@ -25,7 +25,8 @@
 #          HA-02c CONTROL: the same last program in a fresh project shows none
 #   HA-03  a project init made shows the history guidance section at a repeat
 #          refusal (init's config, unchanged); HA-03c CONTROL: the same three
-#          runs with the guidance source removed show no section
+#          runs with guidance switched off show no section (switched off, not
+#          the key removed: since Bundle 22 PR 3 no key means default guidance)
 #   HA-03s init's config lists exactly the history source
 #   HA-04  a keyed chain read under another key resets with the new reason;
 #          HA-04k CONTROL: under the same key the next run loads, no reset;
@@ -176,7 +177,11 @@ else
     fail HA-03 "no history guidance at the repeat refusal" "runs=$R1/$R2/$R3"
 fi
 IC="$TEST_TMP/init_nosrc"; mkdir -p "$IC"
-python3 -I -c 'import json,sys; d=json.load(sys.stdin.buffer); d.pop("guidance",None); sys.stdout.buffer.write(json.dumps(d).encode("utf-8"))' < "$I/govern.json" > "$IC/govern.json"
+# Guidance switched off, not the key removed: since Bundle 22 PR 3 (the owner's
+# decision of 2026-12-10) a govern.json with NO guidance key gets default
+# guidance, the history source included, so removing the key no longer means
+# "without the source".
+python3 -I -c 'import json,sys; d=json.load(sys.stdin.buffer); d["guidance"]={"enabled": False}; sys.stdout.buffer.write(json.dumps(d).encode("utf-8"))' < "$I/govern.json" > "$IC/govern.json"
 three_runs "$IC"
 if [ "$R1" = 3 ] && [ "$R2" = 0 ] && [ "$R3" = 3 ] && ! grep -q 'Project guidance' <<<"$OUT3"; then
     pass HA-03c "CONTROL: without the source the same three runs show no guidance section"

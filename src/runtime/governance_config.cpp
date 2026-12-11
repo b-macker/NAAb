@@ -7646,6 +7646,7 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
 
     // Parse into temporary rules
     loadFromJson(j, ev.rules);
+    applyDefaultGuidance(j.contains("guidance"), ev.rules);   // Bundle 22 PR 3
 
     // Verify signature — reject unsigned changes
     // Quiet variant: verification's own diagnostics are worded for startup,
@@ -9537,6 +9538,53 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
     return true;
 }
 
+// Bundle 22 PR 3, item 5: guidance the engine makes when govern.json has no
+// `guidance` key (see GuidanceConfig::defaulted). Applied where a project
+// config is loaded (loadFromFile) and reloaded (evaluateReload); never to an
+// inline config, which has no directory to look in.
+void GovernanceEngine::applyDefaultGuidance(bool has_guidance_key, GovernanceRules& r) const {
+    if (has_guidance_key || govern_json_dir_.empty()) return;
+    {
+        // Bundle 22 PR 3, item 5 (the owner's decision of 2026-12-10): no
+        // `guidance` key at all. Help must reach a project whose govern.json an
+        // agent wrote by hand, and the project's own words are already in its
+        // instruction files. Those present beside govern.json, and the run
+        // history, become sources for refusals the program cannot catch only
+        // (GuidanceConfig::defaulted: no agent channel, no advisory, no pull),
+        // through the same automatic selection a sources list gets: a section
+        // named for the rule, else a strong keyword match. Like every source
+        // they are read-only to the program (isGuidanceSourcePath()), so a
+        // program can no longer write these files. Any `guidance` key --
+        // `"enabled": false` included -- keeps the configuration as written.
+        auto& gc = r.guidance;
+        static const std::pair<const char*, const char*> kInstructionFiles[] = {
+            {"CLAUDE.md", "CLAUDE.md"},
+            {"AGENTS.md", "AGENTS.md"},
+            {"gemini.md", "gemini.md"},
+            {".github/copilot-instructions.md", "copilot-instructions.md"},
+            {"README.md", "README.md"},
+        };
+        std::error_code dec;
+        for (const auto& [rel, name] : kInstructionFiles) {
+            if (!std::filesystem::is_regular_file(std::filesystem::path(govern_json_dir_) / rel, dec)) continue;
+            GuidanceSourceConfig sc;
+            sc.name = name; sc.type = "file"; sc.path = rel;
+            gc.sources.push_back(std::move(sc));
+        }
+        GuidanceSourceConfig hist;
+        hist.name = "history"; hist.type = "history";
+        gc.sources.push_back(std::move(hist));
+        GuidanceRuleConfig rc;
+        rc.on = "violation:*"; rc.kind = "violation"; rc.arg = "*";
+        for (const auto& src : gc.sources) rc.from.push_back(src.name);
+        rc.to_agent = false; rc.to_terminal = true;
+        rc.max_entries = 3; rc.automatic = true;
+        gc.rules.push_back(std::move(rc));
+        gc.enabled = true;
+        gc.defaulted = true;
+    }
+}
+
 bool GovernanceEngine::loadFromFile(const std::string& path) {
     try {
         std::ifstream ifs(path);
@@ -9552,6 +9600,7 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
         }
         auto new_rules = std::make_shared<GovernanceRules>();
         loadFromJson(j, *new_rules);
+        applyDefaultGuidance(j.contains("guidance"), *new_rules);   // Bundle 22 PR 3
         loaded_path_ = path;
         // The raw JSON a reload's declared orders are compared with
         // (checkDeclaredOrderRatchet). The file's own text: a reload parses the

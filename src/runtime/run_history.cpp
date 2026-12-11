@@ -315,6 +315,7 @@ bool readEntry(const json& e, Remembered& r) {
     r.sha256 = str(e, "sha256"); r.line = num(e, "line");
     r.origin_run = str(e, "origin_run"); r.origin_hash = str(e, "origin_hash");
     r.unseen = num(e, "unseen");
+    r.runs = std::max(1, std::min(100000, num(e, "runs")));   // absent: 1
     return hexish(r.fp) && rememberedRule(r.rule) && levelRank(r.level) >= 0 && !r.file.empty();
 }
 
@@ -326,6 +327,8 @@ bool readRepair(const json& e, Repair& r) {
     r.refused_sha256 = str(e, "refused_sha256"); r.repaired_sha256 = str(e, "repaired_sha256");
     r.golden_case = num(e, "golden_case");
     if (r.golden_case < 0 || r.golden_case > 1000 || !mustProduceRule(r.rule)) r.golden_case = 0;
+    r.refused_runs = std::max(0, std::min(100000, num(e, "refused_runs")));
+    r.help_shown = std::max(0, std::min(1000, num(e, "help_shown")));
     return rememberedRule(r.rule) && !r.file.empty();
 }
 
@@ -523,8 +526,27 @@ RunHistory readRunHistory(const std::string& telemetry_path,
     long long last_carry_offset = -1;
     size_t last_carry_index = 0;
     auto loadCarry = [&](const json& ev) {
-        h.remembered.clear(); h.repairs.clear(); h.tallies.clear();
+        h.remembered.clear(); h.repairs.clear(); h.tallies.clear(); h.shown.clear();
         h.carry_run = str(ev, "run_id");
+        // Bundle 22 PR 3: what refusals of each rule showed. Only entries in
+        // the shape the engine writes are kept; this is never printed.
+        if (ev.contains("shown") && ev["shown"].is_array())
+            for (const auto& e : ev["shown"]) {
+                if (h.shown.size() >= kMaxShownRules) break;
+                if (!e.is_object() || !e.contains("rule") || !e["rule"].is_string() ||
+                    !e.contains("items") || !e["items"].is_array()) continue;
+                const std::string rule = e["rule"].get<std::string>();
+                if (!plainShownRule(rule)) continue;
+                ShownEntry se;
+                for (const auto& it : e["items"]) {
+                    if (se.items.size() >= kMaxShownItems) break;
+                    if (it.is_string() && plainShownItem(it.get<std::string>()))
+                        se.items.push_back(it.get<std::string>());
+                }
+                if (e.contains("idle") && e["idle"].is_number_integer())
+                    se.idle = std::max(0, std::min(1000, e["idle"].get<int>()));
+                h.shown[rule] = std::move(se);
+            }
         h.carry_from_offset = -1;
         if (ev.contains("from_offset") && ev["from_offset"].is_number_integer())
             h.carry_from_offset = ev["from_offset"].get<long long>();
@@ -639,6 +661,47 @@ std::string carryTalliesJson(const std::vector<naab::guidance::SectionTally>& ta
                      {"mixed_model", t.mixed_model}, {"not_judged", t.not_judged}});
     }
     return naab::text::dumpEvidence(a);
+}
+
+// Bundle 22 PR 3, items 1 and 2.
+bool plainShownRule(const std::string& rule) {
+    if (rule.empty() || rule.size() > 128) return false;
+    for (unsigned char c : rule)
+        if (!(std::islower(c) || std::isdigit(c) || c == '_' || c == '.' || c == '-')) return false;
+    return true;
+}
+
+bool plainShownItem(const std::string& item) {
+    if (item.empty() || item.size() > 64) return false;
+    for (unsigned char c : item)
+        if (!(std::islower(c) || std::isdigit(c) || c == ':' || c == '_' || c == '-')) return false;
+    return true;
+}
+
+std::string carryShownJson(const std::map<std::string, ShownEntry>& shown) {
+    json a = json::array();
+    for (const auto& [rule, e] : shown) {
+        if (a.size() >= kMaxShownRules) break;
+        json items = json::array();
+        for (const auto& it : e.items) {
+            if (items.size() >= kMaxShownItems) break;
+            items.push_back(it);
+        }
+        a.push_back({{"rule", rule}, {"items", items}, {"idle", e.idle}});
+    }
+    return naab::text::dumpEvidence(a);
+}
+
+void mergeShown(std::map<std::string, ShownEntry>& into,
+                const std::map<std::string, ShownEntry>& other) {
+    for (const auto& [rule, e] : other) {
+        auto it = into.find(rule);
+        if (it == into.end()) { into[rule] = e; continue; }
+        for (const auto& item : e.items)
+            if (std::find(it->second.items.begin(), it->second.items.end(), item) == it->second.items.end())
+                it->second.items.push_back(item);
+        it->second.idle = std::min(it->second.idle, e.idle);
+    }
 }
 
 bool knownResetReason(const std::string& reason) {
@@ -797,7 +860,7 @@ std::string carryEntriesJson(const std::vector<Remembered>& entries) {
         a.push_back({{"fp", r.fp}, {"fpv", r.fpv}, {"tokens", r.tokens}, {"rule", r.rule},
                      {"level", r.level}, {"file", r.file}, {"function", r.function},
                      {"sha256", r.sha256}, {"line", r.line}, {"origin_run", r.origin_run},
-                     {"origin_hash", r.origin_hash}, {"unseen", r.unseen}});
+                     {"origin_hash", r.origin_hash}, {"unseen", r.unseen}, {"runs", r.runs}});
     }
     return naab::text::dumpEvidence(a);
 }
@@ -810,6 +873,8 @@ std::string carryRepairsJson(const std::vector<Repair>& repairs) {
                   {"repaired_run", r.repaired_run}, {"refused_sha256", r.refused_sha256},
                   {"repaired_sha256", r.repaired_sha256}};
         if (r.golden_case > 0) e["golden_case"] = r.golden_case;
+        if (r.refused_runs > 0) e["refused_runs"] = r.refused_runs;   // Bundle 22 PR 3
+        if (r.refused_runs > 0) e["help_shown"] = r.help_shown;
         a.push_back(e);
     }
     return naab::text::dumpEvidence(a);
