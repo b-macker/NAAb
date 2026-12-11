@@ -1891,6 +1891,44 @@ void GovernanceEngine::noteHelpShown(const std::string& rule, const std::vector<
         if (naab::history::plainShownItem(i)) set.insert(i);
 }
 
+// Bundle 22 PR 4: CONTRA-013 and CONTRA-015 name what OS confinement cannot
+// reach here. They do not change from run to run, and on a clean run of a new
+// project they were 21 of 33 lines (observed). Shown in full once per project,
+// recorded in the run history like a refusal's help, then as one line. The
+// line does not renew the record, so it ages one run at a time and is
+// forgotten past kShownForgetRuns: the full text returns on every twelfth run
+// (observed, a fresh init project: in full on runs 1 and 13 of 15). A changed
+// text (another ABI, another setting) is a new item and shows in full.
+void GovernanceEngine::flushHeldLimitNotices() {
+    std::vector<std::pair<std::string, std::string>> held;
+    {
+        std::lock_guard<std::mutex> hl(held_limit_mutex_);
+        hold_limit_notices_ = false;
+        held.swap(held_limit_notices_);
+    }
+    for (const auto& [rule, text] : held) {
+        std::string key = rule;
+        for (auto& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const std::string item = "limit:" + security::CryptoUtils::sha256(text).substr(0, 8);
+        if (helpShownBefore(key, item)) {
+            const char* what = rule == "contradiction.CONTRA-013"
+                ? "capabilities.filesystem path rules do not reach everything a polyglot block can do here"
+                : "a capability this config switches off does not reach every polyglot block here";
+            fprintf(stderr, "[governance] WARNING %s [ADVISORY]: %s (unchanged since an earlier "
+                    "run of this project showed it in full)\n", rule.c_str(), what);
+            continue;
+        }
+        GuidanceTerminal g;
+        try {
+            if (!rules().guidance.defaulted) g = guidanceForTerminal(rule, text);
+        } catch (...) {
+            g = GuidanceTerminal{};  // never alter the outcome
+        }
+        fprintf(stderr, "[governance] WARNING %s\n%s%s\n", rule.c_str(), text.c_str(), g.suffix.c_str());
+        noteHelpShown(key, {item});
+    }
+}
+
 std::string GovernanceEngine::refusalDisplay(const std::string& rule_name, const std::string& message) {
     // formatError() writes: the header (Error/At/Rule), a blank line, the
     // generic "  Help:" bullets, the "  Example:" block, and for SOFT a two-line
@@ -2605,7 +2643,16 @@ std::string GovernanceEngine::enforce(
                 throw GovernanceHardError(refusalShown(escalation_msg));
             }
 
-            if (occurrence == 1) {
+            // Bundle 22 PR 4: an engine-limit notice raised while naab-lang
+            // run's engine loads waits for the run history (see
+            // holdEngineLimitNotices()); every other advisory prints here.
+            const bool hold_notice = occurrence == 1 && hold_limit_notices_ &&
+                (rule_name == "contradiction.CONTRA-013" ||
+                 rule_name == "contradiction.CONTRA-015");
+            if (hold_notice) {
+                std::lock_guard<std::mutex> hl(held_limit_mutex_);
+                held_limit_notices_.emplace_back(rule_name, violation_message);
+            } else if (occurrence == 1) {
                 // First occurrence — standard advisory warning
                 if (rule_name.rfind("agent_review.", 0) != 0) {
                     fprintf(stderr, "[governance] WARNING %s\n", rule_name.c_str());
@@ -4880,6 +4927,7 @@ void GovernanceEngine::scoreUnconsumedValidations() {
 }
 
 void GovernanceEngine::flushGroupedAdvisories() {
+    flushHeldLimitNotices();  // a run that ends before the history is read
     scoreUnconsumedValidations();
     // 1. Grouped duplicate call warnings
     if (!dup_call_summary_.empty()) {

@@ -17,8 +17,10 @@
 // 22): each partner holds one layer, and Landlock's 16-layer limit is only a
 // backstop, at which the block is refused (decision 20).
 //
-// Where confinement does not apply (audit, off, no engine) the block runs on
-// the calling thread, as before. Where it applies and Landlock is missing,
+// Where confinement does not apply (audit, off, or a process that never made
+// an engine current) the block runs on the calling thread, as before. A
+// calling thread with no engine of its own takes the run's (A281), as the
+// audit hook does for a thread a block starts (A85). Where it applies and Landlock is missing,
 // "auto" runs it on the calling thread (the audit hook alone; CONTRA-013 says
 // so at load) and "required" refuses it.
 //

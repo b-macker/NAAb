@@ -112,17 +112,34 @@ ANSI_RE = re.compile(rb"\x1b\[[0-9;]*[A-Za-z]")
 # units relied on such a line). tests/helpers/skip_tally.sh applies the same
 # rule; tests/self-audit/test_skip_tally.sh ST-04 checks they agree.
 ZERO_COUNT_RE = re.compile(rb"\b(SKIP|SKIPPED|UNMEASURABLE|XFAIL)\W{0,3}[:=] *0\b")
+# A line whose FIRST verdict word is PASS or FAIL reports that arm's verdict,
+# and a skip word later on it describes what the arm checked ("a dead
+# interpreter reads UNMEASURABLE", "every arm below is UNMEASURABLE") -- not a
+# skip. Counted as one, it excused a suite in the dead-interpreter gate and
+# called six allowlist entries stale (A284; 0 of the 21 such PASS lines in a
+# 501-unit gate run reported a skipped part, observed 2026-12-11). A suite that
+# skips part of an arm reports it on its own line (CX-11c, for example). A
+# counter that is not zero ("UNMEASURABLE=180") still counts wherever it sits.
+VERDICT_RE = re.compile(rb"\b(PASS|PASSED|FAIL|FAILED|SKIP|SKIPPED|UNMEASURABLE|XFAIL)\b")
+NONZERO_COUNT_RE = re.compile(rb"\b(SKIP|SKIPPED|UNMEASURABLE|XFAIL)\W{0,3}[:=] *[1-9]")
+VERDICT_WORDS = (b"PASS", b"PASSED", b"FAIL", b"FAILED")
 
 
 def count_skip_markers(body):
-    """Skip markers in a unit's output: colour stripped, zero counters ignored.
+    """Skip markers in a unit's output: colour stripped, zero counters ignored,
+    and a PASS or FAIL line's own words not counted (A284).
 
     The one definition every tool uses (parallel runner, dead-interpreter gate,
-    setting_drop.py), so they cannot disagree on what counts as a skip."""
+    setting_drop.py), so they cannot disagree on what counts as a skip;
+    tests/helpers/skip_tally.sh applies the same rule in awk."""
     n = 0
     for line in ANSI_RE.sub(b"", body).split(b"\n"):
-        if not ZERO_COUNT_RE.search(line):
-            n += len(SKIP_RE.findall(line))
+        if ZERO_COUNT_RE.search(line):
+            continue
+        first = VERDICT_RE.search(line)
+        if first and first.group(1) in VERDICT_WORDS and not NONZERO_COUNT_RE.search(line):
+            continue
+        n += len(SKIP_RE.findall(line))
     return n
 TOOLCHAIN_DIRS = {  # env var -> path under the real HOME
     "CARGO_HOME": ".cargo",

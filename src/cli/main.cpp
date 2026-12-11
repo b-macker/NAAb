@@ -1914,6 +1914,10 @@ int main(int argc, char** argv) {
             naab::governance::GovernanceEngine::allowRunHistory(true);
 
         naab::governance::GovernanceEngine shared_governance;
+        // Bundle 22 PR 4: the engine-limit notices the load raises wait for
+        // the run history, which says whether this project has seen them
+        // (flushHeldLimitNotices() below, and on every exit path).
+        if (!lint_only && contract_search.empty()) shared_governance.holdEngineLimitNotices(true);
         auto gov_abs_file = std::filesystem::absolute(filename);
         auto gov_script_dir = gov_abs_file.parent_path();
         bool gov_loaded = shared_governance.discoverAndLoad(gov_script_dir.string());
@@ -1933,6 +1937,7 @@ int main(int argc, char** argv) {
                 "Error: govern.json was found but could not be loaded\n\n"
                 "  Help:\n"
                 "  - Fix the configuration error above. Nothing was run.\n");
+            shared_governance.flushHeldLimitNotices();
             fflush(nullptr);
             naab::exitProcess(4);
         }
@@ -1968,6 +1973,7 @@ int main(int argc, char** argv) {
                         "  - Set the variable the setting names (for signing, to the path\n"
                         "    of the key file), or remove the setting from govern.json.\n",
                         names.c_str());
+                    shared_governance.flushHeldLimitNotices();
                     fflush(nullptr);
                     naab::exitProcess(4);
                 }
@@ -1984,6 +1990,7 @@ int main(int argc, char** argv) {
         if (!event_seed.empty() && gov_loaded &&
             !shared_governance.seedSequenceEvents(event_seed)) {
             fprintf(stderr, "Error: event history could not be read\n");
+            shared_governance.flushHeldLimitNotices();
             fflush(nullptr);
             naab::exitProcess(4);
         }
@@ -1991,6 +1998,7 @@ int main(int argc, char** argv) {
         // Run history (Bundle 20): what earlier runs refused, before compile.
         // Reads nothing unless it was allowed above and telemetry's chain is on.
         if (gov_loaded) shared_governance.loadRunHistory();
+        shared_governance.flushHeldLimitNotices();
 
         // naab-lang mcp's naab_guidance worker: everything above is the run's
         // own startup (the config and every refusal of it, the history the
