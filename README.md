@@ -310,7 +310,7 @@ naab-lang app.naab --agent-id analyzer --governance-dashboard   # and print the 
 
 **Connecting a client.** The server speaks MCP on stdio, and its project is the directory it starts in: discovery finds that directory's `govern.json`, as a run does. A client that takes the usual server entry starts it like this (adjust the path):
 
-```json
+```jsonc
 {
   "mcpServers": {
     "naab": {
@@ -323,7 +323,7 @@ naab-lang app.naab --agent-id analyzer --governance-dashboard   # and print the 
 
 ### REST API
 
-`naab-lang api [PORT]` (default 8080) serves the same governed execution over HTTP: `POST /api/v1/execute` (body `{"code": "..."}`) runs a program in a fresh worker under the `govern.json` beside the server, `POST /api/v1/check` checks code without running it, `GET /api/v1/blocks` and `GET /api/v1/blocks/search` list the block library, `GET /api/v1/stats` reports counts, and `GET /health` answers without a key. Keys go in `govern.json`, each with the endpoints it may use, and a client sends one as `Authorization: Bearer KEY` or `X-API-Key: KEY`:
+`naab-lang api [PORT]` (default 8080) serves the same governed execution over HTTP: `POST /api/v1/execute` (body `{"code": "..."}`) runs a program in a fresh worker under the `govern.json` of the directory the server runs in, `POST /api/v1/check` checks code without running it, `GET /api/v1/blocks` and `GET /api/v1/blocks/search` list the block library, `GET /api/v1/stats` reports counts, and `GET /health` answers without a key. Keys go in `govern.json`, each with the endpoints it may use, and a client sends one as `Authorization: Bearer KEY` or `X-API-Key: KEY`:
 
 ```json
 {"api": {"keys": [{"key": "...", "name": "ci", "scopes": ["check"]}],
@@ -371,7 +371,7 @@ A language runs only if `govern.json` allows it and its compiler or interpreter 
 
 | Command | For | Runs |
 |---|---|---|
-| `naab-gov lint` | anyone, before committing a `.naab` file | in CI: the Governance Check lints every module it does not run |
+| `naab-gov lint` | anyone, before committing a `.naab` file | in CI: the Governance Check lints each module a govern.json governs |
 | `naab-gov check` | a tool checking one block of code in one language | in the nightly measurement (`governance-measure.yml`) |
 | `naab-gov scan` | a reviewer scanning a directory for code-quality issues (SARIF) | by hand |
 | `naab-gov languages` | a tool that needs the language table (JSON) | in the test runner, to judge a missing toolchain |

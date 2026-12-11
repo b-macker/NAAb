@@ -10,10 +10,12 @@
 # empty OUT when no such file changed.
 #
 # Consumer: the reviewer and the review bot, who read the PR comment. Measured
-# before wiring (observed, master's last 59 merged PRs, 2026-12-11): 4 changed a
-# govern.json, 19 the template; on 5 of those 19 the report names settings a
-# mid-run reload would refuse as loosenings (#365 set limits.data.string_length
-# to 0 and switched requirements.error_handling off).
+# before wiring (observed, the last 60 PRs merged to master, 2026-12-11): 5
+# changed a govern.json, 19 the template; on 5 of those 19 the report names
+# settings a mid-run reload would refuse, 30 in all -- #365 set
+# limits.data.string_length to 0 and switched requirements.error_handling off.
+# It can over-alarm: keys removed on purpose because they enforced nothing
+# (148d87ae) read as loosenings too, so it is a report, never a gate.
 #
 # The template `extends` an example ./base-govern.json that is not in the
 # repository, so it does not load as written (exit 4 on all 38 versions,

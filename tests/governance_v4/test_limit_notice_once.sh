@@ -77,7 +77,7 @@ PROG='main {
 # run DIR N: run ok.naab in DIR, output in DIR/oN.txt, rc in DIR/rcN
 run() { (cd "$1" && "$NAAB" run ok.naab > "o$2.txt" 2>&1; echo $? > "rc$2"); }
 out() { cat "$1/o$2.txt"; }
-full15() { grep -A1 -F "$HEAD15" "$1/o$2.txt" | grep -q 'Governance warning'; }
+full15() { grep -q 'Governance warning' <<<"$(grep -A1 -F "$HEAD15" "$1/o$2.txt")"; }
 
 init_project() {
     mkdir -p "$1" && (cd "$1" && "$NAAB" init --governance-preset standard >/dev/null 2>&1)
@@ -144,7 +144,7 @@ else
     (cd "$R" && python3 "$LL_NOLL" "$NAAB" run ok.naab > o2.txt 2>&1; echo $? > rc2)
     run "$R" 3
     O2=$(out "$R" 2); O3=$(out "$R" 3)
-    if has "$(out "$R" 1)" "$FULL13" && grep -A1 -F '[governance] WARNING contradiction.CONTRA-013' "$R/o2.txt" | grep -q 'No operating-system confinement' \
+    if has "$(out "$R" 1)" "$FULL13" && grep -q 'No operating-system confinement' <<<"$(grep -A1 -F '[governance] WARNING contradiction.CONTRA-013' "$R/o2.txt")" \
        && has "$O3" "$LINE13" && ! has "$O3" "$FULL13"; then
         pass LN-03 "another text of the same rule is shown in full; the text seen before stays one line"
     else

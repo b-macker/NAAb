@@ -15,7 +15,9 @@
 #   RT-01  every command naab-gov --help lists has a row in the README's table
 #   RT-01c CONTROL: a command planted in a copy of the help is reported missing
 #   RT-02  every row names a command the help lists (no row for a gone command)
-#   RT-03  the README's MCP client entry is JSON that starts `naab-lang mcp`
+#   RT-03  the README's MCP client entry (a ```jsonc block: every ```json block is a
+#          govern.json for test_readme_claims.sh RC-04) is JSON that starts
+#          `naab-lang mcp`
 #   RT-04  the README's REST section names every path the server serves
 #          (enumerated from src/api/rest_api.cpp)
 #
@@ -77,7 +79,7 @@ fi
 entry=$(python3 -I -c '
 import json, re, sys
 t = open(sys.argv[1], encoding="utf-8").read()
-for block in re.findall(r"```json\n(.*?)```", t, re.S):
+for block in re.findall(r"```jsonc\n(.*?)```", t, re.S):
     if "mcpServers" in block:
         d = json.loads(block)["mcpServers"]["naab"]
         print(d["command"], " ".join(d["args"]))
