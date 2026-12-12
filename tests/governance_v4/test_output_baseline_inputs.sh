@@ -55,6 +55,11 @@
 #   OB-06o CONTROL: baselines off, the same path is an ordinary file
 #   OB-07  dict inputs: the same dict built in another key order checks
 #          against the same baseline (the key sorts dict keys)
+#   OB-08  a mismatch shows its values through contractShownValue(): a
+#          secret-shaped output is withheld under no_secrets (it was printed in
+#          full, into telemetry and the reports too)
+#   OB-08c CONTROL: an ordinary changed output is shown -- the probe reads the
+#          values at all
 #
 # Kill table (src/runtime/governance_reports.cpp / governance_engine.cpp, run
 # by hand):
@@ -65,6 +70,7 @@
 #   K5  protectOutputBaselinesFile() not called at load        -> OB-06, OB-06a
 #   K6  ... not called from setStartupBaselineFlags()          -> OB-06f
 #   K7  dict inputs keyed by their own text (unsorted)         -> OB-07
+#   K8  the mismatch shows its two values raw                  -> OB-08
 # Observed 2026-12-12: all seven killed.
 # ============================================================
 
@@ -114,7 +120,7 @@ n * n
 # OB-00 CONTROL
 proj OB-00 "" "$SQ"; run
 if ! ran || ! grep -q '^SQ=9$' <<<"$OUT"; then
-    for a in OB-00 OB-01 OB-01c OB-02 OB-02c OB-03 OB-04 OB-04c OB-05 OB-05c OB-06 OB-06a OB-06r OB-06f OB-06o OB-07; do
+    for a in OB-00 OB-01 OB-01c OB-02 OB-02c OB-03 OB-04 OB-04c OB-05 OB-05c OB-06 OB-06a OB-06r OB-06f OB-06o OB-07 OB-08 OB-08c; do
         skip "$a" "a <<python[n]>> block does not return its value here (rc=$RC)"
     done
     echo ""; echo "Results: 0 passed, 0 failed, $SKIP unmeasurable"; exit 0
@@ -236,6 +242,35 @@ dict_prog '{"zz": 4, "m": 5, "c": 3, "b": 2, "a": 1}' > "$D/p.naab"
 run --governance-check-baselines
 if [ "$rec_rc" -eq 0 ] && [ "$first" = 1 ] && ran; then pass OB-07 "a dict built in another key order checks against the same baseline"
 else fail OB-07 "expected one entry and a clean check (record rc=$rec_rc, check rc=$RC, entries=$first)" "$OUT"; fi
+
+# OB-08 / OB-08c: a mismatch's two values are shown as a contract clause shows
+# one (contractShownValue()): the message is recorded in telemetry and the
+# reports, so a secret-shaped output is withheld under no_secrets. Before, it
+# was printed in full. The value is assembled here from fragments and lives
+# only in this run's temp directory.
+VAL_PROG='main {
+    let r = <<python
+open("val.txt").read().strip()
+>>
+    print("VAL_LEN=" + string(len(r)))
+    print("END")
+}'
+proj OB-08 ', "baselines": {"enabled": true, "level": "hard"}, "code_quality": {"no_secrets": {"enabled": true}}' "$VAL_PROG"
+printf 'plain\n' > "$D/val.txt"
+run --governance-record-baselines; rec_rc=$RC
+printf 'other\n' > "$D/val.txt"
+run --governance-check-baselines
+if [ "$rec_rc" -eq 0 ] && [ "$RC" -eq 3 ] && grep -q "expected 'plain', got 'other'" <<<"$OUT"; then
+    pass OB-08c "CONTROL: an ordinary changed output is shown in the mismatch message"
+else fail OB-08c "expected the mismatch to show plain and other (record rc=$rec_rc, rc=$RC)" "$OUT"; fi
+TAIL16="QZZZZ""YYYYXXXXWWW"
+printf '%s%s%s\n' "AK" "IA" "$TAIL16" > "$D/val.txt"
+run --governance-check-baselines
+if [ "$RC" -eq 3 ] && grep -q "expected 'plain', got '<withheld" <<<"$OUT" && ! grep -q "$TAIL16" <<<"$OUT"; then
+    pass OB-08 "a secret-shaped output is withheld from the mismatch message"
+elif [ "$RC" -eq 3 ] && grep -q 'Baseline mismatch' <<<"$OUT"; then
+    fail OB-08 "the mismatch message shows the secret-shaped output" "$(grep -m1 'Baseline mismatch' <<<"$OUT" | sed "s/$TAIL16/<16 chars>/")"
+else fail OB-08 "expected a mismatch refusal (rc=$RC)" "$OUT"; fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $SKIP unmeasurable"
