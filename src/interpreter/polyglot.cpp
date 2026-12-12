@@ -2174,7 +2174,7 @@ std::string Interpreter::serializeValueForLanguage(NaabVal nval, const std::stri
     if (nval.isString()) {
         const auto& str = nval.asString();
 
-        // One quoting for every route (naab/polyglot_literal.h, A292): shell
+        // One quoting for every route (naab/polyglot_literal.h, A294): shell
         // single-quoted, the rest double-quoted with their interpolation escaped.
         return naab::poly::quoteString(str, language);
     }
@@ -2305,7 +2305,7 @@ std::string Interpreter::serializeValueForLanguage(NaabVal nval, const std::stri
         }
 
         // FIX-2: a dict key is a string literal too, so it is quoted by the one
-        // helper (A292: in Ruby and PHP it interpolated); the callers add the
+        // helper (A294: in Ruby and PHP it interpolated); the callers add the
         // quotes, so this returns the inside. Shell has no dict literal: its
         // keys keep the double-quoted form.
         auto escapeKey = [&language](const std::string& k) -> std::string {

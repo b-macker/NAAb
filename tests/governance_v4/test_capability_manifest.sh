@@ -128,6 +128,8 @@ sys.stdout.buffer.write((json.dumps(m, indent=2) + "\n").encode())' "$1" < "$D/p
 }
 go()  { OUT="$(cd "$D" && timeout 60 "$NAAB" run "${1:-p.naab}" 2>&1)"; RC=$?; }
 has() { grep -qF -- "$1" <<<"$OUT"; }
+# A288: the refusal's Rule line names the rule -- the whole line ("manifest files.write" before).
+has_line() { grep -qxF -- "$1" <<<"${OUT//$'\r'/}"; }
 # The manifest was accepted. Every narrowing refusal needs this beside its own
 # message: a run refused at the signature also exits 3 with nothing written.
 # With every manifest left unsigned (K21), MF-06, MF-07p and MF-08 read PASS on
@@ -283,7 +285,7 @@ P_AB='main {
     print("WROTE_BOTH")
 }'
 mk mf07 "$BASE" "$P_AB"; infer; edit 'm["files"]["write"].remove("out/b.txt")'; sign; go
-if [ "$RC" -eq 3 ] && applied && has "File not in this program's capability manifest" && [ -f "$D/out/a.txt" ] && [ ! -f "$D/out/b.txt" ]; then
+if [ "$RC" -eq 3 ] && applied && has "File not in this program's capability manifest" && has_line "  Rule: manifest.files.write" && [ -f "$D/out/a.txt" ] && [ ! -f "$D/out/b.txt" ]; then
     ok "MF-07" "a write the manifest lists runs; one it does not is refused (exit 3)"
 else bad "MF-07" "files.write must admit out/a.txt and refuse out/b.txt (rc=$RC)" "$OUT"; fi
 
@@ -391,7 +393,7 @@ else
         ok "MF-10c" "a listed agent is created and its send reaches the provider (control)"
     else bad "MF-10c" "control: the inferred manifest must let the agent run (rc=$RC reqs=$REQS)" "$OUT"; fi
     agent_arm mf10 'm["agents"] = ["other"]'
-    if [ "$RC" -eq 3 ] && applied && has "Agent not in this program's capability manifest" && ! has "CREATED" && [ "$REQS" -eq 0 ]; then
+    if [ "$RC" -eq 3 ] && applied && has "Agent not in this program's capability manifest" && has_line "  Rule: manifest.agents" && ! has "CREATED" && [ "$REQS" -eq 0 ]; then
         ok "MF-10" "agent.create of an agent the manifest does not list is refused"
     else bad "MF-10" "an unlisted agent must be refused (rc=$RC reqs=$REQS)" "$OUT"; fi
     agent_arm mf10s 'm["actions"].remove("AGENT_SEND")'
@@ -401,11 +403,11 @@ else
 fi
 
 mk mf11 "$BASE" "$P_W"; infer; sign; printf '// changed\n' >> "$D/lib.naab"; go
-if [ "$RC" -eq 3 ] && applied && has "Module text is not the text the capability manifest approved" && [ ! -f "$D/out/a.txt" ]; then
+if [ "$RC" -eq 3 ] && applied && has "Module text is not the text the capability manifest approved" && has_line "  Rule: manifest.modules" && [ ! -f "$D/out/a.txt" ]; then
     ok "MF-11" "a module changed after approval is refused at import"
 else bad "MF-11" "a changed module must be refused (rc=$RC)" "$OUT"; fi
 mk mf11b "$BASE" "$P_W"; infer; edit 'm["modules"] = {}'; sign; go
-if [ "$RC" -eq 3 ] && applied && has "Module not in this program's capability manifest" && [ ! -f "$D/out/a.txt" ]; then
+if [ "$RC" -eq 3 ] && applied && has "Module not in this program's capability manifest" && has_line "  Rule: manifest.modules" && [ ! -f "$D/out/a.txt" ]; then
     ok "MF-11b" "a module the manifest does not list is refused at import"
 else bad "MF-11b" "an unlisted module must be refused (rc=$RC)" "$OUT"; fi
 

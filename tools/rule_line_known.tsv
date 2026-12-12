@@ -1,0 +1,3 @@
+# formatError() rule arguments tools/rule_line_check.py cannot resolve, each traced by hand.
+# FILE<TAB>ARGUMENT<TAB>WHY IT PRINTS A RULE NAME
+src/runtime/governance_checks.cpp	list.rule	AppliedAllowlist.rule is set by the two push_back calls above the loop: "restrictions.imports.allowed." + a language key, or fmt::format("languages.per_language.{}.imports.allowed", language) -- key paths (traced 2026-12-12).

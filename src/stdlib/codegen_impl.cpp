@@ -437,7 +437,7 @@ interpreter::NaabVal CodegenModule::call(
                 // Quote strings for injection into code
                 if (val.isString()) {
                     // One quoting for every route (naab/polyglot_literal.h,
-                    // A292): Ruby's "#{...}" and PHP's "$..." are escaped.
+                    // A294): Ruby's "#{...}" and PHP's "$..." are escaped.
                     serialized = naab::poly::quoteString(val.asString(), language);
                 } else if (val.isBool()) {
                     if (language == "python") {

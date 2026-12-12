@@ -554,7 +554,7 @@ static std::string serializeForLanguage(const interpreter::NaabVal& nval, const 
         return std::string(buf);
     }
     if (nval.isString()) {
-        // One quoting for every route (naab/polyglot_literal.h, A292).
+        // One quoting for every route (naab/polyglot_literal.h, A294).
         return naab::poly::quoteString(nval.asString(), language);
     }
     if (nval.isBool()) {
@@ -585,7 +585,7 @@ static std::string serializeForLanguage(const interpreter::NaabVal& nval, const 
         for (const auto& [key, val] : dict) {
             if (!first) result += ", ";
             first = false;
-            // A key is a string literal too (A292); PHP and Ruby pair with "=>".
+            // A key is a string literal too (A294); PHP and Ruby pair with "=>".
             const std::string k = naab::poly::quoteString(key, language);
             if (language == "ruby" || language == "php")
                 result += k + " => " + serializeForLanguage(val, language, depth + 1);

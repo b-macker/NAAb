@@ -3563,7 +3563,7 @@ fi
 
 ENGTHEME_SCRIPT="tests/governance_v4/test_engine_theme.sh"
 if [ -f "$ENGTHEME_SCRIPT" ]; then
-    # The engine theme (A8, A128, A198, A265, A292): call_depth at the VM's
+    # The engine theme (A8, A128, A198, A265, A294): call_depth at the VM's
     # ceiling, bound strings as text in Ruby and PHP, contract record names, a
     # held pipeline reply; kill table of 7 mutants in its header.
     if run_shell_test "$ENGTHEME_SCRIPT" 2>&1; then

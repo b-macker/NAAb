@@ -11,7 +11,7 @@
 // (a web response, a model's reply) bound into such a block ran as code
 // (observed on master aa7330b4: "x#{6*7}y" arrived in Ruby as "x42y" on both
 // engines, and "[{$c('hi')}]" with c = "strtoupper" arrived in PHP as "[HI]" on
-// the tree-walker -- the bound text called a function; A292). Julia's "$(...)"
+// the tree-walker -- the bound text called a function; A294). Julia's "$(...)"
 // is the same rule by the language's definition (traced; no julia here).
 #include <string>
 

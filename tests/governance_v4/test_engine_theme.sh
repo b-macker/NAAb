@@ -2,20 +2,20 @@
 # ============================================================
 # The engine theme: defects on the default engine (the VM)
 # ============================================================
-# Records: docs/open-investigations.md (A8, A128, A198, A265, A292).
+# Records: docs/open-investigations.md (A8, A128, A198, A265, A294).
 #
 #   EN-01  A8    limits.call_depth above the VM's 1024 frames is applied at the
 #                engine's ceiling: a 1500-deep call is a HARD refusal (exit 3)
 #                a NAAb try cannot catch; it was a catchable "Stack overflow"
 #                and the run went on. EN-01c a 500-deep call under the same
 #                limit runs; EN-01d a limit below the ceiling refuses as before
-#   EN-02  A292  a bound string holding Ruby interpolation (#{...}) reaches the
+#   EN-02  A294  a bound string holding Ruby interpolation (#{...}) reaches the
 #                block as text, on the VM and the tree-walker; EN-02c a plain
 #                string binds (needs ruby)
-#   EN-03  A292  a bound string holding PHP interpolation ({$...}) reaches the
+#   EN-03  A294  a bound string holding PHP interpolation ({$...}) reaches the
 #                block as text on both engines; A128: the VM's PHP binding runs
 #                at all (it was a parse error) (needs php)
-#   EN-04  A292  codegen.run_with_args quotes the same way (needs ruby)
+#   EN-04  A294  codegen.run_with_args quotes the same way (needs ruby)
 #   EN-05  A198  a must_produce refusal names the function's declaration line
 #                and file (it was line 0, file ''); a behavioural contract's
 #                pass is recorded under the part that ran (must_call), not
@@ -103,7 +103,7 @@ if [ "$RC" = 3 ] && grep -q 'limits.call_depth' <<<"$OUT" && ! grep -q CAUGHT <<
     pass EN-01d "a limit below the ceiling refuses as before"
 else fail EN-01d "CONTROL: call_depth 100 did not refuse a 500-deep call" "rc=$RC ${OUT:0:200}"; fi
 
-echo "=== A292 / A128: a bound string is text in the block ==="
+echo "=== A294 / A128: a bound string is text in the block ==="
 have() { command -v "$1" >/dev/null 2>&1; }
 # Each block's value is printed by NAAb; the bound text must come back unchanged.
 if have ruby; then
@@ -125,14 +125,14 @@ EOF
     if grep -q '|plain$' <<<"$vm_out" && grep -q '|plain$' <<<"$tw_out"; then
         pass EN-02c "a plain string binds on both engines"
         if grep -q '^RUBY=x#{6\*7}y|' <<<"$vm_out" && grep -q '^RUBY=x#{6\*7}y|' <<<"$tw_out"; then
-            pass EN-02 "Ruby interpolation in a bound string stays text on both engines (A292)"
+            pass EN-02 "Ruby interpolation in a bound string stays text on both engines (A294)"
         else fail EN-02 "a bound string was interpolated by Ruby" "vm=$(grep RUBY <<<"$vm_out") tw=$(grep RUBY <<<"$tw_out")"; fi
     else fail EN-02c "CONTROL: a plain string did not bind" "vm=${vm_out:0:200} tw=${tw_out:0:200}"; fi
     printf 'use codegen\nmain {\n  let r = codegen.run_with_args("ruby", "puts s", {"s": "x#{6*7}y"})\n  print("CG=" + string(r))\n}\n' > "$D/cg.naab"
     printf '{"version":"3.0","mode":"audit","security":{"sandbox_level":"elevated"},"codegen":{"enabled":true,"allowed_languages":["ruby"]}}\n' > "$D/govern.json"
     run "$D" vm cg.naab
     if grep -q 'x#{6\*7}y' <<<"$OUT"; then
-        pass EN-04 "codegen.run_with_args binds the string as text (A292)"
+        pass EN-04 "codegen.run_with_args binds the string as text (A294)"
     elif grep -q 'x42y' <<<"$OUT"; then
         fail EN-04 "codegen.run_with_args let Ruby interpolate a bound string" "$(grep -m1 CG <<<"$OUT")"
     else unm EN-04 "codegen did not run ruby here: ${OUT:0:200}"; fi
@@ -161,7 +161,7 @@ EOF
     # only this block shows where they were put; mutant K4).
     if grep -qF "PHP=[{\$c('hi')}]" <<<"$vm_out" && grep -qF "PHP=[{\$c('hi')}]" <<<"$tw_out" \
        && grep -qF "PHPTAG=T:[{\$c('hi')}]" <<<"$vm_out" && grep -qF "PHPTAG=T:[{\$c('hi')}]" <<<"$tw_out"; then
-        pass EN-03 "PHP interpolation in a bound string stays text on both engines, with and without an opener, and the VM's PHP binding runs (A292, A128)"
+        pass EN-03 "PHP interpolation in a bound string stays text on both engines, with and without an opener, and the VM's PHP binding runs (A294, A128)"
     else fail EN-03 "a bound PHP string was evaluated, or the binding failed" "vm=$(grep -E 'PHP=|PHPTAG=|Parse error' <<<"$vm_out" | head -3) tw=$(grep -E 'PHP=|PHPTAG=' <<<"$tw_out")"; fi
 else unm EN-03 "no php"; fi
 
