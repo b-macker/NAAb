@@ -229,6 +229,8 @@ audit.log_events.checks_failed
 audit.log_events.checks_passed
 audit.provenance.record_decisions
 audit.provenance.record_proof_objects
+code_quality.no_secrets.entropy_check.min_length
+code_quality.no_secrets.entropy_check.threshold
 context_drift.thresholds.claim_accuracy_min
 limits.data.input_size
 limits.execution.total_executions

@@ -1120,6 +1120,105 @@ static void checkRestrictionTypes(const nlohmann::json& j) {
         };
     walk(j, {std::string()}, "", false);
 
+    // Contracts (A287). contracts.functions is keyed by the program's function
+    // names, so the walk above judges nothing inside it, and the contracts
+    // parser reads each clause with one type test and drops anything else:
+    // `"must_call": "helper"`, `"return_not_null": "true"` and
+    // `must_derive_from` written as a list each loaded as no check, and the
+    // program ran (observed). requires/ensures already refuse a value they
+    // cannot read (Bundle 11); every other clause now does too. A key the
+    // parser does not read at all is the unknown-key warning's, not this.
+    if (j.contains("contracts")) {
+        const auto& ct = j["contracts"];
+        if (!ct.is_object()) refuse("contracts", "an object", ct);
+        boolean(ct, "contracts", "validate_inputs");
+        if (ct.contains("functions") && !ct["functions"].is_object())
+            refuse("contracts.functions", "an object keyed by function name", ct["functions"]);
+        if (ct.contains("functions") && ct["functions"].is_object()) {
+            for (const auto& [fn, c] : ct["functions"].items()) {
+                if (isConfigAnnotationKey(fn)) continue;   // _comment and the like
+                const std::string b = "contracts.functions." + fn;
+                if (!c.is_object()) refuse(b, "an object of contract clauses", c);
+                auto has = [&](const char* k) { return c.contains(k); };
+                auto want = [&](const char* k, bool ok, const std::string& what) {
+                    if (has(k) && !ok) refuse(b + "." + k, what, c[k]);
+                };
+                auto isInt = [&](const char* k) { return c[k].is_number_integer(); };
+                auto objList = [&](const char* k) {
+                    if (!has(k)) return;
+                    if (!c[k].is_array()) refuse(b + "." + k, "a list of objects", c[k]);
+                    for (const auto& e : c[k])
+                        if (!e.is_object()) refuse(b + "." + k, "a list of objects (an entry is not an object)", e);
+                };
+                if (has("level") && !c["level"].is_string()) refuse(b + ".level", "a level name", c["level"]);
+                for (const char* k : {"return_type", "return_matches"})
+                    want(k, has(k) && c[k].is_string(), "a string");
+                for (const char* k : {"return_min", "return_max"})
+                    want(k, has(k) && c[k].is_number(), "a number");
+                for (const char* k : {"return_non_empty", "return_keys_non_null", "return_keys_non_empty",
+                                      "return_not_null"})
+                    boolean(c, b, k);
+                for (const char* k : {"return_length_min", "return_length_max", "min_arity", "max_arity"})
+                    want(k, has(k) && isInt(k), "a whole number");
+                if (has("return_range")) {
+                    const auto& r = c["return_range"];
+                    if (!r.is_array() || r.size() != 2 || !r[0].is_number() || !r[1].is_number())
+                        refuse(b + ".return_range", "a list of two numbers [min, max]", r);
+                }
+                want("return_one_of", has("return_one_of") && c["return_one_of"].is_array(), "a list of values");
+                for (const char* k : {"return_keys", "params", "must_call", "must_contain", "must_satisfy"})
+                    strList(c, b, k, true);
+                want("must_satisfy_args", has("must_satisfy_args") && c["must_satisfy_args"].is_array(),
+                     "a list of values");
+                if (has("arity")) {
+                    const auto& a = c["arity"];
+                    if (!a.is_object()) refuse(b + ".arity", "an object {\"min\": N, \"max\": N}", a);
+                    for (const char* k : {"min", "max"})
+                        if (a.contains(k) && !a[k].is_number_integer())
+                            refuse(b + ".arity." + k, "a whole number", a[k]);
+                }
+                if (has("must_derive_from")) {
+                    const auto& d = c["must_derive_from"];
+                    if (!d.is_object())
+                        refuse(b + ".must_derive_from",
+                               "an object keyed by return key ({\"out\": [\"a\", \"b\"]})", d);
+                    for (const auto& [rk, ps] : d.items())
+                        if (!isConfigAnnotationKey(rk)) strList(d, b + ".must_derive_from", rk.c_str(), true);
+                }
+                objList("must_produce");
+                for (const auto& tc : c.value("must_produce", nlohmann::json::array()))
+                    if (tc.contains("args") && !tc["args"].is_array())
+                        refuse(b + ".must_produce[].args", "a list of arguments", tc["args"]);
+                objList("must_vary");
+                for (const auto& mv : c.value("must_vary", nlohmann::json::array())) {
+                    for (const char* k : {"key", "across"})
+                        if (mv.contains(k) && !mv[k].is_string())
+                            refuse(b + ".must_vary[]." + k, "a string", mv[k]);
+                    if (mv.contains("fixtures") && !mv["fixtures"].is_array())
+                        refuse(b + ".must_vary[].fixtures", "a list of values", mv["fixtures"]);
+                }
+                objList("must_differentiate");
+                for (const auto& md : c.value("must_differentiate", nlohmann::json::array()))
+                    if (md.contains("key") && !md["key"].is_string())
+                        refuse(b + ".must_differentiate[].key", "a string", md["key"]);
+                objList("must_handle_case");
+                for (const auto& mh : c.value("must_handle_case", nlohmann::json::array())) {
+                    if (mh.contains("inputs") && !mh["inputs"].is_array())
+                        refuse(b + ".must_handle_case[].inputs", "a list of values", mh["inputs"]);
+                    // checkMustHandleCase() acts on "consistent" and
+                    // "different" only; any other value, or none, made a case
+                    // that checked nothing.
+                    const bool ok_expect = mh.contains("expect") && mh["expect"].is_string() &&
+                        (mh["expect"].get<std::string>() == "consistent" ||
+                         mh["expect"].get<std::string>() == "different");
+                    if (!ok_expect)
+                        refuse(b + ".must_handle_case[].expect", "\"consistent\" or \"different\"",
+                               mh.contains("expect") ? mh["expect"] : nlohmann::json());
+                }
+            }
+        }
+    }
+
     // The api section (A233, Bundle 19 PR 6). Its parser drops a value of the
     // wrong type, and each drop loosens `naab-lang api`: a key that is not a
     // string is no authentication, a TLS path that is not a string is plain
@@ -1260,6 +1359,13 @@ static const NoEffectSetting kNoEffectSettings[] = {
     {"code_quality.no_apologetic_language.custom_patterns", kUseCustomRules, kAskNonEmpty, false},
     {"code_quality.no_secrets.entropy_check.enabled",
      " No check measures a string's entropy.", kAskTrue, false},
+    // A227: the two keys the parser does read (into a struct nothing
+    // consults). The object's presence also sets entropy_check.enabled, so a
+    // config that writes only a threshold looked like it turned detection on.
+    {"code_quality.no_secrets.entropy_check.threshold",
+     " No check measures a string's entropy.", kAskPresent, true},
+    {"code_quality.no_secrets.entropy_check.min_length",
+     " No check measures a string's entropy.", kAskPresent, true},
     {"custom_rules.[].multiline",
      " A rule's pattern is matched against the whole block, so ^ is the block's start; (?:^|\\n) matches at a line start.",
      kAskTrue, false},

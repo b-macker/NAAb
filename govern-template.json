@@ -306,10 +306,6 @@
       "enabled": true,
       "level": "hard",
       "rationale": "OWASP A07:2021 — hardcoded secrets are a critical risk. Hard block prevents any secret from reaching production.",
-      "entropy_check": {
-        "threshold": 4.5,
-        "min_length": 20
-      },
       "suspicious_variable_names": {
         "enabled": true,
         "names": ["password", "secret", "api_key", "token", "private_key"]

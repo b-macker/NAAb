@@ -121,6 +121,8 @@ expect_reported NK-04 '"agents": { "worker": { "provider": "gemini", "model": "m
     agents.worker.timeout_seconds "agents.<name>.timeout_seconds is reported (agents read timeout)"
 
 # --- NK-05: what the loader does read stays silent --------------------------
+# The must_handle_case case's "expect" is "consistent": it was 2, a value the
+# check never acts on, which A287's type check now refuses (2026-12-12).
 out="$(run "{ $BASE,
   \"api\": { \"keys\": [ { \"name\": \"a\", \"key\": \"k\", \"scopes\": [\"execute\"] } ] },
   \"telemetry\": { \"webhook_url\": \"https://example.invalid/h\" },
@@ -128,7 +130,7 @@ out="$(run "{ $BASE,
   \"agents\": { \"worker\": { \"provider\": \"gemini\", \"model\": \"m\", \"timeout\": 5,
                               \"rationale\": \"why\", \"_note\": \"annotation\" } },
   \"contracts\": { \"functions\": { \"f\": { \"must_handle_case\": [
-      { \"inputs\": [ { \"any_field\": 1 } ], \"expect\": 2 } ] } } } }")"
+      { \"inputs\": [ { \"any_field\": 1 } ], \"expect\": \"consistent\" } ] } } } }")"
 case "$out" in
     *PROGRAM_RAN*) case "$out" in
         *"$NOT_READ"*) bad NK-05 "a key the loader reads was reported" "$(printf '%s' "$out" | grep "$NOT_READ" | head -2)" ;;

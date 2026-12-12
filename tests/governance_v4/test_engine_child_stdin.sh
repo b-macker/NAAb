@@ -34,9 +34,11 @@
 #          made, and the command prints that prerequisites were not run
 #   ES-06  `naab-lang --attest` runs them exactly once and reports the result
 #          (it ran each twice: at the load, then again to print)
-#   ES-07  pinned, not decided: `naab-gov lint` on a program with a violation
-#          fires an on_violation hook (enforce() fires hooks; lint compiles the
-#          program) -- recorded as A126 for the owner
+#   ES-07  decided (A126, 2026-12-12, under the owner's delegation): a hook
+#          runs only where a program runs, as prerequisites do. `naab-gov lint`
+#          and `naab-lang run --lint-only` (what naab-lsp runs) on a program
+#          with a violation fire no on_violation hook and say so once; ES-07c
+#          CONTROL: `naab-lang run` on the same program fires it
 #
 # Red first (observed 2026-11-06, 01fb3552): ES-01 and ES-02 fail (the file
 # holds PIPED_INPUT, the program read an empty line); every ES-05 command
@@ -49,6 +51,8 @@
 #   M58 `naab-lang run` does not allow them            -> ES-01, ES-04
 #   M59 `--attest` does not allow them                 -> ES-06
 #   M65 `--attest` runs them again to print            -> ES-06 (runs=2)
+#   M66 fireHook not gated on prerequisitesAllowed()   -> ES-07 (observed
+#       2026-12-12: lint and --lint-only fire the hook again)
 # The first run of M58/M59 also read ES-05 red: the harness had rebuilt only
 # naab-lang, so naab-gov still carried M57. It now rebuilds both (one sample
 # each; traced, the rerun with a fresh naab-gov showed none).
@@ -210,20 +214,35 @@ else
     bad ES-06 "naab-lang --attest should run the prerequisite once and report it (runs=$(runs), rc=$RC)" "$OUT"
 fi
 
-# --- ES-07: pinned observation, A126 -----------------------------------------
+# --- ES-07: hooks run only where a program runs (A126) -------------------------
 E="$W/d7"
 cfg "$E" ',
   "code_quality": { "no_placeholders": { "enabled": true, "level": "hard" } },
   "hooks": { "on_violation": { "command": "/usr/bin/env", "args": ["touch", "'"$W"'/d7/HOOK_FIRED"], "timeout": 5 } }'
 printf 'fn f() -> int {\n    // TODO: finish this\n    return 1\n}\nmain {\n    print(f())\n}\n' > "$E/p.naab"
 rm -f "$E/HOOK_FIRED"
-OUT=$(cd "$E" && timeout 60 "$GOV" lint p.naab </dev/null 2>&1); RC=$?
-if [ -e "$E/HOOK_FIRED" ]; then
-    ok ES-07 "pinned (A126, undecided): naab-gov lint fires an on_violation hook (rc=$RC)"
-elif ! grep -qi 'placeholder\|TODO' <<<"$OUT"; then
-    skip ES-07 "the lint reported no violation, so the hook had nothing to fire on (rc=$RC)"
+OUT=$(cd "$E" && timeout 60 "$NAAB" p.naab </dev/null 2>&1); RC=$?
+if [ "$RC" = 3 ] && [ -e "$E/HOOK_FIRED" ]; then
+    ok ES-07c "CONTROL: naab-lang run on the program fires its on_violation hook (rc=$RC)"
+    CTL_OK=1
 else
-    bad ES-07 "pinned: naab-gov lint was observed to fire the on_violation hook; it no longer does -- update A126 (rc=$RC)" "$OUT"
+    bad ES-07c "naab-lang run did not fire the hook -- ES-07 would measure nothing (rc=$RC)" "$OUT"
+    CTL_OK=0
+fi
+lint_fired=""; lint_note=1; lint_found=1
+for cmd in "$GOV lint p.naab" "$NAAB run --lint-only p.naab"; do
+    rm -f "$E/HOOK_FIRED"
+    OUT=$(cd "$E" && timeout 60 $cmd </dev/null 2>&1)
+    [ -e "$E/HOOK_FIRED" ] && lint_fired="$lint_fired [$cmd]"
+    grep -q 'a governance hook was not run' <<<"$OUT" || lint_note=0
+    grep -qi 'placeholder\|TODO' <<<"$OUT" || lint_found=0
+done
+if [ "$CTL_OK" = 1 ] && [ -z "$lint_fired" ] && [ "$lint_note" = 1 ] && [ "$lint_found" = 1 ]; then
+    ok ES-07 "naab-gov lint and run --lint-only find the violation, fire no hook, and say so"
+elif [ "$lint_found" = 0 ]; then
+    skip ES-07 "a lint reported no violation, so the hook had nothing to fire on"
+else
+    bad ES-07 "a static review fired the operator's hook, or did not say it was not run" "fired:$lint_fired note=$lint_note"
 fi
 
 echo ""

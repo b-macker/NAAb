@@ -751,10 +751,8 @@ std::string naab::cli::generateGovernJson(const GovernanceInitConfig& config) {
         root["code_quality"]["no_secrets"] = {
             {"enabled", true},
             {"level", fixedLevel(s, "advisory", "hard", "hard", "hard")},
-            {"entropy_check", {
-                {"threshold", 4.5},
-                {"min_length", 20}
-            }},
+            // entropy_check is not written: no check measures a string's
+            // entropy, and its two keys are warned at load (A227).
             {"suspicious_variable_names", {
                 {"enabled", true},
                 {"names", json::array({"password", "secret", "api_key", "token", "private_key"})}
