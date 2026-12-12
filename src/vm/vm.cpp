@@ -147,19 +147,26 @@ struct CallbackArgTaintScope {
     CallbackArgTaintScope& operator=(const CallbackArgTaintScope&) = delete;
 };
 
-// One copy for both engines: include/naab/bsd_stdlib_call.h (B11).
+// The classification is shared with the tree-walker:
+// include/naab/bsd_stdlib_call.h (B11).
 bool bsdEnabled(governance::GovernanceEngine* gov) {
     return governance::bsdStdlibEnabled(gov);
 }
 std::string bsdPreCheck(governance::GovernanceEngine* gov, const std::string& mod,
                         const std::string& method, const std::string& first_arg,
                         const std::string& file, int line) {
-    return governance::bsdStdlibPreCheck(gov, mod, method, first_arg, file, line);
+    if (!governance::bsdStdlibEnabled(gov)) return "";
+    auto ev = governance::bsdStdlibPreCheckEvent(mod, method, first_arg);
+    if (!ev) return "";
+    return gov->checkPreExecution(ev->type, ev->detail, file, line);
 }
 void bsdRecord(governance::GovernanceEngine* gov, const std::string& mod,
                const std::string& method, const std::string& first_arg,
                const std::string& file, int line) {
-    governance::bsdStdlibRecord(gov, mod, method, first_arg, file, line);
+    if (!governance::bsdStdlibEnabled(gov)) return;
+    auto ev = governance::bsdStdlibRecordEvent(mod, method, first_arg);
+    if (!ev) return;
+    gov->emitEvent(ev->type, ev->detail, file, line);
 }
 
 // A value foreign code returned, through checkForeignResult(): the output cap

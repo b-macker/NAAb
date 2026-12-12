@@ -1407,14 +1407,11 @@ void Interpreter::visit(ast::CallExpr& node) {
                         // the end skips them: under audit a check records and
                         // returns "", so a second check of the same pair
                         // recorded the same violation twice.
+                        // Each check is made here, under its own guard, so
+                        // the pre-dispatch enumeration
+                        // (tools/codemap/predispatch_checks.txt) credits it
+                        // to its route.
                         std::set<std::pair<std::string, size_t>> taint_judged;
-                        auto judgeTaint = [&](size_t ai, const std::string& sink) {
-                            taint_judged.insert({sink, ai});
-                            std::string terr = checkExpressionTaintedSink(
-                                node.getArgs()[ai].get(), sink,
-                                current_file_, node.getLocation().line);
-                            if (!terr.empty()) throw std::runtime_error(terr);
-                        };
                         // Rate limiting for stdlib calls
                         {
                             std::string rate_err = governance_->checkStdlibRate();
@@ -1433,11 +1430,23 @@ void Interpreter::visit(ast::CallExpr& node) {
                             if (!err.empty()) throw std::runtime_error(err);
 
                             // BUG-F+R: Taint sink check on URL argument (SSRF prevention)
-                            if (!node.getArgs().empty()) judgeTaint(0, "http." + func_name);
+                            if (!node.getArgs().empty()) {
+                                taint_judged.insert({"http." + func_name, 0});
+                                std::string terr = checkExpressionTaintedSink(
+                                    node.getArgs()[0].get(), "http." + func_name,
+                                    current_file_, node.getLocation().line);
+                                if (!terr.empty()) throw std::runtime_error(terr);
+                            }
                         }
                         // BUG-G+R: Taint sink check for env.set_var (prevent tainted data escaping to env)
                         if (module_alias == "env" && func_name == "set_var") {
-                            if (node.getArgs().size() >= 2) judgeTaint(1, "env.set_var");
+                            if (node.getArgs().size() >= 2) {
+                                taint_judged.insert({"env.set_var", 1});
+                                std::string terr = checkExpressionTaintedSink(
+                                    node.getArgs()[1].get(), "env.set_var",
+                                    current_file_, node.getLocation().line);
+                                if (!terr.empty()) throw std::runtime_error(terr);
+                            }
                         }
                         // Filesystem check for file module
                         std::string fs_mode =
@@ -1471,8 +1480,13 @@ void Interpreter::visit(ast::CallExpr& node) {
 
                             // BUG-R: Taint tracking — check if write args contain tainted data (expression-level)
                             if (func_name == "write" || func_name == "append") {
-                                for (size_t ai = 0; ai < node.getArgs().size(); ++ai)
-                                    judgeTaint(ai, "file." + func_name);
+                                for (size_t ai = 0; ai < node.getArgs().size(); ++ai) {
+                                    taint_judged.insert({"file." + func_name, ai});
+                                    std::string terr = checkExpressionTaintedSink(
+                                        node.getArgs()[ai].get(), "file." + func_name,
+                                        current_file_, node.getLocation().line);
+                                    if (!terr.empty()) throw std::runtime_error(terr);
+                                }
                             }
                         }
 
@@ -1492,7 +1506,13 @@ void Interpreter::visit(ast::CallExpr& node) {
 
                             // env.delete_var governance (not covered by the env.set_var block)
                             if (module_alias == "env" && func_name == "delete_var") {
-                                if (!node.getArgs().empty()) judgeTaint(0, "env.delete_var");
+                                if (!node.getArgs().empty()) {
+                                    taint_judged.insert({"env.delete_var", 0});
+                                    std::string terr = checkExpressionTaintedSink(
+                                        node.getArgs()[0].get(), "env.delete_var",
+                                        current_file_, node.getLocation().line);
+                                    if (!terr.empty()) throw std::runtime_error(terr);
+                                }
                             }
 
                             // Generic taint sink check: ALL args for ALL modules.
@@ -1524,12 +1544,14 @@ void Interpreter::visit(ast::CallExpr& node) {
                     std::string bsd_first_arg;
                     if (bsd_on) {
                         if (!args.empty()) bsd_first_arg = args[0].toString();
-                        std::string block_msg = governance::bsdStdlibPreCheck(
-                            governance_.get(), module_alias, func_name, bsd_first_arg,
-                            current_file_, node.getLocation().line);
-                        if (!block_msg.empty()) {
-                            governance_->endPreExecutionScope();
-                            throw std::runtime_error(block_msg);
+                        if (auto ev = governance::bsdStdlibPreCheckEvent(
+                                module_alias, func_name, bsd_first_arg)) {
+                            std::string block_msg = governance_->checkPreExecution(
+                                ev->type, ev->detail, current_file_, node.getLocation().line);
+                            if (!block_msg.empty()) {
+                                governance_->endPreExecutionScope();
+                                throw std::runtime_error(block_msg);
+                            }
                         }
                     }
 
@@ -1544,8 +1566,11 @@ void Interpreter::visit(ast::CallExpr& node) {
                         throw;
                     }
                     if (bsd_on) {
-                        governance::bsdStdlibRecord(governance_.get(), module_alias, func_name,
-                            bsd_first_arg, current_file_, node.getLocation().line);
+                        if (auto ev = governance::bsdStdlibRecordEvent(
+                                module_alias, func_name, bsd_first_arg)) {
+                            governance_->emitEvent(ev->type, ev->detail,
+                                current_file_, node.getLocation().line);
+                        }
                         governance_->endPreExecutionScope();
                     }
                     const bool callback_taint = callback_returned_tainted_;

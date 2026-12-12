@@ -10,12 +10,14 @@
 // never fire there, config_tampering -- the one HARD built-in -- among them
 // (B11, F22).
 //
-// The caller ends the pre-execution scope (GovernanceEngine::
+// This header classifies only; each engine calls checkPreExecution() and
+// emitEvent() itself, and ends the pre-execution scope (GovernanceEngine::
 // endPreExecutionScope()) once the call has returned or thrown.
 
 #include "naab/bsd_stdlib_events.h"
 #include "naab/governance.h"
 
+#include <optional>
 #include <string>
 
 namespace naab {
@@ -25,27 +27,31 @@ inline bool bsdStdlibEnabled(GovernanceEngine* gov) {
     return gov && gov->isActive() && gov->getRules().behavioral_sequences.enabled;
 }
 
-// The refusal message (a blocking refusal throws from enforce() first), or ""
-// when the call may run.
-inline std::string bsdStdlibPreCheck(GovernanceEngine* gov, const std::string& mod,
-                                     const std::string& method, const std::string& first_arg,
-                                     const std::string& file, int line) {
-    if (!bsdStdlibEnabled(gov)) return "";
+// One stdlib call's event: its type and detail.
+struct StdlibBsdEvent {
+    RuntimeEventType type;
+    std::string detail;
+};
+
+// The event a call is checked as BEFORE it runs (checkPreExecution), if any.
+// The caller makes the engine call in its own file, so the pre-dispatch
+// enumeration (tools/codemap/predispatch_checks.txt) sees each dispatcher
+// run the check.
+inline std::optional<StdlibBsdEvent> bsdStdlibPreCheckEvent(
+        const std::string& mod, const std::string& method, const std::string& first_arg) {
     const StdlibEventClass* c = stdlibEventClass(mod, method);
-    if (!c || c->source == StdlibEventSource::None || !preCheckedEventType(c->type)) return "";
-    return gov->checkPreExecution(c->type,
-        stdlibEventDetail(*c, mod + "." + method, first_arg), file, line);
+    if (!c || c->source == StdlibEventSource::None || !preCheckedEventType(c->type))
+        return std::nullopt;
+    return StdlibBsdEvent{c->type, stdlibEventDetail(*c, mod + "." + method, first_arg)};
 }
 
-// Records the call once it has returned. A call whose module records its own
-// event (agent.send) is left to the module.
-inline void bsdStdlibRecord(GovernanceEngine* gov, const std::string& mod,
-                            const std::string& method, const std::string& first_arg,
-                            const std::string& file, int line) {
-    if (!bsdStdlibEnabled(gov)) return;
+// The event recorded once the call has returned (emitEvent), if any. A call
+// whose module records its own event (agent.send) is left to the module.
+inline std::optional<StdlibBsdEvent> bsdStdlibRecordEvent(
+        const std::string& mod, const std::string& method, const std::string& first_arg) {
     const StdlibEventClass* c = stdlibEventClass(mod, method);
-    if (!c || c->source != StdlibEventSource::Vm) return;
-    gov->emitEvent(c->type, stdlibEventDetail(*c, mod + "." + method, first_arg), file, line);
+    if (!c || c->source != StdlibEventSource::Vm) return std::nullopt;
+    return StdlibBsdEvent{c->type, stdlibEventDetail(*c, mod + "." + method, first_arg)};
 }
 
 }  // namespace governance

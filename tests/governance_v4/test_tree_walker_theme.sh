@@ -23,7 +23,8 @@
 #                line); TW-07c the VM twin returns a future
 #   TW-08  B11   a stdlib read then write completes a behavioural pattern on
 #                the tree-walker; TW-08c a run that only reads does not, and
-#                TW-08v the VM twin records it
+#                TW-08v the VM twin records it; TW-08p the record is the
+#                pre-check's ("blocked before execution"), TW-08pv on the VM
 #   TW-09  F36   agent.register_tool refuses a tree-walker function;
 #                TW-09c the VM twin registers
 #   TW-10  A55   a reload before a javascript group (the parallel path) is
@@ -41,12 +42,14 @@
 #   K4  tree-walker inner catch does not flush (A43a)         -> TW-04
 #   K5  tree-walker skips missingConfigExit                   -> TW-05, TW-06
 #   K6  kTreeWalkerAsyncWorkers = true                        -> TW-07
-#   K7  tree-walker bsdStdlibRecord removed                   -> TW-08
+#   K7  tree-walker BSD record (emitEvent) removed            -> TW-08
 #   K8  register_tool accepts a tree-walker function          -> TW-09
 #   K9  parallel path does not reload                         -> TW-10
 #   K10 range loop counts in int again                        -> TW-11
 #   K11 list .sorted branch removed                           -> TW-12
 #   K12 pipeline member refusal removed                       -> TW-13
+#   K13 tree-walker BSD pre-check (checkPreExecution) removed -> TW-08p
+#   K14 a module check's (sink, argument) pair not noted      -> TW-01
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -216,15 +219,30 @@ D="$T/b11"; audit_dir "$D" ',"behavioral_sequences":{"enabled":true,"patterns":[
 echo hello > "$D/in.txt"
 printf 'use file\nmain {\n  let x = file.read("in.txt")\n  file.write("out.txt", x)\n  print("DONE")\n}\n' > "$D/rw.naab"
 printf 'use file\nmain {\n  let x = file.read("in.txt")\n  print("DONE")\n}\n' > "$D/r.naab"
+# pre RULE PHRASE REPORT -> number of results of RULE whose message has PHRASE
+pre() {
+    [ -f "$3" ] || { echo NOREPORT; return; }
+    python3 -c "import json,sys
+d=json.load(sys.stdin.buffer)
+print(sum(1 for r in d.get('results',[]) if sys.argv[1] in r.get('rule','') and sys.argv[2] in r.get('message','')))" "$1" "$2" < "$3"
+}
 for e in vm tw; do
     rm -f "$D/rep.json"; run "$D" "$e" rw.naab --governance-report rep.json
     eval "B_$e=\$(count read_then_write \"\$D/rep.json\")"
+    eval "P_$e=\$(pre read_then_write 'blocked before execution' \"\$D/rep.json\")"
 done
 rm -f "$D/rep.json"; run "$D" tw r.naab --governance-report rep.json; B_ro=$(count read_then_write "$D/rep.json")
 [ "$B_vm" = 1 ] && pass TW-08v "the VM twin records the pattern" || fail TW-08v "CONTROL: the VM twin did not" "records=$B_vm"
 [ "$B_tw" = 1 ] && pass TW-08 "the tree-walker records a read then a write as the pattern (B11)" \
     || fail TW-08 "the tree-walker recorded no stdlib sequence" "records=$B_tw"
 [ "$B_ro" = 0 ] && pass TW-08c "a read alone completes nothing" || fail TW-08c "CONTROL: a read alone completed the pattern" "records=$B_ro"
+# The pre-check's own record names the action it would have stopped; the
+# post-call record alone completes the pattern too, so TW-08 cannot tell them
+# apart (audit refuses nothing, so the pre-check is seen only in its record).
+[ "$P_vm" = 1 ] && pass TW-08pv "the VM twin's record is the pre-check's" \
+    || fail TW-08pv "CONTROL: the VM twin's record is not the pre-check's" "pre=$P_vm"
+[ "$P_tw" = 1 ] && pass TW-08p "the tree-walker's record is the pre-check's (B11)" \
+    || fail TW-08p "the tree-walker ran no pre-check" "pre=$P_tw"
 
 echo "=== F36: tools on the tree-walker ==="
 D="$T/f36"; audit_dir "$D"

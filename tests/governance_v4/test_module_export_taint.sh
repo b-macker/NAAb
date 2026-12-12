@@ -36,7 +36,8 @@
 #          no tainted export prints.
 #   ME-09  CONTROL (BUG-O): main's own variable named like the module's
 #          tainted export is clean, on both engines.
-#   ME-10  tree-walker (audit): each route records the sink violation;
+#   ME-10  tree-walker (audit): each route records the sink violation and
+#          the run goes on (exit 0, A83(e));
 #          ME-10c CONTROL: a clean named import and the clean module print.
 #
 # Kill table (mutants of src/vm/vm.cpp and src/interpreter/modules.cpp, run
@@ -146,7 +147,11 @@ else bad ME-09 "a same-named local was refused (vm rc=$vm_shadow_rc, tw rc=$RC)"
 $OUT"; fi
 
 # ---- tree-walker (audit): each route records the sink violation ----
-tw_flagged() { grep -q 'Taint tracking violation' <<<"$OUT" && ! grep -q '^OUT=tval' <<<"$OUT"; }
+# Under audit nothing is blocked: the violation is recorded and the run goes
+# on, as on the VM. This arm used to also require the value NOT printed, which
+# held only because the tree-walker's expression-path check ended an audit run
+# (exit 1, nothing recorded) -- A83(e), fixed 2026-12-12.
+tw_flagged() { [ "$RC" -eq 0 ] && grep -q 'AUDIT taint_tracking.sink_violation.*Taint tracking violation' <<<"$OUT"; }
 miss=""
 for spec in 'u_var|use m|m.SECRET' 'i_var|import "./m.naab" as mm|mm.SECRET' \
             'n_var|import {SECRET} from "./m.naab"|SECRET' 'w_var|import * as mm from "./m.naab"|mm.SECRET'; do

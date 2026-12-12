@@ -24,8 +24,11 @@ Interpreter::visit(CallExpr&)	GovernanceEngine::checkFilesystemAllowed	*	gate	ca
 Interpreter::visit(CallExpr&)	GovernanceEngine::checkNetworkAllowed	http	gate	capabilities.network, every http call ([predispatch] module gate)
 Interpreter::visit(CallExpr&)	GovernanceEngine::checkPathAccess	*	gate	allowed_paths / blocked_paths on the first argument
 Interpreter::visit(CallExpr&)	GovernanceEngine::checkPathAccess	copy,move	gate	the same, on the copy/move destination
+Interpreter::visit(CallExpr&)	GovernanceEngine::checkPreExecution	*	detector	behavioural sequence pre-check, the VM's classification (bsd_stdlib_call.h; B11)
 Interpreter::visit(CallExpr&)	GovernanceEngine::checkStdlibRate	*	detector	limits.rate stdlib calls per second
 Interpreter::visit(CallExpr&)	GovernanceEngine::copyMoveDestination	copy,move	context	resolves a directory destination to the file the OS lands on
+Interpreter::visit(CallExpr&)	GovernanceEngine::emitEvent	*	post-call	the BSD record of the call (bsd_stdlib_call.h; B11)
+Interpreter::visit(CallExpr&)	GovernanceEngine::endPreExecutionScope	*	post-call	ends the pre-check's "already recorded" mark (A50), after the call returns or throws
 Interpreter::visit(CallExpr&)	GovernanceEngine::filesystemAccessMode	*	context	the allowlist: which calls the filesystem gate judges, and as read or write
 Interpreter::visit(CallExpr&)	GovernanceEngine::isActive	*	context	mode off skips every check
 Interpreter::visit(CallExpr&)	GovernanceEngine::isActive	codegen,run,run_strict,run_with_args	context	mode off skips the codegen taint plumbing
@@ -57,11 +60,11 @@ VM::run()	GovernanceEngine::checkFilesystemAllowed	*	gate	capabilities.filesyste
 VM::run()	GovernanceEngine::checkNetworkAllowed	http	gate	capabilities.network, method-call route only
 VM::run()	GovernanceEngine::checkPathAccess	*	gate	allowed_paths / blocked_paths on the first argument
 VM::run()	GovernanceEngine::checkPathAccess	copy,move	gate	the same, on the copy/move destination
-VM::run()	GovernanceEngine::checkPreExecution	*	detector	behavioural sequence pre-check (vm.cpp bsdPreCheck; VM only, B11)
+VM::run()	GovernanceEngine::checkPreExecution	*	detector	behavioural sequence pre-check (vm.cpp bsdPreCheck; the classification is shared with the tree-walker, bsd_stdlib_call.h)
 VM::run()	GovernanceEngine::checkStdlibRate	*	detector	limits.rate stdlib calls per second (VM::callStdlibMethod, every route)
 VM::run()	GovernanceEngine::checkTaintedValueAtSink	*	detector	a tainted argument reaching a sink (taint_stack_)
 VM::run()	GovernanceEngine::copyMoveDestination	copy,move	context	resolves a directory destination to the file the OS lands on
-VM::run()	GovernanceEngine::emitEvent	*	post-call	the BSD record of the call (vm.cpp bsdRecord)
+VM::run()	GovernanceEngine::emitEvent	*	post-call	the BSD record of the call (vm.cpp bsdRecord; classification shared, bsd_stdlib_call.h)
 VM::run()	GovernanceEngine::endPreExecutionScope	*	post-call	ends the pre-check's "already recorded" mark (A50)
 VM::run()	GovernanceEngine::filesystemAccessMode	*	context	the allowlist: which calls the filesystem gate judges, and as read or write
 VM::run()	GovernanceEngine::functionAttributionEnabled	*	context	whether to sync the attribution stack
@@ -76,7 +79,7 @@ VM::run()	GovernanceEngine::lastReturnWasTainted	*	post-call	propagates a tainte
 VM::run()	GovernanceEngine::setLastReturnTainted	*	post-call	records the return's taint
 VM::run()	GovernanceEngine::syncFunctionStack	*	context	function attribution the checks INSIDE the call read (capabilities.functions)
 VM::run()	stdlib::setCodegenArgTainted	codegen,run,run_strict,run_with_args	context	hands codegen.run the code argument's taint (codegen enforces it)
-route	Interpreter::visit(CallExpr&)	Module::call	__stdlib_call__	1	gated	the tree-walker's one stdlib call route (call_dispatch.cpp, `__stdlib_call__:` from the member route): filesystem mode and path (and the copy/move destination), network on http, dangerous call, argument taint, both rate limits; no BSD (B11)
+route	Interpreter::visit(CallExpr&)	Module::call	__stdlib_call__	1	gated	the tree-walker's one stdlib call route (call_dispatch.cpp, `__stdlib_call__:` from the member route): filesystem mode and path (and the copy/move destination), network on http, dangerous call, argument taint, both rate limits, and the BSD pre-check and record (B11)
 route	Interpreter::visit(MemberExpr&)	Module::call	__stdlib_module__,math	1	nothing to gate	math constants only (`math.PI`, `E`, `pi`, `e`), evaluated on member access
 route	VM::callValue(NaabVal, int)	VM::callBuiltinFunction	__builtin__	1	taint only	a builtin called as a function (`print(x)`, `len(x)`): the print/println taint sink check, taint source/sanitizer after; a builtin is not a stdlib module, so no module gate
 route	VM::callValue(NaabVal, int)	VM::callBuiltinFunction	__stdlib_module__	1	gated	a stdlib module called as a function (`string(42)`): filesystem write gate for file, network gate for http, dangerous call, argument taint; runs callBuiltinFunction(module name), which knows only string/int/float/bool-style builtins
