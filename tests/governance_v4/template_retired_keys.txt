@@ -84,7 +84,8 @@ code_quality.no_mock_data.custom_patterns nonempty
 code_quality.no_mock_data.custom_prefixes nonempty
 code_quality.no_apologetic_language.custom_patterns nonempty
 # No check reads code_quality.no_secrets.entropy_check at all: its threshold
-# and min_length are parsed into a struct nothing consults (grep, A227, open).
+# and min_length are parsed into a struct nothing consults (grep, A227), and are
+# warned too (template_coverage_baseline.txt, WARNED).
 code_quality.no_secrets.entropy_check.enabled true
 # A custom rule is matched against the whole block, so ^ is the block's start.
 custom_rules.[].multiline true

@@ -18,6 +18,7 @@
 #include "naab/analyzer/syntactic_analyzer.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <atomic>
 #include <fstream>
 #include <filesystem>
 #include <iostream>
@@ -838,6 +839,20 @@ void GovernanceEngine::emitOutputAdmissibilityAttestation(
 void GovernanceEngine::fireHook(const HookConfig& hook,
                                  const std::unordered_map<std::string, std::string>& vars) {
     if (hook.command.empty()) return;
+    // A hook starts the operator's command, as a prerequisite check does, so
+    // it runs only in a process that runs a program -- the gate A122(c) gave
+    // prerequisites (the owner's delegated decision, A126, 2026-12-12). A
+    // static review (naab-gov lint, `naab-lang run --lint-only`, which
+    // naab-lsp runs on every lint) fired an on_violation hook on each finding
+    // (observed): an editor session ran the operator's command. Said once.
+    if (!prerequisitesAllowed()) {
+        static std::atomic<bool> noted{false};
+        if (!noted.exchange(true))
+            fmt::print(stderr,
+                       "[governance] Note: a governance hook was not run: hooks run when a "
+                       "program runs (naab-lang run), and this command runs none.\n");
+        return;
+    }
 
     try {
         // Build args with variable substitution (no shell escaping — execv is shell-free)

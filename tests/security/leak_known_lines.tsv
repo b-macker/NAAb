@@ -1,0 +1,29 @@
+# Lines the leak test excuses in the four files it scans line by line (A119).
+# These files carry operator text the patterns match -- --help output, signing
+# instructions, flag names passed to the locked-flag check -- which no program
+# or model reads unasked. Every other line there that a pattern matches FAILS,
+# so a message added to one of these files is checked like any other; and an
+# entry whose line is gone FAILS too, so the list cannot outlive what it excuses.
+# FORMAT: file<TAB>pattern<TAB>the line's text, trimmed<TAB>why it is not a message
+src/api/rest_api.cpp	--no-governance	if (waive_missing_config) wargs.push_back("--no-governance");	the argument the REST server passes its own worker (a process argument, not a message)
+src/cli/main.cpp	--allow-network	fmt::print("  --allow-network                     Enable network access (default: disabled)\n");	naab-lang --help, which the operator asks for
+src/cli/main.cpp	--drift-baseline-save	checkBlocked("--drift-baseline-save", drift_baseline_save);	the flag name passed to the locked-flag check (an argument, not a message)
+src/cli/main.cpp	--governance-override	checkBlocked("--governance-override", governance_override);	the flag name passed to the locked-flag check (an argument, not a message)
+src/cli/main.cpp	--governance-override	implicitBlock("--governance-override", governance_override);	the flag name passed to the locked-flag check (an argument, not a message)
+src/cli/main.cpp	--governance-override	fmt::print("  --governance-override               Override soft-mandatory governance rules\n");	naab-lang --help, which the operator asks for
+src/cli/main.cpp	--no-governance	checkBlocked("--no-governance", no_governance);	the flag name passed to the locked-flag check (an argument, not a message)
+src/cli/main.cpp	--no-governance	implicitBlock("--no-governance", no_governance);	the flag name passed to the locked-flag check (an argument, not a message)
+src/cli/main.cpp	--no-governance	"  --no-governance        write naab.toml only\n"	naab-lang init --help, which the operator asks for
+src/cli/main.cpp	--no-governance	fmt::print("  --no-governance                     Run without a govern.json (one that is found still applies)\n");	naab-lang --help, which the operator asks for
+src/cli/main.cpp	--sandbox-level	fmt::print("  --sandbox-level <level>             Security: restricted|standard|elevated|unrestricted\n");	naab-lang --help, which the operator asks for
+src/cli/main.cpp	--sign-governance	"  naab-lang --sign-governance\n",	signing and key-trust instructions the operator reads at the CLI (--keygen, --sign-key, --trust-key)
+src/cli/main.cpp	NAAB_GOVERN_KEY	const char* _govern_key = std::getenv("NAAB_GOVERN_KEY");	reads the signing-key variable (a getenv call, not a message)
+src/cli/main.cpp	NAAB_SIGNING_KEY	"  Set NAAB_SIGNING_KEY to an existing trusted private key.\n");	signing and key-trust instructions the operator reads at the CLI (--keygen, --sign-key, --trust-key)
+src/cli/main.cpp	NAAB_SIGNING_KEY	const char* key_env = std::getenv("NAAB_SIGNING_KEY");	reads the signing-key variable (a getenv call, not a message)
+src/cli/main.cpp	NAAB_SIGNING_KEY	fprintf(stderr, "Error: NAAB_SIGNING_KEY not set\n"	signing and key-trust instructions the operator reads at the CLI (--keygen, --sign-key, --trust-key)
+src/cli/main.cpp	NAAB_SIGNING_KEY	"  export NAAB_SIGNING_KEY=~/.naab/keys/signing.pem\n");	signing and key-trust instructions the operator reads at the CLI (--keygen, --sign-key, --trust-key)
+src/cli/main.cpp	NAAB_SIGNING_KEY	const char* _signing_key = std::getenv("NAAB_SIGNING_KEY");	reads the signing-key variable (a getenv call, not a message)
+src/cli/main.cpp	NAAB_SIGNING_KEY	"  export NAAB_SIGNING_KEY=%s\n"	signing and key-trust instructions the operator reads at the CLI (--keygen, --sign-key, --trust-key)
+src/cli/main.cpp	soft-mandatory	fmt::print("  --governance-override               Override soft-mandatory governance rules\n");	naab-lang --help, which the operator asks for
+src/cli/main.cpp	soft.mandatory	fmt::print("  --governance-override               Override soft-mandatory governance rules\n");	naab-lang --help, which the operator asks for
+src/stdlib/governance_impl.cpp	telemetry_connected	result["telemetry_connected"] = NaabVal::makeBool(pulse.telemetry_connected);	governance.health()'s documented telemetry_connected field (a dict key)
