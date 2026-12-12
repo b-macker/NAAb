@@ -4946,6 +4946,11 @@ std::string GovernanceEngine::checkNaabSourceText(const std::string& source,
                                    /*code_starts_at_line=*/true);
         }
         if (!err.empty()) return err;
+        // A132 (decided 2026-12-12): an operator-written banned_functions list
+        // for "naab" applies at run, as custom rules do (A131); only naab-gov
+        // lint applied it, so a call CI refused ran.
+        err = checkNaabBannedFunctions(source);
+        if (!err.empty()) return err;
         return checkIncompleteLogic(source, 1, source_file, /*code_starts_at_line=*/true, &source);
     });
 }
@@ -7218,6 +7223,13 @@ std::string GovernanceEngine::checkImports(const std::string& language,
 }
 
 // --- Per-Language: Banned Functions ---
+std::string GovernanceEngine::checkNaabBannedFunctions(const std::string& source) {
+    auto it = rules().languages.per_language.find("naab");
+    if (it == rules().languages.per_language.end() || it->second.banned_functions.empty())
+        return "";
+    return checkBannedFunctions("naab", naabTextWithoutBlockBodies(source));
+}
+
 std::string GovernanceEngine::checkBannedFunctions(const std::string& language,
                                                     const std::string& code, int line) {
     auto it = rules().languages.per_language.find(language);

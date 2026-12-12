@@ -529,8 +529,6 @@
       "enabled": true,
       "level": "soft",
       "check_cross_language": true,
-      "check_made_up_functions": true,
-      "check_wrong_syntax": true,
       "case_sensitive": true,
       "_comment_custom_patterns": "Extra regexes checked on every polyglot block (string literals and comments stripped first). The per-language tables are built in; python_patterns, javascript_patterns, shell_patterns, go_patterns, ruby_patterns and cross_language_patterns are parsed but NOT consulted.",
       "custom_patterns": []

@@ -41,8 +41,9 @@
 #          and without Landlock (decision 23, A270); PC-08c main{} can, in a
 #          block before the function's (decision 31: after it, it cannot)
 #   PC-09  an object NAAb cannot convert is released on the confined thread,
-#          its finalizer running there (A271); PC-09n PINNED without Landlock
-#          it is kept and never released
+#          its finalizer running there (A271); PC-09n without Landlock it is
+#          released too, on the caller's thread (A271: it used to be kept by
+#          an extra reference and never released)
 #   PC-10  signal.signal raises ValueError (not the main thread);
 #          PC-10n without Landlock a handler installs (the L9 vector)
 #   PC-11  a file NAAb creates between two blocks is readable by the second
@@ -479,9 +480,9 @@ if need_ll PC-09; then
 fi
 if need_noll PC-09n; then
     rm -f "$D/data/del_marker"; go "$D" noll
-    if has "got python_object" && [ ! -e "$D/data/del_marker" ]; then
-        ok "PC-09n" "PINNED (A271): without confinement the object is kept by an extra reference and never released"
-    else bad "PC-09n" "PINNED route changed without confinement -- update A271 and this arm" "marker=$(cat "$D/data/del_marker" 2>/dev/null)"; fi
+    if has "got python_object" && [ "$(cat "$D/data/del_marker" 2>/dev/null)" = "main=True" ]; then
+        ok "PC-09n" "without confinement the object is released on the caller's thread (A271)"
+    else bad "PC-09n" "the object was not released without confinement (A271)" "marker=$(cat "$D/data/del_marker" 2>/dev/null) $OUT"; fi
 fi
 
 echo "=== code the block registers (L9) ==="

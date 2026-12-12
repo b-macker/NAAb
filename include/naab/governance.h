@@ -4239,6 +4239,11 @@ public:
     // Per-language checks
     std::string checkImports(const std::string& language,
                               const std::string& code, int line = 0);
+    // A132: an operator's languages.per_language.naab.banned_functions list over
+    // a NAAb file's own text (polyglot block bodies emptied: each block is
+    // checked in its own language). One copy for the run (checkNaabSourceText)
+    // and naab-gov lint, so the two cannot reach different verdicts.
+    std::string checkNaabBannedFunctions(const std::string& source);
     std::string checkBannedFunctions(const std::string& language,
                                       const std::string& code, int line = 0);
     std::string checkLanguageStyle(const std::string& language,

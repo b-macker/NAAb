@@ -7618,7 +7618,7 @@ static NaabVal agentPipeline(std::vector<NaabVal>& args) {
             fmt::print(stderr,
                 "[governance] agent.pipeline stopped after stage {} of {}: output admissibility "
                 "held its reply, which is returned to the script instead of being sent on\n",
-                i, handles.size());
+                i + 1, handles.size());
             break;
         }
 

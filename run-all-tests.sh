@@ -3561,6 +3561,35 @@ else
     echo "  test_checkpoint_response.sh: not found, skipping"
 fi
 
+ENGTHEME_SCRIPT="tests/governance_v4/test_engine_theme.sh"
+if [ -f "$ENGTHEME_SCRIPT" ]; then
+    # The engine theme (A8, A128, A198, A265, A292): call_depth at the VM's
+    # ceiling, bound strings as text in Ruby and PHP, contract record names, a
+    # held pipeline reply; kill table of 7 mutants in its header.
+    if run_shell_test "$ENGTHEME_SCRIPT" 2>&1; then
+        echo "  test_engine_theme.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_engine_theme.sh")
+    fi
+else
+    echo "  test_engine_theme.sh: not found, skipping"
+fi
+TWTHEME_SCRIPT="tests/governance_v4/test_tree_walker_theme.sh"
+if [ -f "$TWTHEME_SCRIPT" ]; then
+    # The tree-walker theme under audit (A43, A55, A59, A67, A70, A83, A220,
+    # A228, A286, A293, B11, F36), each beside its VM twin or a control; kill
+    # table of 12 mutants in its header.
+    if run_shell_test "$TWTHEME_SCRIPT" 2>&1; then
+        echo "  test_tree_walker_theme.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_tree_walker_theme.sh")
+    fi
+else
+    echo "  test_tree_walker_theme.sh: not found, skipping"
+fi
+
 # VM arithmetic between a float and a non-number is a type error (A215).
 FLOATNN_SCRIPT="tests/vm/test_float_nonnumber.sh"
 if [ -f "$FLOATNN_SCRIPT" ]; then
