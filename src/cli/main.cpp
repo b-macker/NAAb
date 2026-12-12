@@ -1661,19 +1661,20 @@ int main(int argc, char** argv) {
                 return 0;
             } else if (arg.substr(0, 2) == "--") {
                 // Unknown flag — give helpful error instead of treating as filename
+                // The governance-relaxing options are not listed here: this
+                // error reaches whoever typed the flag, a coding model
+                // included, unasked (A119, 2026-12-12); --help lists every
+                // option for the one who asks.
                 fmt::print("Error: Unknown flag '{}'\n\n"
-                           "  Available flags:\n"
+                           "  naab-lang --help lists every option. Common ones:\n"
                            "    --verbose, -v         Enable verbose output\n"
                            "    --profile, -p         Enable performance profiling\n"
                            "    --explain             Explain execution step-by-step\n"
                            "    --debug, -d           Enable interactive debugger\n"
                            "    --no-color            Disable colored error messages\n"
                            "    --pipe                Pipe mode (io.write→stderr, io.output→stdout)\n"
-                           "    --sandbox-level <L>   Security level\n"
                            "    --timeout <seconds>   Time limit for the run\n"
                            "    --memory-limit <MB>   Memory limit per block\n"
-                           "    --allow-network       Enable network access\n"
-                           "    --governance-override Override soft-mandatory governance rules\n"
                            "    --governance-verbose Show detailed governance check results\n"
                            "    --governance-report <path>  Write JSON governance report\n"
                            "    --governance-sarif <path>   Write SARIF governance report\n"

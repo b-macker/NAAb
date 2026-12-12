@@ -31,7 +31,18 @@ LANG_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 #   src/runtime/governance_guidance.cpp the child-environment scrub's key names
 #   src/stdlib/governance_impl.cpp      governance.health()'s documented
 #                                       telemetry_connected field
-# A message added to one of them is not checked here.
+# Since 2026-12-12 (A119) they are scanned LINE BY LINE instead: each line a
+# pattern matches there must be one tests/security/leak_known_lines.tsv records,
+# with its reason; any other line FAILS, and a recorded line that is gone FAILS.
+# The first scan found the "Unknown flag" error in main.cpp listing the
+# governance-relaxing options to whoever mistyped a flag; it no longer does.
+LINE_CHECKED_FILES=(
+    "src/cli/main.cpp"
+    "src/api/rest_api.cpp"
+    "src/runtime/governance_guidance.cpp"
+    "src/stdlib/governance_impl.cpp"
+)
+KNOWN_LINES="$LANG_DIR/tests/security/leak_known_lines.tsv"
 SECURITY_FILES=(
     "src/runtime/governance_engine.cpp"
     "src/runtime/governance_checks.cpp"
@@ -237,6 +248,72 @@ for src in "${SECURITY_FILES[@]}"; do
         FAIL=$((FAIL + 1))
     done
 done
+
+# LINE-CHECKED FILES (A119). known_line FILE PATTERN TEXT: 0 when recorded.
+# The values go through the environment: awk -v would turn the "\n" a C
+# string literal holds into a newline, and no recorded line would match.
+known_line() {
+    KL_F="$1" KL_P="$2" KL_T="$3" awk -F'\t' '!/^#/ && $1==ENVIRON["KL_F"] && $2==ENVIRON["KL_P"] && $3==ENVIRON["KL_T"] {found=1} END {exit !found}' "$KNOWN_LINES"
+}
+# line_hits FILE: "pattern<TAB>trimmed text" for every line a pattern matches
+line_hits() {
+    local entry pattern
+    for entry in "${BANNED_IN_STRINGS[@]}"; do
+        pattern="${entry%%|*}"
+        grep -n "\".*${pattern}" "$1" 2>/dev/null | string_literal_filter | while IFS= read -r l; do
+            l="${l#*:}"; l="${l#"${l%%[![:space:]]*}"}"; l="${l%"${l##*[![:space:]]}"}"
+            printf '%s\t%s\n' "$pattern" "$l"
+        done
+    done | sort -u
+}
+if [ ! -s "$KNOWN_LINES" ]; then
+    echo "  FAIL: $KNOWN_LINES is missing or empty -- the line-checked files cannot be judged"
+    FAIL=$((FAIL + 1))
+else
+    # CONTROL: a line no entry records, in a scratch copy under a recorded
+    # file name, must be flagged -- or every line would pass.
+    LC_DIR="$(mktemp -d "${TMPDIR:-/tmp}/leak_lines.XXXXXX")" || exit 1
+    mkdir -p "$LC_DIR/src/cli"
+    printf '    throw std::runtime_error("planted: retry with --no-governance");\n' > "$LC_DIR/src/cli/main.cpp"
+    lc_unrecorded=0
+    while IFS=$'\t' read -r pat txt; do
+        [ -z "$pat" ] && continue
+        known_line "src/cli/main.cpp" "$pat" "$txt" || lc_unrecorded=$((lc_unrecorded + 1))
+    done < <(line_hits "$LC_DIR/src/cli/main.cpp")
+    rm -rf "$LC_DIR"
+    if [ "$lc_unrecorded" -ge 1 ]; then
+        echo "  PASS: CONTROL -- an unrecorded matching line in a line-checked file is flagged"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL: CONTROL -- a planted unrecorded line was not flagged; the line check cannot be trusted"
+        FAIL=$((FAIL + 1))
+    fi
+    for src in "${LINE_CHECKED_FILES[@]}"; do
+        filepath="$LANG_DIR/$src"
+        if [ ! -f "$filepath" ]; then
+            echo "  FAIL: $src -- listed but not found; its error strings are no longer checked"
+            FAIL=$((FAIL + 1)); continue
+        fi
+        bad=0
+        while IFS=$'\t' read -r pat txt; do
+            [ -z "$pat" ] && continue
+            if ! known_line "$src" "$pat" "$txt"; then
+                echo "  FAIL: $src -- a line matching '$pat' that leak_known_lines.tsv does not record:"
+                echo "        $txt"
+                FAIL=$((FAIL + 1)); bad=1
+            fi
+        done < <(line_hits "$filepath")
+        # an entry whose line is gone
+        while IFS=$'\t' read -r f pat txt why; do
+            [ "$f" = "$src" ] || continue
+            if ! grep -qF -- "$txt" "$filepath"; then
+                echo "  FAIL: $src -- leak_known_lines.tsv records a line that is gone: $txt"
+                FAIL=$((FAIL + 1)); bad=1
+            fi
+        done < <(grep -v '^#' "$KNOWN_LINES")
+        [ "$bad" = 0 ] && PASS=$((PASS + 1))
+    done
+fi
 
 # Also check that no error message iterates over sanitizer config to build output
 # (runtime checks that READ sanitizers are fine; PRINTING them to users is not)
