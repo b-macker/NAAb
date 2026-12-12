@@ -2799,9 +2799,9 @@ int main(int argc, char** argv) {
                         if (!outs.empty()) vm_governance.setStartupOutputs(outs);
                     }
                     // The baselines flags (CLI, else governance.record_/
-                    // check_baselines, merged above). The VM checks no output
-                    // baselines today; recorded so its rules say what the run
-                    // asked for, and a reload keeps it (A37).
+                    // check_baselines, merged above), recorded so a reload
+                    // keeps them (A37). The VM checks output baselines since
+                    // A56; the check flag also turns auto_record off (A143).
                     if (governance_record_baselines || governance_check_baselines) {
                         vm_governance.setStartupBaselineFlags(governance_record_baselines,
                                                               governance_check_baselines);

@@ -306,3 +306,79 @@ TEST(RxTest, FirstCommentMarkerChangesNoMatch) {
     EXPECT_EQ(compared, 18000);
     EXPECT_GT(matched, 500) << "the corpus hardly ever matched: the comparison would prove little";
 }
+
+// A222: [[:name:]] is a POSIX class in std::regex's ECMAScript dialect and in
+// RE2. The libregexp fallback read it as the ECMAScript class `[[:name:]` and
+// a literal `]`, so a pattern that went to the fallback (any lookahead) matched
+// differently from the same class without one: a custom rule could then match
+// nothing. A leading `(?=[\s\S])` sends each pattern here to the fallback;
+// std::regex is the oracle, on every ASCII byte.
+namespace {
+bool stdFinds(const std::string& s, const std::string& pattern, bool icase = false) {
+    auto f = std::regex::ECMAScript;
+    if (icase) f |= std::regex::icase;
+    return std::regex_search(s, std::regex(pattern, f));
+}
+bool rxFinds(const std::string& s, const std::string& pattern, bool icase = false) {
+    auto f = rx::regex::ECMAScript;
+    if (icase) f |= rx::regex::icase;
+    return rx::regex_search(s, rx::regex(pattern, f));
+}
+}  // namespace
+
+TEST(RxTest, PosixClassesMeanTheSameOnBothMatchers) {
+    const char* names[] = {"alpha", "digit", "alnum", "upper", "lower", "space", "blank",
+                           "punct", "cntrl", "print", "graph", "xdigit", "d", "w", "s"};
+    int compared = 0;
+    for (const char* n : names) {
+        const std::string cls = std::string("[[:") + n + ":]]";
+        const std::string neg = std::string("[^[:") + n + ":]]";
+        const std::string mix = std::string("[[:") + n + ":]~]";
+        for (int b = 0; b < 128; ++b) {
+            const std::string s(1, static_cast<char>(b));
+            for (const std::string& p : {cls, neg, mix}) {
+                const bool want = stdFinds(s, p);
+                EXPECT_EQ(rxFinds(s, p), want) << p << " on byte " << b;
+                EXPECT_EQ(rxFinds(s, "(?=[\\s\\S])" + p), want) << "fallback " << p << " on byte " << b;
+                ++compared;
+            }
+        }
+    }
+    EXPECT_EQ(compared, 15 * 128 * 3);
+}
+
+TEST(RxTest, PosixClassesUnderIcase) {
+    for (const char* p : {"[[:upper:]]", "[[:lower:]]"}) {
+        for (char c : std::string("aZ5")) {
+            const std::string s(1, c);
+            const bool want = stdFinds(s, p, true);
+            EXPECT_EQ(rxFinds(s, p, true), want) << p << " icase on " << c;
+            EXPECT_EQ(rxFinds(s, std::string("(?=[\\s\\S])") + p, true), want) << "fallback " << p << " icase on " << c;
+        }
+    }
+}
+
+// RE2 also knows [:word:] and [:ascii:]; the fallback reads them the same way,
+// so a pattern does not change meaning when a lookahead is added to it.
+TEST(RxTest, Re2OnlyPosixClassesAgreeAcrossMatchers) {
+    for (const char* p : {"[[:word:]]", "[[:ascii:]]"}) {
+        for (int b = 0; b < 256; ++b) {
+            const std::string s(1, static_cast<char>(b));
+            EXPECT_EQ(rxFinds(s, std::string("(?=[\\s\\S])") + p), rxFinds(s, p)) << p << " on byte " << b;
+        }
+    }
+}
+
+// An unknown class name is an error on the fallback, as in std::regex.
+TEST(RxTest, UnknownPosixClassIsAnError) {
+    EXPECT_THROW(std::regex("[[:bogus:]]"), std::regex_error);
+    EXPECT_THROW(rx::regex("(?=a)[[:bogus:]]"), std::regex_error);
+    EXPECT_THROW(rx::regex("[[:bogus:]]"), std::regex_error);
+}
+
+// The A222 observation itself: a lookahead no longer changes what the class is.
+TEST(RxTest, LookaheadDoesNotChangeAPosixClass) {
+    EXPECT_TRUE(rxFinds("ab1", "[[:alpha:]]+1"));
+    EXPECT_TRUE(rxFinds("ab1", "(?=a)[[:alpha:]]+1"));
+    EXPECT_FALSE(rxFinds(":]1", "(?=:)[[:alpha:]]+1"));
+}

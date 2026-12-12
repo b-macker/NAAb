@@ -1500,6 +1500,7 @@ if(HAVE_GOOGLETEST)
         tests/unit/safe_math_portable_test.cpp  # safe_math.h's portable overflow checks against the builtins (MSVC)
         tests/unit/block_library_test.cpp       # BlockRegistry and BlockSearchIndex on the fixture (A58)
         tests/unit/python_confinement_test.cpp  # A281: a thread with no engine runs Python confined, with the run's engine
+        tests/unit/polyglot_output_test.cpp     # A226: a block's printed output keeps its last newline
         tests/unit/lexer_test.cpp
         tests/unit/parser_test.cpp
         tests/unit/interpreter_test.cpp

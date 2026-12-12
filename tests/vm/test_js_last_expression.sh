@@ -38,10 +38,17 @@
 #          d32f8603, all six); it now splits as the multi-line path does, and
 #          only when `(...)` does not compile.
 #   JL-17  one line that is only a declaration: null (as JL-09)
+#   JL-18..JL-20 several lines with no ';' that do not compile as one
+#          expression (A225): `console.log("JS")` then `7` was wrapped as
+#          `(console.log("JS")\n7)`, a SyntaxError (observed on e7603a44); they
+#          now take the path the same lines take with a ';', and only when the
+#          one-expression form does not compile
 #   Controls that already worked and must not change:
 #   JL-C6  a one-line call with a function argument and no ';' (the `(...)`
 #          form compiles, so it is never split)
 #   JL-C7  a ';' inside a string on one line
+#   JL-C8  two lines that are one expression (`1 +` then `2`), no ';'
+#   JL-C9  a call spanning two lines, no ';'
 #   JL-C1  the call's result assigned, the name on the last line
 #   JL-C2  an arrow function
 #   JL-C3  a multi-line object literal as the last expression (7b82a8d5)
@@ -60,6 +67,11 @@
 #   M53 newline boundaries not restricted      -> JL-10 (returns 41)
 #   M54 declarations not statements            -> JL-08, JL-09, JL-10
 #   M55 single-line path not split (A179)      -> JL-11..JL-16
+#   M57 the no-';' fallback removed (A225)    -> JL-18..JL-20 (M57/M58
+#       observed 2026-12-12)
+#   M58 the fallback taken without trying the one-expression form first
+#                                               -> JL-C8 (`1 +` alone is a
+#       statement, so the last-line path returns 2)
 #   M56 single-line split tried before (...)   -> none of these arms: the
 #       split is the same value for every one-line control here, so the
 #       "only when (...) fails" rule is pinned by reasoning, not an arm
@@ -144,6 +156,18 @@ arm JL-17 null "one line: only a declaration" 'var x = 2;'
 arm JL-C6 '[2,3]' "CONTROL: one line, a call given a function, no ;" \
     'JSON.stringify([1, 2].map(function(x) { return x + 1 }))'
 arm JL-C7 3 "CONTROL: a ; inside a string on one line" '"a;b".length'
+# A225: lines with no ';' that do not compile as ONE expression are statements,
+# read as the same lines with a ';' (the path such a block always took).
+arm JL-18 7 "a statement line then an expression, no ; (A225)" \
+    'console.log("JS")' '7'
+arm JL-19 10 "an assignment then an expression, no ;" \
+    'x = 5' 'x * 2'
+arm JL-20 done "two statement lines then a string, no ;" \
+    'console.log("a")' 'console.log("b")' '"done"'
+arm JL-C8 3 "CONTROL: two lines that are one expression, no ; (unchanged)" \
+    '1 +' '2'
+arm JL-C9 '[1,2]' "CONTROL: a call spanning two lines, no ; (unchanged)" \
+    'JSON.stringify([1,' '2])'
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

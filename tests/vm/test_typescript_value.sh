@@ -26,7 +26,8 @@
 #   TV-06  a block ending in a statement (a one-line for) has the value null
 #          (A221: the wrapper evaluated it as an expression and the block
 #          failed; a JavaScript block ending in a statement is null, A125).
-#   TV-07  ... a multi-line block statement: its output printed, value null.
+#   TV-07  ... a multi-line block statement: its output printed on its own lines
+#          (the last one keeps its newline, A226), value null.
 #   TV-08  ... a declaration: null.   TV-09  ... a lone statement: null.
 #   TV-10  CONTROL: a last line starting with `typeof` is still an expression.
 #
@@ -37,6 +38,8 @@
 #   G4 stdout before the marker not forwarded         -> TV-02, TV-03
 #   G5 tsLastLineIsStatement() always false            -> TV-06..TV-09
 #   G6 ... true for any word prefix (no boundary test) -> TV-10
+#   G7 parsePolyglotOutput() joining lines without the last newline
+#      (json_result_parser.cpp, A226)              -> TV-07
 #
 # Needs Linux and tsx on PATH (CI's Linux jobs install tsx 4.23.15); without
 # it every arm is UNMEASURABLE.
@@ -115,12 +118,11 @@ run TV-07 'console.log("LOOP")
 for (let i = 0; i < 1; i++) {
   console.log("I" + i)
 }'
-# The block's last output line runs into the program's next print ("I0TS=null"):
-# parsePolyglotOutput() drops the final newline of every block's output, on
-# the base build too -- recorded (A226), not this arm's subject.
-if [ "$RC" -eq 0 ] && grep -q '^LOOP$' <<<"$OUT" && grep -q 'I0' <<<"$OUT" && grep -q 'TS=null$' <<<"$OUT" && ! grep -q 'TS=I0' <<<"$OUT"; then
-    pass TV-07 "a block ending in a multi-line block statement: its output printed, the value null"
-else fail TV-07 "expected LOOP, I0 and TS=null (rc=$RC)" "$OUT"; fi
+# The block's last output line keeps its newline: before A226's fix it ran
+# into the program's next print ("I0TS=null").
+if [ "$RC" -eq 0 ] && grep -q '^LOOP$' <<<"$OUT" && grep -q '^I0$' <<<"$OUT" && grep -q '^TS=null$' <<<"$OUT"; then
+    pass TV-07 "a block ending in a multi-line block statement: its output printed on its own lines, the value null"
+else fail TV-07 "expected the lines LOOP, I0 and TS=null (rc=$RC)" "$OUT"; fi
 
 run TV-08 'const n: number = 4
 const m: number = n * 2'

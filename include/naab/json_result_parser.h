@@ -29,6 +29,14 @@ struct PolyglotOutput {
 // Phase 12: Parse polyglot stdout with sentinel detection and JSON scanning
 PolyglotOutput parsePolyglotOutput(const std::string& stdout_output, const std::string& return_type);
 
+// Lines a block printed, ending in a newline. For output taken from a value an
+// executor already trimmed (a shell block's stdout), whose last newline is gone
+// before parsePolyglotOutput() sees it (A226(b)).
+inline std::string endedLines(const std::string& log_output) {
+    if (log_output.empty() || log_output.back() == '\n') return log_output;
+    return log_output + "\n";
+}
+
 // A shell block returns a ShellResult {exit_code, stdout, stderr} struct.
 // Unwrap it to stdout, or THROW when the command failed. ONE implementation
 // for both engines: this lived in the tree-walker alone (polyglot.cpp), so on

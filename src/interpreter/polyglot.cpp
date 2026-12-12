@@ -772,8 +772,14 @@ void Interpreter::visit(ast::InlineCodeExpr& node) {
         // Output Baselines: check/record baseline for polyglot result (the key
         // is built in the engine, so both engines and both paths agree, A56)
         if (governance_) {
+            // Keyed by the values bound into the block too (A143); a block
+            // cannot change a NAAb variable, so they are the values it got.
+            std::vector<std::pair<std::string, interpreter::NaabVal>> bl_inputs;
+            for (const auto& var_name : bound_vars) {
+                if (current_env_->has(var_name)) bl_inputs.emplace_back(var_name, current_env_->get(var_name));
+            }
             std::string baseline_err = governance_->checkOutputBaseline(
-                language, raw_code, result_, node.getLocation().line);
+                language, raw_code, result_, node.getLocation().line, bl_inputs);
             if (!baseline_err.empty()) {
                 gc_suspended_ = false;
                 throw std::runtime_error(baseline_err);
@@ -833,9 +839,11 @@ void Interpreter::visit(ast::InlineCodeExpr& node) {
                         result_ = polyglot_result.return_value;
                         json_parsed = true;
                     }
-                    // Print log output that was mixed with the sentinel
+                    // Print log output that was mixed with the sentinel. The
+                    // executor trimmed the value's last newline, so the last
+                    // line is ended here (A226(b)).
                     if (!polyglot_result.log_output.empty()) {
-                        std::cout << polyglot_result.log_output << std::flush;
+                        std::cout << runtime::endedLines(polyglot_result.log_output) << std::flush;
                     }
                 } else if (!return_type.empty()) {
                     // Strategy 3: If -> JSON header specified, try parsing result as JSON
@@ -1909,8 +1917,12 @@ void Interpreter::executePolyglotGroupParallel(const DependencyGroup& group) {
                     const int bl_line = block.node ? block.node->getLocation().line : 0;
                     size_err = governance_->checkForeignResult(lang_str, value, bl_line);
                     if (size_err.empty() && block.node) {
+                        std::vector<std::pair<std::string, interpreter::NaabVal>> bl_inputs;
+                        for (const auto& var_name : block.node->getBoundVariables()) {
+                            if (current_env_->has(var_name)) bl_inputs.emplace_back(var_name, current_env_->get(var_name));
+                        }
                         size_err = governance_->checkOutputBaseline(
-                            lang_str, block.node->getCode(), value, bl_line);
+                            lang_str, block.node->getCode(), value, bl_line, bl_inputs);
                     }
                 } catch (...) {
                     gc_suspended_ = false;  // a HARD refusal throws from enforce()

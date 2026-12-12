@@ -3642,6 +3642,58 @@ else
     echo "  test_js_last_expression.sh: not found, skipping"
 fi
 
+# A288: a refusal's Rule line names the rule, never a sentence
+RULELINE_SCRIPT="tests/governance_v4/test_rule_line_names.sh"
+if [ -f "$RULELINE_SCRIPT" ]; then
+    if run_shell_test "$RULELINE_SCRIPT" 2>&1; then
+        echo "  test_rule_line_names.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_rule_line_names.sh")
+    fi
+else
+    echo "  test_rule_line_names.sh: not found, skipping"
+fi
+
+# A226: what a block prints beside its value keeps its lines, on both engines
+BLOCKOUT_SCRIPT="tests/vm/test_block_output_lines.sh"
+if [ -f "$BLOCKOUT_SCRIPT" ]; then
+    if run_shell_test "$BLOCKOUT_SCRIPT" 2>&1; then
+        echo "  test_block_output_lines.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_block_output_lines.sh")
+    fi
+else
+    echo "  test_block_output_lines.sh: not found, skipping"
+fi
+
+# A230: await reads one operand; a future does not add to a string
+AWAITPREC_SCRIPT="tests/vm/test_await_precedence.sh"
+if [ -f "$AWAITPREC_SCRIPT" ]; then
+    if run_shell_test "$AWAITPREC_SCRIPT" 2>&1; then
+        echo "  test_await_precedence.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_await_precedence.sh")
+    fi
+else
+    echo "  test_await_precedence.sh: not found, skipping"
+fi
+
+# A143/A290: output baselines are keyed by inputs, refuse unrecorded blocks, and their file is engine state
+OBINPUTS_SCRIPT="tests/governance_v4/test_output_baseline_inputs.sh"
+if [ -f "$OBINPUTS_SCRIPT" ]; then
+    if run_shell_test "$OBINPUTS_SCRIPT" 2>&1; then
+        echo "  test_output_baseline_inputs.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_output_baseline_inputs.sh")
+    fi
+else
+    echo "  test_output_baseline_inputs.sh: not found, skipping"
+fi
+
 # A relative path resolves against the working directory, from the entry file
 # and from an imported module alike (A123, Bundle 16; replaced main.naab, which
 # expected module-relative paths and printed its failure under exit 0).

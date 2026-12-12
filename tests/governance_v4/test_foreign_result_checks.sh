@@ -43,14 +43,19 @@
 #   PO-08           the object form {"format": "json"} refuses too
 #   BL-01           a baseline recorded on a CLI run is saved (.naab/baselines.json)
 #   BL-01f          the same through --governance-record-baselines
-#   BL-02           a later run with a changed output is refused by
-#                   --governance-check-baselines (record -> save -> load -> check)
+#   BL-02           a later run with a changed output for the same input is
+#                   refused by --governance-check-baselines (record -> save ->
+#                   load -> check; the saved output is edited, since a changed
+#                   INPUT is another baseline since A143)
+#   BL-02i          a changed input -- a block never recorded with it -- is
+#                   refused by the check (A143)
 #   BL-02c CONTROL  ... the unchanged output runs
 #   BL-03  CONTROL  without the check flag a changed output runs
 #   BL-04           a baseline PLANTED in the file is checked (isolates the
-#                   check from the save)
-#   BL-05           recorded on one engine, checked on the other (one key):
-#                   VM under enforce, the tree-walker under audit
+#                   check from the save); a block with no bound variable, whose
+#                   key is unchanged by A143
+#   BL-05           recorded on one engine, checked on the other (one key, the
+#                   input included): VM under enforce, the tree-walker under audit
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -245,6 +250,23 @@ bl_entry() {  # DIR -> prints the recorded output values, one per line
 d=json.load(sys.stdin)
 for v in d.get("entries",{}).values(): print(v.get("output"))' < "$T/$1/.naab/baselines.json" 2>/dev/null
 }
+bl_set_output() {  # DIR VALUE -> every saved entry's output becomes VALUE (the operator edits it)
+    python3 -c 'import json,sys
+d=json.load(sys.stdin)
+for v in d.get("entries",{}).values(): v["output"]=sys.argv[1]
+sys.stdout.write(json.dumps(d))' "$2" < "$T/$1/.naab/baselines.json" > "$T/$1/.naab/baselines.new" &&
+    mv "$T/$1/.naab/baselines.new" "$T/$1/.naab/baselines.json"
+}
+BL_NONE="No recorded baseline"
+# A block with no bound variable: its key is language::LINE under hash_keys
+# false, the form a baseline file could always be planted in.
+BL_PROG_UNBOUND='main {
+  let b = <<javascript
+"B"
+>>
+  print("BL=" + b)
+  print("END")
+}'
 for eng in vm; do
     D=bl.$eng
     mkdir -p "$T/$D"; echo A > "$T/$D/val.txt"
@@ -261,12 +283,16 @@ for eng in vm; do
     if ran && grep -q '^BL=B$' <<<"$OUT"; then ok "BL-03/$eng" "CONTROL: without the check a changed output runs"
     else bad "BL-03/$eng" "a changed output was refused without the check" "rc=$RC $OUT"; fi
     run $D $eng "" "$BL_PROG" --governance-check-baselines
-    if refused_with "$BL_MSG"; then ok "BL-02/$eng" "the check refuses a changed output against the saved baseline"
-    else bad "BL-02/$eng" "the check did not refuse a changed output" "rc=$RC $OUT"; fi
+    if refused_with "$BL_NONE"; then ok "BL-02i/$eng" "the check refuses a block never recorded with this input"
+    else bad "BL-02i/$eng" "the check passed an input never recorded" "rc=$RC $OUT"; fi
     echo A > "$T/$D/val.txt"
     run $D $eng "" "$BL_PROG" --governance-check-baselines
     if ran && grep -q '^BL=A$' <<<"$OUT"; then ok "BL-02c/$eng" "CONTROL: the unchanged output runs under the check"
     else bad "BL-02c/$eng" "the unchanged output was refused" "rc=$RC $OUT"; fi
+    bl_set_output $D Z
+    run $D $eng "" "$BL_PROG" --governance-check-baselines
+    if refused_with "$BL_MSG"; then ok "BL-02/$eng" "the check refuses an output that differs from the saved baseline"
+    else bad "BL-02/$eng" "the check did not refuse a changed output" "rc=$RC $OUT"; fi
 
     D=blf.$eng; mkdir -p "$T/$D"; echo A > "$T/$D/val.txt"
     run $D $eng "" "$BL_PROG" --governance-record-baselines
@@ -275,24 +301,26 @@ for eng in vm; do
 
     # Planted: hash_keys false makes the key "javascript::LINE", so the file can
     # be written by hand -- this arm does not depend on the save.
-    D=blp.$eng; mkdir -p "$T/$D/.naab"; echo B > "$T/$D/val.txt"
-    printf '%s\n' "$BL_PROG" > "$T/$D/p.naab"
+    D=blp.$eng; mkdir -p "$T/$D/.naab"
+    printf '%s\n' "$BL_PROG_UNBOUND" > "$T/$D/p.naab"
     LINE="$(grep -n 'let b = <<javascript' "$T/$D/p.naab" | cut -d: -f1)"
     printf '{"entries":{"javascript::%s":{"output":"A","type":"string"}}}\n' "$LINE" > "$T/$D/.naab/baselines.json"
-    run $D $eng ',"baselines":{"hash_keys":false}' "$BL_PROG" --governance-check-baselines
+    run $D $eng ',"baselines":{"hash_keys":false}' "$BL_PROG_UNBOUND" --governance-check-baselines
     if refused_with "$BL_MSG"; then ok "BL-04/$eng" "a planted baseline is checked"
     else bad "BL-04/$eng" "a planted baseline was not checked" "rc=$RC $OUT"; fi
 done
 
-# One key on both engines: record on one, check on the other. The VM under
-# enforce (refused); the tree-walker under audit (recorded).
+# One key on both engines, the bound input included: record on one, check on
+# the other with the same input and the saved output edited -- a mismatch
+# (not "no recorded baseline") shows the two engines built one key. The VM
+# under enforce (refused); the tree-walker under audit (recorded).
 mode_of() { [ "$1" = tw ] && echo audit || echo enforce; }
 for pair in "vm tw" "tw vm"; do
     set -- $pair
     D=blx.$1$2; mkdir -p "$T/$D"; echo A > "$T/$D/val.txt"
     MODE=$(mode_of $1) run $D $1 "$BL_REC" "$BL_PROG"
     if [ "$(bl_entry $D)" != "A" ]; then skip "BL-05/$1-$2" "nothing was recorded on $1 (rc=$RC)"; continue; fi
-    echo B > "$T/$D/val.txt"
+    bl_set_output $D Z
     MODE=$(mode_of $2) run $D $2 "" "$BL_PROG" --governance-check-baselines
     if { [ "$2" = vm ] && refused_with "$BL_MSG"; } || { [ "$2" = tw ] && recorded_with "$BL_MSG"; }; then
         ok "BL-05/$1-$2" "recorded on $1, checked on $2"

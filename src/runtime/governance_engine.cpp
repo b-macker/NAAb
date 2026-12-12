@@ -1290,6 +1290,9 @@ void GovernanceEngine::addGovernanceProtectedPaths(GovernanceRules& target_rules
         if (!ec) remember(abs.lexically_normal().string());
     }
 
+    // A290: the output baselines file (see protectOutputBaselinesFile()).
+    protectOutputBaselinesFile(target_rules);
+
     // A169: `.naab_cache/` beside govern.json is engine state too. Agent review
     // and the governance voice write their results there and read them back on
     // the next run, and the cache's integrity check is keyed from govern.json
@@ -3923,7 +3926,8 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                     "Reading the process environment file is blocked by the env-var policy: " + filepath,
                     currentFunction().empty() ? std::string()
                                               : ("in function '" + currentFunction() + "'"),
-                    "capabilities.env_vars restricts environment reads",
+                    "capabilities.env_vars",
+                    "The project restricts environment reads.\n"
                     "This file exposes the whole environment, which the env-var policy withholds.\n"
                     "Read the variables you need with env.get(), which the policy governs.",
                     "file." + mode + "(\"" + filepath + "\", ...)",
@@ -3948,7 +3952,8 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                 "Writing a project guidance file is blocked: " + filepath,
                 currentFunction().empty() ? std::string()
                                           : ("in function '" + currentFunction() + "'"),
-                "the project's governance reads or runs this file to give its agents guidance",
+                "guidance.sources",
+                "The project's governance reads or runs this file to give its agents guidance.\n"
                 "A governed program cannot change the guidance its agents receive.\n"
                 "The operator edits this file outside the program; write your output to another file.",
                 "file.write(\"" + filepath + "\", text)",
@@ -3972,7 +3977,8 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                 "Writing a governance plugin is blocked: " + filepath,
                 currentFunction().empty() ? std::string()
                                           : ("in function '" + currentFunction() + "'"),
-                "the project's governance runs this file, or looks for its code here, to check the program",
+                "governance.plugin_files",
+                "The project's governance runs this file, or looks for its code here, to check the program.\n"
                 "A governed program can read these files but cannot change or add them.\n"
                 "The operator edits them outside the program; write your output to another file.",
                 "file.write(\"" + filepath + "\", text)",
@@ -3992,7 +3998,8 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                 "Writing a project instruction file is blocked: " + filepath,
                 currentFunction().empty() ? std::string()
                                           : ("in function '" + currentFunction() + "'"),
-                "the project's governance turned this file's text into rules the program runs under",
+                "governance.project_context_files",
+                "The project's governance turned this file's text into rules the program runs under.\n"
                 "A governed program can read this file but cannot change, move or delete it.\n"
                 "The operator edits it outside the program; write your output to another file.",
                 "file.write(\"" + filepath + "\", text)",
@@ -4012,7 +4019,8 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                 "Writing a governance evidence file is blocked: " + filepath,
                 currentFunction().empty() ? std::string()
                                           : ("in function '" + currentFunction() + "'"),
-                "the engine records this run's governance evidence in this file",
+                "governance.evidence_files",
+                "The engine records this run's governance evidence in this file.\n"
                 "A governed program can read its telemetry, transcript and audit trail,\n"
                 "but cannot change them. Write your own output to another file.",
                 "file.append(\"" + filepath + "\", line)",
@@ -4034,7 +4042,8 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                 "Writing a governance state file is blocked: " + filepath,
                 currentFunction().empty() ? std::string()
                                           : ("in function '" + currentFunction() + "'"),
-                "the engine reads this file back to make its own decisions",
+                "governance.state_files",
+                "The engine reads this file back to make its own decisions.\n"
                 "A governed program can read this file but cannot change it.\n"
                 "The operator changes it, outside the run.",
                 "file.write(\"" + filepath + "\", text)",
@@ -4052,7 +4061,8 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                 "Writing into the governance cache is blocked: " + filepath,
                 currentFunction().empty() ? std::string()
                                           : ("in function '" + currentFunction() + "'"),
-                "the engine keeps the results of earlier reviews here and reads them back",
+                "governance.state_files",
+                "The engine keeps the results of earlier reviews here and reads them back.\n"
                 "A governed program can read the cache but cannot change it.\n"
                 "Write your own output to another directory.",
                 "file.write(\".naab_cache/x.json\", text)",
@@ -4088,7 +4098,8 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
             formatError(EnforcementLevel::HARD,
                 "File path not in allowed paths: " + filepath,
                 "Resolved to: " + canon_n + "\n  Allowed (resolved): " + resolved_list,
-                "capabilities.filesystem.allowed_paths does not match",
+                "capabilities.filesystem.allowed_paths",
+                "This path is not under any allowed directory.\n"
                 "Only paths under these directories are accessible: " + raw_list,
                 "file." + mode + "(\"" + filepath + "\", ...)",
                 "file." + mode + "(\"" + example_path + "\", ...)"),
@@ -4107,8 +4118,9 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
             formatError(EnforcementLevel::HARD,
                 "File path blocked by governance: " + filepath,
                 where,
-                "capabilities.filesystem.blocked_paths contains \"" + project.rule + "\"",
-                "This path is blocked by the project's governance configuration.\n"
+                "capabilities.filesystem.blocked_paths",
+                "This path is under the blocked entry \"" + project.rule + "\".\n"
+                "It is blocked by the project's governance configuration.\n"
                 "Use a path under an allowed directory (e.g., ./data or ./output).",
                 "file." + mode + "(\"" + filepath + "\", ...)",
                 "file." + mode + "(\"./data/my_file.txt\", ...)"),
@@ -7418,7 +7430,7 @@ std::string GovernanceEngine::checkManifestModule(const std::string& canonical_p
         return enforce("manifest.modules", EnforcementLevel::HARD,
             formatError(EnforcementLevel::HARD,
                 "Module not in this program's capability manifest: " + canonical_path,
-                "", "manifest modules",
+                "", "manifest.modules",
                 "The program's approved capability manifest does not list this module.\n"
                 "The person who approves the manifest adds it and signs it again.",
                 "", ""));
@@ -7427,7 +7439,7 @@ std::string GovernanceEngine::checkManifestModule(const std::string& canonical_p
         return enforce("manifest.modules", EnforcementLevel::HARD,
             formatError(EnforcementLevel::HARD,
                 "Module text is not the text the capability manifest approved: " + canonical_path,
-                "", "manifest modules",
+                "", "manifest.modules",
                 "The module changed after the manifest was signed. Review the change, then\n"
                 "have the manifest drafted, approved and signed again.",
                 "", ""));
@@ -7442,7 +7454,7 @@ std::string GovernanceEngine::checkManifestAgent(const std::string& config_name)
     return enforce("manifest.agents", EnforcementLevel::HARD,
         formatError(EnforcementLevel::HARD,
             "Agent not in this program's capability manifest: " + config_name,
-            "", "manifest agents",
+            "", "manifest.agents",
             "The program's approved capability manifest does not list this agent.\n"
             "The person who approves the manifest adds it and signs it again.",
             "agent.create(\"" + config_name + "\")",
@@ -8639,6 +8651,10 @@ void GovernanceEngine::applyBaselineFlags(GovernanceRules& r, bool record, bool 
     if (check) {
         r.baselines.enabled = true;
         r.baselines.level = EnforcementLevel::HARD;
+        // A run asked to check records nothing, so a block that was never
+        // recorded is refused rather than recorded and passed (A143(b)) --
+        // unless the same run was also asked to record.
+        if (!record) r.baselines.auto_record = false;
     }
 }
 
@@ -8646,6 +8662,32 @@ void GovernanceEngine::setStartupBaselineFlags(bool record, bool check) {
     startup_baselines_record_ = record;
     startup_baselines_check_ = check;
     applyBaselineFlags(getMutableRules(), record, check);  // init-only
+    // The flags can switch baselines on after the load recorded the protected
+    // paths, so the baselines file is recorded here too (A290).
+    protectOutputBaselinesFile(rules());
+}
+
+// A290: the output baselines file is engine state. checkBaseline() reads it
+// back to decide whether a block's output changed, so a program that rewrote
+// it before its first block passed a check run with any output (observed on
+// e7603a44: a block whose output changed was refused, exit 3; the same program
+// writing the file first passed, exit 0). Program writes are refused
+// (governance.state_files, HARD); reads stay allowed. Recorded as the engine
+// opens it and as its absolute path; grow-only, like the other state files.
+void GovernanceEngine::protectOutputBaselinesFile(const GovernanceRules& target_rules) {
+    if (!target_rules.baselines.enabled) return;
+    const std::string f = outputBaselinesFile(target_rules);
+    if (f.empty()) return;
+    std::lock_guard<std::mutex> lk(evidence_paths_mutex_);
+    auto remember = [&](const std::string& p) {
+        if (std::find(engine_state_paths_.begin(), engine_state_paths_.end(), p) ==
+            engine_state_paths_.end())
+            engine_state_paths_.push_back(p);
+    };
+    remember(f);
+    std::error_code ec;
+    const auto abs = std::filesystem::absolute(f, ec);
+    if (!ec) remember(abs.lexically_normal().string());
 }
 
 // Everything the run laid over govern.json at startup, laid over a reloaded

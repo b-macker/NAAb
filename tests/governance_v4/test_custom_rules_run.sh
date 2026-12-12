@@ -40,6 +40,9 @@
 #   CR-13   a block header inside a NAAb string or comment masks nothing
 #   CR-14   NAAb code after a block's closing >> is read, on its own line
 #   CR-14b  a block's header line is read (a rule can name `<<javascript`)
+#   CR-15   A222: a rule with a lookahead and a POSIX class is enforced (the
+#           fallback matcher read [[:upper:]_] as `[[:upper:]` then `_]`)
+#   CR-15c  CONTROL the same rule without the lookahead (RE2) is enforced
 #
 # Kill table (each mutant applied alone, rebuilt, this suite run; observed
 # 2026-11-09):
@@ -51,6 +54,8 @@
 #   the mask does not stop at the closing >>            CR-14
 #   the mask starts on the header line                  CR-14b
 #   blocks found by a line heuristic, not the lexer     CR-13
+#   translatePattern() without its POSIX-class branch   CR-15 (rx.cpp, A222;
+#                                                       observed 2026-12-12)
 #   (the last four: each binary's checksum confirmed changed before its run;
 #   a first pass without that check read the header mutant as surviving,
 #   because the binary had not been rebuilt)
@@ -253,6 +258,16 @@ else fail CR-14 "NAAb code after a block was hidden from the rule (rc=$RC)" "$OU
 setup cr14b "$(rule CR-14b '<<\s*javascript' naab)"; printf '%s\n' "$AFTER_BLOCK" > "$D/p.naab"; run p.naab
 if refused && grep -qE 'line 2\b' <<<"$OUT"; then pass CR-14b "a block's header line is NAAb code the rule reads (line 2 refused)"
 else fail CR-14b "a rule naming the block header did not apply (rc=$RC)" "$OUT"; fi
+
+# A222: a POSIX class means the same with a lookahead, which sends the pattern
+# to the fallback matcher. On master the fallback read [[:upper:]_] as the
+# class `[[:upper:]` and the text `_]`, so the rule matched nothing.
+setup cr15c "$(rule CR-15c '[[:upper:]_]+[[:digit:]]+' naab)"; printf '%s\n' "$NAAB_MARK" > "$D/p.naab"; run p.naab
+if refused; then pass CR-15c "CONTROL a POSIX-class rule on the linear matcher is enforced"
+else fail CR-15c "the POSIX-class rule without a lookahead did not apply (rc=$RC)" "$OUT"; fi
+setup cr15 "$(rule CR-15 '(?=MARKER)[[:upper:]_]+[[:digit:]]+' naab)"; printf '%s\n' "$NAAB_MARK" > "$D/p.naab"; run p.naab
+if refused; then pass CR-15 "the same rule with a lookahead (the fallback matcher) is enforced (A222)"
+else fail CR-15 "the lookahead changed what [[:upper:]] matched (rc=$RC)" "$OUT"; fi
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL UNMEASURABLE=$UNM"

@@ -17,7 +17,9 @@
 // std::regex's dialect where the engine depends on it: the pattern is matched
 // byte by byte (a non-ASCII byte in the pattern stands for that byte, as in
 // std::regex<char>), and \s / \S are the C locale's six space characters
-// (libregexp's \s would also match the byte 0xA0, a UTF-8 continuation byte).
+// (libregexp's \s would also match the byte 0xA0, a UTF-8 continuation byte),
+// and a POSIX class such as [[:alpha:]] is that ASCII set on both matchers
+// (A222: the fallback read it as an ECMAScript class and a literal ']').
 // Known differences, kept: lookbehind and named groups compile (std::regex
 // rejected them); after an EMPTY match an iterator resumes one byte later
 // (JavaScript's rule; std tries a non-empty match at the same position first);
