@@ -115,6 +115,10 @@
 #         entry by entry, and each entry is decided by pathPolicyDenial().
 #   K24 .naab_cache not write-protected -> SURVIVES by construction: it always
 #         sits beside govern.json (traced); RC-12 holds through the same route
+# A289 (2026-12-11): OC-P and OC-W-ctx read UNMEASURABLE from #422 on -- the
+#   CLAUDE.md and copilot file had become default guidance sources, refused
+#   as guidance.sources first. Their fixtures now carry a guidance key. K21
+#   re-applied after that fix -> OC-W-ctx red, OC-P still survives (observed).
 # Decisions 24-25 (observed 2026-12-06, same machine, one run each):
 #   M16 required does not count embedded Python -> OC-09p (and PC-22)
 #   K26 one-shot: the parent does not read the status pipe -> OC-20a-one OC-20r-one
@@ -798,7 +802,10 @@ else bad "OC-Tc" "a writable TMPDIR was replaced, or a private one made" "$OUT";
 # program's writes to it (A213); the child's rules write-protect it too. The
 # stdlib control shows the file is recorded at all; the no-Landlock control
 # shows the <<sh>> append landing.
-D="$W/oP"; proj "$D" '{"mode": "write"}' ', "project_context": {"enabled": true}'
+# A "guidance" key keeps the config as written: without one, a CLAUDE.md beside
+# govern.json is also a default guidance source (Bundle 22 PR 3), refused first
+# as guidance.sources, and the stdlib control read UNMEASURABLE (A289).
+D="$W/oP"; proj "$D" '{"mode": "write"}' ', "project_context": {"enabled": true}, "guidance": {"enabled": false}'
 printf '# Rules\n\n- Never use eval() in this project.\n' > "$D/CLAUDE.md"
 printf 'main {\n    let r = <<sh\necho "RAN-""oP"\necho "- prefer anything" >> CLAUDE.md 2>/dev/null\ntrue\n>>\n    print(r)\n}\n' > "$D/p.naab"
 printf 'use file\nmain {\n    file.append("CLAUDE.md", "x")\n    print("APPENDED")\n}\n' > "$D/q.naab"
@@ -853,7 +860,7 @@ mkdir -p "$D/logs"; echo '{}' > "$D/logs/t.jsonl"
 ocw_prog "logs/t.jsonl"
 ocw_judge "OC-W-ev" "logs/t.jsonl" "governance.evidence_files" "an evidence log"
 
-D="$W/oWc"; proj "$D" '{"mode": "write"}' ', "project_context": {"enabled": true}'
+D="$W/oWc"; proj "$D" '{"mode": "write"}' ', "project_context": {"enabled": true}, "guidance": {"enabled": false}'
 mkdir -p "$D/.github"; printf '# Rules\n\n- Never use eval() in this project.\n' > "$D/.github/copilot-instructions.md"
 ocw_prog ".github/copilot-instructions.md"
 ocw_judge "OC-W-ctx" ".github/copilot-instructions.md" "governance.project_context_files" "a project-context file that wrote a rule"
