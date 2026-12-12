@@ -1205,8 +1205,15 @@ static void checkRestrictionTypes(const nlohmann::json& j) {
                 for (const auto& mh : c.value("must_handle_case", nlohmann::json::array())) {
                     if (mh.contains("inputs") && !mh["inputs"].is_array())
                         refuse(b + ".must_handle_case[].inputs", "a list of values", mh["inputs"]);
-                    if (mh.contains("expect") && !mh["expect"].is_string())
-                        refuse(b + ".must_handle_case[].expect", "a string", mh["expect"]);
+                    // checkMustHandleCase() acts on "consistent" and
+                    // "different" only; any other value, or none, made a case
+                    // that checked nothing.
+                    const bool ok_expect = mh.contains("expect") && mh["expect"].is_string() &&
+                        (mh["expect"].get<std::string>() == "consistent" ||
+                         mh["expect"].get<std::string>() == "different");
+                    if (!ok_expect)
+                        refuse(b + ".must_handle_case[].expect", "\"consistent\" or \"different\"",
+                               mh.contains("expect") ? mh["expect"] : nlohmann::json());
                 }
             }
         }

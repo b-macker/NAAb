@@ -20,6 +20,9 @@
 #   CT-06  return_range with one element
 #   CT-07  a must_produce case whose args is not a list
 #   CT-08  return_length_min as a string, min_arity as a float
+#   CT-12  a must_handle_case case whose expect is not "consistent" or
+#          "different" (a number, a misspelling, none): the check acts on
+#          those two only, so any other value checked nothing
 #   CT-09  CONTROL: annotation keys (_comment) inside contracts.functions and
 #          inside must_derive_from load, and the contract still enforces
 #   CT-10  CONTROL: description (no check behind it) is not judged
@@ -31,6 +34,7 @@
 #   K2 the per-function object check removed                   -> CT-05 red
 #   K3 the annotation skip removed                             -> CT-09 CT-11 red
 #   K4 must_derive_from's object check removed                 -> CT-03 red
+#   K5 must_handle_case's expect accepted as any string         -> CT-12 red
 # ============================================================
 set -uo pipefail
 
@@ -117,6 +121,19 @@ if [ "$rc1" = 4 ] && grep -qF '"contracts.functions.sized.return_length_min" mus
     pass CT-08 "return_length_min as a string and min_arity as a float are refused"
 else
     fail CT-08 "a number written in the wrong form loaded" "rc=$rc1/$rc2"
+fi
+
+ok12=1; d12=""
+for e in '"expect": 2' '"expect": "consitent"' '"inputs": ["a"]'; do
+    case "$e" in '"inputs"'*) mh="{$e}" ;; *) mh="{\"inputs\": [\"a\", \"A\"], $e}" ;; esac
+    run "{\"work\": {\"must_handle_case\": [$mh]}}"
+    if [ "$RC" != 4 ] || ! grep -qF '"contracts.functions.work.must_handle_case[].expect" must be' <<<"$OUT"; then ok12=0; d12="$d12 [$e rc=$RC]"; fi
+done
+run '{"work": {"must_handle_case": [{"inputs": ["a", "A"], "expect": "consistent"}]}}'; rc12c=$RC
+if [ "$ok12" = 1 ] && [ "$rc12c" != 4 ]; then
+    pass CT-12 "a must_handle_case expect other than consistent/different (a number, a misspelling, none) is refused; consistent loads"
+else
+    fail CT-12 "an expect the check never acts on loaded, or a valid one was refused" "$d12 consistent_rc=$rc12c"
 fi
 
 # ---- CT-09 / CT-10: what must still load ---------------------------------------------------
