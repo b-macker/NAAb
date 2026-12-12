@@ -111,12 +111,52 @@ JSContext* lreContext() {
 //    matches 0xA0, which in UTF-8 text is a continuation byte. Inside a
 //    character class \S is left as it is (it cannot be expanded there); the
 //    difference is the byte 0xA0 alone.
+//  - a POSIX class [:name:] inside a bracket expression as its ASCII ranges.
+//    std::regex's ECMAScript dialect and RE2 read [[:alpha:]] as the class;
+//    libregexp read it as the class `[[:alpha:]` and a literal `]`, so adding
+//    a lookahead to a pattern changed what the class matched (A222). An
+//    unknown name is an error, as in std::regex. [:word:] and [:ascii:] are
+//    RE2's, kept so a pattern RE2 took means the same here.
+const char* posixClassRanges(const std::string& name) {
+    static const struct { const char* name; const char* ranges; } kClasses[] = {
+        {"alpha", "A-Za-z"},
+        {"digit", "0-9"},       {"d", "0-9"},
+        {"alnum", "0-9A-Za-z"},
+        {"upper", "A-Z"},
+        {"lower", "a-z"},
+        {"space", "\\t\\n\\v\\f\\r "}, {"s", "\\t\\n\\v\\f\\r "},
+        {"blank", "\\t "},
+        {"punct", "!-\\/:-@\\[-`{-~"},
+        {"cntrl", "\\x00-\\x1f\\x7f"},
+        {"print", " -~"},
+        {"graph", "!-~"},
+        {"xdigit", "0-9A-Fa-f"},
+        {"w", "0-9A-Za-z_"},    {"word", "0-9A-Za-z_"},
+        {"ascii", "\\x00-\\x7f"},
+    };
+    for (const auto& k : kClasses) {
+        if (name == k.name) return k.ranges;
+    }
+    return nullptr;
+}
+
 std::string translatePattern(const std::string& p) {
     std::string out;
     out.reserve(p.size() + 16);
     bool in_class = false;
     for (size_t i = 0; i < p.size(); ++i) {
         unsigned char c = static_cast<unsigned char>(p[i]);
+        if (in_class && c == '[' && i + 1 < p.size() && p[i + 1] == ':') {
+            const size_t close = p.find(":]", i + 2);
+            if (close != std::string::npos) {
+                const std::string name = p.substr(i + 2, close - (i + 2));
+                const char* ranges = posixClassRanges(name);
+                if (!ranges) throw std::regex_error(std::regex_constants::error_ctype);
+                out += ranges;
+                i = close + 1;
+                continue;
+            }
+        }
         if (c == '\\' && i + 1 < p.size()) {
             unsigned char n = static_cast<unsigned char>(p[i + 1]);
             ++i;

@@ -4450,10 +4450,16 @@ public:
                                const std::string& type, int line = 0);
     void recordBaseline(const std::string& key, const std::string& output,
                          const std::string& type);
-    // One inline block's baseline, keyed by its language, text and line --
-    // the one place both engines build the key (A56).
+    // One inline block's baseline, keyed by its language, text and line, and
+    // by the values bound into it when it has any (A143) -- the one place both
+    // engines build the key (A56).
     std::string checkOutputBaseline(const std::string& language, const std::string& code,
-                                    const interpreter::NaabVal& result, int line);
+                                    const interpreter::NaabVal& result, int line,
+                                    const std::vector<std::pair<std::string, interpreter::NaabVal>>&
+                                        inputs = {});
+    // The output baselines file as the engine opens it: baselines.path,
+    // relative to govern.json's directory.
+    std::string outputBaselinesFile(const GovernanceRules& r) const;
 
     // --- Drift Tracking ---
     void writeDriftEvent(const std::string& language, const std::string& task_type,
@@ -5421,7 +5427,10 @@ private:
     bool baselines_loaded_ = false;
     mutable bool baselines_dirty_ = false;   // saved by writeReports() (A56)
     std::string baselines_path_;
-    mutable std::mutex baselines_mutex_;     // guards the four above
+    // Keys this run recorded: never compared in the same run, since a
+    // recording is this run's own output, not a baseline (A143).
+    std::unordered_set<std::string> baselines_recorded_this_run_;
+    mutable std::mutex baselines_mutex_;     // guards the five above
     int drift_write_count_ = 0;
     void loadBaselinesLocked();
     void recordBaselineLocked(const std::string& key, const std::string& output,
@@ -5467,6 +5476,7 @@ private:
     // The stricter of file_mode and an environment's "mode" value (A95(b)).
     static GovernanceMode modeAfterEnvironment(GovernanceMode file_mode, const std::string& env_value);
     static void applyBaselineFlags(GovernanceRules& target_rules, bool record, bool check);
+    void protectOutputBaselinesFile(const GovernanceRules& target_rules);
 
     // --- Guidance state (defined in governance_guidance.cpp) ---
     // Document cache, per-handle queues and cooldowns. Created lazily under

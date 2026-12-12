@@ -455,8 +455,12 @@ BL_CFG='"mode": "enforce", "baselines": { "hash_keys": false }'
 setup bl "$BL_CFG" "" "$BL_TAIL"
 B="$W/bl"
 BL_LINE="$(grep -n 'let b = <<python' "$B/r.naab" | cut -d: -f1)"
+# Under the check every block that returns a value needs a baseline -- one
+# never recorded is refused (A143) -- so the harness's own first block
+# ("step1") is planted beside the subject's.
+STEP_LINE="$(grep -n -m1 'let s = <<python' "$B/r.naab" | cut -d: -f1)"
 mkdir -p "$B/.naab"
-printf '{ "entries": { "python::%s": { "output": "A", "type": "string" } } }\n' "$BL_LINE" > "$B/.naab/baselines.json"
+printf '{ "entries": { "python::%s": { "output": "step1", "type": "string" },\n  "python::%s": { "output": "A", "type": "string" } } }\n' "$STEP_LINE" "$BL_LINE" > "$B/.naab/baselines.json"
 echo B > "$B/val.txt"
 go bl
 if [[ "$OUT" == *BL:B* ]]; then ok "BL-c" "no flag: a changed output runs"; else bad "BL-c" "no flag: refused" "$OUT"; fi

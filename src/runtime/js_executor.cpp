@@ -391,11 +391,16 @@ interpreter::NaabVal JsExecutor::evaluate(
         // For multiple statements, wrap in IIFE and use eval to get last value
 
         // Check if code is a simple expression (no semicolons, no 'let'/'const'/'var'/'function')
+        // ... and it must compile as ONE expression. Lines with no ';' that do
+        // not -- `console.log("JS")` then `7` -- are statements, so they take
+        // the path the same lines take with a ';' (A225). Only a block that
+        // failed to compile before changes: one that compiles keeps (...).
         bool is_simple_expr = (code.find(';') == std::string::npos &&
                                code.find("let ") == std::string::npos &&
                                code.find("const ") == std::string::npos &&
                                code.find("var ") == std::string::npos &&
-                               code.find("function ") == std::string::npos);
+                               code.find("function ") == std::string::npos) &&
+                              compiles("(" + code + ")");
 
         std::string wrapped;
         if (is_simple_expr) {

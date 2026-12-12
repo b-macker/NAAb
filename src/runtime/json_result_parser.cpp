@@ -192,12 +192,18 @@ PolyglotOutput parsePolyglotOutput(const std::string& stdout_output, const std::
         }
     }
 
-    // Remaining lines = log output
+    // Remaining lines = log output, each with the newline it ended with in the
+    // block's output. Joining them with "\n" dropped the newline after the
+    // last one, so a block that printed and returned a value ran its last line
+    // into the program's next output (A226). Only the block's own last line
+    // can lack one.
+    const bool output_ends_in_newline =
+        !stdout_output.empty() && stdout_output.back() == '\n';
     for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
         size_t idx = static_cast<size_t>(i);
         if (i != sentinel_idx) {
-            if (!result.log_output.empty()) result.log_output += "\n";
             result.log_output += lines[idx];
+            if (idx + 1 < lines.size() || output_ends_in_newline) result.log_output += "\n";
         }
     }
 

@@ -1,0 +1,19 @@
+// Differential probe: `await` binds to the expression right after it (a unary
+// operand), as in JavaScript and Python (A230). It read a whole sum, so
+// "A=" + await f() + await g() awaited `f() + await g()`: on the VM the future
+// was concatenated into the string as "<Future:...>", while the tree-walker
+// (which runs an async fn synchronously, ASYNC-001) printed A=xy.
+async fn f() { return "x" }
+async fn g() { return "y" }
+async fn n() { return 4 }
+main {
+    print("A=" + await f() + await g())
+    print(await f() + "!")
+    print((await f()) + "!")
+    print(await n() * 2 + 1)
+    print(1 + await n())
+    print(await f() == "x")
+    print(-await n())
+    let parts = [await f(), await g()]
+    print(parts)
+}

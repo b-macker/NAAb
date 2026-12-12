@@ -3398,7 +3398,11 @@ std::unique_ptr<ast::Expr> Parser::parseAwaitExpr() {
     auto start = current();
     expect(lexer::TokenType::AWAIT, "Expected 'await'");
 
-    auto expr = parseLogicalOr();
+    // One operand, as in JavaScript and Python: `await f() + 1` is
+    // `(await f()) + 1`. It read a whole sum (parseLogicalOr()), so
+    // "A=" + await f() + await g() awaited `f() + await g()` and the VM
+    // concatenated the un-awaited future into the string (A230).
+    auto expr = parseUnary();
 
     return std::make_unique<ast::AwaitExpr>(
         std::move(expr),

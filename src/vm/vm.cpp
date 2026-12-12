@@ -1077,6 +1077,19 @@ interpreter::NaabVal VM::run() {
                     if (a.isBool()) a = interpreter::NaabVal::makeInt(a.asBool() ? 1 : 0);
                     if (b.isBool()) b = interpreter::NaabVal::makeInt(b.asBool() ? 1 : 0);
                 }
+                if ((a.isString() || b.isString()) && (a.isFuture() || b.isFuture())) {
+                    // An un-awaited async fn call: its display text is not its
+                    // value. `-`, `*` and `/` already refuse a future; `+`
+                    // formatted it into the string and went on (A230).
+                    runtimeError("Type error: Cannot add a future to a string\n\n"
+                        "  A call to an async fn returns a future; its value is\n"
+                        "  available after await.\n\n"
+                        "  Help:\n"
+                        "  - Await the call before using its value\n\n"
+                        "  Example:\n"
+                        "    x Wrong: \"A=\" + f()\n"
+                        "    v Right: \"A=\" + await f()\n");
+                }
                 if (a.isString() || b.isString()) {
                     // String concatenation with auto-coercion (must be before double check)
                     // The same MAX_STRING_LENGTH cap that guards string REPETITION
@@ -3581,6 +3594,15 @@ interpreter::NaabVal VM::run() {
                                 result = polyglot_result.return_value;
                                 json_parsed = true;
                             }
+                            // What the block printed beside its value, as the
+                            // tree-walker prints it: the VM dropped it, so a
+                            // shell block that echoed a line and returned
+                            // through the sentinel lost the line (A226(b)).
+                            // The executor trimmed the value's last newline, so
+                            // the last line is ended here.
+                            if (!polyglot_result.log_output.empty()) {
+                                std::cout << runtime::endedLines(polyglot_result.log_output) << std::flush;
+                            }
                         } else if (!return_type.empty()) {
                             auto polyglot_result = runtime::parsePolyglotOutput(str_val, return_type);
                             if (!polyglot_result.return_value.isNull()) {
@@ -3615,8 +3637,12 @@ interpreter::NaabVal VM::run() {
                     // Output baselines: the tree-walker's check, which the VM
                     // never ran (A56).
                     if (governance_) {
+                        // Keyed by the values bound into the block too (A143).
+                        std::vector<std::pair<std::string, interpreter::NaabVal>> bl_inputs;
+                        for (size_t bi = 0; bi < bound_var_names.size() && bi < bound_vals.size(); bi++)
+                            bl_inputs.emplace_back(bound_var_names[bi], bound_vals[bi]);
                         std::string bl_err = governance_->checkOutputBaseline(
-                            language, raw_code, result, polyglot_gov_line);
+                            language, raw_code, result, polyglot_gov_line, bl_inputs);
                         if (!bl_err.empty()) runtimeError("%s", bl_err.c_str());
                     }
 

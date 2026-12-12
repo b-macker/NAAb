@@ -2856,12 +2856,9 @@ void GovernanceEngine::loadBaselinesLocked() {
     if (baselines_loaded_) return;
     baselines_loaded_ = true;
 
-    // Resolve path relative to govern.json directory
-    std::string path = rules().baselines.path;
-    if (!path.empty() && path[0] != '/') {
-        auto gov_dir = std::filesystem::path(loaded_path_).parent_path();
-        path = (gov_dir / path).string();
-    }
+    // Resolved against govern.json's directory, by the one function the
+    // file's write protection also uses (A290).
+    std::string path = outputBaselinesFile(rules());
     baselines_path_ = path;
 
     // Allocate JSON object on heap (opaque via void*)
@@ -2935,6 +2932,7 @@ std::string GovernanceEngine::checkBaseline(const std::string& key,
     if (!rules().baselines.enabled) return "";
 
     std::string expected;
+    bool no_baseline = false;
     {
         std::lock_guard<std::mutex> lock(baselines_mutex_);
         loadBaselinesLocked();
@@ -2943,14 +2941,39 @@ std::string GovernanceEngine::checkBaseline(const std::string& key,
 
         auto& entries = (*data)["entries"];
         if (!entries.contains(key)) {
-            // No baseline exists
             if (rules().baselines.auto_record) {
+                // A run that records: this output becomes the block's baseline.
                 recordBaselineLocked(key, output, type);
+                baselines_recorded_this_run_.insert(key);
+                return "";
             }
+            // A run that checks and does not record: a block with no recorded
+            // baseline is refused below. It used to pass, so a check run
+            // passed every block nobody had recorded (A143(b)).
+            no_baseline = true;
+        } else if (baselines_recorded_this_run_.count(key)) {
+            // Recorded by this run, so not a baseline yet: never compared in
+            // the run that recorded it (A143(a)). Entries from earlier runs
+            // are compared as before.
             return "";
         }
-
-        auto& entry = entries[key];
+    }
+    // The refusal and the mismatch are enforced with the lock released.
+    if (no_baseline) {
+        return enforce("baselines", rules().baselines.level,
+            formatError(rules().baselines.level,
+                fmt::format("No recorded baseline for this block's output: '{}'", key),
+                line > 0 ? fmt::format("line {}", line) : "",
+                "baselines",
+                "This run checks each block's output against its recorded baseline, and\n"
+                "no baseline was recorded for this block with these inputs. Record it in a\n"
+                "recording run, then check again.",
+                "", ""));
+    }
+    {
+        std::lock_guard<std::mutex> lock(baselines_mutex_);
+        auto* data = static_cast<nlohmann::json*>(baselines_data_);
+        auto& entry = (*data)["entries"][key];   // present: keys are never removed
         expected = entry.contains("output") && entry["output"].is_string() ? entry["output"].get<std::string>() : "";
         std::string expected_type = entry.contains("type") && entry["type"].is_string() ? entry["type"].get<std::string>() : "";
 
@@ -2991,10 +3014,55 @@ std::string GovernanceEngine::checkBaseline(const std::string& key,
 // paths (A56): keyed language:hash:line, the hash over the block's own text,
 // so a baseline recorded on one engine is the one the other checks. "" when
 // governance is off, baselines are off or the block returned nothing.
-std::string GovernanceEngine::checkOutputBaseline(const std::string& language,
-                                                  const std::string& code,
-                                                  const interpreter::NaabVal& result,
-                                                  int line) {
+namespace {
+// A bound value as text that is the same in every run: lists in order, dict
+// keys sorted (a dict is an unordered map, so its own text can change order),
+// anything that is not data as its type and text.
+nlohmann::json canonicalBaselineInput(const interpreter::NaabVal& v, int depth) {
+    if (depth > 64) return "<nested too deep>";
+    if (v.isNull()) return nullptr;
+    if (v.isBool()) return v.asBool();
+    if (v.isInt()) return v.asInt();
+    if (v.isDouble()) return v.asDouble();
+    if (v.isString()) return v.asString();
+    if (v.isList()) {
+        nlohmann::json a = nlohmann::json::array();
+        for (const auto& item : v.asListConst()) a.push_back(canonicalBaselineInput(item, depth + 1));
+        return a;
+    }
+    if (v.isDict()) {
+        nlohmann::json o = nlohmann::json::object();   // std::map: keys sorted
+        for (const auto& [k, item] : v.asDictConst()) o[k] = canonicalBaselineInput(item, depth + 1);
+        return o;
+    }
+    return v.getTypeName() + ":" + v.toString();
+}
+}  // namespace
+
+// The baselines file as the engine opens it: a relative baselines.path is
+// resolved against govern.json's directory (an inline config's "<inline>"
+// has none, so the path stays relative to the working directory). One copy,
+// for the store and its write protection (A290).
+std::string GovernanceEngine::outputBaselinesFile(const GovernanceRules& r) const {
+    std::string path = r.baselines.path;
+    if (!path.empty() && path[0] != '/' && !std::filesystem::path(path).is_absolute()) {
+        path = (std::filesystem::path(loaded_path_).parent_path() / path).string();
+    }
+    return path;
+}
+
+// One inline block's output baseline, for both engines and both tree-walker
+// paths (A56): keyed language:hash:line, the hash over the block's own text,
+// so a baseline recorded on one engine is the one the other checks. A block
+// with bound variables adds ":in=" and a hash of their names and values, so
+// one block called with different inputs has one baseline per input (A143:
+// `<<python[n]>> n*n` over 2 and 3 compared 9 against 4); a block with none
+// keeps the key it always had. "" when governance is off, baselines are off
+// or the block returned nothing.
+std::string GovernanceEngine::checkOutputBaseline(
+        const std::string& language, const std::string& code,
+        const interpreter::NaabVal& result, int line,
+        const std::vector<std::pair<std::string, interpreter::NaabVal>>& inputs) {
     if (!isActive() || result.isNull() || !rules().baselines.enabled) return "";
     std::size_t code_hash = std::hash<std::string>{}(code);
     char hash_buf[16];
@@ -3002,6 +3070,13 @@ std::string GovernanceEngine::checkOutputBaseline(const std::string& language,
     std::string key = language + ":" +
         (rules().baselines.hash_keys ? std::string(hash_buf) : "") +
         ":" + std::to_string(line);
+    if (!inputs.empty()) {
+        nlohmann::json in = nlohmann::json::array();
+        for (const auto& [name, value] : inputs) {
+            in.push_back(nlohmann::json::array({name, canonicalBaselineInput(value, 0)}));
+        }
+        key += ":in=" + security::CryptoUtils::sha256(naab::text::dumpEvidence(in)).substr(0, 16);
+    }
     return checkBaseline(key, result.toString(), result.getTypeName(), line);
 }
 
