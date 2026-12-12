@@ -548,6 +548,8 @@ public:
     void checkForeignResult(const std::string& language);
 
     // Phase 12: Polyglot header-aware injection
+    // .sort() / .sorted() on a list: one comparator rule for both (A59(b)).
+    void sortListValues(std::vector<NaabVal>& v, const std::vector<NaabVal>& args);
     std::string injectDeclarationsAfterHeaders(const std::string& declarations,
                                                 const std::string& code,
                                                 const std::string& language);

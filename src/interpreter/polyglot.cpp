@@ -1477,6 +1477,13 @@ void Interpreter::executePolyglotGroupParallel(const DependencyGroup& group) {
         return;  // Nothing to execute
     }
 
+    // A55: the mid-run reload check the sequential path makes before each block
+    // (visit(InlineCodeExpr)). This path made none, so a tightening reload did
+    // not apply to a group's blocks until a sequential block ran.
+    if (governance_ && governance_->isActive()) {
+        governance_->reloadIfChanged();
+    }
+
     // Enterprise Security: Activate sandbox for parallel polyglot execution
     auto& sandbox_manager = security::SandboxManager::instance();
 
@@ -1938,6 +1945,18 @@ void Interpreter::executePolyglotGroupParallel(const DependencyGroup& group) {
                 governance_->logPolyglotExecution(lang_str, bound_vars, 0,
                     current_file_, block.node ? block.node->getLocation().line : 0,
                     runtime_ver);
+
+                // A55: the execution record the post-run audit reads, as the
+                // sequential path adds one (cross-block flow, determinism).
+                governance::PolyglotExecutionRecord rec;
+                rec.language = lang_str;
+                rec.runtime_version = runtime_ver;
+                rec.source_line = block.node ? block.node->getLocation().line : 0;
+                rec.file = current_file_;
+                rec.bound_vars = bound_vars;
+                if (block.node) rec.final_code = block.node->getCode();
+                if (executor) rec.exit_code = executor->getLastExitCode();
+                governance_->addPolyglotExecution(rec);
             }
 
             // Store result value. A polyglot result is tainted (V-GOV-006), as a

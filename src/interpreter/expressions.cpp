@@ -790,6 +790,31 @@ void Interpreter::visit(ast::BinaryExpr& node) {
                 }
             };
 
+            // A member target -- x |> mod.fn(a), x |> obj.fn -- is refused here
+            // by name (A67, decided 2026-12-12): the VM compiles it as the call
+            // mod.fn(x, a), but this engine's stdlib checks read each argument
+            // by its place in the source, so a piped value prepended at run time
+            // would shift every taint check onto the wrong argument. The refusal
+            // used to read "Got type: string", which named no remedy.
+            {
+                const ast::MemberExpr* member = nullptr;
+                if (auto* c = dynamic_cast<ast::CallExpr*>(node.getRight()))
+                    member = dynamic_cast<ast::MemberExpr*>(c->getCallee());
+                else
+                    member = dynamic_cast<ast::MemberExpr*>(node.getRight());
+                if (member) {
+                    throw std::runtime_error(
+                        "Type error: on the tree-walker a pipeline cannot feed a member call\n\n"
+                        "  Got: a pipeline into the member call ." + member->getMember() + "(...)\n\n"
+                        "  Help:\n"
+                        "  - Write the call with the value as its first argument\n"
+                        "  - The VM (the default engine) runs this pipeline as that call\n\n"
+                        "  Example:\n"
+                        "    x Wrong: \"hi\" |> string.upper()\n"
+                        "    v Right: string.upper(\"hi\")\n");
+                }
+            }
+
             // Right side must be a function call or identifier
             if (auto* call = dynamic_cast<ast::CallExpr*>(node.getRight())) {
                 LOG_DEBUG("[Pipeline] Right side is CallExpr with {} args\n", call->getArgs().size());

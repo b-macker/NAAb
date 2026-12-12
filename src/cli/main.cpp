@@ -642,6 +642,51 @@ static void printRefusalClosingIfGoverned() {
     }
 }
 
+// No govern.json was found (A70(d), A293). The rules BOTH engines apply before
+// anything runs, in one copy: governance artifacts beside the program or above
+// it (govern.json.sig, .naab_cache/) mean a config was here, and its deletion
+// is refused (F2, exit 3) with or without --no-governance; otherwise a missing
+// config is refused (exit 4) unless --no-governance waives the requirement.
+// The tree-walker had neither: its own discovery threw a plain error (exit 1),
+// and with --no-governance a project whose govern.json had been deleted ran.
+// Returns 3 or 4 (printed, stderr flushed), or -1 to continue.
+static int missingConfigExit(const std::filesystem::path& script_dir,
+                             bool require_governance, bool no_governance) {
+    bool had_governance = false;
+    std::error_code f2_ec;
+    auto check_dir = script_dir;
+    for (int depth = 0; depth < 10 && !check_dir.empty(); ++depth) {
+        if (std::filesystem::exists(check_dir / "govern.json.sig", f2_ec) ||
+            std::filesystem::exists(check_dir / ".naab_cache", f2_ec)) {
+            had_governance = true;
+            break;
+        }
+        auto parent = check_dir.parent_path();
+        if (parent == check_dir) break;
+        check_dir = parent;
+    }
+    if (had_governance) {
+        fprintf(stderr,
+            "[governance] INTEGRITY BLOCK: govern.json is missing but governance "
+            "artifacts exist (govern.json.sig or .naab_cache/).\n"
+            "  This project was previously governed. Missing govern.json may "
+            "indicate tampering.\n"
+            "  Restore govern.json or remove governance artifacts to proceed.\n");
+        fflush(stderr);
+        return 3;
+    }
+    if (require_governance && !no_governance) {  // the flag's waiver
+        fmt::print(stderr,
+            "Error: No govern.json found in '{}' or any parent directory.\n"
+            "  NAAb requires a govern.json by default.\n"
+            "  Create one with: naab-lang init\n",
+            script_dir.string());
+        fflush(stderr);
+        return 4;
+    }
+    return -1;
+}
+
 // Every fatal exit flushes the advisory summary and then writes the reports
 // the engine holds (A195(b)). The flush can itself record a result (a
 // validation scored at exit). The outer handlers used to flush only: a HARD
@@ -2180,6 +2225,15 @@ int main(int argc, char** argv) {
         // and with governance.default_env too: the VM applies default_env and
         // the tree-walker does not, so if either resolution is enforce, one
         // engine would have enforced. Exit 4, before anything runs.
+        // A70(d), A293: no govern.json found -- the same refusals as the VM.
+        if (!use_vm && !gov_loaded && !naab::governance::g_governance_hard_block) {
+            const int missing_rc = missingConfigExit(gov_script_dir, require_governance, no_governance);
+            if (missing_rc != -1) {
+                shared_governance.flushHeldLimitNotices();
+                fflush(nullptr);
+                naab::exitProcess(missing_rc);
+            }
+        }
         if (!use_vm && gov_loaded) {
             using naab::governance::GovernanceMode;
             const std::string& default_env = shared_governance.getRules().default_env;
@@ -2600,41 +2654,9 @@ int main(int argc, char** argv) {
                 // route F2 exists to close (.naab_cache/ is written only beside a
                 // loaded govern.json).
                 if (!gov_loaded) {
-                    // F2: Detect govern.json deletion — governance artifacts imply prior config
-                    {
-                        bool had_governance = false;
-                        std::error_code f2_ec;
-                        auto check_dir = script_dir;
-                        for (int depth = 0; depth < 10 && !check_dir.empty(); ++depth) {
-                            if (std::filesystem::exists(check_dir / "govern.json.sig", f2_ec) ||
-                                std::filesystem::exists(check_dir / ".naab_cache", f2_ec)) {
-                                had_governance = true;
-                                break;
-                            }
-                            auto parent = check_dir.parent_path();
-                            if (parent == check_dir) break;
-                            check_dir = parent;
-                        }
-                        if (had_governance) {
-                            fprintf(stderr,
-                                "[governance] INTEGRITY BLOCK: govern.json is missing but governance "
-                                "artifacts exist (govern.json.sig or .naab_cache/).\n"
-                                "  This project was previously governed. Missing govern.json may "
-                                "indicate tampering.\n"
-                                "  Restore govern.json or remove governance artifacts to proceed.\n");
-                            fflush(stderr);
-                            naab::exitProcess(3);
-                        }
-                    }
-                    if (require_governance && !no_governance) {  // the flag's waiver
-                        fmt::print(stderr,
-                            "Error: No govern.json found in '{}' or any parent directory.\n"
-                            "  NAAb requires a govern.json by default.\n"
-                            "  Create one with: naab-lang init\n",
-                            script_dir.string());
-                        fflush(stderr);
-                        return 4;
-                    }
+                    const int missing_rc = missingConfigExit(script_dir, require_governance, no_governance);
+                    if (missing_rc == 3) naab::exitProcess(3);
+                    if (missing_rc == 4) return 4;
                     if (!global_quiet && !no_governance) {
                         fprintf(stderr,
                             "[governance] Warning: No govern.json found in '%s' or any parent directory.\n"
@@ -3535,6 +3557,13 @@ int main(int argc, char** argv) {
                     // Write reports before the interpreter is destroyed
                     auto* gov = interpreter.getGovernance();
                     if (gov) {
+                        // A43(a): the grouped advisory summary too. The outer
+                        // catch sites flush through getCurrent(), which the
+                        // interpreter's destructor has cleared by then, so on the
+                        // tree-walker a fatal error dropped the summary. Flushed
+                        // before writeReports(), as flushGovernanceOnFatalExit()
+                        // does (the flush can record a result).
+                        if (gov->isActive()) gov->flushGroupedAdvisories();
                         gov->runGovernanceVoice();
                         gov->writeReports();
                         captureRefusalClosing(gov);   // A174

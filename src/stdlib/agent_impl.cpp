@@ -1362,12 +1362,24 @@ static NaabVal agentRegisterTool(std::vector<NaabVal>& args) {
             "  - Choose a different name that doesn't conflict with NAAb builtins\n");
     }
 
-    // Validate function argument (accept both tree-walker FunctionValue and VM closures)
+    // Validate function argument
     if (!args[1].isFunction() && !args[1].isVMClosure()) {
         throw std::runtime_error(
             "Agent error: Second argument to register_tool must be a function\n\n"
             "  Help:\n"
             "  - Pass a function reference, not a string or other value\n");
+    }
+    // F36: a tool runs on the VM it was registered from (VM::callToolOnThreadVM);
+    // a tree-walker function can never run as one. It used to register, and every
+    // call then failed inside the tool loop: the model was told the tool failed,
+    // answered around a result it never got, and the run ended exit 0.
+    if (args[1].isFunction()) {
+        throw std::runtime_error(
+            "Agent error: agent.register_tool cannot register a tool on this engine\n\n"
+            "  Got: a function of the tree-walker (--tree-walk)\n"
+            "  Expected: a function of the default engine\n\n"
+            "  Help:\n"
+            "  - Tools run on the default engine only. Run the program without --tree-walk.\n");
     }
 
     // Parse schema from dict

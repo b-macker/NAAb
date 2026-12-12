@@ -11,6 +11,7 @@
 #include "naab/debugger.h"
 #include "naab/governance.h"
 #include "naab/bsd_stdlib_events.h"
+#include "naab/bsd_stdlib_call.h"
 #include "naab/interpreter.h"
 #include "../interpreter/cycle_detector.h"  // V-RT-008: GC for VM
 #include "naab/profiler.h"
@@ -146,34 +147,19 @@ struct CallbackArgTaintScope {
     CallbackArgTaintScope& operator=(const CallbackArgTaintScope&) = delete;
 };
 
+// One copy for both engines: include/naab/bsd_stdlib_call.h (B11).
 bool bsdEnabled(governance::GovernanceEngine* gov) {
-    return gov && gov->isActive() && gov->getRules().behavioral_sequences.enabled;
+    return governance::bsdStdlibEnabled(gov);
 }
-
-// Refuses the call before it runs when it would complete a pattern: returns
-// the refusal message, empty when the call may run. The caller must end the
-// pre-execution scope once the call has returned or thrown.
 std::string bsdPreCheck(governance::GovernanceEngine* gov, const std::string& mod,
                         const std::string& method, const std::string& first_arg,
                         const std::string& file, int line) {
-    if (!bsdEnabled(gov)) return "";
-    const governance::StdlibEventClass* c = governance::stdlibEventClass(mod, method);
-    if (!c || c->source == governance::StdlibEventSource::None ||
-        !governance::preCheckedEventType(c->type)) return "";
-    return gov->checkPreExecution(c->type,
-        governance::stdlibEventDetail(*c, mod + "." + method, first_arg), file, line);
+    return governance::bsdStdlibPreCheck(gov, mod, method, first_arg, file, line);
 }
-
-// Records the call once it has returned. Calls whose module records its own
-// event (agent.send) are left to the module.
 void bsdRecord(governance::GovernanceEngine* gov, const std::string& mod,
                const std::string& method, const std::string& first_arg,
                const std::string& file, int line) {
-    if (!bsdEnabled(gov)) return;
-    const governance::StdlibEventClass* c = governance::stdlibEventClass(mod, method);
-    if (!c || c->source != governance::StdlibEventSource::Vm) return;
-    gov->emitEvent(c->type,
-        governance::stdlibEventDetail(*c, mod + "." + method, first_arg), file, line);
+    governance::bsdStdlibRecord(gov, mod, method, first_arg, file, line);
 }
 
 // A value foreign code returned, through checkForeignResult(): the output cap

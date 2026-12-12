@@ -8507,6 +8507,14 @@ std::string GovernanceEngine::checkTaintedValueAtSink(const std::string& label,
     return taintedSinkDecision(label, sink_type, file, line);
 }
 
+std::string GovernanceEngine::checkTaintedExpressionAtSink(const std::string& sink_type,
+                                                           const std::string& file, int line) {
+    if (!rules().taint_tracking.enabled) return "";
+    clearTrace();
+    addTrace("expression contains tainted data");
+    return taintedSinkDecision("(expression)", sink_type, file, line, /*expression=*/true);
+}
+
 bool GovernanceEngine::isTaintSink(const std::string& sink_type) const {
     if (!rules().taint_tracking.enabled) return false;
     // FIX-DX-1: PREFIX match for sink types (not substring)
@@ -8526,7 +8534,8 @@ bool GovernanceEngine::isTaintSink(const std::string& sink_type) const {
 
 std::string GovernanceEngine::taintedSinkDecision(const std::string& var_name,
                                                    const std::string& sink_type,
-                                                   const std::string& file, int line) {
+                                                   const std::string& file, int line,
+                                                   bool expression) {
     if (!isTaintSink(sink_type)) {
         addTrace(fmt::format("'{}' not in configured sinks — allowed", sink_type));
         return "";
@@ -8551,10 +8560,13 @@ std::string GovernanceEngine::taintedSinkDecision(const std::string& var_name,
     // Use "variable 'x'" for real names, omit "variable" for synthetic labels like
     // "argument 0 of 'file.write()'" to produce cleaner error messages
     bool is_synthetic = var_name.find(' ') != std::string::npos;
-    std::string msg = "Taint tracking violation: " +
-                      std::string(is_synthetic ? "" : "variable ") + "'" + var_name +
-                      "' contains untrusted data and reached sink '" + sink_type +
-                      "' without sanitization";
+    std::string msg = expression
+        ? "Taint tracking violation: expression contains untrusted data and reached sink '" +
+              sink_type + "' without sanitization"
+        : "Taint tracking violation: " +
+              std::string(is_synthetic ? "" : "variable ") + "'" + var_name +
+              "' contains untrusted data and reached sink '" + sink_type +
+              "' without sanitization";
     if (!file.empty()) msg += " at " + file + ":" + std::to_string(line);
 
     // Add sanitizer guidance (don't list specific sanitizers — adversarial LLMs

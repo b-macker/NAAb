@@ -4940,6 +4940,13 @@ public:
                                         const std::string& file, int line,
                                         const std::string& origin_func = "",
                                         const std::string& origin_arg = "");
+    // The tree-walker's check of an EXPRESSION it found tainted (no single
+    // variable to name): the same decision as checkTaintedValueAtSink(), with
+    // the expression wording ("expression contains untrusted data"). It used to
+    // decide the level itself and return the message, so under audit the run
+    // ended (exit 1) with nothing recorded (A83(e)).
+    std::string checkTaintedExpressionAtSink(const std::string& sink_type,
+                                             const std::string& file, int line);
     bool isTaintSource(const std::string& func_name) const;
     bool isSanitizer(const std::string& func_name) const;
     // Is this sink name one taint_tracking.sinks lists? The match a run's
@@ -4987,9 +4994,12 @@ private:
     // checkTaintedSink() and checkTaintedValueAtSink() once the value is known
     // tainted: the sink match, the record and the message. One copy, so the two
     // entry points cannot drift.
+    // expression: the value is a whole expression, named by no variable
+    // (checkTaintedExpressionAtSink(), the tree-walker's expression path).
     std::string taintedSinkDecision(const std::string& var_name,
                                     const std::string& sink_type,
-                                    const std::string& file, int line);
+                                    const std::string& file, int line,
+                                    bool expression = false);
 
     // --- extends / policy distribution ---
     bool loadWithExtends(const std::string& path, int depth,

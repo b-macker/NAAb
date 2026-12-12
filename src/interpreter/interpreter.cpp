@@ -2248,7 +2248,10 @@ void Interpreter::visit(ast::ForStmt& node) {
             if (inclusive) {
                 size_t iter_count = 0;
                 int range_idx = 0;
-                for (int i = start; i <= end_val; i++) {
+                // Counted in 64 bits: an int counter wrapped past INT_MAX at the
+                // top of the range and the loop never ended (A220; the VM ends
+                // there, A66).
+                for (int64_t i = start; i <= static_cast<int64_t>(end_val); i++) {
                     if (governance_ && governance_->isActive()) {
                         std::string err = governance_->checkLoopIterations(++iter_count);
                         if (!err.empty()) throw std::runtime_error(err);
@@ -2256,7 +2259,7 @@ void Interpreter::visit(ast::ForStmt& node) {
                     if (node.hasIndex()) {
                         current_env_->define(node.getIndexVar(), NaabVal::makeInt(range_idx++));
                     }
-                    current_env_->define(node.getVar(), NaabVal::makeInt(i));
+                    current_env_->define(node.getVar(), NaabVal::makeInt(static_cast<int>(i)));
                     node.getBody()->accept(*this);
                     if (returning_) break;
                     if (breaking_) {

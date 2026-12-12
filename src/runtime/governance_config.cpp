@@ -1578,6 +1578,15 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
         if (mode == "enforce")    rules_.mode = GovernanceMode::ENFORCE;
         else if (mode == "audit") rules_.mode = GovernanceMode::AUDIT;
         else if (mode == "off")   rules_.mode = GovernanceMode::OFF;
+        else {
+            // A83(d): an unknown mode ("monitor", "Audit") is enforced -- the
+            // default, so it fails closed -- and used to say nothing, so a
+            // config written for a lighter mode ran under enforce unexplained.
+            // The accepted lighter modes are deliberately not named here.
+            rules_.mode = GovernanceMode::ENFORCE;
+            fprintf(stderr, "[governance] Warning: mode \"%s\" is not a mode this engine "
+                    "knows -- this config is enforced.\n", mode.c_str());
+        }
     }
 
     // Top-level sandbox_level (convenience — also available under governance. or security.)
