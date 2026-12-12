@@ -2952,8 +2952,9 @@ std::string GovernanceEngine::checkLanguageAllowed(
             formatError(EnforcementLevel::HARD,
                 fmt::format("Language \"{}\" is blocked", language),
                 location,
-                fmt::format("languages.blocked contains \"{}\"", blocked_by),
-                fmt::format("The \"{}\" language is explicitly blocked in governance", language),
+                "languages.blocked",
+                fmt::format("The \"{}\" language is explicitly blocked in governance "
+                            "(the blocked entry \"{}\").", language, blocked_by),
                 fmt::format("let result = <<{}\n...\n>>", language),
                 !rules().allowed_languages.empty()
                     ? fmt::format("let result = <<{}\n...\n>>",
@@ -2999,8 +3000,7 @@ std::string GovernanceEngine::checkLanguageAllowed(
                             fmt::format("Agent '{}' is blocked from using language \"{}\"",
                                 effectiveAgentId(), language),
                             "",
-                            fmt::format("agents.{}.blocked_languages contains \"{}\"",
-                                effectiveAgentId(), language),
+                            fmt::format("agents.{}.blocked_languages", effectiveAgentId()),
                             fmt::format("Your agent role does not permit the \"{}\" language.\n"
                                 "Check your agent's allowed_languages in govern.json.", language),
                             fmt::format("let result = <<{}\n...\n>>", language),
@@ -4141,7 +4141,8 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                     formatError(EnforcementLevel::HARD,
                         "Agent '" + effectiveAgentId() + "' blocked from path: " + filepath,
                         "",
-                        "agents." + effectiveAgentId() + ".blocked_paths contains \"" + overlay.rule + "\"",
+                        "agents." + effectiveAgentId() + ".blocked_paths",
+                        "This path is under the role's blocked entry \"" + overlay.rule + "\".\n"
                         "Your agent role does not permit access to this path.\n"
                         "Use a path within your agent's allowed directories.",
                         "file." + mode + "(\"" + filepath + "\", ...)",
@@ -4191,7 +4192,7 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                 formatError(EnforcementLevel::HARD,
                     "File not in this program's capability manifest: " + filepath,
                     "Resolved to: " + canon_n,
-                    std::string("manifest ") + list_name,
+                    std::string("manifest.") + list_name,
                     std::string("The program's approved capability manifest does not list this path under ") +
                         list_name + ".\nThe person who approves the manifest adds it and signs it again.",
                     "file." + mode + "(\"" + filepath + "\", ...)",
@@ -4586,7 +4587,7 @@ std::string GovernanceEngine::checkDangerousCall(
                 fmt::format("Dangerous call in {} block: \"{}\"", language, extra),
                 line > 0 ? fmt::format("line {}: {} block", line, language)
                          : fmt::format("{} block", language),
-                fmt::format("restrictions.dangerous_calls.blocklist_extra (\"{}\")", extra),
+                "restrictions.dangerous_calls.blocklist_extra",
                 "This call is on the project's list of dangerous calls.", "", ""));
     }
 
@@ -9043,7 +9044,11 @@ std::vector<AttestationResult> GovernanceEngine::runAttestation() {
                 : check.message;
 
             enforce("prerequisite." + check.type + "." + check.name, check.level,
-                    formatError(check.level, result.message, result.observed, result.required,
+                    formatError(check.level, result.message, result.observed,
+                        // A288: the rule, and the required value as its detail.
+                        // This passed the required value alone, so a refusal
+                        // read "Rule: exists".
+                        "prerequisite." + check.type + "." + check.name + " = " + check.required,
                         "Install or configure the missing prerequisite", "", ""));
             attestation_passed_ = false;
         } else {

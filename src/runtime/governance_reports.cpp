@@ -3017,8 +3017,11 @@ std::string GovernanceEngine::checkBaseline(const std::string& key,
     // Mismatch
     return enforce("baselines", rules().baselines.level,
         formatError(rules().baselines.level,
+            // The two outputs are shown as a contract clause shows a value
+            // (contractShownValue(): a secret or PII shape withheld, a long one
+            // cut): this message is recorded in telemetry and the reports.
             fmt::format("Baseline mismatch for '{}': expected '{}', got '{}'",
-                key, expected, output),
+                key, contractShownValue(expected), contractShownValue(output)),
             line > 0 ? fmt::format("line {}", line) : "",
             "baselines",
             "Output has changed from previously recorded baseline",

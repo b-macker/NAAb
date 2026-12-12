@@ -36,16 +36,30 @@
 #   RL-09   a path under blocked_paths: Rule names
 #           capabilities.filesystem.blocked_paths, and the matched entry is still
 #           named in the message
+#   RL-00d  the checker reads every argument, not only one that starts with a
+#           literal: a concatenation, a member (unresolved), fmt::format, a
+#           conditional's branches, a variable by its assignment
+#   RL-10..RL-14  the refusals the first checker never read, each printing a
+#           value or a sentence on master aa7330b4: an agent role's
+#           blocked_paths and blocked_languages, languages.blocked,
+#           blocklist_extra (each printed "... contains \"x\"" or "(\"x\")"; the
+#           entry moves into the help), a failed prerequisite ("Rule: exists")
 #   RL-C    CONTROL: the env-var refusal's Rule line, a name on master too --
 #           the probe reads Rule lines at all
 #
-# Kill table (run by hand; observed 2026-12-12, all five killed -- K5 by running
+# Kill table (run by hand; observed 2026-12-12, all killed -- K5 by running
 # the mutated checker on RL-00c's planted file):
 #   K1  the evidence refusal's rule argument back to the sentence  -> RL-00, RL-04
 #   K2  the blocked_paths rule argument back to "... contains"     -> RL-00, RL-09
 #   K3  the state-file help without the moved sentence             -> RL-05
 #   K4  the manifest rule argument back to "manifest modules"      -> RL-00
 #   K5  rule_line_check.py's NAME accepting any text               -> RL-00c
+#   The follow-up (the arguments the first checker never read; observed
+#   2026-12-12): the source fixes reverted -> RL-00, RL-10..RL-14 red (and
+#   test_capability_manifest.sh MF-07, test_output_baseline_inputs.sh OB-08);
+#   master aa7330b4's checker -> RL-00, RL-00c, RL-00d; an unresolvable
+#   argument judged a name -> RL-00d; a conditional judged by its first branch
+#   -> RL-00d; variables not resolved -> RL-00d (line 9)
 #
 # Needs Linux for RL-07 (/proc/self/environ); elsewhere that arm is
 # UNMEASURABLE.
@@ -73,8 +87,8 @@ skip() { SKIP=$((SKIP+1)); echo "  SKIP [$1] $2 -- UNMEASURABLE"; }
 
 # --- RL-00 / RL-00c: the source scan ----------------------------------------
 SCAN=$(cd "$ROOT" && "$PY" tools/rule_line_check.py 2>&1); SRC=$?
-if [ "$SRC" -eq 0 ] && grep -q 'not a rule name: 0$' <<<"$SCAN"; then
-    pass RL-00 "no formatError() rule literal is a sentence ($(tail -1 <<<"$SCAN"))"
+if [ "$SRC" -eq 0 ] && grep -q 'not a rule name: 0, unresolved: 0$' <<<"$SCAN"; then
+    pass RL-00 "no formatError() rule argument prints a sentence ($(tail -1 <<<"$SCAN"))"
 else fail RL-00 "rule literals that are not names (rc=$SRC)" "$SCAN"; fi
 
 P="$W/planted.cpp"
@@ -86,9 +100,34 @@ void d() { formatError(L, "w", "", "the engine reads this file back", "h", "", "
 EOF
 PS=$("$PY" "$ROOT/tools/rule_line_check.py" "$P" 2>&1); PRC=$?
 if [ "$PRC" -eq 1 ] && grep -q 'planted.cpp:4: the engine reads' <<<"$PS" \
-   && grep -q 'rule literals judged: 4, not a rule name: 1$' <<<"$PS"; then
+   && grep -q 'rule arguments judged: 4, not a rule name: 1, unresolved: 0$' <<<"$PS"; then
     pass RL-00c "CONTROL: the checker flags the planted sentence and only it"
 else fail RL-00c "expected exactly line 4 flagged (rc=$PRC)" "$PS"; fi
+
+# RL-00d: what the first checker never read -- an argument that does not START
+# with a literal. Each line below printed something that is not a rule name on
+# master aa7330b4, and the first checker judged none of them.
+P2="$W/planted2.cpp"
+cat > "$P2" <<'EOF'
+void a() { formatError(L, "w", "", std::string("manifest ") + list_name, "h", "", ""); }
+void b() { formatError(L, "w", "", result.required, "h", "", ""); }
+void c() { formatError(L, "w", "", fmt::format("languages.blocked contains \"{}\"", x), "h", "", ""); }
+void d() { formatError(L, "w", "", ok ? "a.b" : "a sentence here", "h", "", ""); }
+void e() { const std::string rule = "agents." + id + ".output_contract";
+           formatError(L, "w", "", rule, "h", "", ""); }
+void f() { formatError(L, "w", "", fmt::format("limits.x = {}", n), "h", "", ""); }
+void g() { const std::string why = "the engine reads this back";
+           formatError(L, "w", "", why, "h", "", ""); }
+EOF
+PS2=$("$PY" "$ROOT/tools/rule_line_check.py" "$P2" 2>&1); PRC2=$?
+if [ "$PRC2" -eq 1 ] && grep -q 'planted2.cpp:1: manifest X' <<<"$PS2" \
+   && grep -q 'UNRESOLVED .*planted2.cpp:2: result.required' <<<"$PS2" \
+   && grep -q 'planted2.cpp:3: languages.blocked contains' <<<"$PS2" \
+   && grep -q 'planted2.cpp:4: a sentence here' <<<"$PS2" \
+   && grep -q 'planted2.cpp:9: the engine reads this back' <<<"$PS2" \
+   && grep -q 'rule arguments judged: 6, not a rule name: 4, unresolved: 1$' <<<"$PS2"; then
+    pass RL-00d "the checker reads arguments that do not start with a literal (a concatenation, a member, fmt::format, a conditional, a variable)"
+else fail RL-00d "expected lines 1, 3, 4, 9 flagged, line 2 unresolved, lines 6 and 7 judged names (rc=$PRC2)" "$PS2"; fi
 
 # --- the runtime arms ---------------------------------------------------------
 # proj ID CONFIG-JSON PROGRAM -> D
@@ -97,7 +136,8 @@ proj() {
     printf '%s\n' "$2" > "$D/govern.json"
     printf '%s\n' "$3" > "$D/t.naab"
 }
-run() { RC=0; OUT=$(cd "$D" && timeout 120s "$NAAB" run t.naab 2>&1) || RC=$?; }
+RUN_ARGS=()
+run() { RC=0; OUT=$(cd "$D" && timeout 120s "$NAAB" run t.naab ${RUN_ARGS[@]+"${RUN_ARGS[@]}"} 2>&1) || RC=$?; }
 # The Rule line of the refusal: the first one after its "Governance error:"
 # header (an advisory printed before it, CONTRA-013's, has its own).
 rule_line() { awk '/Governance error: /{e=1} e && /^  Rule: /{sub(/^  Rule: /,""); sub(/\r$/,""); print; exit}' <<<"$OUT"; }
@@ -182,6 +222,56 @@ proj RL-09 '{"mode": "enforce", "security": {"sandbox_level": "elevated"}, "capa
 mkdir -p "$D/vault"
 check RL-09 "" capabilities.filesystem.blocked_paths 'blocked entry.*vault' "a path under blocked_paths"
 [ -e "$D/vault/x.txt" ] && fail RL-09w "the refused write landed"
+
+# RL-10..RL-14: the refusals whose rule argument did not start with a literal,
+# so the first checker never read them (each printed a value or a sentence on
+# the Rule line on master aa7330b4).
+# RL-10 an agent role's blocked_paths
+proj RL-10 '{"mode": "enforce", "security": {"sandbox_level": "elevated"}, "capabilities": {"filesystem": {"mode": "write"}}, "agents": {"rlbot": {"blocked_paths": ["vault/"]}}}' \
+    'main { file.write("vault/x.txt", "x") }'
+mkdir -p "$D/vault"
+RUN_ARGS=(--agent-id rlbot)
+check RL-10 "" agents.rlbot.blocked_paths "role.s blocked entry .*vault" "an agent role's blocked path"
+RUN_ARGS=()
+[ -e "$D/vault/x.txt" ] && fail RL-10w "the refused write landed"
+
+# RL-11 languages.blocked
+proj RL-11 '{"mode": "enforce", "languages": {"blocked": ["python"]}}' \
+    'main {
+    let v = <<python
+1 + 1
+>>
+    print(v)
+}'
+check RL-11 "" languages.blocked 'blocked entry .python' "a blocked language"
+
+# RL-12 an agent role's blocked_languages
+proj RL-12 '{"mode": "enforce", "agents": {"rlbot": {"blocked_languages": ["python"]}}}' \
+    'main {
+    let v = <<python
+1 + 1
+>>
+    print(v)
+}'
+RUN_ARGS=(--agent-id rlbot)
+check RL-12 "" agents.rlbot.blocked_languages 'does not permit the .python. language' "an agent role's blocked language"
+RUN_ARGS=()
+
+# RL-13 a dangerous_calls.blocklist_extra entry
+proj RL-13 '{"mode": "enforce", "restrictions": {"dangerous_calls": {"level": "hard", "blocklist_extra": ["frobnicate"]}}}' \
+    'main {
+    let v = <<python
+frobnicate(1)
+>>
+    print(v)
+}'
+check RL-13 "" restrictions.dangerous_calls.blocklist_extra 'Dangerous call in python block: .frobnicate' "a blocklist_extra entry"
+
+# RL-14 a failed prerequisite: the Rule line was the required value
+proj RL-14 '{"mode": "enforce", "prerequisites": {"enabled": true, "checks": [{"type": "env_var", "name": "NAAB_RL_PREREQ", "required": "exists", "level": "hard"}]}}' \
+    'main { print("RAN") }'
+check RL-14 "" "prerequisite.env_var.NAAB_RL_PREREQ = exists" "Prerequisite failed" "a failed prerequisite"
+grep -q '^RAN' <<<"$OUT" && fail RL-14r "the program ran past the failed prerequisite"
 
 # RL-C CONTROL: a refusal whose Rule line was a name already
 proj RL-C '{"mode": "enforce", "security": {"sandbox_level": "elevated"}, "capabilities": {"env_vars": {"blocked_read": ["NAAB_RL_HIDDEN"]}}}' \
