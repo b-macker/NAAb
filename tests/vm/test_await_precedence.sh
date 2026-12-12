@@ -61,7 +61,7 @@ run() {
     printf '{"mode": "%s", "security": {"sandbox_level": "elevated"}}\n' "$2" > "$d/govern.json"
     printf '%s\nmain {\n%s\n}\n' "$FNS" "$3" > "$d/p.naab"
     RC=0; OUT=$(cd "$d" && timeout 60s "$NAAB" run ${4:-} p.naab 2>&1) || RC=$?
-    OUT=$(grep -v -E '^\[governance\]|^-- |^AUDIT|^  (Running|To enforce)' <<<"$OUT" | tr -d '\r')
+    OUT=$(grep -v -E '^\[governance\]|^\[WARN\] Python support not available|^-- |^AUDIT|^  (Running|To enforce)' <<<"$OUT" | tr -d '\r')
 }
 
 run AP-01 enforce '    print("A=" + await f() + await g())'

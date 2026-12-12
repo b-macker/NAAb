@@ -14,14 +14,13 @@ literal that is not a rule name: a dotted name, optionally `name = value`
 (the value is configuration) or `name["entry"]`. An argument that is not a
 literal (a variable, a call) is not judged and is counted.
 
-Usage: rule_line_check.py [FILE...]   (default: every tracked src/ .cpp/.h)
+Usage: rule_line_check.py [FILE...]   (default: every .cpp/.h under src/ and include/)
 Prints FILE:LINE: TEXT per offender and a closing count line; exit 1 when any
 offender is found, 2 when no formatError call was read (a broken probe), else 0.
 ASCII output only.
 """
 import os
 import re
-import subprocess
 import sys
 
 # A rule name: dotted identifiers, an optional ["entry"] or [N] subscript, and
@@ -82,11 +81,16 @@ def leading_literal(arg):
 
 
 def tracked_sources():
-    root = subprocess.run(['git', 'rev-parse', '--show-toplevel'],
-                          capture_output=True, text=True).stdout.strip()
-    files = subprocess.run(['git', '-C', root, 'ls-files', 'src', 'include'],
-                           capture_output=True, text=True).stdout.split()
-    return [os.path.join(root, f) for f in files if f.endswith(('.cpp', '.h'))]
+    # The repository root is found from this file, not from git: build-windows
+    # cannot run git from a native python (the RL-00 traceback on #426).
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    files = []
+    for top in ('src', 'include'):
+        for dp, dn, fn in os.walk(os.path.join(root, top)):
+            dn.sort()
+            files.extend(os.path.join(dp, f) for f in sorted(fn)
+                         if f.endswith(('.cpp', '.h')))
+    return files
 
 
 def main(argv):
