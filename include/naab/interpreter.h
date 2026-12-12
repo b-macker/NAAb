@@ -137,11 +137,20 @@ struct PythonObjectValue {
         }
     }
 
-    ~PythonObjectValue() {
-        if (obj) {
-            Py_DECREF(obj);  // Release reference
+    // NAAb drops its values on whatever thread holds the last copy, which is
+    // usually not a thread holding Python's lock, so the release takes it
+    // (A271: it decremented without the GIL). No release once Python is gone.
+    void releaseObject() noexcept {
+        if (!obj) return;
+        if (Py_IsInitialized()) {
+            PyGILState_STATE g = PyGILState_Ensure();
+            Py_DECREF(obj);
+            PyGILState_Release(g);
         }
+        obj = nullptr;
     }
+
+    ~PythonObjectValue() { releaseObject(); }
 
     // Delete copy constructor/assignment to prevent double-free
     PythonObjectValue(const PythonObjectValue&) = delete;
@@ -155,7 +164,7 @@ struct PythonObjectValue {
 
     PythonObjectValue& operator=(PythonObjectValue&& other) noexcept {
         if (this != &other) {
-            if (obj) Py_DECREF(obj);
+            releaseObject();
             obj = other.obj;
             repr = std::move(other.repr);
             other.obj = nullptr;

@@ -1157,7 +1157,8 @@ interpreter::NaabVal PythonCExecutor::pyObjectToValue(PyObject* obj, int depth) 
         PyErr_Clear();
         return interpreter::NaabVal::makePythonObject(std::move(shown));
     }
-    Py_INCREF(obj);
+    // The wrapper's constructor takes its own reference; a second one here was
+    // never given back, so the object was never freed (A271).
     return interpreter::NaabVal::makePythonObject(
         std::make_shared<naab::interpreter::PythonObjectValue>(obj));
 }

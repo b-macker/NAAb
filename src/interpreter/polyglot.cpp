@@ -5,6 +5,7 @@
 //           VariableSnapshot::capture, executePolyglotGroupParallel,
 //           serializeValueForLanguage
 
+#include "naab/polyglot_literal.h"
 #include "naab/block_time_limit.h"
 #include "naab/sql_executor.h"
 #include "naab/interpreter.h"
@@ -270,10 +271,7 @@ void Interpreter::visit(ast::InlineCodeExpr& node) {
             } else if (language == "typescript" || language == "ts") {
                 var_declarations += "const " + var_name + " = " + serialized + ";\n";
             } else if (language == "php") {
-                // PHP vars must come after <?php tag. Add tag once, then vars.
-                if (var_declarations.find("<?php") == std::string::npos) {
-                    var_declarations += "<?php\n";
-                }
+                // The opener is placed by naab::poly::injectPhpBindings().
                 var_declarations += "$" + var_name + " = " + serialized + ";\n";
             } else if (language == "nim") {
                 var_declarations += "var " + var_name + " = " + serialized + "\n";
@@ -307,10 +305,7 @@ void Interpreter::visit(ast::InlineCodeExpr& node) {
         } else if (language == "ruby") {
             helper = "require 'json'\ndef naab_return(data); puts \"__NAAB_RETURN__:\" + data.to_json; end\n";
         } else if (language == "php") {
-            if (var_declarations.find("<?php") == std::string::npos) {
-                helper = "<?php\n";
-            }
-            helper += "function naab_return($data) { echo \"__NAAB_RETURN__:\" . json_encode($data) . \"\\n\"; }\n";
+            helper = "function naab_return($data) { echo \"__NAAB_RETURN__:\" . json_encode($data) . \"\\n\"; }\n";
         } else if (language == "shell" || language == "sh" || language == "bash") {
             helper = "naab_return() { echo \"__NAAB_RETURN__:$1\"; }\n";
         } else if (language == "rust") {
@@ -366,9 +361,11 @@ void Interpreter::visit(ast::InlineCodeExpr& node) {
 
     // Phase 2.2/12: Inject variable declarations with header awareness
     std::string final_code;
-    if (!var_declarations.empty() &&
-        (language == "php" ||
-         language == "typescript" || language == "ts")) {
+    if (!var_declarations.empty() && language == "php") {
+        // After the block's own opener, or a written one (A128).
+        final_code = naab::poly::injectPhpBindings(var_declarations, code);
+    } else if (!var_declarations.empty() &&
+        (language == "typescript" || language == "ts")) {
         final_code = injectDeclarationsAfterHeaders(var_declarations, code, language);
     } else if (!var_declarations.empty() && language == "rust") {
         // Rust: let statements must be inside fn main(), not at module scope.
@@ -2158,32 +2155,9 @@ std::string Interpreter::serializeValueForLanguage(NaabVal nval, const std::stri
     if (nval.isString()) {
         const auto& str = nval.asString();
 
-        // FIX 20: Shell — use single-quote wrapping (ZERO metacharacter expansion)
-        // Only ' itself needs escaping: ' → '\'' (end quote, escaped literal, restart)
-        if (language == "shell" || language == "sh" || language == "bash") {
-            std::string escaped;
-            for (char c : str) {
-                if (c == '\'') {
-                    escaped += "'\\''";
-                } else {
-                    escaped += c;
-                }
-            }
-            return "'" + escaped + "'";
-        }
-
-        // Other languages need quoted strings with escaping
-        std::string escaped;
-        for (char c : str) {
-            if (c == '"') escaped += "\\\"";
-            else if (c == '\\') escaped += "\\\\";
-            else if (c == '\n') escaped += "\\n";
-            else if (c == '\r') escaped += "\\r";
-            else if (c == '\t') escaped += "\\t";
-            else if (c == '\0') escaped += "\\0";
-            else escaped += c;
-        }
-        return "\"" + escaped + "\"";
+        // One quoting for every route (naab/polyglot_literal.h, A292): shell
+        // single-quoted, the rest double-quoted with their interpolation escaped.
+        return naab::poly::quoteString(str, language);
     }
 
     // Bool — language-specific true/false literals
@@ -2311,18 +2285,14 @@ std::string Interpreter::serializeValueForLanguage(NaabVal nval, const std::stri
             );
         }
 
-        // FIX-2: Helper to escape dict keys (prevents broken/injectable code in target languages)
-        auto escapeKey = [](const std::string& k) -> std::string {
-            std::string escaped;
-            for (char c : k) {
-                if (c == '"') escaped += "\\\"";
-                else if (c == '\\') escaped += "\\\\";
-                else if (c == '\n') escaped += "\\n";
-                else if (c == '\r') escaped += "\\r";
-                else if (c == '\t') escaped += "\\t";
-                else escaped += c;
-            }
-            return escaped;
+        // FIX-2: a dict key is a string literal too, so it is quoted by the one
+        // helper (A292: in Ruby and PHP it interpolated); the callers add the
+        // quotes, so this returns the inside. Shell has no dict literal: its
+        // keys keep the double-quoted form.
+        auto escapeKey = [&language](const std::string& k) -> std::string {
+            std::string q = naab::poly::quoteString(
+                k, naab::poly::isShellLanguage(language) ? std::string("json") : language);
+            return q.substr(1, q.size() - 2);
         };
 
         // Ruby: use hash rocket syntax {key => value}

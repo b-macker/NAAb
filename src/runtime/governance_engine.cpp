@@ -4452,16 +4452,28 @@ std::string GovernanceEngine::checkEnvVarWrite(const std::string& var_name) {
     return "";
 }
 
-std::string GovernanceEngine::checkCallDepth(size_t current_depth) {
+std::string GovernanceEngine::checkCallDepth(size_t current_depth, size_t engine_ceiling) {
     clearTrace();
-    if (rules().max_call_depth > 0 &&
-        static_cast<int>(current_depth) > rules().max_call_depth) {
+    const int configured = rules().max_call_depth;
+    if (configured <= 0) return "";
+    // A limit the engine cannot reach is applied at the engine's ceiling: the
+    // call it can no longer hold is refused under this rule. Before, a VM call
+    // past its 1024 frames raised the engine's own "Stack overflow", which a
+    // NAAb try caught, and the configured limit never fired (A8).
+    const bool capped = engine_ceiling > 0 &&
+                        static_cast<size_t>(configured) > engine_ceiling;
+    const size_t limit = capped ? engine_ceiling : static_cast<size_t>(configured);
+    if (current_depth > limit) {
+        std::string what = capped
+            ? fmt::format("Call depth {} exceeds the engine's limit of {} "
+                          "(the configured limit, {}, is higher than this engine can hold)",
+                          current_depth, limit, configured)
+            : fmt::format("Call depth {} exceeds limit of {}", current_depth, configured);
         return enforce("limits.call_depth", EnforcementLevel::HARD,
             formatError(EnforcementLevel::HARD,
-                fmt::format("Call depth {} exceeds limit of {}",
-                    current_depth, rules().max_call_depth),
+                what,
                 "",
-                fmt::format("limits.call_depth = {}", rules().max_call_depth),
+                fmt::format("limits.call_depth = {}", configured),
                 "Function call depth exceeded — likely infinite recursion.\n"
                 "Add a base case to recursive functions, or convert to iterative logic.",
                 "fn count(n) { return count(n + 1) }  // no base case",

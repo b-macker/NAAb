@@ -3616,6 +3616,8 @@ std::string GovernanceEngine::checkCosmeticSanitizer(
 
     if (has_real_sanitization) {
         addTrace("real sanitization found → PASS");
+        // Recorded under the rule its refusal uses (A198: it recorded no pass).
+        recordPass("code_quality.no_incomplete_logic", cfg.level);
     }
     if (!has_real_sanitization) {
         addTrace("no real sanitization ops found (no regex, no rejection, no type check, no bounds check) → FAIL");
@@ -4040,7 +4042,17 @@ std::string GovernanceEngine::checkFunctionBehavioralContract(
         }
     }
 
-    recordPass("contracts." + func_name + ".behavioral", level);
+    // Each part that ran records its pass under the name its refusal uses, so
+    // "this rule passed this function" can be read off the record (A198: the
+    // whole contract recorded one pass as ".behavioral", a name no refusal has).
+    if (param_count >= 0 && (contract.min_arity >= 0 || contract.max_arity >= 0))
+        recordPass("contracts." + func_name + ".arity", level);
+    if (!contract.must_call.empty())
+        recordPass("contracts." + func_name + ".must_call", level);
+    if (!contract.must_contain.empty())
+        recordPass("contracts." + func_name + ".must_contain", level);
+    if (!contract.must_derive_from.empty())
+        recordPass("contracts." + func_name + ".must_derive_from", level);
     return "";
 }
 
@@ -4755,6 +4767,36 @@ std::string GovernanceEngine::runExecutionContracts() {
             skipped.push_back(func_name);
             continue;
         }
+        // The function's declaration in the entry program names where its
+        // results are recorded: they ran after the program, outside any
+        // location, and read line 0 and no file (A198). A function defined only
+        // in an imported module is not found here and keeps no location.
+        int decl_line = 0;
+        if (!source_.empty()) {
+            int n = 1;
+            size_t start = 0;
+            while (start <= source_.size()) {
+                size_t nl = source_.find('\n', start);
+                std::string ln = source_.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+                if (naab::source::declaresFunction(ln, func_name)) { decl_line = n; break; }
+                if (nl == std::string::npos) break;
+                start = nl + 1;
+                ++n;
+            }
+        }
+        // A fallback, not an explicit location: the function runs on the VM
+        // during these checks, and a check its body reaches keeps the VM's own
+        // line (an explicit location would replace it). Restored on every exit.
+        struct FallbackLocation {
+            bool set = false;
+            ThreadCheckContext prev;
+            ~FallbackLocation() { if (set) exchangeThreadCheckContext(std::move(prev)); }
+        } at_decl;
+        if (decl_line > 0 && !source_file_for_history_.empty()) {
+            at_decl.prev = exchangeThreadCheckContext(
+                ThreadCheckContext{source_file_for_history_, decl_line, false, false});
+            at_decl.set = true;
+        }
         if (!contract.must_produce.empty()) {
             // PR 3: the function's text, from the entry program, is the subject
             // of its must_produce result, so a refusal is remembered and a
@@ -4780,24 +4822,24 @@ std::string GovernanceEngine::runExecutionContracts() {
                 if (!fn_text.empty())
                     fn_subject.emplace(buildCheckSubject(func_name, fn_text, source_file_for_history_));
             }
-            std::string err = checkMustProduce(func_name, contract, 0);
+            std::string err = checkMustProduce(func_name, contract, decl_line);
             if (!err.empty()) return err;
             if (fn_subject) noteGoldenCase(func_name, contract, fn_text);
         }
         if (!contract.must_vary.empty()) {
-            std::string err = checkMustVary(func_name, contract, 0);
+            std::string err = checkMustVary(func_name, contract, decl_line);
             if (!err.empty()) return err;
         }
         if (!contract.must_differentiate.empty()) {
-            std::string err = checkMustDifferentiate(func_name, contract, 0);
+            std::string err = checkMustDifferentiate(func_name, contract, decl_line);
             if (!err.empty()) return err;
         }
         if (!contract.must_handle_case.empty()) {
-            std::string err = checkMustHandleCase(func_name, contract, 0);
+            std::string err = checkMustHandleCase(func_name, contract, decl_line);
             if (!err.empty()) return err;
         }
         if (!contract.must_satisfy.empty()) {
-            std::string err = checkMustSatisfy(func_name, contract, 0);
+            std::string err = checkMustSatisfy(func_name, contract, decl_line);
             if (!err.empty()) return err;
         }
     }

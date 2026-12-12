@@ -4,6 +4,7 @@
 // static <<language ... >> blocks, with additional defenses for runtime-
 // generated code (taint, size limits, nesting, action matrix).
 
+#include "naab/polyglot_literal.h"
 #include "naab/block_time_limit.h"
 #include "naab/language_descriptors.h"
 #include "naab/stdlib_new_modules.h"
@@ -435,19 +436,9 @@ interpreter::NaabVal CodegenModule::call(
                 std::string serialized = val.toString();
                 // Quote strings for injection into code
                 if (val.isString()) {
-                    // Escape for target language
-                    std::string escaped = val.asString();
-                    // Basic escaping: replace backslash, quote, newline
-                    std::string safe;
-                    for (char c : escaped) {
-                        if (c == '\\') safe += "\\\\";
-                        else if (c == '"') safe += "\\\"";
-                        else if (c == '\n') safe += "\\n";
-                        else if (c == '\r') safe += "\\r";
-                        else if (c == '\t') safe += "\\t";
-                        else safe += c;
-                    }
-                    serialized = "\"" + safe + "\"";
+                    // One quoting for every route (naab/polyglot_literal.h,
+                    // A292): Ruby's "#{...}" and PHP's "$..." are escaped.
+                    serialized = naab::poly::quoteString(val.asString(), language);
                 } else if (val.isBool()) {
                     if (language == "python") {
                         serialized = val.asBool() ? "True" : "False";
@@ -483,11 +474,16 @@ interpreter::NaabVal CodegenModule::call(
                     }
                 } else if (language == "ruby") {
                     preamble += name + " = " + serialized + "\n";
+                } else if (language == "php") {
+                    preamble += "$" + name + " = " + serialized + ";\n";  // A128
                 } else {
                     preamble += "let " + name + " = " + serialized + ";\n";
                 }
             }
-            final_code = preamble + final_code;
+            // PHP's bindings go after the code's opener (or a written one).
+            final_code = (language == "php")
+                ? naab::poly::injectPhpBindings(preamble, final_code)
+                : preamble + final_code;
         }
 
         // Step 8: Full polyglot governance checks (39+ checks)

@@ -4120,7 +4120,10 @@ public:
     std::string checkShellAllowed();
     std::string checkEnvVarRead(const std::string& var_name);
     std::string checkEnvVarWrite(const std::string& var_name);
-    std::string checkCallDepth(size_t current_depth);
+    // `engine_ceiling` is the deepest call the calling engine can hold (the VM's
+    // FRAMES_MAX; 0 = none). A configured limit above it is applied AT it, so the
+    // refusal is this rule's and not the engine's own catchable overflow (A8).
+    std::string checkCallDepth(size_t current_depth, size_t engine_ceiling = 0);
     std::string checkArraySize(size_t size);
     std::string checkPolyglotOutput(const std::string& output);
     // One named check of a polyglot block, run alone (naab_gov_check() in the
