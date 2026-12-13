@@ -40,7 +40,9 @@
 #   RS-12   a list the sentence runs on past ("never use borrowed, virtual or
 #           made-up identities") bans its first item only, and "No cron." bans
 #           no `cron.`; RS-12's control half: "Never use eval, exec or
-#           compile." bans all three (A308, from the corpus measurement)
+#           compile." bans all three (A308, from the corpus measurement);
+#           a ban read from plain words says so in its reason, one written as
+#           a call ("round()") does not
 #
 # Binaries: NAAB / NAAB_GOV, else build/naab-lang and build/naab-gov.
 #
@@ -58,6 +60,7 @@
 #   K11 naab-gov context shows a ban's directive                -> RS-11
 #   K12 a qualified list keeps every item                       -> RS-12
 #   K13 the "no X" pattern keeps a trailing dot                 -> RS-12
+#   K14 the plain-words reason never added                      -> RS-12
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -279,10 +282,17 @@ mk "$T/rs12" "- Never use borrowed, virtual or made-up identities.
 - No cron."
 mk "$T/rs12c" "- Never use eval, exec or compile."
 b12="$(nbans "$T/rs12")"; b12c="$(nbans "$T/rs12c")"
-if [ "$b12" = 1 ] && [ "$b12c" = 3 ]; then
+# The reason says when a ban was read from plain words; a ban written as a
+# call (RS-04's "round()") is not said to be.
+printf '%s\n' "$(block python '7')" > "$T/rs12/p.naab"
+pw="$(cd "$T/rs12" && "$NAAB" p.naab 2>&1)"
+printf '%s\n' "$(block python '7')" > "$T/rs04/p.naab"
+pc="$(cd "$T/rs04" && "$NAAB" p.naab 2>&1)"
+if [ "$b12" = 1 ] && [ "$b12c" = 3 ] && grep -q 'ban borrowed.*read from plain words' <<<"$pw" &&
+   grep -q 'ban round.*= PARTIAL' <<<"$pc" && ! grep -q 'ban round.*read from plain words' <<<"$pc"; then
     pass RS-12 "prose lists keep their first item only, \"No cron.\" bans nothing; a list that ends the sentence keeps all three"
 else
-    fail RS-12 "prose read as names" "prose bans=$b12 (want 1), eval/exec/compile bans=$b12c (want 3)"
+    fail RS-12 "prose read as names, or the plain-words reason is wrong" "prose bans=$b12 (want 1), eval/exec/compile bans=$b12c (want 3), $(grep -m1 'ban borrowed' <<<"$pw" | cut -c1-120)"
 fi
 
 echo ""

@@ -1711,6 +1711,19 @@ void ProjectContextLoader::classifyEnforcement(const GovernanceRules& rules,
                 verdict = "partial";
                 why = import ? "refuses the import as written in code, not one built at run time"
                              : "refuses the name as written in code, not a call assembled at run time";
+                // Measured (A308): most bans read from published instruction
+                // files were words lifted from prose ("do not use the enum"
+                // banned `the`). One whose line shows no call, dotted name or
+                // code span is said to be read from plain words.
+                std::string name = ext.directive;
+                if (name.rfind("ban import ", 0) == 0) name = name.substr(11);
+                else if (name.rfind("ban ", 0) == 0) name = name.substr(4);
+                const std::string& ln = ext.original_line;
+                const bool code_shaped = name.find('.') != std::string::npos ||
+                    ln.find(name + "(") != std::string::npos ||
+                    ln.find("`" + name) != std::string::npos;
+                if (!code_shaped)
+                    why += ", and it was read from plain words: check that it names a function";
             }
         } else if (ext.category == "style") {
             verdict = "not_enforced";
