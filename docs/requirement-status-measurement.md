@@ -51,29 +51,33 @@ line's status.
 | | npm | PyPI | Both |
 |---|---|---|---|
 | requirement-shaped lines | 235 | 853 | 1,088 |
-| not recognised | 228 | 835 | 1,063 (97.7%) |
-| partial (a ban written) | 7 | 16 | 23 |
+| not recognised | 229 | 835 | 1,064 (97.8%) |
+| partial (a ban written) | 6 | 16 | 22 |
 | advisory | 0 | 1 | 1 |
 | not enforced | 0 | 1 | 1 |
 | enforced | 0 | 0 | 0 |
 | files with any requirement line | 17 of 23 | 93 of 117 | 110 of 140 |
-| files with a rule that refuses | 7 | 14 | 21 |
+| files with a rule that refuses | 6 | 14 | 20 |
 
-**The rules written are mostly misreads (A308).** Of the 23 bans, 2 match what
-their sentence meant (`os.getenv()` and an import of `numba`); the other 21 ban
+**The rules written are mostly misreads (A308).** Of the 22 bans, 2 match what
+their sentence meant (`os.getenv()` and an import of `numba`); the other 20 ban
 an ordinary word taken from prose -- `the`, `it`, `async`, `from`, `real`,
 `silent` (**authored**: my reading of each source line). Such a ban refuses any
-code that contains the word as a name. Before this branch's fixes the reader
-wrote 47: reading every item of a prose list, and a sentence's closing period
-turning "No cron." into a dotted import name, added 24 more misreads.
+code that contains the word as a name. Master's reader writes 41 bans from the
+same files: the 19 this branch no longer writes all came from a sentence's
+closing period read as part of a name ("No cron." banned an import named
+`cron.`). Two changes in this branch would have added misreads and were cut
+back after this measurement: reading every item of a list the sentence runs on
+past (now only items written as calls), and "avoid using X" (now a language or
+a call only).
 
 ## The lines nothing read
 
-The shapes of the 1,063 lines no pattern read (a line can have several):
+The shapes of the 1,064 lines no pattern read (a line can have several):
 
 | Shape | Lines |
 |---|---|
-| contains code in backticks | 528 |
+| contains code in backticks | 529 |
 | about commits, git, branches or pushes | 155 |
 | about tests | 113 |
 | names a language | 70 |
@@ -88,7 +92,7 @@ there would need the same care as the bans above.
 ## What this says about investing further
 
 - The reader turns almost none of what real instruction files ask into a rule
-  (0 enforced, 23 partial out of 1,088), and most of what it does turn into a
+  (0 enforced, 22 partial out of 1,088), and most of what it does turn into a
   rule is wrong. Widening its grammar now would mostly add misreads.
 - The status report is what this branch adds that holds up on real files: it
   says, line by line, that a requirement is not enforced, instead of saying
