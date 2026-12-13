@@ -57,9 +57,11 @@
 #
 #   (AR-02c and AR-06c pinned silence until Bundle 19 PR 3; the load now
 #   warns, A29(d), and they assert the warning -- see "A29(d)" below.)
-#   AR-15d  see fail_strategy above.
-#   AR-15e  (the fail_policy half) under continue, fail_policy "closed" does
-#           not fire on a partial failure; the failure is now reported.
+#   AR-15d  see fail_strategy above (now also asserts the load warning that
+#           it is unread under sequential dispatch, A29(c) 2026-12-12).
+#   (AR-15e pinned that fail_policy "closed" did not fire on a partial
+#   failure under continue; decided 2026-12-12, it now refuses, AR-15f is
+#   the "open" control -- A29(c).)
 #
 # All are recorded in docs/open-investigations.md (A29).
 #
@@ -98,7 +100,9 @@
 #   Z2  consumer maps only "hard"/"soft"                AR-10f
 #   F1  fail_policy compared with case                  AR-12d
 #   F2  an unknown fail_policy is open                  AR-12e
-#   C1  continue drops a failed agent silently          AR-15e
+#   C1  continue drops a failed agent silently          AR-15e AR-15f
+#   C2  a partial review under closed is not refused    AR-15e (2026-12-12)
+#   C3  no load warning for an unread fail_strategy     AR-15d (2026-12-12)
 #
 # M8 is why AR-08u exists: with the zone lookup broken, the wrong-zone control
 # is the arm that notices. M15 shows a loader regression is caught, not only a
@@ -829,25 +833,38 @@ else skip "AR-15c" "stub failed to start"; fi
 
 run_review ar15d "{$TWO, \"dispatch_mode\": \"sequential\", \"fail_strategy\": \"continue\"}" "$FX_HALF"
 if [ "$R_OK" = 1 ]; then
-    if asked det_a && ! asked det_b && in_err "Agent review error" && ! in_err "agent_review.cat_b"; then
-        pass "AR-15d" "fail_strategy: continue (sequential) — INERT: det_b never asked (PINNED, not endorsed)"
+    if asked det_a && ! asked det_b && in_err "Agent review error" && ! in_err "agent_review.cat_b" \
+       && in_err 'fail_strategy is read only when dispatch_mode is "parallel"'; then
+        pass "AR-15d" "fail_strategy: continue (sequential) — not read (det_b never asked), and the load says so (A29(c), 2026-12-12)"
     else
-        fail "AR-15d" "sequential mode now honours fail_strategy — confirm and update this arm"
+        fail "AR-15d" "sequential mode honours fail_strategy, or the load did not warn that it is unread"
     fi
 else skip "AR-15d" "stub failed to start"; fi
 
-# A29(c), Bundle 3: under continue, a failed agent the review continues past
-# is reported (it used to be dropped silently whenever another agent returned
-# findings). PINNED, not endorsed: fail_policy "closed" still does not fire on
-# a partial failure -- whether it should is a decision (docs/open-investigations.md A29).
+# A29(c): under continue, a failed agent the review continues past is reported
+# (Bundle 3; it used to be dropped whenever another agent returned findings),
+# and since 2026-12-12 (decided) a review some agent did not complete is
+# incomplete: fail_policy "closed" refuses it as it refuses a failed review.
+# AR-15f is the control: under "open" the partial review's findings stand and
+# the program runs.
 run_review ar15e "{$TWO, \"dispatch_mode\": \"parallel\", \"fail_strategy\": \"continue\", \"fail_policy\": \"closed\"}" "$FX_HALF"
 if [ "$R_OK" = 1 ]; then
-    if asked det_a && [ "$R_EXIT" -eq 0 ] && ran && in_err "agent_review.cat_b" && in_err "detection agent 'det_a' failed" && in_err "the review continued without it"; then
-        pass "AR-15e" "continue + fail_policy closed — det_a's failure is reported, the review and program ran (closed not firing PINNED, not endorsed)"
+    if asked det_a && [ "$R_EXIT" -ne 0 ] && ! ran && in_err "detection agent 'det_a' failed" \
+       && in_err "Agent review incomplete: 1 of 2 detection agents failed"; then
+        pass "AR-15e" "continue + fail_policy closed — a partial review is refused (exit $R_EXIT), the program did not run"
     else
-        fail "AR-15e" "a failure continue dropped was not reported, or the partial review changed" "exit=$R_EXIT"
+        fail "AR-15e" "a partial review under fail_policy closed was not refused" "exit=$R_EXIT"
     fi
 else skip "AR-15e" "stub failed to start"; fi
+run_review ar15f "{$TWO, \"dispatch_mode\": \"parallel\", \"fail_strategy\": \"continue\", \"fail_policy\": \"open\"}" "$FX_HALF"
+if [ "$R_OK" = 1 ]; then
+    if asked det_a && [ "$R_EXIT" -eq 0 ] && ran && in_err "agent_review.cat_b" && in_err "the review continued without it" \
+       && ! in_err "Agent review incomplete"; then
+        pass "AR-15f" "continue + fail_policy open — det_a's failure is reported, det_b's findings stand, the program ran"
+    else
+        fail "AR-15f" "CONTROL: a partial review under fail_policy open changed" "exit=$R_EXIT"
+    fi
+else skip "AR-15f" "stub failed to start"; fi
 
 # ============================================================
 # AR-16 the tree-walker

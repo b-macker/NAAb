@@ -1275,6 +1275,10 @@ static constexpr NoEffectAsk kAskNonEmpty = NoEffectAsk::NonEmpty;
 static constexpr NoEffectAsk kAskPresent = NoEffectAsk::Present;
 static constexpr const char* kAuditNoRunRecord =
     " The audit trail records no run start or end; the telemetry file records RunStart and RunEnd.";
+static constexpr const char* kHallucinatedCustom =
+    " \"code_quality.no_hallucinated_apis.custom_patterns\" adds patterns the check reads.";
+static constexpr const char* kFixedPattern =
+    " The check matches with its own fixed pattern.";
 static constexpr const char* kEncodingOnly =
     " The encoding check refuses null bytes and bidirectional overrides only.";
 static constexpr const char* kUseCustomRules =
@@ -1283,6 +1287,21 @@ static constexpr const char* kNoPiiKind = " No check detects this kind of PII.";
 static constexpr const char* kSignTheConfig =
     " A signed govern.json is verified at every load.";
 static const NoEffectSetting kNoEffectSettings[] = {
+    // A30 (decided 2026-12-12 under the step-3 rule): parsed and read by no
+    // check. checkHallucinatedApis() uses built-in tables plus custom_patterns;
+    // checkHardcodedUrls/Ips use a fixed pattern.
+    {"code_quality.no_hallucinated_apis.check_made_up_functions", ""},
+    {"code_quality.no_hallucinated_apis.check_wrong_syntax", ""},
+    {"code_quality.no_hallucinated_apis.python_patterns", kHallucinatedCustom},
+    {"code_quality.no_hallucinated_apis.javascript_patterns", kHallucinatedCustom},
+    {"code_quality.no_hallucinated_apis.shell_patterns", kHallucinatedCustom},
+    {"code_quality.no_hallucinated_apis.go_patterns", kHallucinatedCustom},
+    {"code_quality.no_hallucinated_apis.ruby_patterns", kHallucinatedCustom},
+    {"code_quality.no_hallucinated_apis.cross_language_patterns", kHallucinatedCustom},
+    {"code_quality.no_hardcoded_urls.patterns", kFixedPattern},
+    {"code_quality.no_hardcoded_urls.custom_patterns", kFixedPattern},
+    {"code_quality.no_hardcoded_ips.patterns", kFixedPattern},
+    {"code_quality.no_hardcoded_ips.custom_patterns", kFixedPattern},
     {"limits.memory.per_block_mb",
      " \"runtime.memory_limit\" bounds what a child process may allocate."},
     {"limits.execution.total_executions",
@@ -1578,6 +1597,15 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
         if (mode == "enforce")    rules_.mode = GovernanceMode::ENFORCE;
         else if (mode == "audit") rules_.mode = GovernanceMode::AUDIT;
         else if (mode == "off")   rules_.mode = GovernanceMode::OFF;
+        else {
+            // A83(d): an unknown mode ("monitor", "Audit") is enforced -- the
+            // default, so it fails closed -- and used to say nothing, so a
+            // config written for a lighter mode ran under enforce unexplained.
+            // The accepted lighter modes are deliberately not named here.
+            rules_.mode = GovernanceMode::ENFORCE;
+            fprintf(stderr, "[governance] Warning: mode \"%s\" is not a mode this engine "
+                    "knows -- this config is enforced.\n", mode.c_str());
+        }
     }
 
     // Top-level sandbox_level (convenience — also available under governance. or security.)
@@ -4769,6 +4797,16 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
         }
         rules_.agent_review.dispatch_mode = ar.value("dispatch_mode", "sequential");
         rules_.agent_review.fail_strategy = ar.value("fail_strategy", "fail_fast");
+        // A29(c): fail_strategy is read only by parallel dispatch; a sequential
+        // review ends at its first failing agent whatever it says (AR-15d).
+        // Said once, instead of accepting a "continue" that nothing honours.
+        if (ar.contains("fail_strategy") && rules_.agent_review.dispatch_mode != "parallel" &&
+            ar.value("enabled", false)) {
+            fprintf(stderr,
+                    "[governance] Warning: agent_review fail_strategy is read only when "
+                    "dispatch_mode is \"parallel\" - a sequential review stops at the first "
+                    "agent that fails.\n");
+        }
         if (ar.contains("max_parallel") && ar["max_parallel"].is_number_integer()) {
             int mp = ar["max_parallel"].get<int>();
             rules_.agent_review.max_parallel = (mp < 0) ? 0 : mp;

@@ -1362,12 +1362,24 @@ static NaabVal agentRegisterTool(std::vector<NaabVal>& args) {
             "  - Choose a different name that doesn't conflict with NAAb builtins\n");
     }
 
-    // Validate function argument (accept both tree-walker FunctionValue and VM closures)
+    // Validate function argument
     if (!args[1].isFunction() && !args[1].isVMClosure()) {
         throw std::runtime_error(
             "Agent error: Second argument to register_tool must be a function\n\n"
             "  Help:\n"
             "  - Pass a function reference, not a string or other value\n");
+    }
+    // F36: a tool runs on the VM it was registered from (VM::callToolOnThreadVM);
+    // a tree-walker function can never run as one. It used to register, and every
+    // call then failed inside the tool loop: the model was told the tool failed,
+    // answered around a result it never got, and the run ended exit 0.
+    if (args[1].isFunction()) {
+        throw std::runtime_error(
+            "Agent error: agent.register_tool cannot register a tool on this engine\n\n"
+            "  Got: a function of the tree-walker (--tree-walk)\n"
+            "  Expected: a function of the default engine\n\n"
+            "  Help:\n"
+            "  - Tools run on the default engine only. Run the program without --tree-walk.\n");
     }
 
     // Parse schema from dict
@@ -7449,6 +7461,26 @@ static void checkAgentMessageSink(const std::string& label) {
     if (!terr.empty()) throw std::runtime_error(terr);
 }
 
+// Whether output admissibility HELD a reply agent.send() returned (quarantined
+// or attested: returned marked admissible = false for its caller to act on), and
+// whether the hold was the undetermined one. One reading for every caller the
+// engine itself is: a shape's stage (A265) and a pipeline's hand-off.
+static bool replyHeldByAdmissibility(const NaabVal& resp, bool* undetermined = nullptr) {
+    if (undetermined) *undetermined = false;
+    if (!resp.isDict()) return false;
+    const auto& rd = resp.asDictConst();
+    auto a = rd.find("admissibility");
+    if (a == rd.end() || !a->second.isDict()) return false;
+    const auto& ad = a->second.asDictConst();
+    auto ok = ad.find("admissible");
+    if (ok == ad.end() || !ok->second.isBool() || ok->second.asBool()) return false;
+    if (undetermined) {
+        auto u = ad.find("undetermined");
+        *undetermined = u != ad.end() && u->second.isBool() && u->second.asBool();
+    }
+    return true;
+}
+
 static NaabVal agentPipeline(std::vector<NaabVal>& args) {
     if (args.size() < 2) {
         throw std::runtime_error(
@@ -7568,6 +7600,26 @@ static NaabVal agentPipeline(std::vector<NaabVal>& args) {
             if (tr_it != rd.end()) {
                 stage_traces.push_back(tr_it->second);
             }
+        }
+
+        // A reply output admissibility held is not sent to the next model. The
+        // engine is the caller of every stage but the last, and a hold leaves the
+        // decision to the caller, so the pipeline stops and returns that reply --
+        // still marked admissible = false -- to the script, the caller that can
+        // decide (A265; it was sent on as the next stage's input, unseen).
+        if (i < handles.size() - 1 && replyHeldByAdmissibility(last_response)) {
+            auto& rd = last_response.asDict();
+            std::unordered_map<std::string, NaabVal> stop;
+            stop["stage"] = NaabVal::makeInt(static_cast<int>(i));
+            stop["stages_run"] = NaabVal::makeInt(static_cast<int>(i + 1));
+            stop["reason"] = NaabVal::makeString(
+                "output admissibility held this stage's reply, so it was not sent to the next stage");
+            rd["pipeline_stopped"] = NaabVal::makeDict(std::move(stop));
+            fmt::print(stderr,
+                "[governance] agent.pipeline stopped after stage {} of {}: output admissibility "
+                "held its reply, which is returned to the script instead of being sent on\n",
+                i + 1, handles.size());
+            break;
         }
 
         // Extract content for next stage, prepend governance metadata
@@ -8481,16 +8533,7 @@ static NaabVal agentRunShape(std::vector<NaabVal>& args) {
                 // reply: it is a bad actor output like one that does not parse
                 // (A265, the owner's decision of 2026-12-05). Without this, a held
                 // reply was written and the run completed.
-                auto a = rd.find("admissibility");
-                if (a != rd.end() && a->second.isDict()) {
-                    auto& ad = a->second.asDict();
-                    auto ok = ad.find("admissible");
-                    if (ok != ad.end() && ok->second.isBool() && !ok->second.asBool()) {
-                        held = true;
-                        auto u = ad.find("undetermined");
-                        held_undetermined = u != ad.end() && u->second.isBool() && u->second.asBool();
-                    }
-                }
+                held = replyHeldByAdmissibility(resp, &held_undetermined);
             }
             if (held) {
                 refuse("output", shapeMessage("output admissibility held the agent's reply",

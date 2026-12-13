@@ -136,39 +136,12 @@ std::string Interpreter::checkExpressionTaintedSink(ast::Expr* expr, const std::
         return governance_->checkTaintedSink(id->getName(), sink_type, file, line);
     }
 
-    // For complex expressions, check if any sub-expression references tainted data
+    // For complex expressions, check if any sub-expression references tainted data.
+    // The engine decides, records and enforces (A83(e)): this used to pick the
+    // level here and return the message, so under audit the run ended (exit 1)
+    // with nothing recorded, and a configured "detect" only warned.
     if (expressionContainsTaint(expr)) {
-        // Can't use checkTaintedSink (needs var name in taint_set_). Check enforcement directly.
-        if (!governance_->getRules().taint_tracking.enabled) return "";
-
-        // Check if this sink type is configured
-        bool is_sink = false;
-        // Gap 5/9: Use PREFIX match consistent with governance_checks.cpp
-        // Substring match was too broad (e.g., "file" would match "profile.read")
-        for (const auto& s : governance_->getRules().taint_tracking.sinks) {
-            if (sink_type.size() >= s.size() &&
-                sink_type.compare(0, s.size(), s) == 0) { is_sink = true; break; }
-        }
-        if (!is_sink) return "";
-
-        governance_->logTaintDecision("(expression)", "BLOCKED", sink_type, file, line);
-
-        std::string msg = "Taint tracking violation: expression contains untrusted data and reached sink '"
-                          + sink_type + "' without sanitization";
-        if (!file.empty()) msg += " at " + file + ":" + std::to_string(line);
-
-        // Add sanitizer guidance (don't list specific sanitizers — adversarial LLMs
-        // would use the list to create identity-function bypasses)
-        msg += "\n\n  Help: Pass the tainted expression through a real sanitization function\n"
-               "  before using it in a '" + sink_type + "' sink. Sanitizers must actually\n"
-               "  validate or transform the data — identity functions are detected.\n";
-
-        const auto& level = governance_->getRules().taint_tracking.level;
-        if (level == "hard") return msg;
-        if (level == "soft" && !governance_->isOverrideEnabled()) return msg;
-        // Advisory: warn only
-        fmt::print(stderr, "[GOVERNANCE] WARNING: {}\n", msg);
-        return "";
+        return governance_->checkTaintedExpressionAtSink(sink_type, file, line);
     }
 
     return "";

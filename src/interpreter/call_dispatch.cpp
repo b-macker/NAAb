@@ -19,6 +19,7 @@
 #endif
 #include "naab/governance.h"
 #include "naab/array_growth.h"
+#include "naab/bsd_stdlib_call.h"
 #include <fmt/core.h>
 #include <iostream>
 #include <sstream>
@@ -27,6 +28,8 @@
 #endif
 #include <climits>
 #include <unordered_set>
+#include <set>
+#include <utility>
 #include <naab/safe_math.h>
 
 #include "naab/string_ops.h"
@@ -121,8 +124,17 @@ NaabVal Interpreter::callFunction(NaabVal fn,
         return result_;
     }
 
-    // Phase 6: Async function — launch on separate thread, return FutureValue
-    if (func->is_async) {
+    // Phase 6: Async function — launch on separate thread, return FutureValue.
+    // NOT entered (A228, A57; docs/engine-divergences.md ASYNC-001): the
+    // tree-walker runs an async fn synchronously on every call route. A call by
+    // name always did; a call through a dict field or a variable reached this
+    // branch, whose worker interpreter has four recorded defects (module
+    // imports, concurrent workers, _exit in the worker, no collector
+    // activation) and an engine with none of the CLI's startup overlays (A57).
+    // ASYNC-001's decision is that the branch stays unreachable until those
+    // are fixed in the same change; this constant is where that change starts.
+    constexpr bool kTreeWalkerAsyncWorkers = false;
+    if (func->is_async && kTreeWalkerAsyncWorkers) {
         // Validate args synchronously first
         size_t min_args_check = 0;
         for (size_t i = 0; i < func->params.size(); i++) {
@@ -888,35 +900,16 @@ void Interpreter::visit(ast::CallExpr& node) {
                     result_ = arr[arr.size() - 1];
                     return;
                 }
+                if (method_name == "sorted") {
+                    // A new sorted list; the receiver is unchanged (A59(b): the
+                    // tree-walker had no .sorted(), the VM and array.sorted() do).
+                    std::vector<NaabVal> copy = arr;
+                    sortListValues(copy, args);
+                    result_ = NaabVal::makeList(std::move(copy));
+                    return;
+                }
                 if (method_name == "sort") {
-                    if (!args.empty()) {
-                        // Sort with comparator function: arr.sort(fn(a, b) { return -1/0/1 })
-                        NaabVal comp_fn = args[0];
-                        std::exception_ptr sort_ex;
-                        std::sort(arr.begin(), arr.end(), [this, &comp_fn, &sort_ex](const NaabVal& a, const NaabVal& b) -> bool {
-                            if (sort_ex) return false;
-                            try {
-                                auto res = callFunction(comp_fn, {a, b});
-                                return res.isInt() ? res.asInt() < 0 : res.toFloat() < 0;
-                            } catch (...) {
-                                sort_ex = std::current_exception();
-                                return false;
-                            }
-                        });
-                        if (sort_ex) std::rethrow_exception(sort_ex);
-                    } else {
-                        // Default sort: numeric then string comparison
-                        std::sort(arr.begin(), arr.end(), [](const NaabVal& a, const NaabVal& b) {
-                            bool a_num = a.isInt() || a.isDouble();
-                            bool b_num = b.isInt() || b.isDouble();
-                            if (a_num && b_num) {
-                                double av = a.isInt() ? static_cast<double>(a.asInt()) : a.asDouble();
-                                double bv = b.isInt() ? static_cast<double>(b.asInt()) : b.asDouble();
-                                return av < bv;
-                            }
-                            return a.toString() < b.toString();
-                        });
-                    }
+                    sortListValues(arr, args);
                     // Mutate in-place
                     auto* obj_id = dynamic_cast<ast::IdentifierExpr*>(member_expr->getObject());
                     if (obj_id && current_env_->has(obj_id->getName())) {
@@ -1409,6 +1402,16 @@ void Interpreter::visit(ast::CallExpr& node) {
 
                     // Governance: Check capability restrictions on stdlib calls
                     if (governance_ && governance_->isActive()) {
+                        // A286: the (sink, argument) pairs a module-specific
+                        // check below has already judged. The generic check at
+                        // the end skips them: under audit a check records and
+                        // returns "", so a second check of the same pair
+                        // recorded the same violation twice.
+                        // Each check is made here, under its own guard, so
+                        // the pre-dispatch enumeration
+                        // (tools/codemap/predispatch_checks.txt) credits it
+                        // to its route.
+                        std::set<std::pair<std::string, size_t>> taint_judged;
                         // Rate limiting for stdlib calls
                         {
                             std::string rate_err = governance_->checkStdlibRate();
@@ -1428,6 +1431,7 @@ void Interpreter::visit(ast::CallExpr& node) {
 
                             // BUG-F+R: Taint sink check on URL argument (SSRF prevention)
                             if (!node.getArgs().empty()) {
+                                taint_judged.insert({"http." + func_name, 0});
                                 std::string terr = checkExpressionTaintedSink(
                                     node.getArgs()[0].get(), "http." + func_name,
                                     current_file_, node.getLocation().line);
@@ -1437,6 +1441,7 @@ void Interpreter::visit(ast::CallExpr& node) {
                         // BUG-G+R: Taint sink check for env.set_var (prevent tainted data escaping to env)
                         if (module_alias == "env" && func_name == "set_var") {
                             if (node.getArgs().size() >= 2) {
+                                taint_judged.insert({"env.set_var", 1});
                                 std::string terr = checkExpressionTaintedSink(
                                     node.getArgs()[1].get(), "env.set_var",
                                     current_file_, node.getLocation().line);
@@ -1476,6 +1481,7 @@ void Interpreter::visit(ast::CallExpr& node) {
                             // BUG-R: Taint tracking — check if write args contain tainted data (expression-level)
                             if (func_name == "write" || func_name == "append") {
                                 for (size_t ai = 0; ai < node.getArgs().size(); ++ai) {
+                                    taint_judged.insert({"file." + func_name, ai});
                                     std::string terr = checkExpressionTaintedSink(
                                         node.getArgs()[ai].get(), "file." + func_name,
                                         current_file_, node.getLocation().line);
@@ -1501,6 +1507,7 @@ void Interpreter::visit(ast::CallExpr& node) {
                             // env.delete_var governance (not covered by the env.set_var block)
                             if (module_alias == "env" && func_name == "delete_var") {
                                 if (!node.getArgs().empty()) {
+                                    taint_judged.insert({"env.delete_var", 0});
                                     std::string terr = checkExpressionTaintedSink(
                                         node.getArgs()[0].get(), "env.delete_var",
                                         current_file_, node.getLocation().line);
@@ -1510,8 +1517,10 @@ void Interpreter::visit(ast::CallExpr& node) {
 
                             // Generic taint sink check: ALL args for ALL modules.
                             // Covers crypto, collections, string, io, etc. called via reference.
-                            // Idempotent for args already checked above (returns "" if untainted).
+                            // An argument a specific check above already judged
+                            // for this same sink is skipped (A286).
                             for (size_t ai = 0; ai < node.getArgs().size(); ++ai) {
+                                if (taint_judged.count({full_call, ai})) continue;
                                 std::string terr = checkExpressionTaintedSink(
                                     node.getArgs()[ai].get(), full_call,
                                     current_file_, node.getLocation().line);
@@ -1528,6 +1537,24 @@ void Interpreter::visit(ast::CallExpr& node) {
                             expressionContainsTaint(node.getArgs()[1].get()));
                     }
 
+                    // B11: behavioural sequence detection, as on the VM -- the
+                    // pre-execution check, then the record once the call has
+                    // returned; the pre-execution scope ends with the call.
+                    const bool bsd_on = governance_ && governance::bsdStdlibEnabled(governance_.get());
+                    std::string bsd_first_arg;
+                    if (bsd_on) {
+                        if (!args.empty()) bsd_first_arg = args[0].toString();
+                        if (auto ev = governance::bsdStdlibPreCheckEvent(
+                                module_alias, func_name, bsd_first_arg)) {
+                            std::string block_msg = governance_->checkPreExecution(
+                                ev->type, ev->detail, current_file_, node.getLocation().line);
+                            if (!block_msg.empty()) {
+                                governance_->endPreExecutionScope();
+                                throw std::runtime_error(block_msg);
+                            }
+                        }
+                    }
+
                     // Call the stdlib function
                     const bool outer_callback_taint = callback_returned_tainted_;
                     callback_returned_tainted_ = false;
@@ -1535,7 +1562,16 @@ void Interpreter::visit(ast::CallExpr& node) {
                         result_ = module->call(func_name, args);
                     } catch (...) {
                         callback_returned_tainted_ = outer_callback_taint;
+                        if (bsd_on) governance_->endPreExecutionScope();
                         throw;
+                    }
+                    if (bsd_on) {
+                        if (auto ev = governance::bsdStdlibRecordEvent(
+                                module_alias, func_name, bsd_first_arg)) {
+                            governance_->emitEvent(ev->type, ev->detail,
+                                current_file_, node.getLocation().line);
+                        }
+                        governance_->endPreExecutionScope();
                     }
                     const bool callback_taint = callback_returned_tainted_;
                     callback_returned_tainted_ = outer_callback_taint;
@@ -1906,33 +1942,16 @@ void Interpreter::visit(ast::CallExpr& node) {
                 result_ = arr[arr.size() - 1];
                 return;
             }
+            if (method_name == "sorted") {
+                // A new sorted list; the receiver is unchanged (A59(b): the
+                // tree-walker had no .sorted(), the VM and array.sorted() do).
+                std::vector<NaabVal> copy = arr;
+                sortListValues(copy, args);
+                result_ = NaabVal::makeList(std::move(copy));
+                return;
+            }
             if (method_name == "sort") {
-                if (!args.empty()) {
-                    NaabVal comp_fn = args[0];
-                    std::exception_ptr sort_ex;
-                    std::sort(arr.begin(), arr.end(), [this, &comp_fn, &sort_ex](const NaabVal& a, const NaabVal& b) -> bool {
-                        if (sort_ex) return false;
-                        try {
-                            auto res = callFunction(comp_fn, {a, b});
-                            return res.isInt() ? res.asInt() < 0 : res.toFloat() < 0;
-                        } catch (...) {
-                            sort_ex = std::current_exception();
-                            return false;
-                        }
-                    });
-                    if (sort_ex) std::rethrow_exception(sort_ex);
-                } else {
-                    std::sort(arr.begin(), arr.end(), [](const NaabVal& a, const NaabVal& b) {
-                        bool a_num = a.isInt() || a.isDouble();
-                        bool b_num = b.isInt() || b.isDouble();
-                        if (a_num && b_num) {
-                            double av = a.isInt() ? static_cast<double>(a.asInt()) : a.asDouble();
-                            double bv = b.isInt() ? static_cast<double>(b.asInt()) : b.asDouble();
-                            return av < bv;
-                        }
-                        return a.toString() < b.toString();
-                    });
-                }
+                sortListValues(arr, args);
                 auto* obj_id = dynamic_cast<ast::IdentifierExpr*>(member_call->getObject());
                 if (obj_id && current_env_->has(obj_id->getName())) {
                     current_env_->set(obj_id->getName(), obj);
@@ -3407,6 +3426,39 @@ void Interpreter::visit(ast::MemberExpr& node) {
     throw std::runtime_error(oss.str());
 }
 
+
+
+// The one sort the tree-walker's list methods use (.sort() in place, .sorted()
+// on a copy): a comparator's negative result orders a before b; without one,
+// numbers by value, then everything else by its text.
+void Interpreter::sortListValues(std::vector<NaabVal>& v, const std::vector<NaabVal>& args) {
+    if (!args.empty()) {
+        NaabVal comp_fn = args[0];
+        std::exception_ptr sort_ex;
+        std::sort(v.begin(), v.end(), [this, &comp_fn, &sort_ex](const NaabVal& a, const NaabVal& b) -> bool {
+            if (sort_ex) return false;
+            try {
+                auto res = callFunction(comp_fn, {a, b});
+                return res.isInt() ? res.asInt() < 0 : res.toFloat() < 0;
+            } catch (...) {
+                sort_ex = std::current_exception();
+                return false;
+            }
+        });
+        if (sort_ex) std::rethrow_exception(sort_ex);
+        return;
+    }
+    std::sort(v.begin(), v.end(), [](const NaabVal& a, const NaabVal& b) {
+        bool a_num = a.isInt() || a.isDouble();
+        bool b_num = b.isInt() || b.isDouble();
+        if (a_num && b_num) {
+            double av = a.isInt() ? static_cast<double>(a.asInt()) : a.asDouble();
+            double bv = b.isInt() ? static_cast<double>(b.asInt()) : b.asDouble();
+            return av < bv;
+        }
+        return a.toString() < b.toString();
+    });
+}
 
 } // namespace interpreter
 } // namespace naab

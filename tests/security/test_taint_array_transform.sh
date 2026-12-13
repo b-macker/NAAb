@@ -188,8 +188,8 @@ fi
 mkdir -p "$WORKDIR/aud/data"; cp "$WORKDIR/test_map.naab" "$WORKDIR/aud/"
 sed 's/"mode": "enforce"/"mode": "audit"/' "$WORKDIR/govern.json" > "$WORKDIR/aud/govern.json"
 out=$(cd "$WORKDIR/aud" && "$NAAB_ABS" --tree-walk test_map.naab 2>&1) || true
-# (the tree-walker's expression-path check ends the run even under audit,
-# docs/open-investigations.md A83(e): the violation, recorded or not, is the claim)
+# (the tree-walker's expression-path check now records under audit and the
+# run continues, as on the VM: docs/open-investigations.md A83(e))
 if [ "$PY_OK" = 0 ]; then
     unm "T5 tree-walk (audit): no python value to taint here"
 elif grep <<<"$out" -qiE "Taint tracking violation|sink_violation"; then

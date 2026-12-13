@@ -915,9 +915,9 @@ std::string naab::cli::generateGovernJson(const GovernanceInitConfig& config) {
         root["code_quality"]["no_hallucinated_apis"] = {
             {"enabled", true},
             {"level", fixedLevel(s, "advisory", "soft", "hard", "hard")},
-            {"check_cross_language", true},
-            {"check_made_up_functions", true},
-            {"check_wrong_syntax", strict_plus}
+            {"check_cross_language", true}
+            // check_made_up_functions / check_wrong_syntax: read by no check,
+            // so not written (A30, the step-3 rule; the loader warns on them).
         };
     }
     // complexity_floor

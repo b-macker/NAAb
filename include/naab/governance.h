@@ -4120,7 +4120,10 @@ public:
     std::string checkShellAllowed();
     std::string checkEnvVarRead(const std::string& var_name);
     std::string checkEnvVarWrite(const std::string& var_name);
-    std::string checkCallDepth(size_t current_depth);
+    // `engine_ceiling` is the deepest call the calling engine can hold (the VM's
+    // FRAMES_MAX; 0 = none). A configured limit above it is applied AT it, so the
+    // refusal is this rule's and not the engine's own catchable overflow (A8).
+    std::string checkCallDepth(size_t current_depth, size_t engine_ceiling = 0);
     std::string checkArraySize(size_t size);
     std::string checkPolyglotOutput(const std::string& output);
     // One named check of a polyglot block, run alone (naab_gov_check() in the
@@ -4236,6 +4239,11 @@ public:
     // Per-language checks
     std::string checkImports(const std::string& language,
                               const std::string& code, int line = 0);
+    // A132: an operator's languages.per_language.naab.banned_functions list over
+    // a NAAb file's own text (polyglot block bodies emptied: each block is
+    // checked in its own language). One copy for the run (checkNaabSourceText)
+    // and naab-gov lint, so the two cannot reach different verdicts.
+    std::string checkNaabBannedFunctions(const std::string& source);
     std::string checkBannedFunctions(const std::string& language,
                                       const std::string& code, int line = 0);
     std::string checkLanguageStyle(const std::string& language,
@@ -4937,6 +4945,13 @@ public:
                                         const std::string& file, int line,
                                         const std::string& origin_func = "",
                                         const std::string& origin_arg = "");
+    // The tree-walker's check of an EXPRESSION it found tainted (no single
+    // variable to name): the same decision as checkTaintedValueAtSink(), with
+    // the expression wording ("expression contains untrusted data"). It used to
+    // decide the level itself and return the message, so under audit the run
+    // ended (exit 1) with nothing recorded (A83(e)).
+    std::string checkTaintedExpressionAtSink(const std::string& sink_type,
+                                             const std::string& file, int line);
     bool isTaintSource(const std::string& func_name) const;
     bool isSanitizer(const std::string& func_name) const;
     // Is this sink name one taint_tracking.sinks lists? The match a run's
@@ -4984,9 +4999,12 @@ private:
     // checkTaintedSink() and checkTaintedValueAtSink() once the value is known
     // tainted: the sink match, the record and the message. One copy, so the two
     // entry points cannot drift.
+    // expression: the value is a whole expression, named by no variable
+    // (checkTaintedExpressionAtSink(), the tree-walker's expression path).
     std::string taintedSinkDecision(const std::string& var_name,
                                     const std::string& sink_type,
-                                    const std::string& file, int line);
+                                    const std::string& file, int line,
+                                    bool expression = false);
 
     // --- extends / policy distribution ---
     bool loadWithExtends(const std::string& path, int depth,

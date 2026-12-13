@@ -1,5 +1,6 @@
 #include "naab/block_time_limit.h"
 #include "naab/sql_executor.h"
+#include "naab/polyglot_literal.h"
 #include "naab/vm.h"
 #include "naab/function_rebind.h"
 #include "naab/stdlib_prelude.h"
@@ -10,6 +11,7 @@
 #include "naab/debugger.h"
 #include "naab/governance.h"
 #include "naab/bsd_stdlib_events.h"
+#include "naab/bsd_stdlib_call.h"
 #include "naab/interpreter.h"
 #include "../interpreter/cycle_detector.h"  // V-RT-008: GC for VM
 #include "naab/profiler.h"
@@ -145,34 +147,26 @@ struct CallbackArgTaintScope {
     CallbackArgTaintScope& operator=(const CallbackArgTaintScope&) = delete;
 };
 
+// The classification is shared with the tree-walker:
+// include/naab/bsd_stdlib_call.h (B11).
 bool bsdEnabled(governance::GovernanceEngine* gov) {
-    return gov && gov->isActive() && gov->getRules().behavioral_sequences.enabled;
+    return governance::bsdStdlibEnabled(gov);
 }
-
-// Refuses the call before it runs when it would complete a pattern: returns
-// the refusal message, empty when the call may run. The caller must end the
-// pre-execution scope once the call has returned or thrown.
 std::string bsdPreCheck(governance::GovernanceEngine* gov, const std::string& mod,
                         const std::string& method, const std::string& first_arg,
                         const std::string& file, int line) {
-    if (!bsdEnabled(gov)) return "";
-    const governance::StdlibEventClass* c = governance::stdlibEventClass(mod, method);
-    if (!c || c->source == governance::StdlibEventSource::None ||
-        !governance::preCheckedEventType(c->type)) return "";
-    return gov->checkPreExecution(c->type,
-        governance::stdlibEventDetail(*c, mod + "." + method, first_arg), file, line);
+    if (!governance::bsdStdlibEnabled(gov)) return "";
+    auto ev = governance::bsdStdlibPreCheckEvent(mod, method, first_arg);
+    if (!ev) return "";
+    return gov->checkPreExecution(ev->type, ev->detail, file, line);
 }
-
-// Records the call once it has returned. Calls whose module records its own
-// event (agent.send) are left to the module.
 void bsdRecord(governance::GovernanceEngine* gov, const std::string& mod,
                const std::string& method, const std::string& first_arg,
                const std::string& file, int line) {
-    if (!bsdEnabled(gov)) return;
-    const governance::StdlibEventClass* c = governance::stdlibEventClass(mod, method);
-    if (!c || c->source != governance::StdlibEventSource::Vm) return;
-    gov->emitEvent(c->type,
-        governance::stdlibEventDetail(*c, mod + "." + method, first_arg), file, line);
+    if (!governance::bsdStdlibEnabled(gov)) return;
+    auto ev = governance::bsdStdlibRecordEvent(mod, method, first_arg);
+    if (!ev) return;
+    gov->emitEvent(ev->type, ev->detail, file, line);
 }
 
 // A value foreign code returned, through checkForeignResult(): the output cap
@@ -560,25 +554,8 @@ static std::string serializeForLanguage(const interpreter::NaabVal& nval, const 
         return std::string(buf);
     }
     if (nval.isString()) {
-        const auto& str = nval.asString();
-        if (language == "shell" || language == "sh" || language == "bash") {
-            std::string escaped;
-            for (char c : str) {
-                if (c == '\'') escaped += "'\\''";
-                else escaped += c;
-            }
-            return "'" + escaped + "'";
-        }
-        std::string escaped;
-        for (char c : str) {
-            if (c == '"') escaped += "\\\"";
-            else if (c == '\\') escaped += "\\\\";
-            else if (c == '\n') escaped += "\\n";
-            else if (c == '\r') escaped += "\\r";
-            else if (c == '\t') escaped += "\\t";
-            else escaped += c;
-        }
-        return "\"" + escaped + "\"";
+        // One quoting for every route (naab/polyglot_literal.h, A294).
+        return naab::poly::quoteString(nval.asString(), language);
     }
     if (nval.isBool()) {
         bool b = nval.asBool();
@@ -603,27 +580,17 @@ static std::string serializeForLanguage(const interpreter::NaabVal& nval, const 
     }
     if (nval.isDict()) {
         const auto& dict = nval.asDictConst();
-        auto escapeKey = [](const std::string& k) -> std::string {
-            std::string escaped;
-            for (char c : k) {
-                if (c == '"') escaped += "\\\"";
-                else if (c == '\\') escaped += "\\\\";
-                else if (c == '\n') escaped += "\\n";
-                else escaped += c;
-            }
-            return escaped;
-        };
         std::string result = "{";
         bool first = true;
         for (const auto& [key, val] : dict) {
             if (!first) result += ", ";
             first = false;
-            if (language == "ruby")
-                result += "\"" + escapeKey(key) + "\" => " + serializeForLanguage(val, language, depth + 1);
-            else if (language == "go")
-                result += "\"" + escapeKey(key) + "\": " + serializeForLanguage(val, language, depth + 1);
+            // A key is a string literal too (A294); PHP and Ruby pair with "=>".
+            const std::string k = naab::poly::quoteString(key, language);
+            if (language == "ruby" || language == "php")
+                result += k + " => " + serializeForLanguage(val, language, depth + 1);
             else
-                result += "\"" + escapeKey(key) + "\": " + serializeForLanguage(val, language, depth + 1);
+                result += k + ": " + serializeForLanguage(val, language, depth + 1);
         }
         result += "}";
         if (language == "go") { result = "map[string]interface{}" + result; }
@@ -656,6 +623,10 @@ static std::string buildVarDeclarations(const std::string& language,
             decls += "const auto " + var_names[i] + " = " + serialized + ";\n";
         } else if (language == "ruby") {
             decls += var_names[i] + " = " + serialized + "\n";
+        } else if (language == "php") {
+            // A PHP variable is written with its sigil (A128); the opener is
+            // placed by naab::poly::injectPhpBindings().
+            decls += "$" + var_names[i] + " = " + serialized + ";\n";
         } else {
             decls += "let " + var_names[i] + " = " + serialized + ";\n";
         }
@@ -690,6 +661,7 @@ static std::string stripCommonIndent(const std::string& raw_code) {
 
 static std::string injectAfterHeaders(const std::string& decls, const std::string& code,
                                        const std::string& language) {
+    if (language == "php") return naab::poly::injectPhpBindings(decls, code);
     if (language == "go") {
         // Go: inject after import block or package line
         auto pos = code.find("import");
@@ -3392,6 +3364,17 @@ interpreter::NaabVal VM::run() {
                 // Strip common indentation from code
                 std::string code = stripCommonIndent(raw_code);
 
+                // PHP's naab_return() is a binding like the variables: it goes
+                // after the block's opener, which injectPhpBindings() places.
+                // Prepended before a block's own opener it would be printed as
+                // text (traced; A128).
+                const bool php_naab_return = language == "php" &&
+                    raw_code.find("naab_return") != std::string::npos;
+                if (php_naab_return) {
+                    var_declarations = "function naab_return($data) { echo \"__NAAB_RETURN__:\" . "
+                        "json_encode($data) . \"\\n\"; }\n" + var_declarations;
+                }
+
                 // Inject declarations (header-aware for Go/PHP)
                 std::string final_code;
                 if (!var_declarations.empty() &&
@@ -3421,8 +3404,7 @@ interpreter::NaabVal VM::run() {
                     } else if (language == "ruby") {
                         helper = "require 'json'\ndef naab_return(data); puts \"__NAAB_RETURN__:\" + data.to_json; end\n";
                     } else if (language == "php") {
-                        if (final_code.find("<?php") == std::string::npos) helper = "<?php\n";
-                        helper += "function naab_return($data) { echo \"__NAAB_RETURN__:\" . json_encode($data) . \"\\n\"; }\n";
+                        helper = "";  // placed with the bindings, above
                     } else if (language == "rust") {
                         helper = "macro_rules! naab_return { ($val:expr) => { println!(\"__NAAB_RETURN__:{}\", $val); }; }\n";
                     } else if (language == "cpp" || language == "c++") {
@@ -4593,7 +4575,8 @@ bool VM::callFunction(VMClosure* closure, int argc) {
         // Gates: limits.execution.call_depth. The input-contract check on the very
         // next line already carries this gate -- the two sat in one block disagreeing.
         std::string err = governance_->isActive()
-            ? governance_->checkCallDepth(static_cast<size_t>(frame_count_ + 1)) : std::string();
+            ? governance_->checkCallDepth(static_cast<size_t>(frame_count_ + 1), FRAMES_MAX)
+            : std::string();
         if (!err.empty()) runtimeError("%s", err.c_str());
 
         // Check function input contracts

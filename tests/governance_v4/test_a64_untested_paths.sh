@@ -20,11 +20,14 @@
 #          plain spelling; benign bold text runs
 #   UA-06  must_vary refuses a function whose result never   checkMustVary
 #          varies; a summing one passes
-#   UA-07  tree-walker (audit): an async fn's polyglot block save/restoreCounterState
-#          counts on top of main's -- 2 + 1 over a limit of 2
-#          is reported, 1 + 1 is not (called through a dict
-#          field; called by name it runs synchronously,
-#          ASYNC-001 -- the dict route is A228)
+#   UA-07  tree-walker (audit): an async fn called through a  the async-call routing
+#          dict field runs synchronously on main's engine,   (A228)
+#          as a call by name does (ASYNC-001): no future,
+#          and its block counts on main's own -- 2 + 1 over
+#          a limit of 2 is reported, 1 + 1 is not. Until
+#          A228 this route reached the async worker, and the
+#          arm tested save/restoreCounterState there; that
+#          worker is unreachable now, so they have no caller
 #   UA-08  the reload ratchet: an allowlist pattern narrowed substringCovers,
 #          by a longer one is a tightening, an added one a   exactCovers
 #          loosening; an import blocklist losing an entry is
@@ -58,14 +61,16 @@
 #   U6  mapMathAlpha maps nothing                            -> UA-05 (survived the first
 #       version, whose bold call sat beside a plain `import os`)
 #   U7  checkMustVary returns ""                             -> UA-06
-#   U8  restoreCounterState restores nothing                 -> UA-07 (U8 and U14
-#       survived the first version, which called the async fn by name)
+#   U8  restoreCounterState restores nothing                 -> retired 2026-12-12: no
+#       caller on any route once A228 made the async worker unreachable
+#   U18 kTreeWalkerAsyncWorkers = true (the worker reachable  -> UA-07
+#       again through a dict field)
 #   U9  substringCovers always false                         -> UA-08
 #   U10 exactCovers always true                              -> UA-08
 #   U11 agentKeyHealth counts no key available               -> UA-09
 #   U12 the challenge stem returns its word unchanged        -> UA-10
 #   U13 buildChallengeSummary returns ""                     -> UA-11 (and UA-13)
-#   U14 saveCounterState saves nothing                       -> UA-07
+#   U14 saveCounterState saves nothing                       -> retired with U8
 #   U15 agentCheck reports a missing key as valid            -> UA-09
 #   U16 enforceOutputAdmissibilityGate returns at once       -> UA-12
 #   U17 the entity-sort comparator reversed                  -> UA-13
@@ -204,9 +209,9 @@ else fail UA-06 "must_vary decided wrongly" "sum=$sum_rc const=$RC"; fi
 
 # --- UA-07 ---------------------------------------------------------------
 # Called through a dict field: on the tree-walker an async fn called BY NAME
-# runs synchronously on main's engine (ASYNC-001), while this call reaches the
-# async branch that entry calls unreachable (A228), with its fresh engine and the
-# counts it inherits. TY=future is the control that it did.
+# runs synchronously on main's engine (ASYNC-001), and since A228 so does this
+# call. It used to reach the async worker (a fresh engine, with defects 1-4 of
+# ASYNC-001 and none of the CLI's overlays, A57): TY=future was the sign.
 mkdir -p "$T/u7"; printf '{"version": "5.0", "mode": "audit", "limits": {"execution": {"polyglot_blocks": 2}}}\n' > "$T/u7/govern.json"
 ASYNC='async fn later() {
   let c = <<javascript
@@ -238,13 +243,11 @@ run "$T/u7" "${ASYNC}main {
 }" --tree-walk; o1="$OUT"
 if ! grep -q 'V=3' <<<"$o1$o2"; then
     unm UA-07 "the tree-walker's async fn did not run here"
-elif ! grep -q 'TY=future' <<<"$o2"; then
-    # A call that runs synchronously counts on main's own engine and reads the
-    # same (2 + 1 reported) with save/restore removed -- not a test of them.
-    unm UA-07 "the call through a dict field did not run asynchronously on this build (A228), so save/restore are not reached"
+elif grep -q 'TY=future' <<<"$o1$o2"; then
+    fail UA-07 "a call through a dict field reached the tree-walker's async worker (A228)" "$(grep -m1 TY= <<<"$o2")"
 elif grep -q 'AUDIT limits.execution.polyglot_blocks.*count 3 exceeds limit of 2' <<<"$o2" && ! grep -q 'polyglot_blocks' <<<"$o1"; then
-    pass UA-07 "an async fn's block counts on top of main's: 2 + 1 over a limit of 2 is reported, 1 + 1 is not"
-else fail UA-07 "the async fn's count does not start from main's" "$(grep -m1 polyglot_blocks <<<"$o2")"; fi
+    pass UA-07 "an async fn called through a dict field runs synchronously on main's engine: 2 + 1 over a limit of 2 is reported, 1 + 1 is not"
+else fail UA-07 "the async fn's block was not counted on main's engine" "$(grep -m1 polyglot_blocks <<<"$o2")"; fi
 
 # --- UA-08 ---------------------------------------------------------------
 mkdir -p "$T/u8"

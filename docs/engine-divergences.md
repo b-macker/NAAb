@@ -172,9 +172,26 @@ E1-E3 exist to pin that.
 - **Decision**: accepted until the branch is fixed. Enabling it as-is turns a
   correct sequential engine into one that crashes. Do not set `is_async` on
   tree-walker functions without fixing 1-4 in the same change.
+- **Correction (2026-12-12, A228)**: the declaration visitor DOES copy
+  `is_async` (`node.isAsync()`); only the by-name call skipped the branch, so a
+  call through a dict field or a variable reached it (with defects 1-4, and a
+  worker engine without the CLI's startup overlays, A57). The branch is now
+  gated by `kTreeWalkerAsyncWorkers = false` in `callFunction()`: every route
+  runs an `async fn` synchronously. Making the branch reachable means setting
+  that constant and fixing 1-4 (and A57) in the same change.
 - **Regression test / detector**: `tests/vm/test_async_engine_semantics.sh`
   (AS-01 result parity, AS-02 VM concurrency, AS-03 pins the tree-walker
   sequential -- it goes red the moment the branch becomes reachable).
+
+### TW-MISC-001: smaller tree-walker differences (accepted 2026-12-12, A76(c))
+- **Is**: on the tree-walker only -- the scanner's text report is announced on
+  stdout ("Saved text report: quality-report.txt") and written to the working
+  directory whenever it reports; `use json` is needed where the VM resolves the
+  module without it; `array.reverse(a)` changes `a`; `a.unshift(x)` returns the
+  array (the VM: the new length).
+- **Decision**: accepted. The tree-walker runs under audit and off only
+  (refused under enforce), and none of these decides a governance outcome.
+- **Regression test / detector**: none; recorded in docs/open-investigations.md A76.
 
 <!-- Add new entries above. Template:
 ### ID: title (status date)

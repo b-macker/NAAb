@@ -330,7 +330,8 @@ static int cmdLint(const std::vector<std::string>& args) {
     // module files and uploads those reports, and a report that goes missing
     // exactly when a file is blocked drops the finding it was written for.
     try {
-        lintOnly([&] { return engine.checkBannedFunctions("naab", source); });
+        // A132: applied at run too (checkNaabSourceText), so not lint-only.
+        runCheck(engine.checkNaabBannedFunctions(source));
         runCheck(engine.checkPlaceholders(source));
         runCheck(engine.checkSecrets(source));
         lintOnly([&] { return engine.checkTemporaryCode(source); });

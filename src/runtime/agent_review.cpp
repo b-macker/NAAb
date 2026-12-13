@@ -591,6 +591,15 @@ static AgentReviewResult reviewSource(const AgentReviewConfig& config,
             fprintf(stderr, "[governance] Warning: %s - the review continued without it "
                             "(fail_strategy \"continue\").\n", e.c_str());
         }
+        // A29(c), decided 2026-12-12: a review some agent did not complete is
+        // incomplete, and fail_policy "closed" refuses an incomplete review as
+        // it refuses a failed one. "open" keeps the findings and goes on.
+        if (!all_errors.empty() && rules.agent_review.fail_policy == "closed") {
+            result.error = "Agent review incomplete: " + std::to_string(all_errors.size()) +
+                " of " + std::to_string(detection_tasks.size()) +
+                " detection agents failed, and fail_policy is closed";
+            return result;
+        }
 
     } else {
         // ── Sequential detection (default) ──
