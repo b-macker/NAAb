@@ -35,7 +35,7 @@ scan() {
 T="$(mktemp -d "${TMPDIR:-/tmp}/naab-mv-XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 printf '{ "mode": "HARD" }\n' > "$T/a.json"
-printf 'cat > govern.json <<EOF\n{"version":"5.0","mode":"advisory"}\nEOF\n' > "$T/b.sh"
+printf 'cat > config.json <<EOF\n{"version":"5.0","mode":"advisory"}\nEOF\n' > "$T/b.sh"
 printf '{ "mode": "enforce", "x": { "level": "hard" } }\n{"mode":"audit"}\n{"mode": "off"}\n' > "$T/c.json"
 
 found="$(scan "$T/a.json" "$T/b.sh")"

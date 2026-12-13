@@ -62,6 +62,10 @@ constexpr size_t kMaxJudgedDeliveries = 2000;
 bool plainJudgedKey(const std::string& key);
 // Appends `add` to `into` (no repeats), keeping the newest kMaxJudgedDeliveries.
 void mergeJudged(std::vector<std::string>& into, const std::vector<std::string>& add);
+// The judged list's part of a carry's change key: the writer and the startup
+// copy it is compared with use this one function, or every run reads "changed"
+// and writes a carry (and creates .naab_cache) when nothing changed.
+std::string judgedChangeKey(const std::vector<std::string>& judged);
 constexpr size_t kMaxShownItems = 32;
 
 // A NAAb function's text as tokens of the run's own lexer: comments and

@@ -502,13 +502,17 @@ OVL_WAIT='    file.write("a_waiting", "1")
         if file.exists("go") { k = 600 } else { time.sleep(0.1) }
         k = k + 1
     }'
-ovl_carried() {  # $1 dir: "<A's agent deliveries> <C's carried delivered total>"
+# The totals the next run starts from are the LAST carry in the file, whichever
+# run wrote it: a run that judges nothing new writes none (its carry would not
+# change), so C carries nothing of its own when A's carry already holds A's
+# deliveries -- and before A208 was fixed C re-judged them and wrote a carry.
+ovl_carried() {  # $1 dir: "<A's agent deliveries> <the last carry's delivered total>"
     tq "$1/tele.jsonl" 'runs = []
 for e in ev:
     if e.get("run_id") not in runs: runs.append(e.get("run_id"))
 a = runs[0]
 na = len([e for e in of("GUIDANCE_DELIVERED", run_id=a) if e.get("channel") == "agent"])
-ca = [e for e in of("HISTORY_CARRY") if e["run_id"] == runs[-1]]
+ca = of("HISTORY_CARRY")
 g = ca[-1].get("guidance") if ca else None
 print("%d %d" % (na, sum(t.get("delivered", 0) for t in g) if isinstance(g, list) else -1))'
 }

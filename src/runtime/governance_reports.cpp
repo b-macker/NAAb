@@ -3929,7 +3929,7 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
                      naab::history::carryRepairsJson(repairs_out) + "|" +
                      naab::history::carryTalliesJson(tallies) + "|" +
                      naab::history::carryShownJson(shown_out) + "|" +
-                     std::to_string(judged.size()) + (judged.empty() ? "" : judged.back());
+                     naab::history::judgedChangeKey(judged);
     }
 
     auto once = [&](const std::string& k) {

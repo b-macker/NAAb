@@ -12282,7 +12282,8 @@ void GovernanceEngine::loadRunHistory() {
                               naab::history::carryRepairsJson(h.repairs) + "|" +
                               (h.outcomes_judged > 0 ? std::string("(judged)")
                                                      : naab::history::carryTalliesJson(h.tallies)) + "|" +
-                              naab::history::carryShownJson(h.shown);
+                              naab::history::carryShownJson(h.shown) + "|" +
+                              naab::history::judgedChangeKey(h.judged);   // A208
     }
     run_history_ = std::make_shared<const naab::history::RunHistory>(std::move(h));
     buildHistoryGuidance();   // PR 4: the `history` guidance source

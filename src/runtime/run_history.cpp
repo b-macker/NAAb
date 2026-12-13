@@ -676,6 +676,10 @@ bool plainJudgedKey(const std::string& key) {
     return true;
 }
 
+std::string judgedChangeKey(const std::vector<std::string>& judged) {
+    return std::to_string(judged.size()) + (judged.empty() ? "" : ":" + judged.back());
+}
+
 void mergeJudged(std::vector<std::string>& into, const std::vector<std::string>& add) {
     std::set<std::string> have(into.begin(), into.end());
     for (const auto& k : add)
