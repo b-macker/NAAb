@@ -38,8 +38,8 @@
 #   RS-11   naab-gov context --json gives each line its enforcement and
 #           reason, and still hides a ban's text (no detection pattern shown)
 #   RS-12   a list the sentence runs on past ("never use borrowed, virtual or
-#           made-up identities") bans its first item only, and "No cron." bans
-#           no `cron.`; RS-12's control half: "Never use eval, exec or
+#           made-up identities") bans its first item only, "No cron." bans
+#           no `cron.`, and "Avoid using predicates" bans no word; RS-12's control half: "Never use eval, exec or
 #           compile." bans all three (A308, from the corpus measurement);
 #           a ban read from plain words says so in its reason, one written as
 #           a call ("round()") does not
@@ -61,6 +61,7 @@
 #   K12 a qualified list keeps every item                       -> RS-12
 #   K13 the "no X" pattern keeps a trailing dot                 -> RS-12
 #   K14 the plain-words reason never added                      -> RS-12
+#   K15 "using" bans plain words like "use" does                -> RS-12
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -279,7 +280,8 @@ d = json.loads(sys.stdin.buffer.read())
 print(sum(1 for x in d["project_context"]["extractions"] if x["category"] == "banned"))' 2>/dev/null
 }
 mk "$T/rs12" "- Never use borrowed, virtual or made-up identities.
-- No cron."
+- No cron.
+- AVOID using predicates or manual parsing."
 mk "$T/rs12c" "- Never use eval, exec or compile."
 b12="$(nbans "$T/rs12")"; b12c="$(nbans "$T/rs12c")"
 # The reason says when a ban was read from plain words; a ban written as a

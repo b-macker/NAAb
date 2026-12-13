@@ -595,11 +595,13 @@ void ProjectContextLoader::extractFromLine(
                 for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                 return v;
             }();
-            const bool is_use = [&] {
-                std::string v = (*it)[2].str();
-                for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                return v == "use" || v == "using";
-            }();
+            std::string verb_form = (*it)[2].str();
+            for (auto& c : verb_form) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            const bool is_use = verb_form == "use" || verb_form == "using";
+            // "using"/"calling" are read for languages ("avoid using ruby")
+            // and for names written as a call only: measured (A308), "AVOID
+            // using predicates" would otherwise ban the word `predicates`.
+            const bool gerund = verb_form == "using" || verb_form == "calling";
             const size_t list_at = static_cast<size_t>((*it).position(0) + (*it).length(0));
             size_t list_end = list_at;
             const auto items = parseNameList(line, list_at, list_end);
@@ -641,6 +643,7 @@ void ProjectContextLoader::extractFromLine(
                     out.push_back(ext);
                     continue;
                 }
+                if (gerund && !item.call) continue;
                 std::string inferred_lang = inferLanguageFromFunction(item.name);
                 ContextExtraction ext;
                 ext.id = generateRuleId(ContextLayer::LLM, source_file, "ban", lower_name);
