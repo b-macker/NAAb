@@ -82,6 +82,7 @@
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <sstream>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <cstdlib>
@@ -606,8 +607,10 @@ static bool verifyKeyAuthorization(const std::string& pub_pem,
         return false;
     }
 
-    // Verify against each trusted key
-    auto keys = naab::security::TrustStore::loadKeys();
+    // Verify against each key trusted for policy: authorizing a new key is
+    // policy authority, so a key trusted for approvals only cannot add a key
+    // that could sign govern.json (A298).
+    auto keys = naab::security::TrustStore::loadKeysFor("policy");
     for (const auto& [fingerprint, pem] : keys) {
         if (naab::security::CryptoUtils::ed25519Verify(pub_pem, sig_b64, pem)) {
             fprintf(stderr, "Key authorized by trusted key: %s\n", fingerprint.c_str());
@@ -1055,6 +1058,32 @@ int main(int argc, char** argv) {
                                  std::istreambuf_iterator<char>());
             pf.close();
 
+            // What the key is trusted to sign (A298): policy (the default)
+            // and/or approval. Kept in the trust store, which the operator
+            // writes and no project can, so a key cannot widen its own role.
+            std::vector<std::string> purposes;
+            {
+                std::string purpose_arg = findFlagValue(
+                    "--purpose", argc, argv, command_arg_index + 1);
+                if (purpose_arg.empty()) purpose_arg = "policy";
+                std::string item;
+                std::stringstream ps(purpose_arg);
+                while (std::getline(ps, item, ',')) {
+                    if (item != "policy" && item != "approval") {
+                        fprintf(stderr,
+                            "Error: --purpose takes policy, approval, or policy,approval (got \"%s\")\n",
+                            item.c_str());
+                        return 1;
+                    }
+                    if (std::find(purposes.begin(), purposes.end(), item) == purposes.end())
+                        purposes.push_back(item);
+                }
+                if (purposes.empty()) {
+                    fprintf(stderr, "Error: --purpose names no purpose\n");
+                    return 1;
+                }
+            }
+
             // Countersigning gate: non-empty trust store requires authorization
             if (naab::security::TrustStore::hasKeys()) {
                 std::string sig_path = findFlagValue(
@@ -1076,13 +1105,15 @@ int main(int argc, char** argv) {
             }
 
             // Bootstrap (empty store) or verified — install
-            if (!naab::security::TrustStore::installKey(pub_pem)) {
+            if (!naab::security::TrustStore::installKey(pub_pem, purposes)) {
                 fprintf(stderr, "Error: Failed to install key (invalid PEM or I/O error)\n");
                 return 1;
             }
             std::string fp = naab::security::CryptoUtils::ed25519Fingerprint(pub_pem);
-            fprintf(stderr, "Trusted key installed: %s (fingerprint: %s)\n",
-                    pub_path.c_str(), fp.c_str());
+            std::string joined;
+            for (const auto& p : purposes) joined += (joined.empty() ? "" : ",") + p;
+            fprintf(stderr, "Trusted key installed: %s (fingerprint: %s, purpose: %s)\n",
+                    pub_path.c_str(), fp.c_str(), joined.c_str());
             return 0;
         } else if (arg == "--sign-key" && command_arg_index + 1 < argc) {
             // Authorize a new public key by signing it with an existing trusted private key.
@@ -1143,7 +1174,11 @@ int main(int argc, char** argv) {
                 fprintf(stdout, "Trusted keys in %s:\n",
                         naab::security::TrustStore::getStorePath().c_str());
                 for (const auto& fp : fingerprints) {
-                    fprintf(stdout, "  %s\n", fp.c_str());
+                    auto meta = naab::security::TrustStore::loadKeyMetadata(fp);
+                    std::string joined;
+                    if (meta.purposes.empty()) joined = "policy";
+                    for (const auto& p : meta.purposes) joined += (joined.empty() ? "" : ",") + p;
+                    fprintf(stdout, "  %s  (%s)\n", fp.c_str(), joined.c_str());
                 }
             }
             return 0;
@@ -1158,6 +1193,12 @@ int main(int argc, char** argv) {
             fprintf(stdout, "Key: %s\n", fp.c_str());
             if (!meta.label.empty())
                 fprintf(stdout, "  Label:      %s\n", meta.label.c_str());
+            {
+                std::string joined;
+                if (meta.purposes.empty()) joined = "policy (installed before purposes were recorded)";
+                for (const auto& p : meta.purposes) joined += (joined.empty() ? "" : ",") + p;
+                fprintf(stdout, "  Purpose:    %s\n", joined.c_str());
+            }
             if (meta.created_at > 0) {
                 char buf[64];
                 time_t t = static_cast<time_t>(meta.created_at);
@@ -1291,8 +1332,20 @@ int main(int argc, char** argv) {
             std::string pem((std::istreambuf_iterator<char>(kf)),
                              std::istreambuf_iterator<char>());
             kf.close();
-            // Compute fields
-            std::string approver_id = naab::security::CryptoUtils::ed25519Fingerprint(pem);
+            // Compute fields. The approver is the fingerprint of the signing
+            // key's PUBLIC half: ed25519Fingerprint() accepts only a public
+            // key, and handed the private PEM it returned "", so every grant
+            // named no approver (A296; the attestation writers had the same
+            // defect, campaign finding 7). A grant that cannot name its
+            // approver is not issued.
+            std::string approver_id = naab::security::CryptoUtils::ed25519Fingerprint(
+                naab::security::CryptoUtils::ed25519PublicFromPrivate(pem));
+            if (approver_id.empty()) {
+                fprintf(stderr, "Error: cannot identify the signing key in %s\n"
+                    "  It must be an Ed25519 private key (naab-lang --keygen writes one).\n"
+                    "  No approval was issued.\n", key_env);
+                return 1;
+            }
             int64_t expiry = static_cast<int64_t>(time(nullptr)) +
                 static_cast<int64_t>(expiry_hours) * 3600;
             // Canonical encoding — must match hasValidApproval() format exactly

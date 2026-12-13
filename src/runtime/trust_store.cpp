@@ -115,6 +115,31 @@ std::vector<std::pair<std::string, std::string>> TrustStore::loadKeys() {
     return keys;
 }
 
+std::vector<std::pair<std::string, std::string>> TrustStore::loadKeysFor(const std::string& purpose) {
+    std::vector<std::pair<std::string, std::string>> keys;
+    for (auto& [fp, pem] : loadKeys()) {
+        if (keyAllows(loadKeyMetadata(fp), purpose)) keys.emplace_back(fp, pem);
+    }
+    return keys;
+}
+
+bool TrustStore::keyAllows(const KeyMetadata& meta, const std::string& purpose) {
+    if (meta.purposes.empty()) return purpose == "policy";
+    for (const auto& p : meta.purposes) {
+        if (p == purpose) return true;
+    }
+    return false;
+}
+
+bool TrustStore::installKey(const std::string& public_key_pem,
+                            const std::vector<std::string>& purposes) {
+    if (!installKey(public_key_pem)) return false;
+    std::string fp = CryptoUtils::ed25519Fingerprint(public_key_pem);
+    KeyMetadata meta = loadKeyMetadata(fp);
+    meta.purposes = purposes;
+    return saveKeyMetadata(fp, meta);
+}
+
 bool TrustStore::installKey(const std::string& public_key_pem) {
     // Reject private keys — only public keys belong in the trust store
     if (public_key_pem.find("PRIVATE KEY") != std::string::npos) {
@@ -227,6 +252,23 @@ KeyMetadata TrustStore::loadKeyMetadata(const std::string& fingerprint) {
         if (j.contains("revoked")) meta.revoked = j["revoked"].get<bool>();
         if (j.contains("revoked_reason") && j["revoked_reason"].is_string()) meta.revoked_reason = j["revoked_reason"].get<std::string>();
         if (j.contains("revoked_at")) meta.revoked_at = j["revoked_at"].get<int64_t>();
+        if (j.contains("purposes")) {
+            // A purposes entry that is not a list of strings trusts the key
+            // for nothing, so a hand edit cannot widen it to the legacy
+            // default.
+            bool ok = j["purposes"].is_array();
+            if (ok) {
+                for (const auto& p : j["purposes"]) {
+                    if (!p.is_string()) { ok = false; break; }
+                    meta.purposes.push_back(p.get<std::string>());
+                }
+            }
+            if (!ok) {
+                fprintf(stderr, "[trust-store] WARNING: key %s has an unreadable purpose list; "
+                                "it is trusted for nothing until reinstalled\n", fingerprint.c_str());
+                meta.purposes = {"(unreadable)"};
+            }
+        }
     } catch (const std::exception& e) {
         fprintf(stderr, "[trust-store] WARNING: Invalid metadata for key %s: %s\n",
                 fingerprint.c_str(), e.what());
@@ -248,6 +290,7 @@ bool TrustStore::saveKeyMetadata(const std::string& fingerprint, const KeyMetada
     j["revoked"] = meta.revoked;
     j["revoked_reason"] = meta.revoked_reason;
     j["revoked_at"] = meta.revoked_at;
+    if (!meta.purposes.empty()) j["purposes"] = meta.purposes;
 
     std::string meta_path = store + "/" + fingerprint + ".meta.json";
     std::ofstream ofs(meta_path);

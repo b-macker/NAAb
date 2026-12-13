@@ -17,6 +17,13 @@ struct KeyMetadata {
     bool revoked = false;
     std::string revoked_reason;
     int64_t revoked_at = 0;
+    // What the key is trusted to sign (A298): "policy" (govern.json, its
+    // parents, manifests, baselines, and authorizing a new key) and/or
+    // "approval" (approval grants). Empty = a key installed before purposes
+    // existed, which is a policy key only. Set when the operator installs the
+    // key (`--trust-key PATH --purpose ...`), never by a project's govern.json:
+    // a key that could sign govern.json could rewrite a list kept there.
+    std::vector<std::string> purposes;
 };
 
 // V-SC-009: External trust store for Ed25519 public keys.
@@ -35,10 +42,21 @@ public:
     // Skips corrupt/unreadable/expired/revoked files with stderr warning.
     static std::vector<std::pair<std::string, std::string>> loadKeys();
 
+    // The keys loadKeys() returns that are trusted for `purpose`
+    // ("policy" or "approval"; see KeyMetadata::purposes).
+    static std::vector<std::pair<std::string, std::string>> loadKeysFor(const std::string& purpose);
+
+    // Is a key with this metadata trusted for `purpose`?
+    static bool keyAllows(const KeyMetadata& meta, const std::string& purpose);
+
     // Install a public key PEM into the trust store.
     // Writes <fingerprint>.pub and stamps created_at in .meta.json.
     // Creates default.pub copy if first key.
     static bool installKey(const std::string& public_key_pem);
+    // The same, recording what the key is trusted to sign (replacing any
+    // purposes recorded before).
+    static bool installKey(const std::string& public_key_pem,
+                           const std::vector<std::string>& purposes);
 
     // List installed key fingerprints.
     static std::vector<std::string> listKeyFingerprints();

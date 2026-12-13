@@ -2759,6 +2759,13 @@ std::string GovernanceEngine::generateExplanation(
 // Approval Token Verification
 // ============================================================================
 
+void GovernanceEngine::noteRefusedApprovalOnce(const std::string& rule_name,
+                                               const std::string& why) const {
+    if (!approval_refusal_noted_.insert(rule_name).second) return;
+    fprintf(stderr, "[governance] The approval stored for %s %s.\n",
+            rule_name.c_str(), why.c_str());
+}
+
 bool GovernanceEngine::hasValidApproval(const std::string& rule_name,
                                          std::string& approver_id_out) const {
     if (rules().approval.store_path.empty()) return false;
@@ -2817,19 +2824,32 @@ bool GovernanceEngine::hasValidApproval(const std::string& rule_name,
         };
         std::string canonical = lpEncode(token.rule_name) + lpEncode(token.approver_id)
             + lpEncode(token.reason) + std::to_string(token.expiry_timestamp);
-        // Load trusted keys and check if any matching fingerprint verifies
-        auto keys = security::TrustStore::loadKeys();
+        // A grant names its approver, and the approver is the key that
+        // verifies it (A296): a grant with no approver id -- every grant the
+        // CLI issued before the fix -- or one whose signed id is not the
+        // verifying key's fingerprint is refused. The recorded approver is
+        // the verifying key, never the token's own label.
+        if (token.approver_id.empty()) {
+            noteRefusedApprovalOnce(rule_name,
+                "was issued without an approver identity; reissue it");
+            return false;
+        }
+        // Only keys the operator installed for approvals (A298).
+        auto keys = security::TrustStore::loadKeysFor("approval");
         for (const auto& key_fp : rules().approval.approver_keys) {
+            if (key_fp != token.approver_id) continue;
             for (const auto& [fp, pem] : keys) {
                 if (fp == key_fp) {
                     if (security::CryptoUtils::ed25519Verify(canonical, token.signature_b64, pem)) {
-                        approver_id_out = token.approver_id;
+                        approver_id_out = fp;
                         return true;
                     }
                     break;
                 }
             }
         }
+        noteRefusedApprovalOnce(rule_name,
+            "is not signed by the approver key it names, or names a key this project does not accept");
         return false;  // Signature required but didn't verify
     }
 
@@ -6973,7 +6993,7 @@ bool GovernanceEngine::signingKeySignedContent(const std::string& content,
     // THIS key).
     const std::string fp = security::CryptoUtils::ed25519Fingerprint(pub_pem);
     bool trusted = false;
-    for (const auto& [store_fp, pem] : security::TrustStore::loadKeys()) {
+    for (const auto& [store_fp, pem] : security::TrustStore::loadKeysFor("policy")) {
         (void)store_fp;
         if (!fp.empty() && security::CryptoUtils::ed25519Fingerprint(pem) == fp) {
             trusted = true;
@@ -7231,6 +7251,12 @@ bool GovernanceEngine::verifySignatureImpl(
             std::string verify_payload = (signed_at > 0)
                 ? content + ":" + std::to_string(signed_at)
                 : content;
+            // Only a key installed for policy verifies a governed file
+            // (A298): a key trusted for approvals only could otherwise sign a
+            // govern.json that grants what its approvals could not.
+            std::string non_policy_signer;
+            std::string non_policy_purposes;
+            size_t policy_keys = 0;
             for (const auto& [fingerprint, pem] : keys) {
                 // Reject keys added after startup (mid-execution injection)
                 if (!s_initial_fingerprints.empty() &&
@@ -7240,17 +7266,38 @@ bool GovernanceEngine::verifySignatureImpl(
                         " — rejecting.\n", fingerprint.c_str());
                     return false;
                 }
+                const auto key_meta = security::TrustStore::loadKeyMetadata(fingerprint);
+                const bool policy_key = security::TrustStore::keyAllows(key_meta, "policy");
+                if (!policy_key) {
+                    if (non_policy_signer.empty() &&
+                        security::CryptoUtils::ed25519Verify(verify_payload, b64_sig, pem)) {
+                        non_policy_signer = fingerprint;
+                        for (const auto& p : key_meta.purposes)
+                            non_policy_purposes += (non_policy_purposes.empty() ? "" : ",") + p;
+                    }
+                    continue;
+                }
+                ++policy_keys;
                 if (security::CryptoUtils::ed25519Verify(verify_payload, b64_sig, pem)) {
                     verified = true;
                     break;
                 }
             }
+            if (!verified && !non_policy_signer.empty()) {
+                sigDiag(
+                    "[governance] INTEGRITY BLOCK: %s is signed by key %s, which is not trusted\n"
+                    "  for policy (its purposes: %s). Sign it with a key installed for policy\n"
+                    "  (naab-lang --trust-key KEY.pub --purpose policy).\n",
+                    file_path.c_str(), non_policy_signer.c_str(),
+                    non_policy_purposes.empty() ? "none" : non_policy_purposes.c_str());
+                return false;
+            }
             if (!verified) {
                 sigDiag(
                     "[governance] INTEGRITY BLOCK: %s signature does not match any trusted key.\n"
-                    "  The Ed25519 signature was checked against %zu trusted key(s) — none matched.\n"
+                    "  The Ed25519 signature was checked against %zu key(s) trusted for policy — none matched.\n"
                     "  This file may have been signed with an untrusted key or tampered with.\n",
-                    file_path.c_str(), keys.size());
+                    file_path.c_str(), policy_keys);
                 return false;
             }
 

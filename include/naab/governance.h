@@ -5035,6 +5035,12 @@ private:
     mutable std::unordered_map<std::string, ApprovalToken> approval_cache_;
     mutable int64_t approval_mtime_ = 0;
     mutable std::mutex approval_mutex_;
+    // Rules whose stored grant was refused and said so on stderr, once a run
+    // each (A296). Guarded by approval_mutex_.
+    mutable std::set<std::string> approval_refusal_noted_;
+    // Prints, once per rule, why a stored grant was refused. Called with
+    // approval_mutex_ held.
+    void noteRefusedApprovalOnce(const std::string& rule_name, const std::string& why) const;
     std::string loaded_path_;
     // The raw JSON (compact) of the installed config file: set by loadFromFile(),
     // replaced by an accepted reload, compared by the declared-order ratchet.
