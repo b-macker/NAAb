@@ -710,6 +710,7 @@ Added to the plan by the owner (2026-12-02), after the CONTRA-013 investigation 
 
 ## Not bundled (open, the owner's call)
 
+- **Proposed 2026-12-13, for the owner to schedule (from an outside policy review): approvals bound to one request and used once.** A grant in `.naab/approvals.json` covers a whole rule until it expires: the review showed one approval admitting a transfer of 10,001, then 10,002, then 10,001 again (by design today, A296). The proposal: a grant may name the request it approves -- a hash of the refused action's canonical form (rule, subject, arguments) inside the signed grant -- and is consumed on first use, recorded in engine state the program cannot write. Open questions before it is built: what "the request" is for each rule that accepts approval, where consumption is recorded so two processes cannot both use one grant, and whether rule-wide grants stay available. The review's design for a separate transaction service is a deployment note, not engine work.
 - **Waiting on the owner:**
   - (done 2026-11-15, A58: the nine unrun test programs and `naab_testing` deleted, three folded into `naab_unit_tests`; `test_composition_validator.cpp` left, commented out of CMake.)
   - A170: `naab-lang blocks search <text>` finds nothing (found folding the search test); A169's remaining half, the cache HMAC keyed from public inputs.

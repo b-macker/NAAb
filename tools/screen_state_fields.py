@@ -178,6 +178,11 @@ def struct_members(rel_path, start, end):
         t = line.strip()
         if not t or t.startswith(("//", "*", "/*")):
             continue
+        # A194: drop a trailing comment first. "(" in a comment read the line as
+        # a function and dropped the member (instruction_history's "(sliding
+        # window)"). Only where no string literal could hold the "//".
+        if '"' not in t:
+            t = re.sub(r"\s*//.*$", "", t)
         if "(" in t.split("=")[0]:
             continue
         mo = re.match(r'^[A-Za-z_][\w:<>,\s\*&]*?\b([a-z_][a-z0-9_]*)\s*(\[[^\]]*\])?\s*(=|;|\{)', t)
@@ -223,7 +228,13 @@ def main():
 
         # --- instrument control, before any result is read ---
         for m in SELF_TEST_WRITTEN.get(name, []):
-            if m in res and not res[m]["w"]:
+            # A194: a known-written member the parser no longer finds is a broken
+            # probe, as it is for the unwritten list below -- skipping it let a
+            # struct read short pass its own control.
+            if m not in res:
+                print(f"!! SELF-TEST FAIL: {name}.{m} no longer parsed as a member")
+                failures += 1
+            elif not res[m]["w"]:
                 print(f"!! SELF-TEST FAIL: {name}.{m} known-written but classified unwritten")
                 failures += 1
         for m in SELF_TEST_UNWRITTEN.get(name, []):

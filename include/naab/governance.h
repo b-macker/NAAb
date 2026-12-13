@@ -45,6 +45,15 @@ namespace governance {
 // Core Enums
 // ============================================================================
 
+// What a refusal stopped (A297): BEFORE the action it judged ran, AFTER it
+// (a contract's ensures, a foreign block's result, a held model reply), or
+// UNKNOWN. A refusal record says execution was prevented only for BEFORE.
+// Each gate and result check marks its own phase (ScopedRefusalPhase); with no
+// mark, the run's stage decides: before the program started, nothing of it
+// had run (BEFORE); after it finished, everything had (AFTER); while it runs,
+// UNKNOWN.
+enum class RefusalPhase { Unknown = 0, Before = 1, After = 2 };
+
 enum class EnforcementLevel {
     NONE,              // Not set (use parent level). For contract per-function overrides.
     HARD,              // Block execution. No override possible.
@@ -3951,6 +3960,14 @@ public:
     };
     // Swap this thread's explicit location, returning the previous one (ScopedCheckContext).
     static ThreadCheckContext exchangeThreadCheckContext(ThreadCheckContext next);
+    // A297: this thread's explicit refusal phase (has_value() false: none),
+    // swapped by ScopedRefusalPhase; and the phase a refusal made now has.
+    static std::optional<RefusalPhase> exchangeRefusalPhase(std::optional<RefusalPhase> next);
+    RefusalPhase currentRefusalPhase() const;
+    // The run's stage, for a refusal with no mark: main.cpp calls these
+    // around the program's own execution.
+    void markProgramStarted() { program_stage_.store(1); }
+    void markProgramFinished() { program_stage_.store(2); }
     // Bundle 20: the function-body subject the checks on this thread judge
     // (ScopedCheckSubject). `text` points at the parsed text for the scope.
     struct CheckSubject {
@@ -5035,6 +5052,8 @@ private:
     mutable std::unordered_map<std::string, ApprovalToken> approval_cache_;
     mutable int64_t approval_mtime_ = 0;
     mutable std::mutex approval_mutex_;
+    // 0 before the program started, 1 while it runs, 2 after it finished (A297).
+    std::atomic<int> program_stage_{0};
     // Rules whose stored grant was refused and said so on stderr, once a run
     // each (A296). Guarded by approval_mutex_.
     mutable std::set<std::string> approval_refusal_noted_;
@@ -5680,6 +5699,19 @@ public:
     AgentTurnEventScope& operator=(const AgentTurnEventScope&) = delete;
 private:
     bool prev_;
+};
+
+// A297: refusals made while this is in scope stopped (or did not stop) their
+// action as `phase` says. The innermost scope wins.
+class ScopedRefusalPhase {
+public:
+    explicit ScopedRefusalPhase(RefusalPhase phase)
+        : prev_(GovernanceEngine::exchangeRefusalPhase(phase)) {}
+    ~ScopedRefusalPhase() { GovernanceEngine::exchangeRefusalPhase(prev_); }
+    ScopedRefusalPhase(const ScopedRefusalPhase&) = delete;
+    ScopedRefusalPhase& operator=(const ScopedRefusalPhase&) = delete;
+private:
+    std::optional<RefusalPhase> prev_;
 };
 
 class ScopedCheckContext {

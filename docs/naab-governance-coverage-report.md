@@ -66,11 +66,11 @@ There is no partial execution. The telemetry hash chain records which outcome oc
 
 ### 1.8 Post-Crossing — What the System Remembers
 - **Telemetry hash chain** — L1: 15 events, 0 broken links. Append-only, tamper-evident.
-- **RefusalAttestation** — L2: signed, `execution_prevented:true`, `binding_status:non-binding`.
+- **RefusalAttestation** — L2: signed, `execution_prevented:true` (version 1; see the correction in 1.9), `binding_status:non-binding`.
 - **Decision trace** — per-check rationale and rule_name.
 
 ### 1.9 The Honest Gap — Reversibility at the Crossing Point
-If the crossing was a **block**: the RefusalAttestation records it. The code never executed. Nothing to reverse. The operator adjusts govern.json, re-signs, re-runs. Epoch increments, prior evidence resets.
+If the crossing was a **block**: the RefusalAttestation records it. The code never executed. Nothing to reverse. *(Correction, 2026-12-13, A297: true only for a refusal decided before its action. A contract's `ensures`, a foreign result's output checks and the block time limit refuse after the code ran, and the record said `execution_prevented: true` for those too. Version 2 of the record carries `phase` -- before, after or unknown -- and says prevented only for before.)* The operator adjusts govern.json, re-signs, re-runs. Epoch increments, prior evidence resets.
 
 If the crossing was a **pass**: the code executed. Telemetry records that it happened, but execution is irreversible. No undo. No appeal queue. No second-opinion gate. The closest analog is advisory escalation — the system remembers the pattern was allowed, and hardens on repetition. But that's forward-looking prevention, not backward-looking reversal.
 

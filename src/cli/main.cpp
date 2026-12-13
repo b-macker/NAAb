@@ -3411,6 +3411,9 @@ int main(int argc, char** argv) {
                 if (!contract_search.empty()) {
                     bytecode_vm.setContractSearch(std::move(contract_search_cases), event_stream_fd);
                 }
+                // A297: a refusal with no phase of its own is "before" until
+                // the program starts and "after" once it has finished.
+                vm_governance.markProgramStarted();
                 try {
                     auto result = bytecode_vm.execute(main_fn);
                     (void)result;
@@ -3423,6 +3426,7 @@ int main(int argc, char** argv) {
                     }
                     throw;
                 }
+                vm_governance.markProgramFinished();
 
                 // Print profile report
                 if (profile) {
@@ -3604,8 +3608,10 @@ int main(int argc, char** argv) {
                 naab::security::ScopedTimeout tw_timeout(timeout);
 
                 // On success, writeReports() is already called inside execute().
+                if (auto* g = interpreter.getGovernance()) g->markProgramStarted();   // A297
                 try {
                     interpreter.execute(*program);
+                    if (auto* g = interpreter.getGovernance()) g->markProgramFinished();
                 } catch (...) {
                     // Write reports before the interpreter is destroyed
                     auto* gov = interpreter.getGovernance();

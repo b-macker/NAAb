@@ -1489,6 +1489,26 @@ bool GovernanceEngine::liveCheckLocation(std::string& file, int& line, std::stri
     return readLiveLocation(file, line, function);
 }
 
+namespace {
+thread_local std::optional<RefusalPhase> t_refusal_phase;
+}
+
+std::optional<RefusalPhase> GovernanceEngine::exchangeRefusalPhase(
+        std::optional<RefusalPhase> next) {
+    std::optional<RefusalPhase> prev = t_refusal_phase;
+    t_refusal_phase = next;
+    return prev;
+}
+
+RefusalPhase GovernanceEngine::currentRefusalPhase() const {
+    if (t_refusal_phase) return *t_refusal_phase;
+    switch (program_stage_.load()) {
+        case 0:  return RefusalPhase::Before;
+        case 2:  return RefusalPhase::After;
+        default: return RefusalPhase::Unknown;
+    }
+}
+
 GovernanceEngine::ThreadCheckContext GovernanceEngine::exchangeThreadCheckContext(
         ThreadCheckContext next) {
     ThreadCheckContext prev = std::move(t_check_ctx);
@@ -2868,6 +2888,7 @@ bool GovernanceEngine::hasValidApproval(const std::string& rule_name,
 
 std::string GovernanceEngine::refuseCodegen(const std::string& setting,
                                             const std::string& message) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     // A88: every codegen rule used to refuse with a plain error the program
     // could catch, recording nothing, and codegen.level was read by nothing.
     clearTrace();
@@ -2876,6 +2897,7 @@ std::string GovernanceEngine::refuseCodegen(const std::string& setting,
 }
 
 std::string GovernanceEngine::refuseAgentCreation(int active, int limit) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     // A168: the same shape at agent.create().
     clearTrace();
     const EnforcementLevel level = rules().exposure_tracking.level;
@@ -2892,6 +2914,7 @@ std::string GovernanceEngine::refuseOutputContract(const std::string& agent,
                                                    const std::string& format,
                                                    const std::string& violation,
                                                    EnforcementLevel level) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::After);  // A297
     // A241: a contract violation was a plain std::runtime_error -- catchable,
     // recorded as no check, with the hook it fired always saying "hard". It
     // is a governance refusal at the contract's own level, like A168's.
@@ -2927,6 +2950,8 @@ EnforcementLevel GovernanceEngine::confinementRefusalLevel() const {
 
 std::string GovernanceEngine::refuseConfinement(const std::string& what,
                                                 const std::string& why) {
+    // A297: a block or child that cannot be confined is refused before it runs.
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);
     // Decision 25: the refusal was a plain std::runtime_error -- catchable at
     // every setting and recorded as no check, so a run whose Python block was
     // never run ended "Governance: PASS" (observed, decision 24's evidence).
@@ -2949,6 +2974,7 @@ std::string GovernanceEngine::refuseConfinement(const std::string& what,
 
 std::string GovernanceEngine::checkLanguageAllowed(
     const std::string& language, int line) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
 
     // `language` is the block's RUNTIME name (naab::lang::runtimeLanguage), so
@@ -3060,6 +3086,7 @@ std::string GovernanceEngine::checkLanguageAllowed(
 }
 
 std::string GovernanceEngine::checkNetworkAllowed() {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
     if (!rules().network_allowed) {
         return enforce("capabilities.network", EnforcementLevel::HARD,
@@ -3536,6 +3563,7 @@ std::string GovernanceEngine::checkFunctionCapability(
     const std::string& required,
     const std::string& example_bad,
     const std::string& example_good) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
 
     // A lease (`naab-lang mcp`) is one more set in the intersection, outermost
     // of all and HARD: it narrows every frame and can never widen one. Checked
@@ -3673,6 +3701,7 @@ std::string GovernanceEngine::checkFunctionCapability(
 }
 
 std::string GovernanceEngine::checkFilesystemAllowed(const std::string& mode) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
     if (rules().filesystem_mode == "none") {
         return enforce("capabilities.filesystem", EnforcementLevel::HARD,
@@ -3777,6 +3806,7 @@ std::string GovernanceEngine::resolvePolicyPath(const std::string& p) const {
 }
 
 std::string GovernanceEngine::checkPathAccess(const std::string& filepath, const std::string& mode) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     return checkPathAccessImpl(filepath, mode, /*decide_only=*/false);
 }
 
@@ -3865,6 +3895,7 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                                                   const std::string& mode,
                                                   bool decide_only,
                                                   bool program_access) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     if (!decide_only) clearTrace();
     // Every refusal below goes through deny(): enforcing callers get enforce()
     // exactly as before; decide_only callers get the short reason instead.
@@ -4226,6 +4257,7 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
 }
 
 std::string GovernanceEngine::checkShellAllowed() {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
     if (!rules().shell_allowed) {
         return enforce("capabilities.shell", EnforcementLevel::HARD,
@@ -4284,6 +4316,7 @@ std::string GovernanceEngine::checkShellAllowed() {
 }
 
 std::string GovernanceEngine::checkEnvVarRead(const std::string& var_name) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
     reloadIfChanged();  // S-3 fix: pick up mid-run config changes before enforcement
     // Master switch: env_vars.read = false blocks all reads
@@ -4382,6 +4415,7 @@ std::string GovernanceEngine::checkEnvVarRead(const std::string& var_name) {
 }
 
 std::string GovernanceEngine::checkEnvVarWrite(const std::string& var_name) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
     reloadIfChanged();  // S-3 fix: pick up mid-run config changes before enforcement
     // Master switch: env_vars.write = false blocks all writes
@@ -4474,6 +4508,7 @@ std::string GovernanceEngine::checkEnvVarWrite(const std::string& var_name) {
 }
 
 std::string GovernanceEngine::checkCallDepth(size_t current_depth, size_t engine_ceiling) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
     const int configured = rules().max_call_depth;
     if (configured <= 0) return "";
@@ -4544,6 +4579,7 @@ std::string GovernanceEngine::checkPolyglotOutput(const std::string& output) {
 
 std::string GovernanceEngine::checkDangerousCall(
     const std::string& language, const std::string& code, int line) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
 
     if (!rules().restrict_dangerous_calls) return "";
@@ -10501,6 +10537,8 @@ void GovernanceEngine::checkPipelineSeparation(size_t prev_stage, size_t stage,
 // "{{ }}" because the text never went through fmt), and the VM's test could
 // never be true. Same class as checkPipelineSeparation above.
 void GovernanceEngine::checkMainBlockRequired(bool has_main_block) {
+    // A297: judged before the program does anything.
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);
     if (!rules().require_main_block || has_main_block) return;
     const auto level = rules().main_block_level;
     clearTrace();
@@ -10523,6 +10561,7 @@ void GovernanceEngine::checkMainBlockRequired(bool has_main_block) {
 // that costs nothing — but a CRITICAL suspension is not a spend guard, and a
 // commit is precisely where a proposed transition becomes operationally real.
 std::string GovernanceEngine::checkCriticalSuspension(const std::string& agent_config) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     if (!rules().exposure_tracking.enabled) return "";
     if (rules().circuit_breaker.enabled &&
         governance_level_.load(std::memory_order_relaxed) >= static_cast<int>(GovernanceLevel::CRITICAL)) {
@@ -10540,6 +10579,7 @@ std::string GovernanceEngine::checkCriticalSuspension(const std::string& agent_c
 }
 
 std::string GovernanceEngine::checkAdmission(const std::string& agent_config) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     const auto& cfg = rules().exposure_tracking;
     if (!cfg.enabled) return "";
 
@@ -10672,6 +10712,7 @@ std::string GovernanceEngine::checkAdmission(const std::string& agent_config) {
 GovernanceEngine::OutputAdmissibilityResult
 GovernanceEngine::checkOutputAdmissibility(
     int handle_id, int turn, const std::string& agent_config) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::After);  // A297
 
     OutputAdmissibilityResult result;
     const auto& oac = rules().circuit_breaker.output_admissibility;
@@ -11961,6 +12002,7 @@ GovernanceEngine::CheckpointData GovernanceEngine::getCheckpointData(
 std::string GovernanceEngine::checkPreExecution(
     RuntimeEventType type, const std::string& detail,
     const std::string& file, int line) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     // Cleared on every path that does not consume: a stale true would make the
     // next emitEvent drop a real event.
     t_preexec_consumed = false;

@@ -677,7 +677,16 @@ void GovernanceEngine::emitRefusalAttestation(
     ev["enforcement_path"] = enforcement_path;
     ev["result"] = "refused";
     ev["binding_status"] = "non-binding";
-    ev["execution_prevented"] = true;
+    // A297: what the refusal stopped. Version 2 records the phase; version 1
+    // (no attestation_version) set execution_prevented on every refusal,
+    // after the action as well as before it. Old records are never rewritten.
+    {
+        const RefusalPhase phase = currentRefusalPhase();
+        ev["attestation_version"] = 2;
+        ev["phase"] = phase == RefusalPhase::Before ? "before"
+                    : phase == RefusalPhase::After  ? "after" : "unknown";
+        ev["execution_prevented"] = (phase == RefusalPhase::Before);
+    }
     ev["file"] = error::ErrorSanitizer::sanitizeFilePaths(checkFile());
     ev["line"] = checkLine();
     // Cap violation message to prevent telemetry bloat
@@ -3081,6 +3090,7 @@ std::string GovernanceEngine::checkOutputBaseline(
         const std::string& language, const std::string& code,
         const interpreter::NaabVal& result, int line,
         const std::vector<std::pair<std::string, interpreter::NaabVal>>& inputs) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::After);  // A297
     if (!isActive() || result.isNull() || !rules().baselines.enabled) return "";
     std::size_t code_hash = std::hash<std::string>{}(code);
     char hash_buf[16];

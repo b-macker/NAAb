@@ -20,6 +20,15 @@
 #        and SELF_TEST_UNWRITTEN (known-unwritten must classify unwritten — the
 #        false-ALIVE direction, which HIDES them).
 #
+#        A194 (2026-12-13): the known-written loop skipped a member the parser
+#        no longer found, so a struct read short passed its own control; it now
+#        fails as the unwritten loop does. Its first run found one: a trailing
+#        comment holding "(" made the parser read DriftState::instruction_history
+#        as a function. The parser drops a trailing comment first; six members
+#        entered, none flagged. Revert-checked: with the comment strip removed,
+#        A6S-01 fails; with both changes removed, it passed while the member was
+#        unscreened.
+#
 # A6S-02  the flagged set must match the pinned baseline exactly. A NEW unwritten
 #        or unread field fails CI here instead of waiting to be found by
 #        accident, which is what A6 observes has happened four times out of four.

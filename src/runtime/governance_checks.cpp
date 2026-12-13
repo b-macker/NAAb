@@ -3149,6 +3149,7 @@ std::string GovernanceEngine::checkFunctionContract(
     const std::string& result_type,
     int line,
     const std::string& source_file) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::After);  // A297
 
     // Scoped (A171): this runs at every function return, contract or not, and
     // an unscoped location stamped the return's line on every later check.
@@ -3418,6 +3419,9 @@ std::string GovernanceEngine::checkContractClauseFailed(
     const std::string& outcome,
     const std::vector<std::pair<std::string, std::string>>& values,
     int line, const std::string& source_file) {
+    // A297: a requires clause refuses before the body runs, an ensures
+    // clause after it (what the body did stays done).
+    ScopedRefusalPhase refusal_phase_(ensures ? RefusalPhase::After : RefusalPhase::Before);
 
     // Scoped: a clause is checked on every call, and an unscoped location
     // would be stamped on whatever check runs next (test_dedup_runtime.sh).
@@ -3469,6 +3473,7 @@ std::string GovernanceEngine::checkFunctionInputContract(
     const std::string& func_name,
     const std::vector<std::string>& arg_types,
     int line) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
 
     if (!rules().contracts.validate_inputs) return "";
 
@@ -4920,6 +4925,7 @@ std::string naabTextWithoutBlockBodies(const std::string& source) {
 
 std::string GovernanceEngine::checkNaabSourceText(const std::string& source,
                                                   const std::string& source_file) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     // What the VM ran on the entry source in main.cpp before compiling, now
     // one call for every NAAb file that runs: the entry file on both engines
     // (the tree-walker had no equivalent, so a top-level `export let` with a
@@ -5057,6 +5063,7 @@ std::string GovernanceEngine::checkNaabFunctionBody(
     const std::string& source_file,
     int param_count,
     bool imported_module) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     return boundedScan(source_file, line, [&] {
         return checkNaabFunctionBodyScan(function_name, source_code, line,
                                          source_file, param_count, imported_module);
@@ -7315,6 +7322,7 @@ std::string GovernanceEngine::checkLanguageStyle(const std::string& language,
 // --- Per-Language: Code Size ---
 std::string GovernanceEngine::checkCodeSize(const std::string& language,
                                              const std::string& code, int line) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
     // The language's own max_lines, else limits.code.max_lines_per_block. The
     // second was read by a getter with no caller and refused nothing (A2).
@@ -7538,6 +7546,7 @@ std::string GovernanceEngine::checkOutputSize(const std::string& language, size_
 // The cap first: a result too large to hold is refused before it is parsed.
 std::string GovernanceEngine::checkForeignResult(const std::string& language,
                                                  const interpreter::NaabVal& result, int line) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::After);  // A297
     std::string err = checkOutputSize(language, result, line);
     if (!err.empty()) return err;
     if (result.isString()) return checkPolyglotOutput(result.asString());
@@ -7547,6 +7556,7 @@ std::string GovernanceEngine::checkForeignResult(const std::string& language,
 // codegen.run()'s output string, which is what its program printed.
 std::string GovernanceEngine::checkForeignResult(const std::string& language,
                                                  const std::string& output) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::After);  // A297
     std::string err = checkOutputSize(language, output.size());
     if (!err.empty()) return err;
     return checkPolyglotOutput(output);
@@ -7568,6 +7578,7 @@ std::string GovernanceEngine::checkDictSize(size_t size) {
 
 // --- Rate Limiting ---
 std::string GovernanceEngine::checkPolyglotRate() {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     if (polyglot_rate_.check(rules().limits.rate.max_polyglot_per_second)) return "";
     clearTrace();
     const int max = rules().limits.rate.max_polyglot_per_second;
@@ -7580,6 +7591,7 @@ std::string GovernanceEngine::checkPolyglotRate() {
 }
 
 std::string GovernanceEngine::checkStdlibRate() {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     if (stdlib_rate_.check(rules().limits.rate.max_stdlib_calls_per_second)) return "";
     clearTrace();
     const int max = rules().limits.rate.max_stdlib_calls_per_second;
@@ -7592,6 +7604,7 @@ std::string GovernanceEngine::checkStdlibRate() {
 }
 
 std::string GovernanceEngine::checkFileOpsRate() {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     if (file_ops_rate_.check(rules().limits.rate.max_file_ops_per_second)) return "";
     clearTrace();
     const int max = rules().limits.rate.max_file_ops_per_second;
@@ -7615,6 +7628,7 @@ int GovernanceEngine::blockTimeLimitSeconds(const std::string& lang) const {
 // no caller, so neither stopped anything (A2).
 std::string GovernanceEngine::checkBlockTimeLimit(const std::string& lang, int limit_seconds,
                                                   int line) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::After);  // A297
     clearTrace();
     const std::string normalized = normalizeLanguage(lang);
     auto it = rules().languages.per_language.find(normalized);
@@ -7717,6 +7731,7 @@ std::string GovernanceEngine::checkPolyglotBlock(
     const std::string& language, const std::string& code,
     const std::string& source_file, int line,
     size_t binding_count) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
 
     // Check variable binding requirement first
@@ -7868,6 +7883,7 @@ bool GovernanceEngine::runSingleBlockCheck(const std::string& check_name,
 std::string GovernanceEngine::checkPolyglotBlock(
     const std::string& language, const std::string& code,
     const std::string& source_file, int line) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     return boundedScan(source_file, line, [&] {
         return checkPolyglotBlockScan(language, code, source_file, line);
     });
@@ -8484,6 +8500,7 @@ bool GovernanceEngine::isSanitizer(const std::string& func_name) const {
 std::string GovernanceEngine::checkTaintedSink(const std::string& var_name,
                                                 const std::string& sink_type,
                                                 const std::string& file, int line) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     if (!rules().taint_tracking.enabled) return "";
     clearTrace();
     {
@@ -8509,6 +8526,7 @@ std::string GovernanceEngine::checkTaintedValueAtSink(const std::string& label,
                                                        const std::string& file, int line,
                                                        const std::string& origin_func,
                                                        const std::string& origin_arg) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     if (!rules().taint_tracking.enabled) return "";
     clearTrace();
     addTrace(fmt::format("variable '{}' is tainted", label));
@@ -8521,6 +8539,7 @@ std::string GovernanceEngine::checkTaintedValueAtSink(const std::string& label,
 
 std::string GovernanceEngine::checkTaintedExpressionAtSink(const std::string& sink_type,
                                                            const std::string& file, int line) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     if (!rules().taint_tracking.enabled) return "";
     clearTrace();
     addTrace("expression contains tainted data");
