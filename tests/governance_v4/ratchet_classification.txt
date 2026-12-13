@@ -187,7 +187,7 @@ governance.record_baselines              startup -- traced: read once by the CLI
 governance.check_baselines               startup -- traced: read once by the CLI (main.cpp) and recorded (setStartupBaselineFlags); every reload lays the recorded flags over the new rules
 project_context.dry_run                  startup -- traced: read only by discoverAndLoad() at load; a reload replays the extractions startup applied (applyStartupOverlays) and reads no project_context key
 project_context.enabled                  startup -- traced: read only by discoverAndLoad() at load; a reload replays the extractions startup applied (applyStartupOverlays) and reads no project_context key
-project_context.enforcement_level        startup -- traced: read only by discoverAndLoad() at load; the level applied is recorded with the extractions and replayed
+project_context.enforcement_level        inert -- verified: applyToRules() never read it (A302)
 project_context.extract.banned_patterns  startup -- traced: read by ProjectContextLoader::loadContext() from discoverAndLoad() only; a reload replays, it does not re-extract
 project_context.extract.custom_directives startup -- traced: read by ProjectContextLoader::loadContext() from discoverAndLoad() only; a reload replays, it does not re-extract
 project_context.extract.language_preferences startup -- traced: read by ProjectContextLoader::loadContext() from discoverAndLoad() only; a reload replays, it does not re-extract
@@ -901,19 +901,19 @@ languages.per_language.<lang_name>.max_output_size  order lower0 -- traced: appl
 languages.per_language.<lang_name>.timeout       order lower0 -- traced: applied only when > 0 (governance_checks.cpp `lc.max_lines > 0`, `max_output_size > 0`, `timeout > 0`); 0 = no limit
 languages.per_language.<lang_name>.dangerous_calls.enabled  order true -- traced: parseEnforcementLevel's object form; the check runs only while enabled (the shorthand form is a form change, refused)
 languages.per_language.<lang_name>.dangerous_calls.level  order level -- traced: parseEnforcementLevel's object form; the level the check enforces at
-languages.per_language.<lang_name>.no_console_log.enabled  order true -- traced: parseEnforcementLevel's object form; the check runs only while enabled (the shorthand form is a form change, refused)
-languages.per_language.<lang_name>.no_console_log.level  order level -- traced: parseEnforcementLevel's object form; the level the check enforces at
-languages.per_language.<lang_name>.no_curl_pipe_sh.enabled  order true -- traced: parseEnforcementLevel's object form; the check runs only while enabled (the shorthand form is a form change, refused)
-languages.per_language.<lang_name>.no_curl_pipe_sh.level  order level -- traced: parseEnforcementLevel's object form; the level the check enforces at
+languages.per_language.<lang_name>.no_console_log.enabled  inert -- verified: read by no check: at hard, a block it names runs (A302)
+languages.per_language.<lang_name>.no_console_log.level  inert -- verified: read by no check: at hard, a block it names runs (A302)
+languages.per_language.<lang_name>.no_curl_pipe_sh.enabled  inert -- verified: read by no check: at hard, a block it names runs (A302)
+languages.per_language.<lang_name>.no_curl_pipe_sh.level  inert -- verified: read by no check: at hard, a block it names runs (A302)
 languages.per_language.<lang_name>.no_var.enabled  order true -- traced: parseEnforcementLevel's object form; the check runs only while enabled (the shorthand form is a form change, refused)
 languages.per_language.<lang_name>.no_var.level  order level -- traced: parseEnforcementLevel's object form; the level the check enforces at
-languages.per_language.<lang_name>.no_wget_pipe_bash.enabled  order true -- traced: parseEnforcementLevel's object form; the check runs only while enabled (the shorthand form is a form change, refused)
-languages.per_language.<lang_name>.no_wget_pipe_bash.level  order level -- traced: parseEnforcementLevel's object form; the level the check enforces at
+languages.per_language.<lang_name>.no_wget_pipe_bash.enabled  inert -- verified: read by no check: at hard, a block it names runs (A302)
+languages.per_language.<lang_name>.no_wget_pipe_bash.level  inert -- verified: read by no check: at hard, a block it names runs (A302)
 languages.per_language.<lang_name>.require_set_e.enabled  order true -- traced: parseEnforcementLevel's object form; the check runs only while enabled (the shorthand form is a form change, refused)
 languages.per_language.<lang_name>.require_set_e.level  order level -- traced: parseEnforcementLevel's object form; the level the check enforces at
-languages.per_language.<lang_name>.strict_mode.enabled  order true -- traced: parseEnforcementLevel's object form; the check runs only while enabled (the shorthand form is a form change, refused)
-languages.per_language.<lang_name>.strict_mode.level  order level -- traced: parseEnforcementLevel's object form; the level the check enforces at
-languages.per_language.<lang_name>.require_package_main  order true -- rule: Go blocks must declare package main while true
+languages.per_language.<lang_name>.strict_mode.enabled  inert -- verified: read by no check: at hard, a block it names runs (A302)
+languages.per_language.<lang_name>.strict_mode.level  inert -- verified: read by no check: at hard, a block it names runs (A302)
+languages.per_language.<lang_name>.require_package_main  inert -- verified: read by no check: a Go block without package main runs (A302)
 languages.per_language.<lang_name>.version_hint  fixed -- untraced: no single tighter direction established for this key; any mid-run change refused (fail closed)
 languages.require_explicit                       order true -- rule: a polyglot block must name a configured language while true
 
@@ -971,9 +971,9 @@ restrictions.code_injection                      order present -- traced: struct
 restrictions.crypto                              order present -- traced: struct enabled = false; the object form enables the check whatever its "enabled" says (warnIgnoredEnable)
 restrictions.imports                             order present -- traced: struct enabled = false; the object form enables the check whatever its "enabled" says (warnIgnoredEnable)
 languages.per_language.<lang_name>.dangerous_calls order present -- traced: struct flag false (LanguageConfig); parseEnforcementLevel turns a present value on
-languages.per_language.<lang_name>.no_console_log order present -- traced: struct flag false (LanguageConfig); parseEnforcementLevel turns a present value on
-languages.per_language.<lang_name>.no_curl_pipe_sh order present -- traced: struct flag false (LanguageConfig); parseEnforcementLevel turns a present value on
+languages.per_language.<lang_name>.no_console_log inert -- verified: read by no check: at hard, a block it names runs (A302)
+languages.per_language.<lang_name>.no_curl_pipe_sh inert -- verified: read by no check: at hard, a block it names runs (A302)
 languages.per_language.<lang_name>.no_var        order present -- traced: struct flag false (LanguageConfig); parseEnforcementLevel turns a present value on
-languages.per_language.<lang_name>.no_wget_pipe_bash order present -- traced: struct flag false (LanguageConfig); parseEnforcementLevel turns a present value on
+languages.per_language.<lang_name>.no_wget_pipe_bash inert -- verified: read by no check: at hard, a block it names runs (A302)
 languages.per_language.<lang_name>.require_set_e order present -- traced: struct flag false (LanguageConfig); parseEnforcementLevel turns a present value on
-languages.per_language.<lang_name>.strict_mode   order present -- traced: struct flag false (LanguageConfig); parseEnforcementLevel turns a present value on
+languages.per_language.<lang_name>.strict_mode   inert -- verified: read by no check: at hard, a block it names runs (A302)
