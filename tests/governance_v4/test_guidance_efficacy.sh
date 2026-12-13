@@ -46,6 +46,10 @@
 #   K10 the next run's judge reads lines whose hash does not recompute -> GE-09
 #   K11 naab-gov efficacy exits 0 whatever it found                  -> GE-10c
 #   K12 naab-gov efficacy reads lines whose hash does not recompute  -> GE-10c
+#   K13 readRunHistory judges a delivery the carry already holds (A208) -> GE-11
+#   K14 the carry does not write its judged list                     -> GE-11
+#   K15 the startup change key omits the judged list, so every run
+#       writes a carry and creates .naab_cache    -> test_history_without_telemetry.sh HT-10
 # ============================================================
 set -u
 
