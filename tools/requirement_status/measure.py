@@ -270,6 +270,7 @@ def cmd_measure(a):
     shapes = {s: 0 for s, _ in REQ_SHAPES}
     shapes["none of these"] = 0
     measured = unreadable = with_req = with_rule = 0
+    ban_shapes = {}
     for h in files:
         body = open(os.path.join(fdir, h), "rb").read()
         xs = classify_lines(gov, body)
@@ -284,14 +285,25 @@ def cmd_measure(a):
             with_req += 1
         if any(x.get("enforcement") in ("enforced", "partial") for x in xs):
             with_rule += 1
+        raw = body.decode("utf-8", "replace").split("\n")
         for x in xs:
+            if x.get("category") == "banned" and 0 < x.get("line", 0) <= len(raw):
+                ln = raw[x["line"] - 1]
+                shape = "written as a call, dotted or in backticks" if \
+                    re.search(r"`[^`]+`|\b[A-Za-z_][\w]*\.[A-Za-z_]\w*|\b[A-Za-z_]\w*\(\)", ln) else "plain words only"
+                ban_shapes[shape] = ban_shapes.get(shape, 0) + 1
             st = x.get("enforcement", "-")
             status[st] = status.get(st, 0) + 1
             c = x.get("category", "-")
             category[c] = category.get(c, 0) + 1
             bk["lines"] += 1
             if st == "not_recognised":
-                t = x.get("directive", "")
+                # The raw line: naab-gov context's text is filtered to a small
+                # character set (a backtick reads "?"), which hid every
+                # backticked span from this count.
+                ln = x.get("line", 0)
+                raw_lines = body.decode("utf-8", "replace").split("\n")
+                t = raw_lines[ln - 1] if 0 < ln <= len(raw_lines) else x.get("directive", "")
                 hit = False
                 for s, rx in REQ_SHAPES:
                     if rx.search(t):
@@ -307,6 +319,7 @@ def cmd_measure(a):
         "extractions_by_category": dict(sorted(category.items())),
         "files_and_lines_by_kind": dict(sorted(by_kind.items())),
         "not_recognised_lines_by_shape": shapes,
+        "ban_lines_by_shape": ban_shapes,
     }
     if a.json:
         print(json.dumps(rep, indent=1))

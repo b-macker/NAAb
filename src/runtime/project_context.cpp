@@ -605,7 +605,15 @@ void ProjectContextLoader::extractFromLine(
             const auto items = parseNameList(line, list_at, list_end);
             const bool qualified = qualifiedAfter(line, list_end);
             const bool forbids = verb != "avoid";
-            for (const auto& item : items) {
+            // A list the sentence runs on past ("never use borrowed, virtual or
+            // made-up identities") is usually prose: its later items are read
+            // only when written as a call ("round() or abs() in Python").
+            // Measured on 140 published instruction files (A308): reading every
+            // item of such a list banned ordinary words. The first item is read
+            // as it always was.
+            for (size_t n = 0; n < items.size(); ++n) {
+                const auto& item = items[n];
+                if (n > 0 && qualified && !item.call) break;
                 std::string lower_name = item.name;
                 for (auto& c : lower_name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                 const std::string lang = item.call ? std::string() : normalizeLanguage(item.name);
@@ -692,10 +700,19 @@ void ProjectContextLoader::extractFromLine(
 
     // "no <module>" / "ban <module>" / "forbid <module>"
     {
-        naab::rx::regex re(R"((?:no|ban|forbid|prohibit)\s+([\w.]+))", naab::rx::regex::icase);
+        naab::rx::regex re(R"((?:no|ban|forbid|prohibit)\s+)", naab::rx::regex::icase);
         naab::rx::smatch m;
+        // The name is read by readListedName(), so a dot that ends the
+        // sentence is not part of it: "No cron." used to be the dotted name
+        // `cron.` and banned as an import (A304, measured: A308).
+        bool call_unused = false;
+        size_t name_at = 0;
+        std::string mod;
         if (naab::rx::regex_search(line, m, re)) {
-            std::string mod = m[1].str();
+            name_at = static_cast<size_t>(m.position(0) + m.length(0));
+            mod = readListedName(line, name_at, call_unused);
+        }
+        if (!mod.empty()) {
             std::string mod_lower = mod;
             std::transform(mod_lower.begin(), mod_lower.end(), mod_lower.begin(),
                           [](unsigned char c) { return std::tolower(c); });

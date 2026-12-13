@@ -37,6 +37,10 @@
 #           "Never use pickle" still refuses
 #   RS-11   naab-gov context --json gives each line its enforcement and
 #           reason, and still hides a ban's text (no detection pattern shown)
+#   RS-12   a list the sentence runs on past ("never use borrowed, virtual or
+#           made-up identities") bans its first item only, and "No cron." bans
+#           no `cron.`; RS-12's control half: "Never use eval, exec or
+#           compile." bans all three (A308, from the corpus measurement)
 #
 # Binaries: NAAB / NAAB_GOV, else build/naab-lang and build/naab-gov.
 #
@@ -52,6 +56,8 @@
 #   K9  literal entries match without the word boundary         -> RS-08
 #   K10 resolveTag() returns the tag unchanged                  -> RS-09
 #   K11 naab-gov context shows a ban's directive                -> RS-11
+#   K12 a qualified list keeps every item                       -> RS-12
+#   K13 the "no X" pattern keeps a trailing dot                 -> RS-12
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -259,6 +265,25 @@ ok = (ban and all("enforcement" in x and "enforcement_reason" in x for x in xs)
 print("OK" if ok else "BAD " + json.dumps(xs)[:300])' <<<"$j" 2>&1)"
 if [ "$verdict" = OK ]; then pass RS-11 "context --json: a status and reason per line, a ban's text still hidden"
 else fail RS-11 "context JSON wrong" "$verdict"; fi
+
+# --- RS-12 ----------------------------------------------------------------
+# Measured prose (A308): a list the sentence runs on past keeps only its first
+# item unless a later one is written as a call; "No cron." is no dotted name.
+nbans() {  # DIR -> the number of bans naab-gov context lists
+    (cd "$1" && "$GOV" context file:CLAUDE.md --json 2>/dev/null) | python3 -I -c '
+import json, sys
+d = json.loads(sys.stdin.buffer.read())
+print(sum(1 for x in d["project_context"]["extractions"] if x["category"] == "banned"))' 2>/dev/null
+}
+mk "$T/rs12" "- Never use borrowed, virtual or made-up identities.
+- No cron."
+mk "$T/rs12c" "- Never use eval, exec or compile."
+b12="$(nbans "$T/rs12")"; b12c="$(nbans "$T/rs12c")"
+if [ "$b12" = 1 ] && [ "$b12c" = 3 ]; then
+    pass RS-12 "prose lists keep their first item only, \"No cron.\" bans nothing; a list that ends the sentence keeps all three"
+else
+    fail RS-12 "prose read as names" "prose bans=$b12 (want 1), eval/exec/compile bans=$b12c (want 3)"
+fi
 
 echo ""
 echo "=== Results: $PASS passed, $FAIL failed, $UNM unmeasurable ==="
