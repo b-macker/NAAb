@@ -30,7 +30,10 @@
 #           the block is ADVISORY (refusals are reported, not enforced)
 #   RS-08   a banned "round(" refuses round( and math-style x.round( but not
 #           surround(; the same for restrictions.dangerous_calls.blocklist_extra
-#   RS-09   <<py[x]>>, <<js[x]>>, <<rb[x]>> run with their bound variable
+#   RS-09   <<py[x]>> runs with its bound variable (RS-09j <<js[x]>>, RS-09r
+#           <<rb[x]>>); where a block's value is not readable (no embedded
+#           Python, every Windows build) RS-09 judges that the tag reached an
+#           executor and the run finished, and RS-09j is UNMEASURABLE
 #   RS-09b  ...and javascript's languages.blocked refuses <<js>>
 #   RS-09c  ...and python's banned_functions refuses <<py>>
 #   RS-10   project_context.enforcement_level "advisory" does not lower a ban:
@@ -56,7 +59,7 @@
 #   K7  a block is "enforced" whatever the shell switch says    -> RS-05
 #   K8  audit mode not taken into account                       -> RS-07
 #   K9  literal entries match without the word boundary         -> RS-08
-#   K10 resolveTag() returns the tag unchanged                  -> RS-09
+#   K10 resolveTag() returns the tag unchanged                  -> RS-09, RS-09j
 #   K11 naab-gov context shows a ban's directive                -> RS-11
 #   K12 a qualified list keeps every item                       -> RS-12
 #   K13 the "no X" pattern keeps a trailing dot                 -> RS-12
@@ -100,14 +103,30 @@ run() {
     printf '%s\n' "$2" > "$1/p.naab"
     OUT="$(cd "$1" && timeout 120 "$NAAB" p.naab 2>&1)"; RC=$?
 }
-block() {  # TAG CODE -> a program printing V=<value>
-    printf 'main {\n    let a = <<%s\n%s\n>>\n    print("V=" + string(a))\n}\n' "$1" "$2"
+block() {  # TAG CODE -> a program printing V=<value>, then DONE (it ran to its end)
+    printf 'main {\n    let a = <<%s\n%s\n>>\n    print("V=" + string(a))\n    print("DONE")\n}\n' "$1" "$2"
 }
 refused_by() { [ "$RC" = 3 ] && grep -q "Rule: $1" <<<"$OUT"; }
 ran() { [ "$RC" = 0 ] && grep -q "V=$1" <<<"$OUT"; }
 RUBY="$(block ruby '3 + 4')"
 
 echo "=== what a written requirement became (project_context) ==="
+
+# Can a block's VALUE be read here? A build without embedded Python runs
+# <<python>> as a subprocess whose expression value is null (every Windows
+# build), and a build without QuickJS has no JavaScript executor. An arm that
+# reads a value judges it only where the probe read one; elsewhere it judges
+# what the run itself shows (finished, refused, or no executor) and says so.
+value_readable() {  # TAG -> 0 when a block of that tag returns 7 with no restriction
+    mk "$T/probe_$1" "# Notes"; run "$T/probe_$1" "$(block "$1" '3 + 4')"; ran 7
+}
+PY_VAL=0; value_readable python && PY_VAL=1
+JS_VAL=0; value_readable javascript && JS_VAL=1
+# RS_SIMULATE_NO_VALUES=1 takes the branches a build without readable values
+# takes, so they are checked on a build that has them (K9/K10 must still fail)
+[ -n "${RS_SIMULATE_NO_VALUES:-}" ] && { PY_VAL=0; JS_VAL=0; }
+[ $PY_VAL = 1 ] || echo "  note: a <<python>> block's value is not readable on this build; the Python arms judge refusal and completion only"
+[ $JS_VAL = 1 ] || echo "  note: no JavaScript value here; the JavaScript value arm is UNMEASURABLE"
 
 # --- RS-00 ----------------------------------------------------------------
 if ! command -v ruby >/dev/null 2>&1; then
@@ -205,7 +224,9 @@ C().round(7)')"; s3=$RC
 mk "$T/rs08x" "# Notes" '{"restrictions": {"dangerous_calls": {"enabled": true, "blocklist_extra": ["round("]}}}'
 run "$T/rs08x" "$(block python "$P_SUR")"; s4=$RC; o4="$OUT"
 run "$T/rs08x" "$(block python 'round(7.2)')"; s5=$RC
-if [ "$s1" = 0 ] && grep -q 'V=7' <<<"$o1" && [ "$s2" = 3 ] && [ "$s3" = 3 ] && [ "$s4" = 0 ] && grep -q 'V=7' <<<"$o4" && [ "$s5" = 3 ]; then
+# surround( must run: its value where readable, else the run finishing with no refusal
+ran_clean() { [ "$1" = 0 ] && grep -q DONE <<<"$2" && ! grep -q 'Rule:' <<<"$2" && { [ $PY_VAL = 0 ] || grep -q 'V=7' <<<"$2"; }; }
+if ran_clean "$s1" "$o1" && [ "$s2" = 3 ] && [ "$s3" = 3 ] && ran_clean "$s4" "$o4" && [ "$s5" = 3 ]; then
     pass RS-08 "a ban on round( refuses round( and x.round( but not surround(, in both lists"
 else
     fail RS-08 "the ban matched a fragment or missed a call" "banned: surround=$s1 round=$s2 x.round=$s3; blocklist_extra: surround=$s4 round=$s5"
@@ -218,13 +239,25 @@ run "$T/rs09" 'main {
     let a = <<py[x]
 x + 2
 >>
+    print("PY=" + string(a))
+}'
+if [ $PY_VAL = 1 ]; then
+    if [ "$RC" = 0 ] && grep -q 'PY=7' <<<"$OUT"; then pass RS-09 "<<py[x]>> runs with its bound variable"
+    else fail RS-09 "<<py>> did not run" "rc=$RC $(grep -m1 -E 'PY=|executor' <<<"$OUT")"; fi
+elif [ "$RC" = 0 ] && grep -q 'PY=' <<<"$OUT" && ! grep -q 'No executor found' <<<"$OUT"; then
+    pass RS-09 "<<py[x]>> reaches the Python executor and the program finishes (its value is not readable on this build)"
+else fail RS-09 "<<py>> did not reach an executor" "rc=$RC $(grep -m1 -E 'PY=|executor' <<<"$OUT")"; fi
+if [ $JS_VAL = 1 ]; then
+    run "$T/rs09" 'main {
+    let x = 5
     let b = <<js[x]
 x + 2
 >>
-    print("PY=" + string(a) + " JS=" + string(b))
+    print("JS=" + string(b))
 }'
-if [ "$RC" = 0 ] && grep -q 'PY=7 JS=7' <<<"$OUT"; then pass RS-09 "<<py[x]>> and <<js[x]>> run with their bound variable"
-else fail RS-09 "a short tag did not run" "rc=$RC $(grep -m1 -E 'PY=|executor' <<<"$OUT")"; fi
+    if [ "$RC" = 0 ] && grep -q 'JS=7' <<<"$OUT"; then pass RS-09j "<<js[x]>> runs with its bound variable"
+    else fail RS-09j "<<js>> did not run" "rc=$RC $(grep -m1 -E 'JS=|executor' <<<"$OUT")"; fi
+else unm RS-09j "no JavaScript executor value on this build"; fi
 if [ "$RUBY_OK" = 1 ]; then
     run "$T/rs09" 'main {
     let x = 5
