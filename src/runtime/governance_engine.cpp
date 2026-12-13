@@ -7322,8 +7322,8 @@ bool GovernanceEngine::verifySignatureImpl(
             if (!verified && !non_policy_signer.empty()) {
                 sigDiag(
                     "[governance] INTEGRITY BLOCK: %s is signed by key %s, which is not trusted\n"
-                    "  for policy (its purposes: %s). Sign it with a key installed for policy\n"
-                    "  (naab-lang --trust-key KEY.pub --purpose policy).\n",
+                    "  for policy (its purposes: %s). Sign it with a key the operator trusts\n"
+                    "  for policy.\n",
                     file_path.c_str(), non_policy_signer.c_str(),
                     non_policy_purposes.empty() ? "none" : non_policy_purposes.c_str());
                 return false;

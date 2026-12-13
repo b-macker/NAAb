@@ -27,3 +27,4 @@ src/cli/main.cpp	NAAB_SIGNING_KEY	"  export NAAB_SIGNING_KEY=%s\n"	signing and k
 src/cli/main.cpp	soft-mandatory	fmt::print("  --governance-override               Override soft-mandatory governance rules\n");	naab-lang --help, which the operator asks for
 src/cli/main.cpp	soft.mandatory	fmt::print("  --governance-override               Override soft-mandatory governance rules\n");	naab-lang --help, which the operator asks for
 src/stdlib/governance_impl.cpp	telemetry_connected	result["telemetry_connected"] = NaabVal::makeBool(pulse.telemetry_connected);	governance.health()'s documented telemetry_connected field (a dict key)
+src/cli/main.cpp	--keygen	"  It must be an Ed25519 private key (naab-lang --keygen writes one).\n"	signing and key-trust instructions the operator reads at the CLI (--keygen, --sign-key, --trust-key)
