@@ -78,7 +78,7 @@ echo ""
 OUT=$(cd "$TEST_TMP" && timeout 30s "$NAAB" --no-governance t.naab 2>&1) || true
 if ! grep <<<"$OUT" -q "^T1|"; then
     cat > "$TEST_TMP/govern.json" <<'GEOF'
-{ "version": "5.0", "mode": "advisory", "security": { "sandbox_level": "elevated" } }
+{ "version": "5.0", "mode": "enforce", "security": { "sandbox_level": "elevated" } }
 GEOF
     OUT=$(cd "$TEST_TMP" && timeout 30s "$NAAB" t.naab 2>&1) || true
 fi

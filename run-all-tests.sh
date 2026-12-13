@@ -1687,6 +1687,19 @@ else
     echo "  test_state_field_screen.sh: not found, skipping"
 fi
 
+MODEVAL_SCRIPT="tests/self-audit/test_mode_values.sh"
+if [ -f "$MODEVAL_SCRIPT" ]; then
+    # No config in the tree writes a level name as its mode (A295 class).
+    if run_shell_test "$MODEVAL_SCRIPT" 2>&1; then
+        echo "  test_mode_values.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_mode_values.sh")
+    fi
+else
+    echo "  test_mode_values.sh: not found, skipping"
+fi
+
 # --- Relative path entries must resolve against the PROJECT, not the cwd ---
 echo ""
 echo "═══════════════════════════════════════════════════════════"

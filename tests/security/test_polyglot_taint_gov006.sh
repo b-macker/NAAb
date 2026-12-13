@@ -10,7 +10,7 @@
 # polyglotSinkType()).
 #
 # What this suite used to measure (A258, found 2026-12-04): its config was
-# {"mode": "HARD", "sinks": ["shell_exec"]} -- no taint_tracking section, a
+# {"mode": "enforce", "sinks": ["shell_exec"]} -- no taint_tracking section, a
 # top-level `sinks` key the loader warns is unknown -- and no sandbox level,
 # so enforce raised the sandbox to `standard`, which refuses the shell block
 # before any sink is reached. T1 passed on the sandbox's refusal, and T3

@@ -216,7 +216,7 @@ require `--sandbox-level elevated` or higher.
 | `--governance-junit` | Output governance findings in JUnit XML format. |
 | `--governance-baseline-save` | Save the current governance findings as a baseline file for future regression detection. |
 | `--env <name>` | Apply the named environment override from `govern.json`'s `environments` map. |
-| `--agent-id <name>` | Set agent identity for role-based governance checks (`agent_roles` in `govern.json`). |
+| `--agent-id <name>` | Set agent identity for role-based governance checks (`agents` in `govern.json`). |
 
 ---
 
@@ -230,87 +230,104 @@ to cover all scripts in the project.
 
 ```json
 {
-  "mode": "HARD",
-  "banned_functions": ["eval", "exec"],
-  "blocked_imports": ["os", "subprocess"]
-}
-```
-
-### Full structure reference
-
-```json
-{
-  "mode": "HARD",
-
-  "banned_functions": ["eval", "exec", "shell"],
-
-  "blocked_imports": ["os", "subprocess", "ctypes"],
-
-  "quality_gate": {
-    "max_severity_high": 0,
-    "max_severity_medium": 3,
-    "max_total_issues": 10
-  },
-
-  "governance_baseline": "baseline.json",
-
-  "environments": {
-    "production": {
-      "mode": "enforce",
-      "quality_gate.enabled": "true"
-    },
-    "ci": {
-      "output.file_output.report_sarif": "governance.sarif"
+  "mode": "enforce",
+  "languages": {
+    "per_language": {
+      "python": {
+        "banned_functions": ["eval(", "exec("],
+        "imports": { "blocked": ["os", "subprocess"] }
+      }
     }
-  },
-
-  "agent_roles": {
-    "data-pipeline": {
-      "allowed_languages": ["python", "naab"],
-      "blocked_paths": ["/etc", "/proc"]
-    }
-  },
-
-  "telemetry": {
-    "output": "governance-telemetry.jsonl",
-    "include_runtime_versions": true
   }
 }
 ```
 
-### Enforcement modes
+With this file beside a program, a `<<python>>` block that runs `eval(` or imports
+`os` or `subprocess` is refused before it runs (exit 3).
 
-| Mode | Behavior |
-|------|----------|
-| `HARD` | Block execution and exit 3. Cannot be overridden. |
-| `SOFT` | Block execution, but allow `--governance-override` to proceed with a warning. |
-| `ADVISORY` | Warn but do not block execution. |
+### A fuller example
+
+Every key below is one the loader reads; `govern-template.json` in the repository
+root is the complete reference, with each key's default and a comment.
+
+```json
+{
+  "mode": "enforce",
+  "languages": {
+    "per_language": {
+      "python": {
+        "banned_functions": ["eval(", "exec("],
+        "imports": { "blocked": ["os", "subprocess", "ctypes"] }
+      }
+    }
+  },
+  "quality_gate": {
+    "enabled": true,
+    "conditions": [ { "metric": "hard_violations", "operator": ">", "threshold": 0 } ]
+  },
+  "governance_baseline": {
+    "enabled": true,
+    "path": ".naab/governance-baseline.json",
+    "fail_on_regression": true
+  },
+  "environments": {
+    "ci": { "mode": "enforce" }
+  },
+  "agents": {
+    "data-pipeline": {
+      "allowed_languages": ["python"],
+      "blocked_paths": ["/etc", "/proc"]
+    }
+  },
+  "telemetry": {
+    "enabled": true,
+    "output_file": "governance-telemetry.jsonl"
+  }
+}
+```
+
+### Modes and enforcement levels
+
+`mode` is how the whole file applies; each check has its own `level`.
+
+| `mode` | Behavior |
+|--------|----------|
+| `enforce` | Checks refuse what they are configured to refuse. |
+| `audit` | Checks record what they would refuse and run everything. |
+| `off` | Governance does nothing. |
+
+A value that is not one of these loads as `enforce`, with a warning.
+
+| `level` | Behavior |
+|---------|----------|
+| `hard` | Refuse and exit 3. A NAAb `try` cannot catch it. |
+| `soft` | Refuse and exit 3 unless the run is given an override. |
+| `advisory` | Warn and continue; repeated advisories can harden. |
+| `detect` | Refuse, catchable by a NAAb `try` (for test configs). |
 
 ### Rule types
 
-**`banned_functions`** — List of function names that must not appear in any NAAb or
-polyglot block. Checked statically before execution begins.
+**`languages.per_language.<lang>.banned_functions`** -- calls that must not appear in a
+block of that language. Checked before the block runs.
 
-**`blocked_imports`** — List of module names that must not be imported. Applies to
-`use <module>` in NAAb and to `import` statements detected in polyglot blocks.
+**`languages.per_language.<lang>.imports.blocked`** -- modules a block of that language
+may not import (also `restrictions.imports.blocked`, keyed by language).
 
-**`quality_gate`** — Aggregate thresholds for governance findings. If the script's
-findings exceed any threshold, execution fails with exit code 2.
+**`quality_gate`** -- conditions over a run's findings; a run that meets one exits 2.
 
-**`governance_baseline`** — Path to a JSON file of known-acceptable findings. Only
-findings that are *new* relative to the baseline cause failures. Use
-`--governance-baseline-save` to create or update the baseline.
+**`governance_baseline`** -- a file of known findings (`path`); with
+`fail_on_regression`, a finding that is new relative to it fails the run. Save one with
+`--governance-baseline-save`.
 
-**`environments`** — Named overlays applied with `--env <name>` (or
-`governance.default_env`). Keys override the top-level `govern.json` values for the
-named environment. An environment's `mode` (`enforce`, `audit`, `off`) can only raise
-the top-level mode: a lower one is ignored, with a warning that names it.
+**`environments`** -- named overlays applied with `--env <name>` (or
+`governance.default_env`). An environment's `mode` (`enforce`, `audit`, `off`) can only
+raise the top-level mode: a lower one is ignored, with a warning that names it.
 
-**`agent_roles`** — Per-agent-id restrictions applied when `--agent-id` is specified.
-Each role can restrict `allowed_languages`, `allowed_paths`, and `blocked_paths`.
+**`agents`** -- per-role restrictions applied when `--agent-id` names the role:
+`allowed_languages`, `allowed_paths`, `blocked_paths`, `allowed_actions` and more.
 
-**`telemetry`** — Configure JSONL telemetry output for governance findings, polyglot
-execution events, and runtime version tracking.
+**`telemetry`** -- JSONL telemetry of the run's governance decisions
+(`output_file`), with an optional tamper-evident hash chain.
 
 ### Taint analysis
 
