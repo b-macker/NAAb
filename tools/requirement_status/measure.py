@@ -12,6 +12,12 @@ Report only. Two steps:
       in memory and dropped. OUT_DIR must be outside the repository: the files
       belong to their authors and are never committed (the Semgrep rule).
 
+  measure.py fetch-pypi OUT_DIR [--limit N] [--seed S] [--since DATE]
+      A seeded random sample of PyPI projects (the simple index, sorted, then
+      sampled); of those whose newest sdist was uploaded since DATE, the same
+      instruction files from the sdist. Source distributions usually hold
+      every file the project tracks.
+
   measure.py measure IN_DIR [--gov PATH] [--json]
       Puts each file in a scratch project as CLAUDE.md (the reader reads
       every instruction file the same way), with project_context on, and asks
@@ -144,6 +150,67 @@ def cmd_fetch(a):
     return 0
 
 
+def cmd_fetch_pypi(a):
+    """A seeded random sample of PyPI projects; of those whose newest sdist
+    was uploaded in or after --since, the instruction files in the sdist."""
+    import random
+    out = os.path.abspath(a.out_dir)
+    probe = out
+    while not os.path.isdir(probe) and os.path.dirname(probe) != probe:
+        probe = os.path.dirname(probe)
+    r = subprocess.run(["git", "-C", probe, "rev-parse", "--is-inside-work-tree"],
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout.strip() == "true":
+        print("measure.py: OUT_DIR is inside a git work tree; the files are never committed", file=sys.stderr)
+        return 4
+    os.makedirs(os.path.join(out, "files"), exist_ok=True)
+    req = urllib.request.Request("https://pypi.org/simple/",
+                                 headers=dict(UA, Accept="application/vnd.pypi.simple.v1+json"))
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        projects = [p["name"] for p in json.loads(resp.read()).get("projects", [])]
+    projects.sort()
+    rng = random.Random(a.seed)
+    sample = rng.sample(projects, min(a.limit, len(projects)))
+    index = open(os.path.join(out, "index.jsonl"), "a", encoding="utf-8")
+    recent = got = fails = 0
+    for i, n in enumerate(sample):
+        try:
+            meta = json.loads(get(f"https://pypi.org/pypi/{urllib.parse.quote(n)}/json", 16 * 1024 * 1024))
+            sd = [u for u in meta.get("urls", []) if u.get("packagetype") == "sdist"
+                  and u.get("url", "").startswith("https://files.pythonhosted.org/")
+                  and u.get("filename", "").endswith(".tar.gz")]
+            if not sd or sd[0].get("upload_time", "") < a.since:
+                continue
+            recent += 1
+            data = get(sd[0]["url"], MAX_TARBALL)
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+                for m in t:
+                    if not m.isfile() or m.size > MAX_FILE:
+                        continue
+                    k = kind_of(m.name)
+                    if not k:
+                        continue
+                    f = t.extractfile(m)
+                    if f is None:
+                        continue
+                    body = f.read(MAX_FILE + 1)
+                    h = hashlib.sha256(body).hexdigest()
+                    path = os.path.join(out, "files", h)
+                    if not os.path.exists(path):
+                        with open(path, "wb") as w:
+                            w.write(body)
+                        got += 1
+                    index.write(json.dumps({"sha256": h, "kind": k, "package": "pypi:" + n}) + "\n")
+        except Exception:
+            fails += 1
+        if (i + 1) % 500 == 0:
+            print(f"  {i + 1}/{len(sample)} projects, {recent} recent, {got} distinct files", file=sys.stderr)
+    index.close()
+    print(f"projects sampled {len(sample)} (seed {a.seed}), with an sdist since {a.since} {recent}, "
+          f"distinct instruction files {got}, unreadable {fails}")
+    return 0
+
+
 REQ_SHAPES = [
     ("backticked code", re.compile(r"`[^`]+`")),
     ("a call written name()", re.compile(r"\b[A-Za-z_][\w.]*\(\)")),
@@ -255,6 +322,11 @@ def main():
     f = sub.add_parser("fetch")
     f.add_argument("out_dir")
     f.add_argument("--limit", type=int, default=1500)
+    fp = sub.add_parser("fetch-pypi")
+    fp.add_argument("out_dir")
+    fp.add_argument("--limit", type=int, default=6000)
+    fp.add_argument("--seed", type=int, default=20261213)
+    fp.add_argument("--since", default="2026-01-01")
     m = sub.add_parser("measure")
     m.add_argument("in_dir")
     m.add_argument("--gov", default=os.path.join(os.path.dirname(__file__), "..", "..", "build", "naab-gov"))
@@ -262,6 +334,8 @@ def main():
     a = p.parse_args()
     if a.cmd == "fetch":
         return cmd_fetch(a)
+    if a.cmd == "fetch-pypi":
+        return cmd_fetch_pypi(a)
     if a.cmd == "measure":
         return cmd_measure(a)
     p.print_usage(sys.stderr)
