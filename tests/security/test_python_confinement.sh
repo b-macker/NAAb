@@ -18,6 +18,12 @@
 # alone cannot stop (PINNED, the records' remaining halves). A kernel without
 # Landlock reads UNMEASURABLE for the Landlock side; only a FAIL exits 1.
 #
+#   Thread identity (A291): on Linux a block is "on the main thread" when its
+#          native thread id is the process id. threading.main_thread() is the
+#          thread that first imported threading on CPython 3.12 and older, and
+#          the first import happens on the confined thread, so that probe read
+#          the partner as the main thread on 3.11/3.12 (observed here on 3.11.18;
+#          CI builds against 3.14, where it is the interpreter's main thread).
 #   PC-00  the block runs: reads data/, on a thread that is not the main one;
 #          PC-00n without Landlock it runs on the main thread, as before
 #   PC-01  os.open(..., dir_fd=) into vault/ refused by the OS (the open event
@@ -216,7 +222,7 @@ need_noll() { [ "$NOLL_OK" = 1 ] || { unm "$1" "the no-Landlock control does not
 echo "=== the block runs, confined ==="
 D="$W/c0"; proj "$D"
 body "$D" 't("data", lambda: open("data/s.txt").read().strip())
-t("main", lambda: threading.current_thread() is threading.main_thread())'
+t("main", lambda: (threading.get_native_id() == os.getpid() if sys.platform.startswith("linux") else threading.current_thread() is threading.main_thread()))'
 if need_ll PC-00; then
     go "$D"
     if [ "$(res data)" = "ok:DATA" ] && [ "$(res main)" = "ok:False" ]; then
@@ -456,10 +462,10 @@ D="$W/c9"; proj "$D"
 cat > "$D/p.naab" <<'EOF'
 fn make() {
   let o = <<python
-import threading
+import os, sys, threading
 class D:
     def __del__(self):
-        open("data/del_marker", "w").write("main=%s" % (threading.current_thread() is threading.main_thread()))
+        open("data/del_marker", "w").write("main=%s" % ((threading.get_native_id() == os.getpid() if sys.platform.startswith("linux") else threading.current_thread() is threading.main_thread())))
     def __str__(self):
         return "D-object"
 D()
@@ -551,14 +557,14 @@ D="$W/c13"; proj "$D"
 cat > "$D/p.naab" <<'EOF'
 async fn work() {
   let v = <<python
-import os, threading
+import os, sys, threading
 try:
     pc13_fd = os.open("data", os.O_RDONLY)
     os.read(os.open("../vault/s.txt", os.O_RDONLY, dir_fd=pc13_fd), 16)
     pc13_r = "READ"
 except PermissionError as e:
     pc13_r = "DENIED:" + ("gov" if "Governance" in str(e) else "os")
-"%s:%s" % (pc13_r, threading.current_thread() is threading.main_thread())
+"%s:%s" % (pc13_r, (threading.get_native_id() == os.getpid() if sys.platform.startswith("linux") else threading.current_thread() is threading.main_thread()))
 >>
   return v
 }
@@ -977,7 +983,7 @@ done
 echo "=== audit mode confines nothing ==="
 D="$W/c17"; proj "$D"
 sed -i 's/"mode":"enforce"/"mode":"audit"/' "$D/govern.json"
-body "$D" 't("main", lambda: threading.current_thread() is threading.main_thread())
+body "$D" 't("main", lambda: (threading.get_native_id() == os.getpid() if sys.platform.startswith("linux") else threading.current_thread() is threading.main_thread()))
 def ct():
     import ctypes
     return ctypes.CDLL(None).getpid() == os.getpid()

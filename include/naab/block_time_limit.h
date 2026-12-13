@@ -38,6 +38,7 @@ void underBlockTimeLimit(GovernanceEngine* gov, const std::string& language, int
     const long long total_left = gov->polyglotTimeRemainingMs();  // -1: no total configured
     if (total_left == 0) {
         // The run's polyglot time is spent: the block does not run.
+        ScopedRefusalPhase before(RefusalPhase::Before);   // A297
         std::string err = gov->checkPolyglotTimeTotal(language, line);
         if (!err.empty()) throw std::runtime_error(err);
     }
@@ -70,12 +71,15 @@ void underBlockTimeLimit(GovernanceEngine* gov, const std::string& language, int
         } catch (...) {
             timer.reset();
             const bool spent = charge();
+            // These judge a block that ran (A297).
+            ScopedRefusalPhase after(RefusalPhase::After);
             if (ran_past()) gov->checkBlockTimeLimit(language, limit, line);  // HARD: throws
             if (spent) gov->checkPolyglotTimeTotal(language, line);           // HARD: throws
             throw;
         }
     }
     const bool spent = charge();
+    ScopedRefusalPhase after(RefusalPhase::After);   // A297: the block ran
     if (ran_past()) {
         std::string err = gov->checkBlockTimeLimit(language, limit, line);
         if (!err.empty()) throw std::runtime_error(err);

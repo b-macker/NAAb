@@ -25,6 +25,8 @@
 #   GE-08   an intervention in the window makes it undetermined
 #   GE-09   a delivery line whose hash does not recompute is not judged
 #   GE-10   naab-gov efficacy: a report, its UNMEASURABLE readings, causation
+#   GE-11   A208: two overlapping runs, then a third -- each delivery is carried
+#           once (GE-11c: the same runs in sequence)
 #
 # Each subject arm has its control in the same arm or the next (the "c"
 # rows), run through the same harness, so a refusal-everything or a dead stub
@@ -44,6 +46,10 @@
 #   K10 the next run's judge reads lines whose hash does not recompute -> GE-09
 #   K11 naab-gov efficacy exits 0 whatever it found                  -> GE-10c
 #   K12 naab-gov efficacy reads lines whose hash does not recompute  -> GE-10c
+#   K13 readRunHistory judges a delivery the carry already holds (A208) -> GE-11
+#   K14 the carry does not write its judged list                     -> GE-11
+#   K15 the startup change key omits the judged list, so every run
+#       writes a carry and creates .naab_cache    -> test_history_without_telemetry.sh HT-10
 # ============================================================
 set -u
 
@@ -483,6 +489,75 @@ if [ "$rce" = 2 ] && [ "$rck" = 2 ] && grep -q 'UNMEASURABLE' "$TEST_TMP/effk.tx
     pass "GE-10c" "nothing to judge and a key the chain was not sealed with read UNMEASURABLE (exit 2), never a report; a bad option is usage (4)"
 else
     fail "GE-10c" "an unmeasurable file read as a report" "empty=$rce wrong-key=$rck usage=$rcu"
+fi
+
+# ------------------------------------------------------------------
+# GE-11 -- A208: two runs at once judge each delivery once
+# ------------------------------------------------------------------
+# Run A sends, then waits; run B starts and ends while A waits (B judges A's
+# deliveries after the last carry), so B's carry is written first and A's
+# carry merges B's totals. Run C then reads A's carry, whose own region holds
+# the same deliveries. Before A208 was fixed C judged them again: its carried
+# total was twice the deliveries. GE-11c is the same three runs one after
+# another, where nothing is judged twice either way.
+OVL_WAIT='    file.write("a_waiting", "1")
+    let k = 0
+    while k < 600 {
+        if file.exists("go") { k = 600 } else { time.sleep(0.1) }
+        k = k + 1
+    }'
+# The totals the next run starts from are the LAST carry in the file, whichever
+# run wrote it: a run that judges nothing new writes none (its carry would not
+# change), so C carries nothing of its own when A's carry already holds A's
+# deliveries -- and before A208 was fixed C re-judged them and wrote a carry.
+ovl_carried() {  # $1 dir: "<A's agent deliveries> <the last carry's delivered total>"
+    tq "$1/tele.jsonl" 'runs = []
+for e in ev:
+    if e.get("run_id") not in runs: runs.append(e.get("run_id"))
+a = runs[0]
+na = len([e for e in of("GUIDANCE_DELIVERED", run_id=a) if e.get("channel") == "agent"])
+ca = of("HISTORY_CARRY")
+g = ca[-1].get("guidance") if ca else None
+print("%d %d" % (na, sum(t.get("delivered", 0) for t in g) if isinstance(g, list) else -1))'
+}
+d="$TEST_TMP/ge11"; playbook "$d"; mkdir -p "$d/stub"
+if start_stub "$REPEAT_FIXTURE" "$d/stub" >/dev/null 2>&1; then
+    STUB_STARTED=1
+    printf '{"version": "5.0", "mode": "enforce", "security": {"sandbox_level": "elevated"},\n "telemetry": {"enabled": true, "output_file": "tele.jsonl", "tamper_evidence": {"enabled": true}},\n %s\n "agents": {"worker": {"provider": "gemini", "model": "stub-model", "api_base": "http://127.0.0.1:%s", "api_key_env": "FAKE_KEY_EFF", "max_tokens": 200, "max_turns": 60, "system_prompt": "You maintain the billing service and answer questions about invoices."}},\n "guidance": %s}\n' \
+        "$CDD" "$STUB_PORT" "$G_PLAIN" > "$d/govern.json"
+    printf 'use agent\nuse file\nuse time\nmain {\n    let h = agent.create("worker")\n%s\n%s\n    print("RUN_DONE")\n}\n' "$(SENDS 10)" "$OVL_WAIT" > "$d/a.naab"
+    printf 'main {\n    print("RUN_DONE")\n}\n' > "$d/b.naab"
+    ( cd "$d" && timeout 120s "$NAAB" a.naab >"$d/outa.txt" 2>"$d/erra.txt" ) &
+    APID=$!
+    for _ in $(seq 1 600); do [ -f "$d/a_waiting" ] && break; sleep 0.1; done
+    outb="$( (cd "$d" && timeout 60s "$NAAB" b.naab 2>"$d/errb.txt") )"
+    touch "$d/go"; wait "$APID"
+    stop_stub; STUB_STARTED=0
+    outc="$(erun "$d" "$REPEAT_FIXTURE" "$G_PLAIN" "" "")"
+    BJ="$(tq "$d/tele.jsonl" 'r = []
+for e in ev:
+    if e.get("run_id") not in r: r.append(e.get("run_id"))
+hl = [e for e in of("HISTORY_LOADED") if len(r) > 1 and e["run_id"] == r[1]]
+print(hl[-1].get("guidance_judged", "0") if hl else "-")')"
+    OV="$(ovl_carried "$d")"
+    if ! grep -q RUN_DONE "$d/outa.txt" || [[ "$outb" != *RUN_DONE* || "$outc" != *RUN_DONE* ]] || ! [[ "$BJ" =~ ^[1-9] ]]; then
+        skip "GE-11" "the overlap was not set up: A, B or C did not finish, or B judged none of A's deliveries (B judged=$BJ)"
+    elif [ "${OV% *}" -ge 1 ] && [ "${OV#* }" = "${OV% *}" ]; then
+        pass "GE-11" "a run that started while another was writing judged its deliveries, and the next run carried each once (A delivered / C carried = $OV; B judged $BJ)"
+    else
+        fail "GE-11" "a delivery was judged twice across overlapping runs (A delivered / C carried = $OV; B judged $BJ)"
+    fi
+else
+    skip "GE-11" "the stub did not start"
+fi
+d="$TEST_TMP/ge11c"; playbook "$d"
+out1="$(erun "$d" "$REPEAT_FIXTURE" "$G_PLAIN" "" "$(SENDS 10)")"
+out2="$(erun "$d" "$REPEAT_FIXTURE" "$G_PLAIN" "" "")"
+OVC="$(ovl_carried "$d")"
+if [[ "$out1" == *RUN_DONE* && "$out2" == *RUN_DONE* ]] && [ "${OVC% *}" -ge 1 ] && [ "${OVC#* }" = "${OVC% *}" ]; then
+    pass "GE-11c" "control: one run after another, the next run carries each delivery once ($OVC)"
+else
+    fail "GE-11c" "control: sequential runs did not carry each delivery once ($OVC)"
 fi
 
 echo ""

@@ -158,6 +158,9 @@ jobs:
       #     35m16s on d55ddbf8) -- 37m07s + 10m30s is past 40, and #405's
       #     run (769c41e0) timed out at 40 on a runner whose build step was
       #     11% slower than master's that day
+      #   shell suites 45m54s observed  -> 70 (2026-12-13, A206: nine
+      #     successful runs on 2026-12-11/12 took 35.5-45.9 min; 45.9 + 10.5
+      #     is 56.4, past 55, and runner time varies by ~10 min for one tree)
       # The shell bound also has to clear one legitimate SHELL_TEST_TIMEOUT
       # (600s + 30s kill grace) firing inside an otherwise healthy run, or a
       # single hung suite would take the whole step down as a timeout and hide
@@ -177,7 +180,7 @@ jobs:
 
       - name: CLI tests — shell suites
         shell: msys2 {0}
-        timeout-minutes: 55
+        timeout-minutes: 70
         run: NAAB_TEST_PHASE=shell NAAB_TIMING_DIR=test-timing/shell NAAB_SKIP_REPORT=test-timing/skips-windows.tsv bash tools/testtiming/run_timed.sh
 
       - name: Upload test timing

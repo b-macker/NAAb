@@ -677,7 +677,16 @@ void GovernanceEngine::emitRefusalAttestation(
     ev["enforcement_path"] = enforcement_path;
     ev["result"] = "refused";
     ev["binding_status"] = "non-binding";
-    ev["execution_prevented"] = true;
+    // A297: what the refusal stopped. Version 2 records the phase; version 1
+    // (no attestation_version) set execution_prevented on every refusal,
+    // after the action as well as before it. Old records are never rewritten.
+    {
+        const RefusalPhase phase = currentRefusalPhase();
+        ev["attestation_version"] = 2;
+        ev["phase"] = phase == RefusalPhase::Before ? "before"
+                    : phase == RefusalPhase::After  ? "after" : "unknown";
+        ev["execution_prevented"] = (phase == RefusalPhase::Before);
+    }
     ev["file"] = error::ErrorSanitizer::sanitizeFilePaths(checkFile());
     ev["line"] = checkLine();
     // Cap violation message to prevent telemetry bloat
@@ -3081,6 +3090,7 @@ std::string GovernanceEngine::checkOutputBaseline(
         const std::string& language, const std::string& code,
         const interpreter::NaabVal& result, int line,
         const std::vector<std::pair<std::string, interpreter::NaabVal>>& inputs) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::After);  // A297
     if (!isActive() || result.isNull() || !rules().baselines.enabled) return "";
     std::size_t code_hash = std::hash<std::string>{}(code);
     char hash_buf[16];
@@ -3864,6 +3874,7 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
     std::string carry_text;
     std::vector<naab::history::Repair> repairs_out;
     std::vector<naab::guidance::SectionTally> tallies;
+    std::vector<std::string> judged;
     std::map<std::string, naab::history::ShownEntry> shown_out;
     {
         std::lock_guard<std::mutex> lk(history_mutex_);
@@ -3884,6 +3895,9 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
         if (run_history_) tallies = run_history_->tallies;
         if (!history_other_.carry_run.empty())
             naab::guidance::mergeTallies(tallies, history_other_.tallies);
+        // A208: the deliveries those totals hold, so the next run judges none twice.
+        if (run_history_) judged = run_history_->judged;
+        if (!history_other_.carry_run.empty()) naab::history::mergeJudged(judged, history_other_.judged);
         // Bundle 22 PR 3 (items 1 and 2): what refusals of each rule showed,
         // so the next refusal shows only what is new. Each entry ages by one
         // run unless its rule refused in this one; an episode ends when the
@@ -3914,7 +3928,8 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
         carry_text = naab::history::carryEntriesJson(carry) + "|" +
                      naab::history::carryRepairsJson(repairs_out) + "|" +
                      naab::history::carryTalliesJson(tallies) + "|" +
-                     naab::history::carryShownJson(shown_out);
+                     naab::history::carryShownJson(shown_out) + "|" +
+                     naab::history::judgedChangeKey(judged);
     }
 
     auto once = [&](const std::string& k) {
@@ -3967,6 +3982,8 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
                          // and the per-section efficacy totals.
                          {"from_offset", history_from_offset_},
                          {"guidance", nlohmann::json::parse(naab::history::carryTalliesJson(tallies))},
+                         // A208: the deliveries the totals hold (run|delivery id).
+                         {"judged", judged},
                          // Bundle 22 PR 3: what each rule's refusals showed.
                          {"shown", nlohmann::json::parse(naab::history::carryShownJson(shown_out))}};
     const auto [offset, h] = seal(ev);

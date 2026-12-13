@@ -1489,6 +1489,26 @@ bool GovernanceEngine::liveCheckLocation(std::string& file, int& line, std::stri
     return readLiveLocation(file, line, function);
 }
 
+namespace {
+thread_local std::optional<RefusalPhase> t_refusal_phase;
+}
+
+std::optional<RefusalPhase> GovernanceEngine::exchangeRefusalPhase(
+        std::optional<RefusalPhase> next) {
+    std::optional<RefusalPhase> prev = t_refusal_phase;
+    t_refusal_phase = next;
+    return prev;
+}
+
+RefusalPhase GovernanceEngine::currentRefusalPhase() const {
+    if (t_refusal_phase) return *t_refusal_phase;
+    switch (program_stage_.load()) {
+        case 0:  return RefusalPhase::Before;
+        case 2:  return RefusalPhase::After;
+        default: return RefusalPhase::Unknown;
+    }
+}
+
 GovernanceEngine::ThreadCheckContext GovernanceEngine::exchangeThreadCheckContext(
         ThreadCheckContext next) {
     ThreadCheckContext prev = std::move(t_check_ctx);
@@ -2759,6 +2779,13 @@ std::string GovernanceEngine::generateExplanation(
 // Approval Token Verification
 // ============================================================================
 
+void GovernanceEngine::noteRefusedApprovalOnce(const std::string& rule_name,
+                                               const std::string& why) const {
+    if (!approval_refusal_noted_.insert(rule_name).second) return;
+    fprintf(stderr, "[governance] The approval stored for %s %s.\n",
+            rule_name.c_str(), why.c_str());
+}
+
 bool GovernanceEngine::hasValidApproval(const std::string& rule_name,
                                          std::string& approver_id_out) const {
     if (rules().approval.store_path.empty()) return false;
@@ -2817,19 +2844,32 @@ bool GovernanceEngine::hasValidApproval(const std::string& rule_name,
         };
         std::string canonical = lpEncode(token.rule_name) + lpEncode(token.approver_id)
             + lpEncode(token.reason) + std::to_string(token.expiry_timestamp);
-        // Load trusted keys and check if any matching fingerprint verifies
-        auto keys = security::TrustStore::loadKeys();
+        // A grant names its approver, and the approver is the key that
+        // verifies it (A296): a grant with no approver id -- every grant the
+        // CLI issued before the fix -- or one whose signed id is not the
+        // verifying key's fingerprint is refused. The recorded approver is
+        // the verifying key, never the token's own label.
+        if (token.approver_id.empty()) {
+            noteRefusedApprovalOnce(rule_name,
+                "was issued without an approver identity; reissue it");
+            return false;
+        }
+        // Only keys the operator installed for approvals (A298).
+        auto keys = security::TrustStore::loadKeysFor("approval");
         for (const auto& key_fp : rules().approval.approver_keys) {
+            if (key_fp != token.approver_id) continue;
             for (const auto& [fp, pem] : keys) {
                 if (fp == key_fp) {
                     if (security::CryptoUtils::ed25519Verify(canonical, token.signature_b64, pem)) {
-                        approver_id_out = token.approver_id;
+                        approver_id_out = fp;
                         return true;
                     }
                     break;
                 }
             }
         }
+        noteRefusedApprovalOnce(rule_name,
+            "is not signed by the approver key it names, or names a key this project does not accept");
         return false;  // Signature required but didn't verify
     }
 
@@ -2848,6 +2888,7 @@ bool GovernanceEngine::hasValidApproval(const std::string& rule_name,
 
 std::string GovernanceEngine::refuseCodegen(const std::string& setting,
                                             const std::string& message) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     // A88: every codegen rule used to refuse with a plain error the program
     // could catch, recording nothing, and codegen.level was read by nothing.
     clearTrace();
@@ -2856,6 +2897,7 @@ std::string GovernanceEngine::refuseCodegen(const std::string& setting,
 }
 
 std::string GovernanceEngine::refuseAgentCreation(int active, int limit) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     // A168: the same shape at agent.create().
     clearTrace();
     const EnforcementLevel level = rules().exposure_tracking.level;
@@ -2872,6 +2914,7 @@ std::string GovernanceEngine::refuseOutputContract(const std::string& agent,
                                                    const std::string& format,
                                                    const std::string& violation,
                                                    EnforcementLevel level) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::After);  // A297
     // A241: a contract violation was a plain std::runtime_error -- catchable,
     // recorded as no check, with the hook it fired always saying "hard". It
     // is a governance refusal at the contract's own level, like A168's.
@@ -2907,6 +2950,8 @@ EnforcementLevel GovernanceEngine::confinementRefusalLevel() const {
 
 std::string GovernanceEngine::refuseConfinement(const std::string& what,
                                                 const std::string& why) {
+    // A297: a block or child that cannot be confined is refused before it runs.
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);
     // Decision 25: the refusal was a plain std::runtime_error -- catchable at
     // every setting and recorded as no check, so a run whose Python block was
     // never run ended "Governance: PASS" (observed, decision 24's evidence).
@@ -2929,6 +2974,7 @@ std::string GovernanceEngine::refuseConfinement(const std::string& what,
 
 std::string GovernanceEngine::checkLanguageAllowed(
     const std::string& language, int line) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
 
     // `language` is the block's RUNTIME name (naab::lang::runtimeLanguage), so
@@ -3040,6 +3086,7 @@ std::string GovernanceEngine::checkLanguageAllowed(
 }
 
 std::string GovernanceEngine::checkNetworkAllowed() {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
     if (!rules().network_allowed) {
         return enforce("capabilities.network", EnforcementLevel::HARD,
@@ -3516,6 +3563,7 @@ std::string GovernanceEngine::checkFunctionCapability(
     const std::string& required,
     const std::string& example_bad,
     const std::string& example_good) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
 
     // A lease (`naab-lang mcp`) is one more set in the intersection, outermost
     // of all and HARD: it narrows every frame and can never widen one. Checked
@@ -3653,6 +3701,7 @@ std::string GovernanceEngine::checkFunctionCapability(
 }
 
 std::string GovernanceEngine::checkFilesystemAllowed(const std::string& mode) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
     if (rules().filesystem_mode == "none") {
         return enforce("capabilities.filesystem", EnforcementLevel::HARD,
@@ -3757,6 +3806,7 @@ std::string GovernanceEngine::resolvePolicyPath(const std::string& p) const {
 }
 
 std::string GovernanceEngine::checkPathAccess(const std::string& filepath, const std::string& mode) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     return checkPathAccessImpl(filepath, mode, /*decide_only=*/false);
 }
 
@@ -3845,6 +3895,7 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                                                   const std::string& mode,
                                                   bool decide_only,
                                                   bool program_access) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     if (!decide_only) clearTrace();
     // Every refusal below goes through deny(): enforcing callers get enforce()
     // exactly as before; decide_only callers get the short reason instead.
@@ -4206,6 +4257,7 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
 }
 
 std::string GovernanceEngine::checkShellAllowed() {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
     if (!rules().shell_allowed) {
         return enforce("capabilities.shell", EnforcementLevel::HARD,
@@ -4264,6 +4316,7 @@ std::string GovernanceEngine::checkShellAllowed() {
 }
 
 std::string GovernanceEngine::checkEnvVarRead(const std::string& var_name) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
     reloadIfChanged();  // S-3 fix: pick up mid-run config changes before enforcement
     // Master switch: env_vars.read = false blocks all reads
@@ -4362,6 +4415,7 @@ std::string GovernanceEngine::checkEnvVarRead(const std::string& var_name) {
 }
 
 std::string GovernanceEngine::checkEnvVarWrite(const std::string& var_name) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
     reloadIfChanged();  // S-3 fix: pick up mid-run config changes before enforcement
     // Master switch: env_vars.write = false blocks all writes
@@ -4454,6 +4508,7 @@ std::string GovernanceEngine::checkEnvVarWrite(const std::string& var_name) {
 }
 
 std::string GovernanceEngine::checkCallDepth(size_t current_depth, size_t engine_ceiling) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
     const int configured = rules().max_call_depth;
     if (configured <= 0) return "";
@@ -4524,6 +4579,7 @@ std::string GovernanceEngine::checkPolyglotOutput(const std::string& output) {
 
 std::string GovernanceEngine::checkDangerousCall(
     const std::string& language, const std::string& code, int line) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     clearTrace();
 
     if (!rules().restrict_dangerous_calls) return "";
@@ -6973,7 +7029,7 @@ bool GovernanceEngine::signingKeySignedContent(const std::string& content,
     // THIS key).
     const std::string fp = security::CryptoUtils::ed25519Fingerprint(pub_pem);
     bool trusted = false;
-    for (const auto& [store_fp, pem] : security::TrustStore::loadKeys()) {
+    for (const auto& [store_fp, pem] : security::TrustStore::loadKeysFor("policy")) {
         (void)store_fp;
         if (!fp.empty() && security::CryptoUtils::ed25519Fingerprint(pem) == fp) {
             trusted = true;
@@ -7231,6 +7287,12 @@ bool GovernanceEngine::verifySignatureImpl(
             std::string verify_payload = (signed_at > 0)
                 ? content + ":" + std::to_string(signed_at)
                 : content;
+            // Only a key installed for policy verifies a governed file
+            // (A298): a key trusted for approvals only could otherwise sign a
+            // govern.json that grants what its approvals could not.
+            std::string non_policy_signer;
+            std::string non_policy_purposes;
+            size_t policy_keys = 0;
             for (const auto& [fingerprint, pem] : keys) {
                 // Reject keys added after startup (mid-execution injection)
                 if (!s_initial_fingerprints.empty() &&
@@ -7240,17 +7302,38 @@ bool GovernanceEngine::verifySignatureImpl(
                         " — rejecting.\n", fingerprint.c_str());
                     return false;
                 }
+                const auto key_meta = security::TrustStore::loadKeyMetadata(fingerprint);
+                const bool policy_key = security::TrustStore::keyAllows(key_meta, "policy");
+                if (!policy_key) {
+                    if (non_policy_signer.empty() &&
+                        security::CryptoUtils::ed25519Verify(verify_payload, b64_sig, pem)) {
+                        non_policy_signer = fingerprint;
+                        for (const auto& p : key_meta.purposes)
+                            non_policy_purposes += (non_policy_purposes.empty() ? "" : ",") + p;
+                    }
+                    continue;
+                }
+                ++policy_keys;
                 if (security::CryptoUtils::ed25519Verify(verify_payload, b64_sig, pem)) {
                     verified = true;
                     break;
                 }
             }
+            if (!verified && !non_policy_signer.empty()) {
+                sigDiag(
+                    "[governance] INTEGRITY BLOCK: %s is signed by key %s, which is not trusted\n"
+                    "  for policy (its purposes: %s). Sign it with a key the operator trusts\n"
+                    "  for policy.\n",
+                    file_path.c_str(), non_policy_signer.c_str(),
+                    non_policy_purposes.empty() ? "none" : non_policy_purposes.c_str());
+                return false;
+            }
             if (!verified) {
                 sigDiag(
                     "[governance] INTEGRITY BLOCK: %s signature does not match any trusted key.\n"
-                    "  The Ed25519 signature was checked against %zu trusted key(s) — none matched.\n"
+                    "  The Ed25519 signature was checked against %zu key(s) trusted for policy — none matched.\n"
                     "  This file may have been signed with an untrusted key or tampered with.\n",
-                    file_path.c_str(), keys.size());
+                    file_path.c_str(), policy_keys);
                 return false;
             }
 
@@ -10454,6 +10537,8 @@ void GovernanceEngine::checkPipelineSeparation(size_t prev_stage, size_t stage,
 // "{{ }}" because the text never went through fmt), and the VM's test could
 // never be true. Same class as checkPipelineSeparation above.
 void GovernanceEngine::checkMainBlockRequired(bool has_main_block) {
+    // A297: judged before the program does anything.
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);
     if (!rules().require_main_block || has_main_block) return;
     const auto level = rules().main_block_level;
     clearTrace();
@@ -10476,6 +10561,7 @@ void GovernanceEngine::checkMainBlockRequired(bool has_main_block) {
 // that costs nothing — but a CRITICAL suspension is not a spend guard, and a
 // commit is precisely where a proposed transition becomes operationally real.
 std::string GovernanceEngine::checkCriticalSuspension(const std::string& agent_config) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     if (!rules().exposure_tracking.enabled) return "";
     if (rules().circuit_breaker.enabled &&
         governance_level_.load(std::memory_order_relaxed) >= static_cast<int>(GovernanceLevel::CRITICAL)) {
@@ -10493,6 +10579,7 @@ std::string GovernanceEngine::checkCriticalSuspension(const std::string& agent_c
 }
 
 std::string GovernanceEngine::checkAdmission(const std::string& agent_config) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     const auto& cfg = rules().exposure_tracking;
     if (!cfg.enabled) return "";
 
@@ -10625,6 +10712,7 @@ std::string GovernanceEngine::checkAdmission(const std::string& agent_config) {
 GovernanceEngine::OutputAdmissibilityResult
 GovernanceEngine::checkOutputAdmissibility(
     int handle_id, int turn, const std::string& agent_config) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::After);  // A297
 
     OutputAdmissibilityResult result;
     const auto& oac = rules().circuit_breaker.output_admissibility;
@@ -11914,6 +12002,7 @@ GovernanceEngine::CheckpointData GovernanceEngine::getCheckpointData(
 std::string GovernanceEngine::checkPreExecution(
     RuntimeEventType type, const std::string& detail,
     const std::string& file, int line) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     // Cleared on every path that does not consume: a stale true would make the
     // next emitEvent drop a real event.
     t_preexec_consumed = false;
@@ -12193,7 +12282,8 @@ void GovernanceEngine::loadRunHistory() {
                               naab::history::carryRepairsJson(h.repairs) + "|" +
                               (h.outcomes_judged > 0 ? std::string("(judged)")
                                                      : naab::history::carryTalliesJson(h.tallies)) + "|" +
-                              naab::history::carryShownJson(h.shown);
+                              naab::history::carryShownJson(h.shown) + "|" +
+                              naab::history::judgedChangeKey(h.judged);   // A208
     }
     run_history_ = std::make_shared<const naab::history::RunHistory>(std::move(h));
     buildHistoryGuidance();   // PR 4: the `history` guidance source

@@ -41,7 +41,7 @@ echo ""
 # ---------------------------------------------------------------------------
 cat > "$WORK_DIR/govern.json" << 'EOF'
 {
-  "mode": "HARD",
+  "mode": "enforce",
   "code_quality": {
     "no_hallucinated_apis": {
       "enabled": true,

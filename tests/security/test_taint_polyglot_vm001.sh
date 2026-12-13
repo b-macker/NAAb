@@ -21,7 +21,7 @@ echo ""
 # ---------------------------------------------------------------------------
 # Governance config: env.get is a taint source, http.post is a sink
 #
-# This config used to be {"mode":"HARD","taint_sources":[...],"sinks":[...]}:
+# This config used to be {"mode": "enforce","taint_sources":[...],"sinks":[...]}:
 # none of those are keys the engine reads (they are taint_tracking.sources /
 # .sinks, and "HARD" is not a mode), and taint tracking is off by default. The
 # suite passed anyway, because enforce mode upgrades the sandbox to `standard`,

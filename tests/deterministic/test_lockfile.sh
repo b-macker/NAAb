@@ -41,7 +41,7 @@ fi
 cat > "${TMPDIR}/govern.json" << 'EOF'
 {
   "version": "1.0",
-  "mode": "advisory"
+  "mode": "enforce"
 }
 EOF
 

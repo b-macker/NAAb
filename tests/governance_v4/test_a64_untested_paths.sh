@@ -118,7 +118,7 @@ else fail UA-01 "codegen.is_enabled() does not follow the setting" "on: $(grep C
 (
     export NAAB_TRUST_STORE_DIR="$T/u2trust"; mkdir -p "$NAAB_TRUST_STORE_DIR"
     D="$T/u2"; mkdir -p "$D"; K="$T/u2key.pem"
-    "$NAAB" --keygen "$K" >/dev/null 2>&1 && "$NAAB" --trust-key "$K.pub" >/dev/null 2>&1 || { echo "U2SETUP=fail"; exit 0; }
+    "$NAAB" --keygen "$K" >/dev/null 2>&1 && "$NAAB" --trust-key "$K.pub" --purpose policy,approval >/dev/null 2>&1 || { echo "U2SETUP=fail"; exit 0; }
     FP="$("$NAAB" --list-keys 2>&1 | grep -oE '^ +[0-9a-f]{32}' | tr -d ' ' | head -1)"
     [ -n "$FP" ] || { echo "U2SETUP=nofp"; exit 0; }
     printf '{%s,\n "custom_rules": [{"id": "APR", "name": "apr", "pattern": "approval_marker", "languages": ["javascript"], "level": "approval_required", "message": "needs approval"}],\n "approval": {"store_path": ".naab/approvals.json", "approver_keys": ["%s"]}}\n' "$ENF" "$FP" > "$D/govern.json"

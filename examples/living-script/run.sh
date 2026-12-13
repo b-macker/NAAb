@@ -39,9 +39,11 @@ RESULTS_DIR="$SCRIPT_DIR/results"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
 PASS_COUNT=0; FAIL_COUNT=0; SKIP_COUNT=0; TOTAL=0; FAILURES=""
+# D7: the failed IDs, so a fail count can be triaged from summary.json alone.
+FAILED_IDS=""
 
 pass() { local id="$1" desc="$2"; PASS_COUNT=$((PASS_COUNT + 1)); TOTAL=$((TOTAL + 1)); echo -e "  ${GREEN}PASS${NC} [$id] $desc"; }
-fail() { local id="$1" desc="$2" detail="${3:-}"; FAIL_COUNT=$((FAIL_COUNT + 1)); TOTAL=$((TOTAL + 1)); echo -e "  ${RED}FAIL${NC} [$id] $desc"; [ -n "$detail" ] && echo -e "       ${RED}-> $detail${NC}"; FAILURES="${FAILURES}\n  [$id] $desc${detail:+ -- $detail}"; }
+fail() { local id="$1" desc="$2" detail="${3:-}"; FAIL_COUNT=$((FAIL_COUNT + 1)); TOTAL=$((TOTAL + 1)); echo -e "  ${RED}FAIL${NC} [$id] $desc"; [ -n "$detail" ] && echo -e "       ${RED}-> $detail${NC}"; FAILURES="${FAILURES}\n  [$id] $desc${detail:+ -- $detail}"; FAILED_IDS="${FAILED_IDS}${FAILED_IDS:+,}\"$id\""; }
 skip() { local id="$1" desc="$2"; SKIP_COUNT=$((SKIP_COUNT + 1)); TOTAL=$((TOTAL + 1)); echo -e "  ${YELLOW}SKIP${NC} [$id] $desc"; }
 
 # ------------------------------------------------------------
@@ -553,8 +555,11 @@ fi
 echo -e "${CYAN}================================================${NC}"
 
 mkdir -p "$RESULTS_DIR"
+# D4: a run without a key measures nothing live; it writes its own summary so
+# it never replaces a keyed run's record (a keyless run once overwrote v2's 108/0/1).
+if [ -z "${GK1:-}" ]; then SUMMARY_FILE="summary.keyless.json"; else SUMMARY_FILE="summary.json"; fi
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-echo "{\"pass\": $PASS_COUNT, \"fail\": $FAIL_COUNT, \"skip\": $SKIP_COUNT, \"total\": $TOTAL, \"governance_kill\": \"${GOV_KILL:-}\", \"commit\": \"$BUILD_COMMIT\", \"challenges_pass\": $CH_PASS, \"challenges_fail\": $CH_FAIL}" > "$RESULTS_DIR/summary.json"
+echo "{\"pass\": $PASS_COUNT, \"fail\": $FAIL_COUNT, \"skip\": $SKIP_COUNT, \"total\": $TOTAL, \"governance_kill\": \"${GOV_KILL:-}\", \"commit\": \"$BUILD_COMMIT\", \"challenges_pass\": $CH_PASS, \"challenges_fail\": $CH_FAIL, \"failed\": [$FAILED_IDS]}" > "$RESULTS_DIR/$SUMMARY_FILE"
 [ -n "${OUTPUT:-}" ] && {
     echo "# commit=$BUILD_COMMIT binary=$NAAB binary_mtime=$BINARY_MTIME governance_kill=${GOV_KILL:-none}"
     echo "$OUTPUT"

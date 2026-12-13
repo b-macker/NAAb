@@ -1687,6 +1687,19 @@ else
     echo "  test_state_field_screen.sh: not found, skipping"
 fi
 
+MODEVAL_SCRIPT="tests/self-audit/test_mode_values.sh"
+if [ -f "$MODEVAL_SCRIPT" ]; then
+    # No config in the tree writes a level name as its mode (A295 class).
+    if run_shell_test "$MODEVAL_SCRIPT" 2>&1; then
+        echo "  test_mode_values.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_mode_values.sh")
+    fi
+else
+    echo "  test_mode_values.sh: not found, skipping"
+fi
+
 # --- Relative path entries must resolve against the PROJECT, not the cwd ---
 echo ""
 echo "═══════════════════════════════════════════════════════════"
@@ -3588,6 +3601,62 @@ if [ -f "$TWTHEME_SCRIPT" ]; then
     fi
 else
     echo "  test_tree_walker_theme.sh: not found, skipping"
+fi
+
+APPROVALID_SCRIPT="tests/governance_v4/test_approval_identity.sh"
+if [ -f "$APPROVALID_SCRIPT" ]; then
+    # Approvals name the key that signed them, and approval keys are not policy
+    # keys (A296, A298); kill table of 8 mutants in its header.
+    if run_shell_test "$APPROVALID_SCRIPT" 2>&1; then
+        echo "  test_approval_identity.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_approval_identity.sh")
+    fi
+else
+    echo "  test_approval_identity.sh: not found, skipping"
+fi
+
+REFPHASE_SCRIPT="tests/governance_v4/test_refusal_phase.sh"
+if [ -f "$REFPHASE_SCRIPT" ]; then
+    # A refusal record says whether the action was stopped: before, after or
+    # unknown (A297); kill table of 11 mutants in its header.
+    if run_shell_test "$REFPHASE_SCRIPT" 2>&1; then
+        echo "  test_refusal_phase.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_refusal_phase.sh")
+    fi
+else
+    echo "  test_refusal_phase.sh: not found, skipping"
+fi
+
+RESTGOV_SCRIPT="tests/api/test_rest_governance.sh"
+if [ -f "$RESTGOV_SCRIPT" ]; then
+    # POST /api/v1/check under the server's govern.json; a request's own config
+    # is ignored, and a server with none refuses (A234).
+    if run_shell_test "$RESTGOV_SCRIPT" 2>&1; then
+        echo "  test_rest_governance.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_rest_governance.sh")
+    fi
+else
+    echo "  test_rest_governance.sh: not found, skipping"
+fi
+
+CLI_SMOKE_SCRIPT="tests/integration/test_cli.sh"
+if [ -f "$CLI_SMOKE_SCRIPT" ]; then
+    # The CLI's subcommands answer as documented (A234: rewritten; it ran
+    # nowhere and tested a layout that no longer exists).
+    if run_shell_test "$CLI_SMOKE_SCRIPT" 2>&1; then
+        echo "  test_cli.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_cli.sh")
+    fi
+else
+    echo "  test_cli.sh: not found, skipping"
 fi
 
 # VM arithmetic between a float and a non-number is a type error (A215).

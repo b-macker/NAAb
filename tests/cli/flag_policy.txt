@@ -106,6 +106,7 @@
 --package	neutral	init: package project layout; no run-time governance effect
 --pipe	neutral	route io.write to stderr and io.output to stdout; output utility
 --profile	neutral	enable performance profiling; execution utility
+--purpose	governance-admin	what a key --trust-key installs is trusted to sign: policy and/or approval, kept in the trust store (read via findFlagValue)
 --quiet	neutral	suppress non-essential output; output utility
 --reason	governance-admin	justification for an approve/revoke action (approvals store)
 --repl	neutral	start the REPL; refused beside a govern.json in mode enforce or audit, since the REPL loads none (A80)

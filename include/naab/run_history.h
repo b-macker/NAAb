@@ -56,6 +56,16 @@ constexpr size_t kPrivateLogMaxBytes = 1u * 1024 * 1024;
 // rule refused nothing -- the next occurrence then starts afresh.
 constexpr int kShownForgetRuns = 10;
 constexpr size_t kMaxShownRules = 64;
+// A208: the guidance deliveries ("run|delivery id") already folded into a
+// carry's efficacy totals, so a later run does not judge them a second time.
+constexpr size_t kMaxJudgedDeliveries = 2000;
+bool plainJudgedKey(const std::string& key);
+// Appends `add` to `into` (no repeats), keeping the newest kMaxJudgedDeliveries.
+void mergeJudged(std::vector<std::string>& into, const std::vector<std::string>& add);
+// The judged list's part of a carry's change key: the writer and the startup
+// copy it is compared with use this one function, or every run reads "changed"
+// and writes a carry (and creates .naab_cache) when nothing changed.
+std::string judgedChangeKey(const std::vector<std::string>& judged);
 constexpr size_t kMaxShownItems = 32;
 
 // A NAAb function's text as tokens of the run's own lexer: comments and
@@ -158,6 +168,7 @@ struct RunHistory {
     std::vector<Remembered> remembered;
     std::vector<Repair> repairs;
     std::map<std::string, ShownEntry> shown;   // rule -> what its refusals showed
+    std::vector<std::string> judged;   // A208: deliveries folded into `tallies`, oldest first
     std::string carry_run;        // the run that wrote the carry read ("" = none)
     long long bytes_read = 0;
     int window_rows = 0;          // remembered refusals read after the carry

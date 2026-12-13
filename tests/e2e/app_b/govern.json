@@ -1,6 +1,6 @@
 {
     "version": "4.0",
-    "mode": "advisory",
+    "mode": "enforce",
     "description": "E2E App B \u2014 ADVISORY governance (warnings only, no blocking)",
     "languages": {
         "allowed": [

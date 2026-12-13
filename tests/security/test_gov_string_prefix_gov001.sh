@@ -33,7 +33,7 @@ echo ""
 # ---------------------------------------------------------------------------
 cat > "$WORK_DIR/injection/govern.json" << 'EOF'
 {
-  "mode": "HARD",
+  "mode": "enforce",
   "restrictions": {
     "code_injection": {
       "enabled": true,
@@ -173,7 +173,7 @@ echo "[T4] NAAb function body with string containing TODO — must not trigger n
 
 cat > "$WORK_DIR/placeholder/govern.json" << 'EOF'
 {
-  "mode": "HARD",
+  "mode": "enforce",
   "code_quality": {
     "no_placeholders": {
       "enabled": true,
