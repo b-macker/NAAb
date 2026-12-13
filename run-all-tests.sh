@@ -3631,6 +3631,21 @@ else
     echo "  test_refusal_phase.sh: not found, skipping"
 fi
 
+REQSTATUS_SCRIPT="tests/governance_v4/test_requirement_status.sh"
+if [ -f "$REQSTATUS_SCRIPT" ]; then
+    # What each written requirement in a project's instruction files became,
+    # the reader's lists and punctuation, "never use X" blocks, whole-name bans
+    # and short block tags (A301-A306); kill table of 11 mutants in its header.
+    if run_shell_test "$REQSTATUS_SCRIPT" 2>&1; then
+        echo "  test_requirement_status.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_requirement_status.sh")
+    fi
+else
+    echo "  test_requirement_status.sh: not found, skipping"
+fi
+
 RESTGOV_SCRIPT="tests/api/test_rest_governance.sh"
 if [ -f "$RESTGOV_SCRIPT" ]; then
     # POST /api/v1/check under the server's govern.json; a request's own config
