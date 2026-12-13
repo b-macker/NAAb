@@ -2019,6 +2019,8 @@ int main(int argc, char** argv) {
         if (!lint_only && contract_search.empty()) shared_governance.holdEngineLimitNotices(true);
         auto gov_abs_file = std::filesystem::absolute(filename);
         auto gov_script_dir = gov_abs_file.parent_path();
+        // A297: until the program starts, a refusal stopped it before anything ran.
+        shared_governance.markBeforeProgram();
         bool gov_loaded = shared_governance.discoverAndLoad(gov_script_dir.string());
 
         // A govern.json that is FOUND and does not load (a parse error, an empty

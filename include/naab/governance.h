@@ -51,7 +51,7 @@ namespace governance {
 // Each gate and result check marks its own phase (ScopedRefusalPhase); with no
 // mark, the run's stage decides: before the program started, nothing of it
 // had run (BEFORE); after it finished, everything had (AFTER); while it runs,
-// UNKNOWN.
+// or where the entry point never said, UNKNOWN.
 enum class RefusalPhase { Unknown = 0, Before = 1, After = 2 };
 
 enum class EnforcementLevel {
@@ -3964,8 +3964,11 @@ public:
     // swapped by ScopedRefusalPhase; and the phase a refusal made now has.
     static std::optional<RefusalPhase> exchangeRefusalPhase(std::optional<RefusalPhase> next);
     RefusalPhase currentRefusalPhase() const;
-    // The run's stage, for a refusal with no mark: main.cpp calls these
-    // around the program's own execution.
+    // The run's stage, for a refusal with no mark. An engine starts UNKNOWN, so
+    // an entry point that never says where it is (libnaab's Context::eval, the
+    // REPL) never claims prevention; `naab-lang run` declares the phase before
+    // the program, then calls the other two around the program's execution.
+    void markBeforeProgram() { program_stage_.store(0); }
     void markProgramStarted() { program_stage_.store(1); }
     void markProgramFinished() { program_stage_.store(2); }
     // Bundle 20: the function-body subject the checks on this thread judge
@@ -5053,7 +5056,7 @@ private:
     mutable int64_t approval_mtime_ = 0;
     mutable std::mutex approval_mutex_;
     // 0 before the program started, 1 while it runs, 2 after it finished (A297).
-    std::atomic<int> program_stage_{0};
+    std::atomic<int> program_stage_{1};   // A297: unknown until an entry point says
     // Rules whose stored grant was refused and said so on stderr, once a run
     // each (A296). Guarded by approval_mutex_.
     mutable std::set<std::string> approval_refusal_noted_;
