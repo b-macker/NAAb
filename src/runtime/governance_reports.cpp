@@ -3874,6 +3874,7 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
     std::string carry_text;
     std::vector<naab::history::Repair> repairs_out;
     std::vector<naab::guidance::SectionTally> tallies;
+    std::vector<std::string> judged;
     std::map<std::string, naab::history::ShownEntry> shown_out;
     {
         std::lock_guard<std::mutex> lk(history_mutex_);
@@ -3894,6 +3895,9 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
         if (run_history_) tallies = run_history_->tallies;
         if (!history_other_.carry_run.empty())
             naab::guidance::mergeTallies(tallies, history_other_.tallies);
+        // A208: the deliveries those totals hold, so the next run judges none twice.
+        if (run_history_) judged = run_history_->judged;
+        if (!history_other_.carry_run.empty()) naab::history::mergeJudged(judged, history_other_.judged);
         // Bundle 22 PR 3 (items 1 and 2): what refusals of each rule showed,
         // so the next refusal shows only what is new. Each entry ages by one
         // run unless its rule refused in this one; an episode ends when the
@@ -3924,7 +3928,8 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
         carry_text = naab::history::carryEntriesJson(carry) + "|" +
                      naab::history::carryRepairsJson(repairs_out) + "|" +
                      naab::history::carryTalliesJson(tallies) + "|" +
-                     naab::history::carryShownJson(shown_out);
+                     naab::history::carryShownJson(shown_out) + "|" +
+                     std::to_string(judged.size()) + (judged.empty() ? "" : judged.back());
     }
 
     auto once = [&](const std::string& k) {
@@ -3977,6 +3982,8 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
                          // and the per-section efficacy totals.
                          {"from_offset", history_from_offset_},
                          {"guidance", nlohmann::json::parse(naab::history::carryTalliesJson(tallies))},
+                         // A208: the deliveries the totals hold (run|delivery id).
+                         {"judged", judged},
                          // Bundle 22 PR 3: what each rule's refusals showed.
                          {"shown", nlohmann::json::parse(naab::history::carryShownJson(shown_out))}};
     const auto [offset, h] = seal(ev);

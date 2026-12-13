@@ -2216,8 +2216,11 @@ fi
 echo -e "${CYAN}================================================${NC}"
 
 mkdir -p "$RESULTS_DIR"
+# D4: a run without a key measures nothing live; it writes its own summary so
+# it never replaces a keyed run's record (a keyless run once overwrote v2's 108/0/1).
+if [ -z "${GK1:-}" ]; then SUMMARY_FILE="summary.keyless.json"; else SUMMARY_FILE="summary.json"; fi
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-echo "{\"pass\": $PASS_COUNT, \"fail\": $FAIL_COUNT, \"skip\": $SKIP_COUNT, \"total\": $TOTAL, \"governance_kill\": \"${GOV_KILL:-}\", \"commit\": \"$BUILD_COMMIT\", \"challenges_pass\": $CH_PASS, \"challenges_fail\": $CH_FAIL, \"failed\": [$FAILED_IDS]}" > "$RESULTS_DIR/summary.json"
+echo "{\"pass\": $PASS_COUNT, \"fail\": $FAIL_COUNT, \"skip\": $SKIP_COUNT, \"total\": $TOTAL, \"governance_kill\": \"${GOV_KILL:-}\", \"commit\": \"$BUILD_COMMIT\", \"challenges_pass\": $CH_PASS, \"challenges_fail\": $CH_FAIL, \"failed\": [$FAILED_IDS]}" > "$RESULTS_DIR/$SUMMARY_FILE"
 [ -n "${OUTPUT:-}" ] && {
     echo "# commit=$BUILD_COMMIT binary=$NAAB binary_mtime=$BINARY_MTIME governance_kill=${GOV_KILL:-none}"
     echo "$OUTPUT"

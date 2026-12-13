@@ -547,6 +547,15 @@ RunHistory readRunHistory(const std::string& telemetry_path,
                     se.idle = std::max(0, std::min(1000, e["idle"].get<int>()));
                 h.shown[rule] = std::move(se);
             }
+        // A208: the deliveries whose outcomes this carry's totals hold.
+        if (ev.contains("judged") && ev["judged"].is_array()) {
+            std::vector<std::string> keys;
+            for (const auto& k : ev["judged"]) {
+                if (keys.size() >= kMaxJudgedDeliveries) break;
+                if (k.is_string() && plainJudgedKey(k.get<std::string>())) keys.push_back(k.get<std::string>());
+            }
+            mergeJudged(h.judged, keys);
+        }
         h.carry_from_offset = -1;
         if (ev.contains("from_offset") && ev["from_offset"].is_number_integer())
             h.carry_from_offset = ev["from_offset"].get<long long>();
@@ -639,11 +648,40 @@ RunHistory readRunHistory(const std::string& telemetry_path,
         }
     }
     if (!events.empty()) {
-        const auto outcomes = naab::guidance::judge(events);
-        h.outcomes_judged = static_cast<int>(outcomes.size());
-        naab::guidance::addOutcomes(h.tallies, outcomes);
+        // A208: a delivery a carry already holds is not judged again. A run that
+        // starts while another is still writing judges that run's deliveries
+        // after the last carry; the other run's carry then merges those totals,
+        // and its own region (from_offset to its carry) holds the same
+        // deliveries -- judged a second time before this list existed.
+        std::set<std::string> folded(h.judged.begin(), h.judged.end());
+        std::vector<naab::guidance::Outcome> fresh;
+        std::vector<std::string> keys;
+        for (auto& o : naab::guidance::judge(events)) {
+            const std::string k = o.run + "|" + o.id;
+            if (folded.count(k)) continue;
+            if (plainJudgedKey(k)) { folded.insert(k); keys.push_back(k); }
+            fresh.push_back(std::move(o));
+        }
+        h.outcomes_judged = static_cast<int>(fresh.size());
+        naab::guidance::addOutcomes(h.tallies, fresh);
+        mergeJudged(h.judged, keys);
     }
     return h;
+}
+
+bool plainJudgedKey(const std::string& key) {
+    if (key.empty() || key.size() > 160) return false;
+    for (unsigned char c : key)
+        if (!(std::isalnum(c) || c == '|' || c == ':' || c == '_' || c == '-' || c == '.')) return false;
+    return true;
+}
+
+void mergeJudged(std::vector<std::string>& into, const std::vector<std::string>& add) {
+    std::set<std::string> have(into.begin(), into.end());
+    for (const auto& k : add)
+        if (have.insert(k).second) into.push_back(k);
+    if (into.size() > kMaxJudgedDeliveries)
+        into.erase(into.begin(), into.begin() + static_cast<long>(into.size() - kMaxJudgedDeliveries));
 }
 
 naab::guidance::Event efficacyEvent(const std::string& json_text) {
