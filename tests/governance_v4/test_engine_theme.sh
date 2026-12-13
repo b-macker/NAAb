@@ -189,7 +189,8 @@ d=json.load(sys.stdin.buffer)
 rs=d.get('results',[])
 mp=[r for r in rs if r.get('rule','').startswith('contracts.square.must_produce')]
 mc=sorted(set(r.get('rule','') for r in rs if r.get('rule','').startswith('contracts.wrap.')))
-print(mp[0].get('line') if mp else 'NONE', 'file' if mp and mp[0].get('file') else 'nofile', ','.join(mc) or 'NONE')" < "$D/r.json" 2>/dev/null || echo "NOREPORT x x")
+out=' '.join([str(mp[0].get('line')) if mp else 'NONE', 'file' if mp and mp[0].get('file') else 'nofile', ','.join(mc) or 'NONE'])
+sys.stdout.buffer.write((out + chr(10)).encode())" < "$D/r.json" 2>/dev/null || echo "NOREPORT x x")
 if [ "$mp_line" = 9 ] && [ "$mp_file" = file ]; then
     pass EN-05 "a must_produce refusal names the declaration's line (9) and file (A198)"
 else fail EN-05 "the must_produce record does not name the declaration" "line=$mp_line $mp_file rc=$RC"; fi
