@@ -21,6 +21,12 @@
 // restrictions.dangerous_calls, which kept a copy of its own. An entry that
 // itself starts with the exact word `function` names the keyword, and is
 // honoured as written.
+//
+// A name, not a fragment (the owner's decision of 2026-12-13, A306): an entry
+// that starts with a letter, digit or `_` matches only where no letter, digit
+// or `_` comes right before it, so "round(" refuses `round(`, `x.round(` and
+// `math.round(` but not `surround(` (it refused that, observed). An entry that
+// starts with anything else ("|", "$(") matches anywhere, as before.
 #include <string>
 
 #include "naab/language_descriptors.h"
@@ -30,6 +36,9 @@ namespace naab {
 namespace governance {
 
 namespace literal_entry_detail {
+inline bool isNameChar(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
 // The identifier the text starts with ([A-Za-z0-9_$]*), as written.
 inline std::string leadingWord(const std::string& s) {
     size_t n = 0;
@@ -59,12 +68,17 @@ inline bool literalEntryMatches(const std::string& code, const std::string& entr
         escaped += c;
     }
     if (entry.find(' ') != std::string::npos) escaped += "(?:\\s|$)";
-    naab::rx::regex re(escaped, naab::rx::regex::icase);
+    // The entry is group 1; a name-like entry is preceded by the start or a
+    // character that cannot continue a name (A306).
+    const bool name_like = !entry.empty() && literal_entry_detail::isNameChar(entry[0]);
+    const std::string pattern = name_like ? "(?:^|[^A-Za-z0-9_])(" + escaped + ")"
+                                          : "(" + escaped + ")";
+    naab::rx::regex re(pattern, naab::rx::regex::icase);
     const std::string keyword = literal_entry_detail::reservedWordFor(language);
     if (keyword.empty() || literal_entry_detail::leadingWord(entry) == keyword)
         return naab::rx::regex_search(code, re);
     for (naab::rx::sregex_iterator it(code.begin(), code.end(), re), end; it != end; ++it) {
-        if (literal_entry_detail::leadingWord((*it)[0].str()) == keyword) continue;
+        if (literal_entry_detail::leadingWord((*it)[1].str()) == keyword) continue;
         return true;
     }
     return false;

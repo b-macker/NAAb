@@ -368,8 +368,8 @@ static json buildPerLanguage(const std::string& lang, StrictnessPreset s) {
             {"blocked", json::array({"child_process", "fs", "net"})}
         };
         // The switch's own value is its level (true = hard); a separate
-        // "<switch>_level" key is read by nothing (A175(b)).
-        pl["strict_mode"] = true;
+        // "<switch>_level" key is read by nothing (A175(b)). strict_mode is
+        // read by nothing at all (A302), so it is not written.
         pl["no_var"] = true;
     } else if (lang == "shell") {
         pl["timeout"] = strict_plus ? 8 : 10;
@@ -378,13 +378,12 @@ static json buildPerLanguage(const std::string& lang, StrictnessPreset s) {
         // Shell injection is restrictions.shell_injection; a per-language
         // shell_injection key is read by nothing (A175(b)).
         pl["require_set_e"] = strict_plus;
-        pl["no_curl_pipe_sh"] = true;
-        pl["no_wget_pipe_bash"] = true;
+        // no_curl_pipe_sh / no_wget_pipe_bash are read by nothing (A302).
     } else if (lang == "go") {
         pl["timeout"] = 30;
         pl["max_lines"] = strict_plus ? 150 : 200;
         pl["banned_imports"] = json::array({"unsafe", "syscall"});
-        pl["require_package_main"] = true;
+        // require_package_main is read by nothing (A302).
     } else if (lang == "nim") {
         pl["timeout"] = 30;
         pl["max_lines"] = strict_plus ? 150 : 200;
@@ -1435,7 +1434,6 @@ std::string naab::cli::generateGovernJson(const GovernanceInitConfig& config) {
     {
         root["project_context"] = {
             {"enabled", false},
-            {"enforcement_level", "advisory"},
             {"sources", {
                 {"llm", true},
                 {"linters", true},

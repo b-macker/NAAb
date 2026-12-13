@@ -344,11 +344,15 @@ echo ""
 echo "Test 13: Extract category toggling"
 OUT=$(run_test '{"project_context":{"enabled":true,"show_extractions":true,"sources":{"llm":true,"linters":false,"manifests":false},"extract":{"language_preferences":false,"banned_patterns":true,"style_rules":false,"custom_directives":false}}}' "$EDGE/_test.naab")
 
-# With language_preferences=false, should NOT see language extractions
-if echo "$OUT" | grep -q "Language:"; then
-    fail "Extract toggle: Language extractions appeared with language_preferences=false" "Should be filtered"
+# With language_preferences=false, no language directive is applied. Since
+# the requirement-status report (A302) the line is still listed, marked as
+# switched off and not enforced, so a written requirement never vanishes.
+if grep -q "Language:.*\[APPLIED\]" <<<"$OUT"; then
+    fail "Extract toggle: a language directive was applied with language_preferences=false" "Should be switched off"
+elif grep -q "Language:.*SKIPPED: switched off.*NOT ENFORCED" <<<"$OUT"; then
+    pass "Extract toggle: language directives are listed as switched off, not applied"
 else
-    pass "Extract toggle: Language preferences correctly filtered out"
+    fail "Extract toggle: language directives are neither applied nor listed as switched off" "$(grep -m2 'Language:' <<<"$OUT")"
 fi
 
 # But banned patterns should still appear

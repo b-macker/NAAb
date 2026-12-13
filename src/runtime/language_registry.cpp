@@ -3,6 +3,7 @@
 
 #include "naab/language_registry.h"
 #include "naab/sandbox.h"
+#include "naab/language_descriptors.h"
 #include <fmt/core.h>
 #include <stdexcept>
 #include <algorithm>
@@ -29,7 +30,15 @@ void LanguageRegistry::registerExecutor(const std::string& language,
     executors_[language] = std::move(executor);
 }
 
-Executor* LanguageRegistry::getExecutor(const std::string& language) {
+std::string LanguageRegistry::resolveTag(const std::string& tag) const {
+    if (executors_.find(tag) != executors_.end()) return tag;
+    const std::string runtime = naab::lang::runtimeLanguage(tag);
+    if (!runtime.empty() && executors_.find(runtime) != executors_.end()) return runtime;
+    return tag;
+}
+
+Executor* LanguageRegistry::getExecutor(const std::string& tag) {
+    const std::string language = resolveTag(tag);
     auto it = executors_.find(language);
     if (it == executors_.end()) {
         fmt::print("[ERROR] No executor found for language: {}\n", language);
@@ -105,13 +114,13 @@ Executor* LanguageRegistry::getExecutor(const std::string& language) {
 }
 
 std::string LanguageRegistry::runtimeVersion(const std::string& language) const {
-    auto it = executors_.find(language);
+    auto it = executors_.find(resolveTag(language));
     if (it == executors_.end()) return "";
     return it->second->getRuntimeVersion();
 }
 
 bool LanguageRegistry::isSupported(const std::string& language) const {
-    return executors_.find(language) != executors_.end();
+    return executors_.find(resolveTag(language)) != executors_.end();
 }
 
 std::vector<std::string> LanguageRegistry::supportedLanguages() const {
