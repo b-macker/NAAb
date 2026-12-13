@@ -57,6 +57,23 @@ struct ContextExtraction {
     // no_console_log, strict_mode). The files such extractions came from are
     // protected from program writes while project_context is on (A213).
     bool wrote_rule = false;
+
+    // "Never use X" / "don't use X" with nothing after it: block language X
+    // (languages.blocked), not a preference (the owner's decision of
+    // 2026-12-13).
+    bool block_language = false;
+
+    // What the written requirement became in this run, decided from what
+    // applyToRules() wrote and the check that reads it -- never from what the
+    // pattern meant: "enforced" (a check refuses what the line names, as the
+    // line names it), "partial" (a rule was written, but it covers less than
+    // the line: a ban on the name as written, a language a shell block can
+    // still start), "advisory" (a preference or a warning: nothing refuses),
+    // "not_enforced" (recognised, nothing that refuses was written), or
+    // "not_recognised" (a line that reads like a requirement and that no
+    // pattern matched). enforcement_reason says why, in a sentence.
+    std::string enforcement;
+    std::string enforcement_reason;
 };
 
 // ============================================================================
@@ -99,6 +116,12 @@ public:
         const ProjectContextConfig& config);
 
     // Apply extractions to governance rules (supplement, not override)
+    // Sets each extraction's enforcement and enforcement_reason from the
+    // rules a run would hold (applyToRules() calls it last; a dry run calls
+    // it with the rules as loaded).
+    static void classifyEnforcement(const GovernanceRules& rules,
+                                    std::vector<ContextExtraction>& extractions);
+
     void applyToRules(GovernanceRules& rules,
                       std::vector<ContextExtraction>& extractions,
                       EnforcementLevel level);

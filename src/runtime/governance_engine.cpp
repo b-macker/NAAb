@@ -1057,6 +1057,7 @@ bool GovernanceEngine::loadFoundConfig(const std::string& config_path,
                         for (auto& ext : extractions) {
                             if (ext.status.empty()) ext.status = "dry_run";
                         }
+                        ProjectContextLoader::classifyEnforcement(rules(), extractions);
                     }
 
                     if (rules().project_context.show_extractions) {

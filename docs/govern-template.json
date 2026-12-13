@@ -38,23 +38,18 @@
           "mode": "blocklist",
           "blocked": ["child_process", "fs", "net"]
         },
-        "strict_mode": true,
-        "no_var": true,
-        "no_console_log": false
+        "no_var": true
       },
       "shell": {
         "timeout": 10,
         "max_lines": 50,
         "banned_commands": ["rm -rf /", "mkfs", "dd if=/dev/zero"],
-        "require_set_e": false,
-        "no_curl_pipe_sh": true,
-        "no_wget_pipe_bash": true
+        "require_set_e": false
       },
       "go": {
         "timeout": 30,
         "max_lines": 200,
-        "banned_imports": ["unsafe", "syscall"],
-        "require_package_main": true
+        "banned_imports": ["unsafe", "syscall"]
       },
       "nim": {
         "timeout": 30,
@@ -1452,7 +1447,6 @@
   "_comment_project_context": "Project Context Awareness — supplement governance with rules from project files",
   "project_context": {
     "enabled": false,
-    "enforcement_level": "advisory",
     "priority_source": "",
     "sources": {
       "llm": true,

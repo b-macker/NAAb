@@ -84,6 +84,15 @@ public:
     // Check if a language is supported
     bool isSupported(const std::string& language) const;
 
+    // The executor a block tag names (A301): the tag itself when an executor
+    // is registered under it (`sh`, `node` and `cs` have their own), else the
+    // runtime the language table names it as an alias of (`py` -> python,
+    // `js` -> javascript, `rb` -> ruby, `cxx` -> cpp), else the tag unchanged.
+    // Each engine resolves a block's tag with this where it first reads it, so
+    // every later step sees the name an executor is registered under; the
+    // governance checks already judge an alias as its language.
+    std::string resolveTag(const std::string& tag) const;
+
     // The version string the executor that would run `language` reports
     // ("" when it reports none, or no executor is registered). Hands out no
     // executor, so it needs no capability gate -- runtime pins ask this.

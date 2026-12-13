@@ -180,14 +180,21 @@ else
     fail NE-00 "no warning expected" "rc=$RC: $(grep "$WARN_RE" <<<"$OUT" | head -2 | tr '\n' ' ')"
 fi
 
+# A WARNED key as a config sets it and as the warning names it (A302): a
+# per-language key's <lang_name> is javascript, and a switch listed by its
+# ".enabled" leaf is set {"enabled": true} and named as the switch itself.
+cfg_key()  { local k="${1//<lang_name>/javascript}"; printf '%s' "$k"; }
+cfg_val()  { case "$1" in *.enabled) printf 'true' ;; *) printf '1' ;; esac; }
+warn_key() { local k; k="$(cfg_key "$1")"; printf '%s' "${k%.enabled}"; }
+
 # --- NE-01: each, alone ---------------------------------------------------
 bad=""; n=0
 while read -r k; do
     [ -z "$k" ] && continue
-    n=$((n+1)); d="$TEST_TMP/ne01_$n"; mk "$d" "$(json_with "$k" 1)"
+    n=$((n+1)); d="$TEST_TMP/ne01_$n"; mk "$d" "$(json_with "$(cfg_key "$k")" "$(cfg_val "$k")")"
     run "$d" "$HELLO"
-    names="$(warned_names)"
-    if [ "$names" != "$k" ] || [ "$(grep -c "\"$k\" $WARN_RE" <<<"$OUT")" != 1 ] || ! grep -q HELLO_OK <<<"$OUT"; then
+    names="$(warned_names)"; wk="$(warn_key "$k")"
+    if [ "$names" != "$wk" ] || [ "$(grep -c "\"$wk\" $WARN_RE" <<<"$OUT")" != 1 ] || ! grep -q HELLO_OK <<<"$OUT"; then
         bad="$bad $k[rc=$RC named=$(tr '\n' ',' <<<"$names")]"
     fi
 done <<<"$WARNED"
@@ -202,11 +209,11 @@ while read -r k; do
 import json, sys
 o = json.loads(sys.argv[1]); cur = o; parts = sys.argv[2].split(".")
 for p in parts[:-1]: cur = cur.setdefault(p, {})
-cur[parts[-1]] = 1
-print(json.dumps(o))' "$all" "$k")"
+cur[parts[-1]] = json.loads(sys.argv[3])
+print(json.dumps(o))' "$all" "$(cfg_key "$k")" "$(cfg_val "$k")")"
 done <<<"$WARNED"
 d="$TEST_TMP/ne02"; mk "$d" "$all"; run "$d" "$HELLO"
-got="$(warned_names)"; want="$(sort -u <<<"$WARNED")"
+got="$(warned_names)"; want="$(while read -r k; do [ -n "$k" ] && warn_key "$k" && echo; done <<<"$WARNED" | sort -u)"
 if [ "$got" = "$want" ]; then pass NE-02 "all $NW at once: the warned names are exactly the baseline's WARNED group"
 else fail NE-02 "warned names differ from the WARNED group" "$(diff <(echo "$want") <(echo "$got") | tr '\n' ' ' | cut -c1-300)"; fi
 
@@ -240,12 +247,16 @@ import json, sys
 j = json.load(open(sys.argv[1], encoding="utf-8"))
 keys = """$WARNED
 $MOVED""".split()
+def found(o, parts):
+    # <lang_name> stands for any language; a switch listed by its ".enabled"
+    # leaf is found in either spelling (A302).
+    if not parts: return True
+    if not isinstance(o, dict): return parts == ["enabled"]
+    p = parts[0]
+    if p == "<lang_name>": return any(found(v, parts[1:]) for v in o.values())
+    return p in o and found(o[p], parts[1:])
 for k in keys:
-    o = j; ok = True
-    for p in k.split("."):
-        if isinstance(o, dict) and p in o: o = o[p]
-        else: ok = False; break
-    if ok: print(k)
+    if found(j, k.split(".")): print(k)
 PY
 )"
     [ -n "$hits" ] && bad="$bad $preset[$(tr '\n' ',' <<<"$hits")]"

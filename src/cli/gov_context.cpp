@@ -224,6 +224,9 @@ json projectContext(Ctx& c, const std::string& start_dir,
             GovernanceEngine pre;
             GovernanceRules copy = pre.loadFromFile(c.config_path.string()) ? pre.getRules() : r;
             loader.applyToRules(copy, ex, level);
+        } else {
+            for (auto& x : ex) if (x.status.empty()) x.status = "dry_run";
+            naab::governance::ProjectContextLoader::classifyEnforcement(r, ex);
         }
     } catch (const std::exception&) {
         pc["unmeasurable"] = "the project's files could not be read";
@@ -239,8 +242,13 @@ json projectContext(Ctx& c, const std::string& start_dir,
         it["maps_to"] = plain(x.mapped_rule);
         it["status"] = plain(x.status);
         it["wrote_rule"] = x.wrote_rule;
+        // What the written requirement became: enforced / partial / advisory /
+        // not_enforced / not_recognised, and why.
+        if (!x.enforcement.empty()) it["enforcement"] = plain(x.enforcement);
+        if (!x.enforcement_reason.empty()) it["enforcement_reason"] = plain(x.enforcement_reason, 160);
         // A ban's directive names what it bans: a detection pattern, not shown.
-        if (x.category != "banned") it["directive"] = plain(x.directive);
+        // A line no pattern matched names nothing NAAb matches, so its text is.
+        if (x.category != "banned") it["directive"] = plain(x.directive, 160);
         if (!x.language.empty()) it["language"] = plain(x.language);
         items.push_back(it);
     }
@@ -478,8 +486,18 @@ void printReport(const json& out) {
         for (const auto& x : pc["extractions"]) {
             std::cout << "  " << x["source"].get<std::string>();
             if (x.contains("line")) std::cout << ":" << x["line"].get<int>();
-            std::cout << "  " << x["category"].get<std::string>() << " -> " << x["maps_to"].get<std::string>()
-                      << "  [" << x["status"].get<std::string>() << "]";
+            if (x["category"].get<std::string>() == "requirement")
+                std::cout << "  requirement -> no rule  [not recognised]";
+            else
+                std::cout << "  " << x["category"].get<std::string>() << " -> " << x["maps_to"].get<std::string>()
+                          << "  [" << x["status"].get<std::string>() << "]";
+            if (x.contains("enforcement") && x["category"].get<std::string>() != "requirement") {
+                std::string v = x["enforcement"].get<std::string>();
+                for (auto& ch : v) if (ch == '_') ch = ' ';
+                std::cout << "  = " << v;
+                if (x.contains("enforcement_reason"))
+                    std::cout << " (" << x["enforcement_reason"].get<std::string>() << ")";
+            }
             if (x["wrote_rule"].get<bool>()) std::cout << "  (wrote a rule; the file is read-only to the program)";
             if (x.contains("directive")) std::cout << "\n      " << x["directive"].get<std::string>();
             std::cout << "\n";

@@ -134,7 +134,8 @@ std::string Interpreter::injectDeclarationsAfterHeaders(
 }
 
 void Interpreter::visit(ast::InlineCodeExpr& node) {
-    std::string language = node.getLanguage();
+    // A301: resolved as the VM resolves it (LanguageRegistry::resolveTag()).
+    std::string language = runtime::LanguageRegistry::instance().resolveTag(node.getLanguage());
     std::string raw_code = node.getCode();
 
     const auto& bound_vars = node.getBoundVariables();  // Phase 2.2

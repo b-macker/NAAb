@@ -3215,7 +3215,11 @@ interpreter::NaabVal VM::run() {
                 if (lang_it == info.end() || code_it == info.end()) {
                     runtimeError("Internal error: malformed polyglot block info");
                 }
-                std::string language = lang_it->second.toString();
+                // A301: a short tag with no executor of its own (`py`, `js`)
+                // becomes the name its executor is registered under, so every
+                // step below -- bound variables, result handling -- sees it.
+                std::string language = runtime::LanguageRegistry::instance().resolveTag(
+                    lang_it->second.toString());
                 std::string raw_code = code_it->second.toString();
                 std::string return_type;
                 auto rt_it = info.find("return_type");
@@ -3674,7 +3678,8 @@ interpreter::NaabVal VM::run() {
                 uint32_t name_idx = (arg >> 12) & 0xFFF;
                 uint32_t lang_idx = arg & 0xFFF;
                 const std::string& name = READ_CONSTANT_STRING(name_idx);
-                const std::string& language = READ_CONSTANT_STRING(lang_idx);
+                const std::string language = runtime::LanguageRegistry::instance().resolveTag(
+                    READ_CONSTANT_STRING(lang_idx));
 
                 if (named_runtimes_.count(name)) {
                     runtimeError("Runtime error: Runtime '%s' already exists.\n\n"

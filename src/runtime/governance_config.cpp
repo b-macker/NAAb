@@ -1261,7 +1261,7 @@ static void checkRestrictionTypes(const nlohmann::json& j) {
 // as `false` or `0` asked for nothing). The record, with the reason for each
 // key and the quiet group, is tests/governance_v4/template_retired_keys.txt;
 // test_no_effect_settings.sh compares the two by behaviour.
-enum class NoEffectAsk { Present, True, False, Positive, NonEmpty };
+enum class NoEffectAsk { Present, True, False, Positive, NonEmpty, Enables };
 struct NoEffectSetting {
     const char* path;  // dotted path; "*" = any key of an object, "[]" = any array element
     const char* hint;  // the working setting to use, or "" when there is none
@@ -1273,6 +1273,9 @@ static constexpr NoEffectAsk kAskFalse = NoEffectAsk::False;
 static constexpr NoEffectAsk kAskPositive = NoEffectAsk::Positive;
 static constexpr NoEffectAsk kAskNonEmpty = NoEffectAsk::NonEmpty;
 static constexpr NoEffectAsk kAskPresent = NoEffectAsk::Present;
+// A switch parseEnforcementLevel() reads as on: true, a level name, or an
+// object whose "enabled" is true or absent.
+static constexpr NoEffectAsk kAskEnables = NoEffectAsk::Enables;
 static constexpr const char* kAuditNoRunRecord =
     " The audit trail records no run start or end; the telemetry file records RunStart and RunEnd.";
 static constexpr const char* kHallucinatedCustom =
@@ -1287,6 +1290,17 @@ static constexpr const char* kNoPiiKind = " No check detects this kind of PII.";
 static constexpr const char* kSignTheConfig =
     " A signed govern.json is verified at every load.";
 static const NoEffectSetting kNoEffectSettings[] = {
+    // A302 (2026-12-13, the step-3 rule applied): per-language switches
+    // parsed and read by no check (verified: each at hard, a block it names
+    // runs), and project_context's level, which applyToRules() never read.
+    {"languages.per_language.*.no_console_log", kUseCustomRules, kAskEnables, true},
+    {"languages.per_language.*.strict_mode", kUseCustomRules, kAskEnables, true},
+    {"languages.per_language.*.no_curl_pipe_sh", kUseCustomRules, kAskEnables, true},
+    {"languages.per_language.*.no_wget_pipe_bash", kUseCustomRules, kAskEnables, true},
+    {"languages.per_language.*.require_package_main", "", kAskPresent, true},
+    {"project_context.enforcement_level",
+     " A rule the project's files add refuses at the level of the check that reads it.",
+     kAskPresent, true},
     // A30 (decided 2026-12-12 under the step-3 rule): parsed and read by no
     // check. checkHallucinatedApis() uses built-in tables plus custom_patterns;
     // checkHardcodedUrls/Ips use a fixed pattern.
@@ -1428,6 +1442,14 @@ static bool noEffectValueAsks(const nlohmann::json& v, NoEffectAsk ask) {
         case NoEffectAsk::Positive: return v.is_number() && v.get<double>() > 0;
         case NoEffectAsk::NonEmpty:
             return (v.is_array() || v.is_string() || v.is_object()) && !v.empty();
+        case NoEffectAsk::Enables:
+            if (v.is_boolean()) return v.get<bool>();
+            if (v.is_string()) return !v.get<std::string>().empty();
+            if (v.is_object()) {
+                auto e = v.find("enabled");
+                return e == v.end() || (e->is_boolean() && e->get<bool>());
+            }
+            return false;
     }
     return false;
 }

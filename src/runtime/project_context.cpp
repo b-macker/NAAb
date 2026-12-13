@@ -359,6 +359,99 @@ std::vector<ContextExtraction> ProjectContextLoader::parseMarkdownFile(
     return results;
 }
 
+// ---- Lists of names after "never use" / "never call" / "never import" ----
+//
+// "Never call round() or abs() in Python." kept only round (observed): the
+// pattern read one name and stopped. And "Never use ruby." read `ruby.` as a
+// name, so a ban on the text `ruby.` refused an unrelated `ruby.upper()`
+// (observed). parseNameList() reads every item of a list -- separated by ",",
+// "/", "or", "and", "nor" -- and a name never ends in a dot: dots join two
+// parts of a name (`os.system`), and one that ends the sentence is the
+// sentence's. `c++` and `c#` are names too (language names).
+namespace {
+struct ListedName {
+    std::string name;   // as written, without "()"
+    bool call = false;  // written with "()"
+};
+bool nameStart(char c) { return std::isalpha(static_cast<unsigned char>(c)) || c == '_'; }
+bool nameChar(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+// One name at `pos`, or "" (pos unchanged).
+std::string readListedName(const std::string& s, size_t& pos, bool& call) {
+    size_t p = pos;
+    if (p >= s.size() || !nameStart(s[p])) return "";
+    std::string out;
+    while (true) {
+        size_t b = p;
+        while (p < s.size() && nameChar(s[p])) ++p;
+        out += s.substr(b, p - b);
+        if (p + 1 < s.size() && s[p] == '+' && s[p + 1] == '+') { out += "++"; p += 2; }
+        else if (p < s.size() && s[p] == '#') { out += "#"; ++p; }
+        if (p + 1 < s.size() && s[p] == '.' && nameStart(s[p + 1])) { out += '.'; ++p; continue; }
+        break;
+    }
+    call = false;
+    if (p + 1 < s.size() && s[p] == '(' && s[p + 1] == ')') { call = true; p += 2; }
+    pos = p;
+    return out;
+}
+void skipSpaces(const std::string& s, size_t& p) {
+    while (p < s.size() && (s[p] == ' ' || s[p] == '\t')) ++p;
+}
+bool eatWord(const std::string& lower, size_t& p, const char* w) {
+    const size_t n = std::strlen(w);
+    if (lower.compare(p, n, w) != 0) return false;
+    if (p + n < lower.size() && nameChar(lower[p + n])) return false;
+    p += n;
+    return true;
+}
+// Items from `pos`; `end` is where the list stopped.
+std::vector<ListedName> parseNameList(const std::string& s, size_t pos, size_t& end) {
+    std::string lower(s);
+    for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    std::vector<ListedName> out;
+    size_t p = pos;
+    skipSpaces(s, p);
+    ListedName first;
+    first.name = readListedName(s, p, first.call);
+    if (first.name.empty()) { end = pos; return out; }
+    out.push_back(first);
+    end = p;
+    while (true) {
+        size_t q = end;
+        skipSpaces(s, q);
+        bool sep = false;
+        if (q < s.size() && (s[q] == ',' || s[q] == '/')) { ++q; sep = true; skipSpaces(s, q); }
+        if (eatWord(lower, q, "or") || eatWord(lower, q, "and") || eatWord(lower, q, "nor")) {
+            sep = true; skipSpaces(s, q);
+        }
+        if (!sep) break;
+        ListedName item;
+        size_t r = q;
+        item.name = readListedName(s, r, item.call);
+        if (item.name.empty()) break;
+        out.push_back(item);
+        end = r;
+    }
+    return out;
+}
+// True when text other than closing punctuation follows the list, before the
+// sentence ends: "Never use ruby for scripts" is qualified, "Never use ruby."
+// and "Never use ruby; use python." are not.
+// Words that usually mark a written requirement (screened). Matched on the
+// lower-cased line as whole words.
+bool looksLikeRequirement(const std::string& lower) {
+    static const naab::rx::regex re(
+        R"((^|[^a-z])(never|must|mustn'?t|shall|always|don'?t|do not|avoid|required|forbidden|prohibited|only use|only allow|not allowed|not permitted)([^a-z]|$))");
+    return naab::rx::regex_search(lower, re);
+}
+bool qualifiedAfter(const std::string& s, size_t end) {
+    size_t p = end;
+    skipSpaces(s, p);
+    if (p >= s.size()) return false;
+    return std::string(".;:!").find(s[p]) == std::string::npos;
+}
+}  // namespace
+
 void ProjectContextLoader::extractFromLine(
     const std::string& raw_line, int line_num,
     const std::string& source_file, const std::string& source_path,
@@ -379,6 +472,7 @@ void ProjectContextLoader::extractFromLine(
         section.substr(0, 5) == "setup") {
         return;
     }
+    const size_t before = out.size();
 
     // ---- Language Preference Patterns ----
 
@@ -481,53 +575,84 @@ void ProjectContextLoader::extractFromLine(
         }
     }
 
-    // "never use <lang>" / "avoid <lang>" / "don't use <lang>"
+    // "never use <lang>" / "don't use <lang>" / "avoid <lang>", and
+    // "never use <func>()" / "don't call <func>" -- every item of a list
+    // (parseNameList()), and every such phrase on the line.
+    //
+    // A language: "never use X" and "don't/do not use X", with nothing after
+    // the list but the end of the sentence, BLOCK the language (the owner's
+    // decision of 2026-12-13: it used to change a preference score only, and
+    // was labelled APPLIED while Ruby still ran -- observed). "avoid X", and a
+    // qualified sentence ("never use X for scripts"), stay a preference.
+    // Anything else named is banned as before (A212: a ban whose language
+    // NAAb cannot infer is added to every language).
     {
-        naab::rx::regex re(R"((?:never|don'?t|do\s+not|avoid)\s+use\s+(\w+))", naab::rx::regex::icase);
-        naab::rx::smatch m;
-        if (naab::rx::regex_search(line, m, re)) {
-            std::string lang = normalizeLanguage(m[1].str());
-            if (!lang.empty() && LANG_ALIASES.count(lang)) {
+        static const naab::rx::regex re(R"((never|don'?t|do\s+not|avoid)\s+(use|using|call|calling)\s+)", naab::rx::regex::icase);
+        auto begin = naab::rx::sregex_iterator(line.begin(), line.end(), re);
+        for (auto it = begin; it != naab::rx::sregex_iterator(); ++it) {
+            const std::string verb = [&] {
+                std::string v = (*it)[1].str();
+                for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                return v;
+            }();
+            std::string verb_form = (*it)[2].str();
+            for (auto& c : verb_form) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            const bool is_use = verb_form == "use" || verb_form == "using";
+            // "using"/"calling" are read for languages ("avoid using ruby")
+            // and for names written as a call only: measured (A308), "AVOID
+            // using predicates" would otherwise ban the word `predicates`.
+            const bool gerund = verb_form == "using" || verb_form == "calling";
+            const size_t list_at = static_cast<size_t>((*it).position(0) + (*it).length(0));
+            size_t list_end = list_at;
+            const auto items = parseNameList(line, list_at, list_end);
+            const bool qualified = qualifiedAfter(line, list_end);
+            const bool forbids = verb != "avoid";
+            // A list the sentence runs on past ("never use borrowed, virtual or
+            // made-up identities") is usually prose: its later items are read
+            // only when written as a call ("round() or abs() in Python").
+            // Measured on 140 published instruction files (A308): reading every
+            // item of such a list banned ordinary words. The first item is read
+            // as it always was.
+            for (size_t n = 0; n < items.size(); ++n) {
+                const auto& item = items[n];
+                if (n > 0 && qualified && !item.call) break;
+                std::string lower_name = item.name;
+                for (auto& c : lower_name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                const std::string lang = item.call ? std::string() : normalizeLanguage(item.name);
+                if (!lang.empty() && LANG_ALIASES.count(lower_name)) {
+                    ContextExtraction ext;
+                    ext.layer = ContextLayer::LLM;
+                    ext.source_file = source_file;
+                    ext.source_path = source_path;
+                    ext.line_number = line_num;
+                    ext.category = "language";
+                    ext.original_line = raw_line;
+                    ext.confidence = 80;
+                    ext.language = lang;
+                    if (forbids && is_use && !qualified) {
+                        ext.id = generateRuleId(ContextLayer::LLM, source_file, "lang", "block-" + lang);
+                        ext.directive = fmt::format("block {}", lang);
+                        ext.mapped_rule = "languages.blocked";
+                        ext.block_language = true;
+                    } else {
+                        ext.id = generateRuleId(ContextLayer::LLM, source_file, "lang", "avoid-" + lang);
+                        ext.directive = fmt::format("avoid {}", lang);
+                        ext.mapped_rule = "language preference";
+                        ext.score_boost = -10;
+                    }
+                    out.push_back(ext);
+                    continue;
+                }
+                if (gerund && !item.call) continue;
+                std::string inferred_lang = inferLanguageFromFunction(item.name);
                 ContextExtraction ext;
-                ext.id = generateRuleId(ContextLayer::LLM, source_file, "lang", "avoid-" + lang);
-                ext.layer = ContextLayer::LLM;
-                ext.source_file = source_file;
-                ext.source_path = source_path;
-                ext.line_number = line_num;
-                ext.category = "language";
-                ext.directive = fmt::format("avoid {}", lang);
-                ext.mapped_rule = "languages.blocked (advisory)";
-                ext.original_line = raw_line;
-                ext.confidence = 80;
-                ext.language = lang;
-                ext.score_boost = -10;
-                out.push_back(ext);
-            }
-        }
-    }
-
-    // ---- Banned Pattern Patterns ----
-
-    // "never use <func>()" / "don't use <func>" / "avoid <func>"
-    {
-        naab::rx::regex re(R"((?:never|don'?t|do\s+not|avoid)\s+(?:use|call)\s+([\w.]+)\s*\(?)", naab::rx::regex::icase);
-        naab::rx::smatch m;
-        if (naab::rx::regex_search(line, m, re)) {
-            std::string func = m[1].str();
-            // Don't re-match language avoidance patterns
-            std::string func_lower = func;
-            std::transform(func_lower.begin(), func_lower.end(), func_lower.begin(),
-                          [](unsigned char c) { return std::tolower(c); });
-            if (LANG_ALIASES.find(func_lower) == LANG_ALIASES.end()) {
-                std::string inferred_lang = inferLanguageFromFunction(func);
-                ContextExtraction ext;
-                ext.id = generateRuleId(ContextLayer::LLM, source_file, "ban", func_lower);
+                ext.id = generateRuleId(ContextLayer::LLM, source_file, "ban", lower_name);
                 ext.layer = ContextLayer::LLM;
                 ext.source_file = source_file;
                 ext.source_path = source_path;
                 ext.line_number = line_num;
                 ext.category = "banned";
-                ext.directive = fmt::format("ban {}", func);
+                ext.directive = fmt::format("ban {}", item.name);
                 ext.mapped_rule = inferred_lang.empty()
                     ? "*.banned_functions"
                     : fmt::format("{}.banned_functions", inferred_lang);
@@ -539,12 +664,58 @@ void ProjectContextLoader::extractFromLine(
         }
     }
 
+    // "Avoid ruby" (no verb): a language named this way is a preference, as
+    // "avoid using ruby" is. Nothing else named after a bare "avoid" is
+    // banned -- "Avoid commit secrets" names no function.
+    {
+        static const naab::rx::regex re(R"((^|[^A-Za-z])avoid\s+)", naab::rx::regex::icase);
+        for (auto it = naab::rx::sregex_iterator(line.begin(), line.end(), re);
+             it != naab::rx::sregex_iterator(); ++it) {
+            const size_t at = static_cast<size_t>((*it).position(0) + (*it).length(0));
+            std::string next = lower.substr(at, 8);
+            if (next.rfind("use ", 0) == 0 || next.rfind("using ", 0) == 0 ||
+                next.rfind("call ", 0) == 0 || next.rfind("calling ", 0) == 0) continue;
+            size_t list_end = at;
+            for (const auto& item : parseNameList(line, at, list_end)) {
+                std::string lower_name = item.name;
+                for (auto& c : lower_name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (item.call || !LANG_ALIASES.count(lower_name)) continue;
+                const std::string lang = normalizeLanguage(item.name);
+                ContextExtraction ext;
+                ext.id = generateRuleId(ContextLayer::LLM, source_file, "lang", "avoid-" + lang);
+                ext.layer = ContextLayer::LLM;
+                ext.source_file = source_file;
+                ext.source_path = source_path;
+                ext.line_number = line_num;
+                ext.category = "language";
+                ext.directive = fmt::format("avoid {}", lang);
+                ext.mapped_rule = "language preference";
+                ext.original_line = raw_line;
+                ext.confidence = 80;
+                ext.language = lang;
+                ext.score_boost = -10;
+                out.push_back(ext);
+            }
+        }
+    }
+
+    // ---- Banned Pattern Patterns ----
+
     // "no <module>" / "ban <module>" / "forbid <module>"
     {
-        naab::rx::regex re(R"((?:no|ban|forbid|prohibit)\s+([\w.]+))", naab::rx::regex::icase);
+        naab::rx::regex re(R"((?:no|ban|forbid|prohibit)\s+)", naab::rx::regex::icase);
         naab::rx::smatch m;
+        // The name is read by readListedName(), so a dot that ends the
+        // sentence is not part of it: "No cron." used to be the dotted name
+        // `cron.` and banned as an import (A304, measured: A308).
+        bool call_unused = false;
+        size_t name_at = 0;
+        std::string mod;
         if (naab::rx::regex_search(line, m, re)) {
-            std::string mod = m[1].str();
+            name_at = static_cast<size_t>(m.position(0) + m.length(0));
+            mod = readListedName(line, name_at, call_unused);
+        }
+        if (!mod.empty()) {
             std::string mod_lower = mod;
             std::transform(mod_lower.begin(), mod_lower.end(), mod_lower.begin(),
                           [](unsigned char c) { return std::tolower(c); });
@@ -571,31 +742,36 @@ void ProjectContextLoader::extractFromLine(
         }
     }
 
-    // "never import <module>"
+    // "never import <module>" -- every item of a list ("never import os,
+    // sys or pickle"), and every such phrase on the line.
     {
-        naab::rx::regex re(R"((?:never|don'?t|do\s+not)\s+import\s+([\w.]+))", naab::rx::regex::icase);
-        naab::rx::smatch m;
-        if (naab::rx::regex_search(line, m, re)) {
-            std::string mod = m[1].str();
-            std::string mod_lower = mod;
-            std::transform(mod_lower.begin(), mod_lower.end(), mod_lower.begin(),
-                          [](unsigned char c) { return std::tolower(c); });
-            std::string inferred_lang = inferLanguageFromFunction(mod);
-            ContextExtraction ext;
-            ext.id = generateRuleId(ContextLayer::LLM, source_file, "ban", "import-" + mod_lower);
-            ext.layer = ContextLayer::LLM;
-            ext.source_file = source_file;
-            ext.source_path = source_path;
-            ext.line_number = line_num;
-            ext.category = "banned";
-            ext.directive = fmt::format("ban import {}", mod);
-            ext.mapped_rule = inferred_lang.empty()
-                ? "*.banned_imports"
-                : fmt::format("{}.banned_imports", inferred_lang);
-            ext.original_line = raw_line;
-            ext.confidence = 80;
-            ext.language = inferred_lang;
-            out.push_back(ext);
+        static const naab::rx::regex re(R"((?:never|don'?t|do\s+not)\s+import\s+)", naab::rx::regex::icase);
+        for (auto it = naab::rx::sregex_iterator(line.begin(), line.end(), re);
+             it != naab::rx::sregex_iterator(); ++it) {
+            size_t list_end = 0;
+            const size_t list_at = static_cast<size_t>((*it).position(0) + (*it).length(0));
+            for (const auto& item : parseNameList(line, list_at, list_end)) {
+                const std::string& mod = item.name;
+                std::string mod_lower = mod;
+                std::transform(mod_lower.begin(), mod_lower.end(), mod_lower.begin(),
+                              [](unsigned char c) { return std::tolower(c); });
+                std::string inferred_lang = inferLanguageFromFunction(mod);
+                ContextExtraction ext;
+                ext.id = generateRuleId(ContextLayer::LLM, source_file, "ban", "import-" + mod_lower);
+                ext.layer = ContextLayer::LLM;
+                ext.source_file = source_file;
+                ext.source_path = source_path;
+                ext.line_number = line_num;
+                ext.category = "banned";
+                ext.directive = fmt::format("ban import {}", mod);
+                ext.mapped_rule = inferred_lang.empty()
+                    ? "*.banned_imports"
+                    : fmt::format("{}.banned_imports", inferred_lang);
+                ext.original_line = raw_line;
+                ext.confidence = 80;
+                ext.language = inferred_lang;
+                out.push_back(ext);
+            }
         }
     }
 
@@ -703,6 +879,33 @@ void ProjectContextLoader::extractFromLine(
             ext.confidence = 80;
             out.push_back(ext);
         }
+    }
+
+    // A line that reads like a requirement and that no pattern above turned
+    // into anything: recorded, so a written requirement NAAb does nothing with
+    // is listed as such instead of vanishing (status "not_recognised"). The
+    // test is screened -- words that usually mark a requirement -- so a count
+    // of these is a lead, not a verdict on the document.
+    if (out.size() == before && looksLikeRequirement(lower)) {
+        ContextExtraction ext;
+        ext.id = generateRuleId(ContextLayer::LLM, source_file, "req", std::to_string(line_num));
+        ext.layer = ContextLayer::LLM;
+        ext.source_file = source_file;
+        ext.source_path = source_path;
+        ext.line_number = line_num;
+        ext.category = "requirement";
+        std::string text = line;
+        const size_t first = text.find_first_not_of(" \t");
+        text = first == std::string::npos ? std::string() : text.substr(first);
+        if (text.size() > 160) text = text.substr(0, 157) + "...";
+        ext.directive = text;
+        ext.original_line = raw_line;
+        ext.status = "unrecognized";
+        ext.skip_reason = "No pattern NAAb reads matched this line";
+        ext.enforcement = "not_recognised";
+        ext.enforcement_reason = "NAAb found no rule in this line";
+        ext.confidence = 0;
+        out.push_back(ext);
     }
 }
 
@@ -1243,11 +1446,16 @@ std::vector<ContextExtraction> ProjectContextLoader::loadContext(
     auto llm = discoverAndParseLLMFiles(project_dir, config);
 
     // Filter by extract categories
+    // A kind switched off is kept, marked, so the status report still lists
+    // the line (it used to vanish, which reads as "nothing written there").
     for (auto& ext : llm) {
-        if (ext.category == "language" && !config.extract_language_prefs) continue;
-        if (ext.category == "banned" && !config.extract_banned_patterns) continue;
-        if (ext.category == "style" && !config.extract_style_rules) continue;
-        if (ext.category == "custom" && !config.extract_custom_directives) continue;
+        if ((ext.category == "language" && !config.extract_language_prefs) ||
+            (ext.category == "banned" && !config.extract_banned_patterns) ||
+            (ext.category == "style" && !config.extract_style_rules) ||
+            (ext.category == "custom" && !config.extract_custom_directives)) {
+            ext.status = "skipped:off";
+            ext.skip_reason = "Reading this kind of directive is switched off";
+        }
         all.push_back(std::move(ext));
     }
 
@@ -1285,6 +1493,23 @@ void ProjectContextLoader::applyToRules(
         // Informational extractions (manifest version info)
         if (ext.mapped_rule == "informational") {
             ext.status = "applied";
+            continue;
+        }
+
+        // "Never use X": block the language (the owner's decision of
+        // 2026-12-13). A block only refuses more, so govern.json's own
+        // language lists never skip it; already blocked is redundant.
+        if (ext.category == "language" && ext.block_language) {
+            if (naab::lang::languageListBlocks(rules.blocked_languages, ext.language)) {
+                ext.status = "redundant";
+                ext.skip_reason = "Already in govern.json";
+            } else {
+                rules.blocked_languages.insert(ext.language);
+                rules.languages.blocked.insert(ext.language);
+                rules.languages.allowed.erase(ext.language);
+                ext.status = "applied";
+                ext.wrote_rule = true;
+            }
             continue;
         }
 
@@ -1444,6 +1669,85 @@ void ProjectContextLoader::applyToRules(
         // Default: apply
         ext.status = "applied";
     }
+    classifyEnforcement(rules, extractions);
+}
+
+void ProjectContextLoader::classifyEnforcement(const GovernanceRules& rules,
+                                               std::vector<ContextExtraction>& extractions) {
+    auto set = [](ContextExtraction& e, const char* verdict, std::string why) {
+        e.enforcement = verdict;
+        e.enforcement_reason = std::move(why);
+    };
+    for (auto& ext : extractions) {
+        if (ext.category == "requirement") continue;  // set when read
+        const std::string& st = ext.status;
+        if (st == "skipped:suppressed") { set(ext, "not_enforced", "suppressed by project_context.suppress_rules"); continue; }
+        if (st == "skipped:conflict")   { set(ext, "not_enforced", "another directive for the same thing was taken instead"); continue; }
+        if (st == "skipped:govern")     { set(ext, "not_enforced", "govern.json decides this"); continue; }
+        if (st == "skipped:off")        { set(ext, "not_enforced", "reading this kind of directive is switched off"); continue; }
+        if (st == "dry_run")            { set(ext, "not_enforced", "project_context.dry_run: nothing was applied"); continue; }
+        if (st == "unenforced")         { set(ext, "not_enforced", "NAAb does not check this setting"); continue; }
+        if (st != "applied" && st != "redundant") { set(ext, "not_enforced", "nothing was applied"); continue; }
+
+        // What was written (or was already there), and what reads it.
+        std::string verdict, why;
+        if (ext.category == "language" && ext.block_language) {
+            if (rules.shell_allowed) {
+                verdict = "partial";
+                why = "blocks of this language are refused, but with shell enabled a shell block or process.run can still start it";
+            } else {
+                verdict = "enforced";
+                why = "blocks of this language are refused, and shell is disabled";
+            }
+        } else if (ext.category == "language" || ext.category == "manifest") {
+            verdict = "advisory";
+            why = "a preference: it changes the language-choice score and refuses nothing by itself";
+        } else if (ext.category == "banned") {
+            const bool import = ext.directive.rfind("ban import ", 0) == 0;
+            const bool listed_import = ext.mapped_rule.find("banned_imports") != std::string::npos &&
+                                       !ext.language.empty();
+            if (listed_import && rules.restrictions.imports.enabled &&
+                rules.restrictions.imports.level == EnforcementLevel::ADVISORY) {
+                verdict = "advisory";
+                why = "the import check warns only (restrictions.imports level)";
+            } else {
+                verdict = "partial";
+                why = import ? "refuses the import as written in code, not one built at run time"
+                             : "refuses the name as written in code, not a call assembled at run time";
+                // Measured (A308): most bans read from published instruction
+                // files were words lifted from prose ("do not use the enum"
+                // banned `the`). One whose line shows no call, dotted name or
+                // code span is said to be read from plain words.
+                std::string name = ext.directive;
+                if (name.rfind("ban import ", 0) == 0) name = name.substr(11);
+                else if (name.rfind("ban ", 0) == 0) name = name.substr(4);
+                const std::string& ln = ext.original_line;
+                const bool code_shaped = name.find('.') != std::string::npos ||
+                    ln.find(name + "(") != std::string::npos ||
+                    ln.find("`" + name) != std::string::npos;
+                if (!code_shaped)
+                    why += ", and it was read from plain words: check that it names a function";
+            }
+        } else if (ext.category == "style") {
+            verdict = "not_enforced";
+            why = "NAAb does not check this setting";
+        } else {
+            verdict = "not_enforced";
+            why = "NAAb has no check for this";
+        }
+
+        // The mode decides whether anything refuses at all.
+        if (verdict == "enforced" || verdict == "partial") {
+            if (rules.mode == GovernanceMode::AUDIT) {
+                verdict = "advisory";
+                why = "governance runs in audit mode: refusals are reported, not enforced";
+            } else if (rules.mode == GovernanceMode::OFF) {
+                verdict = "not_enforced";
+                why = "governance is off";
+            }
+        }
+        set(ext, verdict.c_str(), why);
+    }
 }
 
 // ============================================================================
@@ -1516,10 +1820,19 @@ std::string ProjectContextLoader::formatReport(
         if (status == "skipped:conflict") return "[SKIPPED: conflict]";
         if (status == "skipped:govern") return "[SKIPPED: govern.json]";
         if (status == "skipped:suppressed") return "[SKIPPED: suppressed]";
+        if (status == "skipped:off") return "[SKIPPED: switched off]";
         if (status == "redundant") return "[REDUNDANT]";
         if (status == "dry_run") return "[DRY RUN]";
         if (status == "unenforced") return "[NOT ENFORCED]";
         return "[" + status + "]";
+    };
+
+    // What the line became (classifyEnforcement()), after the action label.
+    auto format_verdict = [](const ContextExtraction& e) -> std::string {
+        if (e.enforcement.empty()) return "";
+        std::string v = e.enforcement;
+        for (auto& c : v) c = (c == '_') ? ' ' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        return " = " + v + (e.enforcement_reason.empty() ? "" : " (" + e.enforcement_reason + ")");
     };
 
     auto format_category = [](const std::string& cat) -> std::string {
@@ -1540,25 +1853,29 @@ std::string ProjectContextLoader::formatReport(
         int max_display = verbose ? 1000 : 10;
 
         for (auto* ext : llm_exts) {
+            // A line no pattern matched is counted in the summary; its text is
+            // listed by `naab-gov context file:NAME`, not at every run.
+            if (ext->category == "requirement") continue;
             if (ext->source_file != current_file) {
                 current_file = ext->source_file;
                 file_count = 0;
                 // Count directives for this file
                 int total = 0;
                 for (auto* e : llm_exts) {
-                    if (e->source_file == current_file) total++;
+                    if (e->source_file == current_file && e->category != "requirement") total++;
                 }
                 out += fmt::format("  {} ({} directives)\n", current_file, total);
             }
             file_count++;
             if (file_count <= max_display) {
-                out += fmt::format("  {}{} {:8s} \"{}\" {} {}\n",
+                out += fmt::format("  {}{} {:8s} \"{}\" {} {}{}\n",
                     file_count == 1 ? "\xe2\x94\x9c\xe2\x94\x80 " : "\xe2\x94\x9c\xe2\x94\x80 ",  // ├─
                     "",
                     format_category(ext->category) + ":",
                     ext->directive,
                     ext->mapped_rule.empty() ? "" : "\xe2\x86\x92 " + ext->mapped_rule,  // →
-                    format_status(ext->status));
+                    format_status(ext->status),
+                    format_verdict(*ext));
             }
         }
         if (!verbose && file_count > max_display) {
@@ -1580,11 +1897,12 @@ std::string ProjectContextLoader::formatReport(
                 }
                 out += fmt::format("  {} ({} rules)\n", current_file, total);
             }
-            out += fmt::format("  \xe2\x94\x9c\xe2\x94\x80 {:8s} {} {} {}\n",
+            out += fmt::format("  \xe2\x94\x9c\xe2\x94\x80 {:8s} {} {} {}{}\n",
                 format_category(ext->category) + ":",
                 ext->directive,
                 ext->mapped_rule.empty() ? "" : "\xe2\x86\x92 " + ext->mapped_rule,
-                format_status(ext->status));
+                format_status(ext->status),
+                format_verdict(*ext));
         }
     }
 
@@ -1612,9 +1930,24 @@ std::string ProjectContextLoader::formatReport(
         if (ext.status == "skipped:suppressed") { suppressed++; skipped--; }
     }
 
+    // Written requirements by what they became (classifyEnforcement()).
+    int v_enf = 0, v_part = 0, v_adv = 0, v_not = 0, v_unrec = 0;
+    size_t directives = 0;
+    for (auto& ext : extractions) {
+        if (ext.category != "requirement") directives++;
+        if (ext.enforcement == "enforced") v_enf++;
+        else if (ext.enforcement == "partial") v_part++;
+        else if (ext.enforcement == "advisory") v_adv++;
+        else if (ext.enforcement == "not_enforced") v_not++;
+        else if (ext.enforcement == "not_recognised") v_unrec++;
+    }
     out += fmt::format("[project-context] Summary: {} extracted, {} applied, {} skipped, {} suppressed, {} redundant{}\n",
-        extractions.size(), applied, skipped, suppressed, redundant,
+        directives, applied, skipped, suppressed, redundant,
         unenforced > 0 ? fmt::format(", {} not enforced", unenforced) : std::string());
+    out += fmt::format("[project-context] Requirements: {} enforced, {} partial, {} advisory, {} not enforced, "
+                       "{} not recognised{}\n",
+        v_enf, v_part, v_adv, v_not, v_unrec,
+        v_unrec > 0 ? " (naab-gov context file:NAME lists each line)" : "");
 
     if (is_dry_run) {
         out += "[project-context] DRY RUN COMPLETE - set \"dry_run\": false to apply\n";

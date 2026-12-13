@@ -56,18 +56,10 @@ sandbox_level
 # same field; the object spelling is parseEnforcementLevel's {enabled, level}.
 languages.per_language.<lang_name>.dangerous_calls.enabled
 languages.per_language.<lang_name>.dangerous_calls.level
-languages.per_language.<lang_name>.no_console_log.enabled
-languages.per_language.<lang_name>.no_console_log.level
-languages.per_language.<lang_name>.no_curl_pipe_sh.enabled
-languages.per_language.<lang_name>.no_curl_pipe_sh.level
 languages.per_language.<lang_name>.no_var.enabled
 languages.per_language.<lang_name>.no_var.level
-languages.per_language.<lang_name>.no_wget_pipe_bash.enabled
-languages.per_language.<lang_name>.no_wget_pipe_bash.level
 languages.per_language.<lang_name>.require_set_e.enabled
 languages.per_language.<lang_name>.require_set_e.level
-languages.per_language.<lang_name>.strict_mode.enabled
-languages.per_language.<lang_name>.strict_mode.level
 polyglot.variable_binding.require_explicit.enabled
 polyglot.variable_binding.require_explicit.level
 # capabilities.functions."level" is a STRING entry in the same map as function
@@ -212,6 +204,19 @@ trust.check_revocation
 # lists and switches and the hard-coded URL/IP pattern lists, read by no check
 # (checkHallucinatedApis() uses built-in tables plus custom_patterns;
 # checkHardcodedUrls/Ips a fixed regex -- verified, see A30).
+# A302 (2026-12-13, the step-3 rule applied): four per-language switches and
+# require_package_main, parsed and read by no check (verified: each at hard, a
+# block it names runs), and project_context.enforcement_level, which
+# applyToRules() never read. <lang_name> is a language's name; the suite sets
+# javascript. A switch is listed by its ".enabled" leaf (the loader reads it
+# through parseEnforcementLevel()); the warning names the switch itself, and
+# test_no_effect_settings.sh maps one to the other.
+languages.per_language.<lang_name>.no_console_log.enabled
+languages.per_language.<lang_name>.no_curl_pipe_sh.enabled
+languages.per_language.<lang_name>.no_wget_pipe_bash.enabled
+languages.per_language.<lang_name>.require_package_main
+languages.per_language.<lang_name>.strict_mode.enabled
+project_context.enforcement_level
 code_quality.no_hallucinated_apis.check_made_up_functions
 code_quality.no_hallucinated_apis.check_wrong_syntax
 code_quality.no_hallucinated_apis.cross_language_patterns
@@ -250,3 +255,11 @@ restrictions.code_injection.block_xpath_injection
 restrictions.polyglot_output.max_size
 restrictions.polyglot_output.require_structured
 restrictions.polyglot_output.validate_json
+
+# --- OBJECT FORM of a WARNED key (A302): the {enabled, level} spelling of a
+# switch in the WARNED group above. The loader's warning names the switch
+# itself, so these are not listed there.
+languages.per_language.<lang_name>.no_console_log.level
+languages.per_language.<lang_name>.no_curl_pipe_sh.level
+languages.per_language.<lang_name>.no_wget_pipe_bash.level
+languages.per_language.<lang_name>.strict_mode.level
