@@ -168,15 +168,20 @@ fn test_conditional_return() {
         print("PASS T8: conditional return (tainted path) propagates")
     }
 
-    // T9: Conditional return — safe path
+    // T9: Conditional return -- the path not taken. The static rule does not
+    // follow paths: a function that returns a source on any path taints its
+    // result (tests/governance_v4/taint_semantics.psv rows call_userfn_ret and
+    // cb_last_clean; fail-closed by design). This arm expected the reverse,
+    // written for the tree-walker in March, and printed "FAIL T9" under exit 0
+    // on the VM since (A313).
     total = total + 1
     let r2 = returns_conditional_taint(false)
     try {
         env.set_var("E09_T9", string(r2))
-        passed = passed + 1
-        print("PASS T9: conditional return (safe path) not tainted")
+        print("FAIL T9: a function with a tainted return path gave a clean result")
     } catch (e) {
-        print("FAIL T9: conditional return (safe path) incorrectly tainted")
+        passed = passed + 1
+        print("PASS T9: a function with a tainted return path taints its result (the pinned rule)")
     }
 
     return [passed, total]
