@@ -32,6 +32,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <algorithm>
 #include <iostream>
 #include <memory>
 #include <set>
@@ -395,7 +396,34 @@ int cmdDiff(const std::vector<std::string>& args) {
         other = ev.notices;
     }
 
-    const bool differs = !changes.empty() || !loosened.empty() || !other.empty();
+    // patch-check (A314): settings no run or reload reads, so the reload
+    // ratchet calls them neutral and the settings half above never saw them --
+    // an edit that dropped a protected path or a test path read "nothing
+    // differs". Judged here by what each file protects: a path one protects
+    // and the other does not.
+    std::vector<std::string> pc_loosened, pc_tightened;
+    {
+        const auto& o = base[0]->getRules().patch_check;
+        const auto& n = base[1]->getRules().patch_check;
+        auto missing = [](const std::vector<std::string>& from, const std::vector<std::string>& in) {
+            std::vector<std::string> out;
+            for (const auto& x : from)
+                if (std::find(in.begin(), in.end(), x) == in.end()) out.push_back(x);
+            return out;
+        };
+        const auto ot = o.effectiveTestPaths(), nt = n.effectiveTestPaths();
+        for (const auto& p : missing(ot, nt))
+            pc_loosened.push_back("patch_check.test_paths: " + p + " is no longer held as tests");
+        for (const auto& p : missing(o.protected_paths, n.protected_paths))
+            pc_loosened.push_back("patch_check.protected_paths: " + p + " is no longer protected");
+        for (const auto& p : missing(nt, ot))
+            pc_tightened.push_back("patch_check.test_paths: " + p + " is now held as tests");
+        for (const auto& p : missing(n.protected_paths, o.protected_paths))
+            pc_tightened.push_back("patch_check.protected_paths: " + p + " is now protected");
+    }
+
+    const bool differs = !changes.empty() || !loosened.empty() || !other.empty() ||
+                         !pc_loosened.empty() || !pc_tightened.empty();
     const std::vector<std::string> not_probed = {
         "function-scope capabilities, shell blocked_commands, taint, contracts, CDD, BSD, "
         "agent dispatch and limits: compared under settings, not as requests",
@@ -419,6 +447,7 @@ int cmdDiff(const std::vector<std::string>& args) {
                     {"probes", probes.size()},
                     {"requests", reqs},
                     {"settings", {{"loosened", loosened}, {"other", other}}},
+                    {"patch_check", {{"loosened", pc_loosened}, {"tightened", pc_tightened}}},
                     {"unlisted_controls",
                      {{"env", kUnlistedEnv}, {"path", kUnlistedPath},
                       {"absolute_path", kUnlistedAbsPath}, {"host", kUnlistedHost}}},
@@ -463,6 +492,19 @@ int cmdDiff(const std::vector<std::string>& args) {
         if (!other.empty()) {
             std::cout << "  other changes (" << other.size() << "):\n";
             for (const auto& s : other) std::cout << "    " << s << "\n";
+        }
+    }
+    std::cout << "\nWhat naab-gov patch-check protects (no run reads these):\n";
+    if (pc_loosened.empty() && pc_tightened.empty()) {
+        std::cout << "  no protected path or test path differs\n";
+    } else {
+        if (!pc_loosened.empty()) {
+            std::cout << "  loosened (" << pc_loosened.size() << "):\n";
+            for (const auto& s : pc_loosened) std::cout << "    " << s << "\n";
+        }
+        if (!pc_tightened.empty()) {
+            std::cout << "  tightened (" << pc_tightened.size() << "):\n";
+            for (const auto& s : pc_tightened) std::cout << "    " << s << "\n";
         }
     }
     std::cout << "\nNot judged as requests:\n";

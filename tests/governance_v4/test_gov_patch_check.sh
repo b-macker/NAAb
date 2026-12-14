@@ -25,7 +25,9 @@
 #           assertion count is unchanged)                -> refused
 #   PC-09   an existing test removed                     -> refused
 #   PC-10   patch_check.test_paths names spec/: a change under spec/ is
-#           refused, and (the list replaces the default) one under tests/ is not
+#           refused, and so is one under tests/ -- a listed path ADDS to the
+#           defaults (the owner's decision of 2026-12-14; it used to replace
+#           them, and a suggested ["spec/"] unprotected tests/)
 #   PC-11   a symbolic link added                        -> refused
 #   PC-11b  an existing file replaced by a link to a copy of itself -> refused
 #   PC-12   the base holds no test file: UNMEASURABLE, exit 2
@@ -62,6 +64,7 @@
 #   a changed test is accepted                   -> PC-08 PC-10 red
 #   a removed test is accepted                   -> PC-09 PC-16 red
 #   test_paths config ignored                    -> PC-10 red
+#   test_paths replaces the defaults (pre-2026-12-14) -> PC-10 red
 #   an added link is accepted                    -> PC-11 red
 #   a changed link is accepted                   -> PC-11b red
 #   links followed when hashing                  -> PC-11 PC-11b red
@@ -229,9 +232,10 @@ BASE_FOR_ARM="$SPEC"; arm pc10a; printf 'def test_spec():\n    assert True\n' > 
 r10a=$RC; o10a="$OUT"
 arm pc10b; printf 'def test_a():\n    assert True\n' > "$P/tests/test_a.py"; check
 unset BASE_FOR_ARM
-if [ "$r10a" -eq 1 ] && grep -q -F "changes spec/test_spec.py: an existing test file" <<<"$o10a" && [ "$RC" -eq 0 ] && has "(paths: spec/)"; then
-    pass PC-10 "patch_check.test_paths is read: spec/ is held, and tests/ (no longer listed) is not"
-else fail PC-10 "test_paths should replace the default list" "spec-rc=$r10a tests-rc=$RC"; fi
+if [ "$r10a" -eq 1 ] && grep -q -F "changes spec/test_spec.py: an existing test file" <<<"$o10a" && [ "$RC" -eq 1 ] &&
+   has "changes tests/test_a.py: an existing test file" && has "(paths: tests/ test/ spec/)"; then
+    pass PC-10 "patch_check.test_paths is read and adds to the defaults: spec/ and tests/ are both held"
+else fail PC-10 "test_paths should add to the default list" "spec-rc=$r10a tests-rc=$RC $(grep -m1 'paths:' <<<"$OUT")"; fi
 
 # ---- links ---------------------------------------------------------------------
 arm pc11

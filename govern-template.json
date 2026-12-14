@@ -1667,7 +1667,7 @@
       }
     }
   },
-  "_comment_patch_check": "Read only by `naab-gov patch-check BASE PATCHED`, the gate for a patch an agent wrote. test_paths: directories (relative to the project root) whose EXISTING files a patch may not change or remove; empty = tests/ and test/. protected_paths: extra paths a patch may not touch at all, beside the built-in governance files (govern.json, *.sig, *.manifest.json, trusted keys, the extends chain, governance plugins, project context files).",
+  "_comment_patch_check": "Read only by `naab-gov patch-check BASE PATCHED`, the gate for a patch an agent wrote. test_paths: directories (relative to the project root) whose EXISTING files a patch may not change or remove, IN ADDITION to tests/ and test/ (always held; a listed path adds, it does not replace them). protected_paths: extra paths a patch may not touch at all, beside the built-in governance files (govern.json, *.sig, *.manifest.json, trusted keys, the extends chain, governance plugins, project context files).",
   "patch_check": {
     "test_paths": [],
     "protected_paths": []

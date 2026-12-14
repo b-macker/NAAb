@@ -125,6 +125,73 @@ dependency), and the "no `x.y`" pattern reading a dotted name in passing.
 Narrowing those is a further decision; the counts are here so it can be made
 on them.
 
+## Who a written line governs, and the instruction rule (2026-12-14)
+
+The owner asked to measure before building more of the reader. The same 140
+files, counts only (observed unless marked):
+
+**Requirement strength words.** RFC 2119 / 8174 capitals are rare: 23 lines in
+11 files (MUST 21, SHOULD 2, OPTIONAL 1) out of 11,244 prose lines. What
+authors write is lower-case "must"/"should" (377 lines) and capital NEVER,
+ALWAYS and DO NOT (58 lines). So the strength a line asks for is read from all
+of them: never / must not / do not / must / always = hard, avoid / should not /
+should = advisory (`askedStrength()` in `naab-gov context`). On the lines the
+reader keeps: 1,042 ask hard, 40 advisory, 7 neither.
+
+**Shapes for settings NAAb already enforces.** A probe for paths, hosts,
+environment variables and shell over the same lines matched 36 (paths 19,
+specific commands 16, an environment variable 1, hosts, network off and shell
+off none). Labelled by hand (authored), 19 were real instructions and all 19
+were about the coding assistant's own actions -- don't edit `uv.lock`, never
+commit `.env`, never run `git push` -- and none about what a program does when
+it runs; 17 were misreads. An outside parser (spaCy 3.8.21 with
+en_core_web_sm 3.8.0, both MIT, run offline in a scratch environment, never
+part of NAAb) found an imperative in all 19 real ones and in 10 of the 17
+misreads (real sentences with the wrong kind of object). So no runtime path,
+host, environment or shell shape was built: in this sample it would only have
+written wrong rules. The coding assistant's file edits map to
+`naab-gov patch-check` instead, as a suggestion (below).
+
+**The instruction rule (A316).** A "never / don't / do not ..." writes a rule
+only when it opens its clause. Bans written: 17 -> 13; all 9 real ones kept, 4
+descriptions dropped ("these sections never call `x()`", "(no `x.y`
+inheritance)", two lines naming code in passing). The 4 misreads left read as
+instructions (a scoped "Cloudflare Workers: do NOT import", `pip`, `path`).
+Requirement-shaped lines not recognised: 1,072 -> 1,074.
+
+**The six questions (A317).** `naab-gov context file:NAME` now says, per
+line, who it governs, what it asks, which mechanism applies, whether it is
+protected, the edit that would protect it, and what that edit weakens (run
+through `naab-gov diff` on scratch copies). Over the 140 files:
+
+| Who the line governs (word lists) | Lines |
+|---|---|
+| undetermined (incl. lines that read as descriptions) | 597 |
+| the coding assistant | 306 |
+| the running program | 140 |
+| an external workflow | 33 |
+| AI agents | 13 |
+
+| Protected now | Lines |
+|---|---|
+| no | 772 |
+| not by NAAb (the assistant's or the workflow's own settings) | 295 |
+| partly | 13 |
+| yes (tests under the paths patch-check holds) | 8 |
+| advisory only | 1 |
+
+36 lines got a proposal (each adding one path to
+`patch_check.protected_paths`), and `naab-gov diff` judged every one to loosen
+nothing. Precision of "who it governs", hand-checked on 8 sampled lines per
+subject (authored, third seeded sample after two rounds of fixes): running
+program 8/8, coding assistant 5/8, external workflow about 4-5/8, AI agents
+about 3-4/8. The first round placed most lines naming "agents" under AI agents;
+in these files "agent" nearly always means the coding assistant itself, so AI
+agents now need a cue about a model a program runs (LLM, prompt, tool call).
+Most remaining errors are descriptions that slip past the instruction test. A
+wrong label can only say "not protected" or "not by NAAb", never claim a
+protection that does not exist.
+
 ## Reproduce
 
 ```bash
