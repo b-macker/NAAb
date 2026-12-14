@@ -14,7 +14,7 @@
 //     under `patch_check.protected_paths`. The reload ratchet's question --
 //     may this config change? -- is answered the strict way: not by a patch;
 //   - changes or removes an EXISTING test file (a file of BASE under
-//     `patch_check.test_paths`, default tests/ and test/). Adding one is
+//     tests/, test/ and `patch_check.test_paths`, which adds to them). Adding one is
 //     allowed. This is the plan's "may not touch test assertions", judged by
 //     the bytes: a count cannot tell a real assertion from `assert True`;
 //   - adds or changes a symbolic link (a link names a file by another path);
@@ -320,12 +320,14 @@ int cmdPatchCheck(const std::vector<std::string>& args, const char* argv0) {
         }
         have_config = true;
     }
-    std::vector<std::string> test_paths = {"tests/", "test/"};
+    // The defaults, plus any listed path (the owner's decision of
+    // 2026-12-14: a listed path ADDS; it used to replace both defaults).
+    std::vector<std::string> test_paths = naab::governance::GovernanceRules::PatchCheckConfig{}.effectiveTestPaths();
     std::vector<std::string> protected_paths;
     bool config_has_clauses = false;
     if (have_config) {
         const auto& pc = engine.getRules().patch_check;
-        if (!pc.test_paths.empty()) test_paths = pc.test_paths;
+        test_paths = pc.effectiveTestPaths();
         protected_paths = pc.protected_paths;
         for (const auto& [name, c] : engine.getRules().contracts.functions)
             if (!c.requires_clauses.empty() || !c.ensures_clauses.empty()) config_has_clauses = true;

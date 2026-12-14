@@ -9621,6 +9621,179 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
             return false;
         }
     }
+
+    // --- A315: sections mergeRules() never named. It copies a parent's
+    // settings one field at a time, so a section it does not name is the
+    // child's alone, and a parent's setting there was lost under `extends`
+    // (observed for each below, the parent used directly as the control).
+    // Each is kept at least as strict as the parent's; the rest of the 39
+    // such sections are display, metadata or operations, listed in A315.
+
+    // patch-check: what a patch may not touch is the union (test paths add
+    // to the defaults, PatchCheckConfig::effectiveTestPaths).
+    unionInto(child.patch_check.protected_paths, base.patch_check.protected_paths);
+    unionInto(child.patch_check.test_paths, base.patch_check.test_paths);
+
+    // An override is allowed only when the parent allows it too (the owner's
+    // decision of 2026-12-14): a child that switched it on lifted every soft
+    // refusal its parent made. Refused, not ignored, so the file says what runs.
+    if (child.allow_override && !base.allow_override) {
+        error = "governance.override is on in this config and not in the config it "
+                "extends. Under `extends` a child cannot allow what its parent does not.";
+        return false;
+    }
+    if (base.require_override_reason) child.require_override_reason = true;
+    if (base.check_baselines) child.check_baselines = true;
+    if (base.lint_only_config) child.lint_only_config = true;
+    if (base.strict_types_config) child.strict_types_config = true;
+    if (!base.meta.allow_agent_addition_mid_run) child.meta.allow_agent_addition_mid_run = false;
+
+    // Governance plugins: the parent's run in the child too (its file paths
+    // were made absolute against the parent's directory in loadWithExtends,
+    // where patch-check's namedByConfig() also looks for them).
+    for (const auto& bp : base.governance_plugins) {
+        bool have = false;
+        for (const auto& cp : child.governance_plugins) have = have || cp.file_path == bp.file_path;
+        if (!have) child.governance_plugins.push_back(bp);
+    }
+
+    // The agent role and the default environment: the parent's when the child
+    // names none; a child naming a different one is refused (either could be
+    // looser than the parent's, and the two cannot both apply).
+    auto inheritName = [&](std::string& c, const std::string& b, const char* key) {
+        if (b.empty()) return true;
+        if (c.empty()) { c = b; return true; }
+        if (c == b) return true;
+        error = fmt::format("{} names a different value than the config this one extends. "
+                            "Under `extends` a child keeps its parent's.", key);
+        return false;
+    };
+    if (!inheritName(child.agent_id_config, base.agent_id_config, "governance.agent_id")) return false;
+    if (!inheritName(child.default_env, base.default_env, "governance.default_env")) return false;
+    // Environments: the parent's are the child's too; one both define must not
+    // set a key to a different value (an environment only raises, so either
+    // value could be the stricter one).
+    for (const auto& [name, overlay] : base.environments) {
+        auto& mine = child.environments[name];
+        for (const auto& [k, v] : overlay) {
+            auto it = mine.find(k);
+            if (it == mine.end()) { mine[k] = v; continue; }
+            if (it->second != v) {
+                error = fmt::format("environments.{}.{} is set to a different value than in the "
+                                    "config this one extends. Under `extends` a child may add to "
+                                    "its parent's environments, not change them.", name, k);
+                return false;
+            }
+        }
+    }
+
+    // Runtime version pins: every pin the parent sets applies in the child.
+    for (const auto& bp : base.runtime_versions) {
+        bool have = false;
+        for (const auto& cp : child.runtime_versions)
+            have = have || (cp.language == bp.language && cp.required_version == bp.required_version &&
+                            cp.level == bp.level);
+        if (!have) child.runtime_versions.push_back(bp);
+    }
+
+    // project_context: on when the parent's is, with the parent's settings
+    // when the child has none; when both read project files, each switch that
+    // reads more stays on and what a child may skip is what both skip.
+    if (base.project_context.enabled) {
+        if (!child.project_context.enabled) {
+            child.project_context = base.project_context;
+        } else {
+            auto& c = child.project_context;
+            const auto& b = base.project_context;
+            c.sources.llm = c.sources.llm || b.sources.llm;
+            c.sources.linters = c.sources.linters || b.sources.linters;
+            c.sources.manifests = c.sources.manifests || b.sources.manifests;
+            c.extract_language_prefs = c.extract_language_prefs || b.extract_language_prefs;
+            c.extract_banned_patterns = c.extract_banned_patterns || b.extract_banned_patterns;
+            c.extract_style_rules = c.extract_style_rules || b.extract_style_rules;
+            c.extract_custom_directives = c.extract_custom_directives || b.extract_custom_directives;
+            c.feed_optimization = c.feed_optimization || b.feed_optimization;
+            c.dry_run = c.dry_run && b.dry_run;
+            c.max_file_size_kb = std::max(c.max_file_size_kb, b.max_file_size_kb);
+            unionInto(c.watch_files, b.watch_files);
+            auto keepCommon = [](std::vector<std::string>& mine, const std::vector<std::string>& theirs) {
+                mine.erase(std::remove_if(mine.begin(), mine.end(), [&](const std::string& x) {
+                    return std::find(theirs.begin(), theirs.end(), x) == theirs.end();
+                }), mine.end());
+            };
+            keepCommon(c.ignore_files, b.ignore_files);
+            keepCommon(c.suppress_rules, b.suppress_rules);
+        }
+    }
+
+    // The variables holding the keys that seal or sign the evidence are
+    // withheld in the child too (A33(b)): telemetry is merged, so a child's
+    // chain was sealed with the parent's key while its program could read it.
+    unionInto(child.key_env_names, base.key_env_names);
+
+    // Evidence: the parent's telemetry file and transcript keep being written.
+    if (child.telemetry_path.empty()) child.telemetry_path = base.telemetry_path;
+    if (base.transcript.enabled) {
+        const bool all = child.transcript.agents.empty() || base.transcript.agents.empty() ||
+                         !child.transcript.enabled;
+        child.transcript.enabled = true;
+        if (all) child.transcript.agents.clear();
+        else unionInto(child.transcript.agents, base.transcript.agents);
+        if (child.transcript.output_file.empty()) child.transcript.output_file = base.transcript.output_file;
+    }
+
+    // naab-lang api / mcp: the parent's credentials and certificate when the
+    // child sets none (a server with no key answers anyone, and without the
+    // certificate it would serve plain HTTP); naab_guidance only if both offer it.
+    if (child.api.key.empty() && child.api.keys.empty()) {
+        child.api.key = base.api.key;
+        child.api.keys = base.api.keys;
+    }
+    if (child.api.tls_cert_path.empty() && child.api.tls_key_path.empty()) {
+        child.api.tls_cert_path = base.api.tls_cert_path;
+        child.api.tls_key_path = base.api.tls_key_path;
+    }
+    child.api.mcp_guidance = child.api.mcp_guidance && base.api.mcp_guidance;
+
+    // The language-choice check: on when the parent's is, at the stricter
+    // level, and decided under the parent's matrix too (inherited_matrices).
+    {
+        auto& c = child.polyglot_optimization;
+        const auto& b = base.polyglot_optimization;
+        auto rank = [](const std::string& l) {
+            if (l == "hard") return 3;
+            if (l == "soft") return 2;
+            if (l == "advisory") return 1;
+            return 0;
+        };
+        if (b.enabled) c.enabled = true;
+        if (rank(b.enforcement_level) > rank(c.enforcement_level)) c.enforcement_level = b.enforcement_level;
+        auto addMatrix = [&](const auto& m) {
+            if (m.empty() || m == c.task_language_matrix) return;
+            for (const auto& have : c.inherited_matrices) if (have == m) return;
+            c.inherited_matrices.push_back(m);
+        };
+        addMatrix(b.task_language_matrix);
+        for (const auto& m : b.inherited_matrices) addMatrix(m);
+    }
+
+    // agent_review scorers: the parent's are the child's too; one both define
+    // takes the stricter of each threshold and weight.
+    for (const auto& bs : base.scorers) {
+        auto it = std::find_if(child.scorers.begin(), child.scorers.end(),
+                               [&](const ScorerConfig& s) { return s.name == bs.name; });
+        if (it == child.scorers.end()) { child.scorers.push_back(bs); continue; }
+        it->enabled = it->enabled || bs.enabled;
+        it->default_weight = std::max(it->default_weight, bs.default_weight);
+        for (const auto& [rule, w] : bs.rule_weights) {
+            auto rw = it->rule_weights.find(rule);
+            if (rw == it->rule_weights.end()) it->rule_weights[rule] = w;
+            else rw->second = std::max(rw->second, w);
+        }
+        it->yellow_threshold = std::min(it->yellow_threshold, bs.yellow_threshold);
+        it->red_threshold = std::min(it->red_threshold, bs.red_threshold);
+    }
+
     reconcileCapabilityMirrors(child);
     return true;
 }
@@ -9690,6 +9863,22 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
         if (!loadWithExtends(resolved, depth + 1, max_depth, visited, base_rules, run_dir)) {
             return false;
         }
+    }
+
+    // A315: the files a parent names for itself -- its governance plugins and
+    // its API certificate and key -- are the parent's, beside it. Made absolute
+    // against the parent's directory before the merge hands them to the child,
+    // where a relative path would resolve against the child's (patch-check's
+    // namedByConfig() already resolves a parent's plugins this way).
+    {
+        namespace fs = std::filesystem;
+        const fs::path base_dir = fs::absolute(fs::path(path)).parent_path();
+        auto anchor = [&](std::string& p) {
+            if (!p.empty() && !fs::path(p).is_absolute()) p = (base_dir / p).lexically_normal().string();
+        };
+        for (auto& gp : base_rules.governance_plugins) anchor(gp.file_path);
+        anchor(base_rules.api.tls_cert_path);
+        anchor(base_rules.api.tls_key_path);
     }
 
     // Merge: base fills gaps in child

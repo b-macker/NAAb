@@ -39,6 +39,9 @@
 #   DF-10   usage errors exit 4: one file, a missing file, a file that is not
 #           JSON, an unknown option
 #   DF-11   the report prints what it does not judge as requests
+#   DF-12   (A314) patch-check's protected and test paths: dropping one is
+#           reported loosened, adding one tightened (DF-12b), the same set
+#           differs in nothing (DF-12c, CONTROL), --json carries them (DF-12j)
 #   A147    a host entry holding '*' refuses the config (the owner's decision
 #           of 2026-11-11, option b): the matcher compares an entry as the
 #           host or a dot-boundary suffix, so such an entry matched no host
@@ -61,6 +64,7 @@
 # Kill table (each mutant rebuilt, this suite re-run; observed 2026-11-10):
 #   the working directory is not changed per file      -> DF-02, DF-05, DF-09
 #   the override column is not judged                  -> DF-04
+#   patch_check not compared (A314, the pre-fix diff)   -> DF-12, DF-12b, DF-12j
 #   --agent-id ignored (the agent id not set)          -> DF-07, DF-07b, DF-07c
 #   applyAgentRole() skipped                           -> DF-07c (DF-07/07b stay
 #       green: the shell and language gates read the role by agent id)
@@ -444,6 +448,38 @@ EOF
 else
     skip A147x "no control"; skip A147r "no control"; skip A147s "no control"
 fi
+
+# --- DF-12 (A314) ------------------------------------------------------
+# patch-check's settings are read by no run, so the reload ratchet calls them
+# neutral and the settings half never saw them: dropping a protected path read
+# "nothing differs". Judged in their own section now.
+mkdir -p pca pcb pcc
+cat > pca/govern.json <<EOF
+{$BASE,"patch_check":{"protected_paths":["schema.json"],"test_paths":["spec/"]}}
+EOF
+cat > pcb/govern.json <<EOF
+{$BASE}
+EOF
+cp pca/govern.json pcc/govern.json
+diff_run pca/govern.json pcb/govern.json
+if [ "$RC" = 1 ] && has "$OUT" "patch_check.protected_paths: schema.json is no longer protected" &&
+   has "$OUT" "patch_check.test_paths: spec/ is no longer held as tests" &&
+   ! has "$OUT" "tests/ is no longer held"; then
+    pass DF-12 "dropping a protected path and a listed test path is reported loosened (exit 1); tests/ stays held"
+else fail DF-12 "a dropped patch-check protection should be reported" "rc=$RC $(grep 'patch_check' <<<"$OUT" | tr '\n' ' ')"; fi
+diff_run pcb/govern.json pca/govern.json
+if [ "$RC" = 1 ] && has "$OUT" "schema.json is now protected" && has "$OUT" "spec/ is now held as tests" &&
+   ! has "$OUT" "no longer"; then
+    pass DF-12b "adding them is reported tightened, and nothing loosened"
+else fail DF-12b "an added patch-check protection should be reported tightened" "rc=$RC"; fi
+diff_run pca/govern.json pcc/govern.json
+if [ "$RC" = 0 ] && has "$OUT" "no protected path or test path differs"; then
+    pass DF-12c "CONTROL: the same patch-check settings differ in nothing (exit 0)"
+else fail DF-12c "identical patch-check settings should not differ" "rc=$RC"; fi
+JOUT="$("$GOV" diff pca/govern.json pcb/govern.json --json 2>/dev/null)"
+if python3 -I -c 'import json,sys; d=json.loads(sys.stdin.buffer.read()); sys.exit(0 if len(d["patch_check"]["loosened"]) == 2 else 1)' <<<"$JOUT" 2>/dev/null; then
+    pass DF-12j "--json carries patch_check.loosened"
+else fail DF-12j "--json should carry patch_check.loosened"; fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $SKIP skipped"

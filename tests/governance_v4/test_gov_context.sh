@@ -38,6 +38,20 @@
 #   CX-14  (Bundle 22 PR 3) no guidance key: a rule lists the instruction-file
 #          section its refusal shows, marked defaulted; CX-14c CONTROL: with
 #          guidance switched off the same rule reads off
+#   CX-20  (A317) each project-file line answers the six questions
+#   CX-21  who a line governs: program / coding assistant / AI agents /
+#          external workflow / undetermined
+#   CX-22  an unprotected file-edit line: a proposal that ADDS to
+#          patch_check.protected_paths and keeps the listed entry, and what
+#          it weakens as naab-gov diff judged it (its request count equals
+#          diff's own: a fixed answer cannot pass); CX-22c CONTROL: a
+#          protected path reads protected, no proposal
+#   CX-23  writes nothing in the project, leaves no scratch copy
+#   CX-24  a ban's line is not shown as what was written
+#   CX-25  what a line asks: never / always -> hard, avoid -> advisory,
+#          neither -> unspecified
+#   CX-26  (A316) a sentence describing code writes no ban; CX-26c CONTROL:
+#          the same name in an instruction does
 #   CX-15  (Bundle 22 PR 3) no telemetry: the refusal a run kept in
 #          .naab_cache/history.jsonl is listed for its rule; CX-15c CONTROL: a
 #          project no run has kept history for reads UNMEASURABLE
@@ -55,6 +69,11 @@
 #   C9  a rule's guidance gated on the pull's switch   -> CX-14
 #   C10 the private history log never read             -> CX-15
 #   C11 defaulted guidance not marked                  -> CX-14
+#   C12 weakensOf() returns a fixed "nothing"           -> CX-22
+#   C13 the proposal replaces the listed paths          -> CX-22
+#   C14 governsOf() always "undetermined"               -> CX-21
+#   C15 opensClause() always true (A316)                -> CX-26
+#   C16 the scratch copies not removed                  -> CX-23
 #   (C4, the rationale shown unfiltered, is caught by test_rationale_sections.sh
 #   RS-03..RS-06, which read it through naab-gov context.)
 # ============================================================
@@ -400,6 +419,76 @@ if [ "$(jq_py "$d2/ctx.json" '"unmeasurable" in j["history"]')" = "True" ]; then
 else
     fail "CX-15c" "a project with no history read as having one" "$(jq_py "$d2/ctx.json" 'j["history"]')"
 fi
+
+# ------------------------------------------------------------------
+# A317: six questions per written requirement (who it governs, which
+# mechanism, protected now, the edit that would protect it, what that edit
+# weakens -- measured by naab-gov diff on scratch copies)
+d="$TEST_TMP/cx6"; mkdir -p "$d"
+cat > "$d/govern.json" <<'EOF'
+{"version": "5.0", "mode": "enforce", "project_context": {"enabled": true},
+ "patch_check": {"protected_paths": ["schema.json"]}}
+EOF
+cat > "$d/CLAUDE.md" <<'EOF'
+# Rules
+- Never call `eval()` in this project.
+- Never edit `uv.lock` by hand.
+- Do not modify `schema.json`.
+- Never run `git push` unless asked.
+- These sections never call `reset_frame()`.
+- Never send secrets in an LLM prompt.
+- CI must pass before a release.
+- Avoid global state in modules.
+- Always write docstrings.
+- Use 4 spaces for indentation.
+EOF
+before="$(cd "$d" && find . -type f | sort | xargs sha256sum)"
+ls -d "${TMPDIR:-/tmp}"/naab_ctx_q_* 2>/dev/null | sort > "$TEST_TMP/q_before"
+ctxj "$d" file:CLAUDE.md
+Q='{x["line"]: x["questions"] for x in j["project_context"]["extractions"] if "line" in x}'
+q() { jq_py "$d/ctx.json" "$Q[$1].get('$2')"; }
+if [ "$(jq_py "$d/ctx.json" 'all(k in x["questions"] for x in j["project_context"]["extractions"] for k in ("written","governs","asked","mechanism","protected"))')" = "True" ]; then
+    pass "CX-20" "every project-file line answers what was written, who, how strong, which mechanism, protected now"
+else fail "CX-20" "a line lacks one of the six answers" "$(head -c 300 "$d/ctx.json")"; fi
+got="$(q 2 governs)|$(q 3 governs)|$(q 5 governs)|$(q 7 governs)|$(q 8 governs)|$(q 10 governs)"
+if [ "$got" = "running program|coding assistant|coding assistant|AI agents|external workflow|undetermined" ]; then
+    pass "CX-21" "who a line governs: program, coding assistant, AI agents, outside workflow, undetermined"
+else fail "CX-21" "a line was placed under the wrong subject" "$got"; fi
+# the diff judged the edit: its count of requests is diff's own for this config
+cp "$d/govern.json" "$TEST_TMP/cx6_a.json"; cp "$d/govern.json" "$TEST_TMP/cx6_b.json"
+want="$("$GOV" diff "$TEST_TMP/cx6_a.json" "$TEST_TMP/cx6_b.json" --json 2>/dev/null | python3 -I -c 'import json,sys; print(json.loads(sys.stdin.buffer.read())["probes"])')"
+w3="$(q 3 weakens)"
+if [ "$(q 3 protected)" = "no" ] && [ "$(jq_py "$d/ctx.json" "$Q[3]['proposal']['setting']")" = "patch_check.protected_paths" ] &&
+   [ "$(jq_py "$d/ctx.json" "$Q[3]['proposal']['keeps']")" = "1" ] && [ -n "$want" ] &&
+   grep -q "nothing (naab-gov diff judged $want requests" <<<"$w3" && [ -n "$(q 3 caveat)" ] && [ "$(q 3 caveat)" != "None" ]; then
+    pass "CX-22" "an unprotected edit line: a proposal that adds and keeps the listed one, judged by naab-gov diff ($want requests), with the by-hand caveat"
+else fail "CX-22" "the proposal or its measured effect is wrong" "protected=$(q 3 protected) weakens=$w3 want=$want"; fi
+if [ "$(q 4 protected)" = "yes (patch-check)" ] && [ "$(q 4 proposal)" = "None" ]; then
+    pass "CX-22c" "CONTROL: a path patch-check already protects reads protected, with no proposal"
+else fail "CX-22c" "an already-protected path read unprotected" "$(q 4 protected) $(q 4 proposal)"; fi
+after="$(cd "$d" && find . -type f ! -name 'ctx.json' ! -name 'ctx_err.txt' ! -name 'ctx_rc' | sort | xargs sha256sum)"
+before_f="$(grep -v ' ./ctx' <<<"$before")"
+ls -d "${TMPDIR:-/tmp}"/naab_ctx_q_* 2>/dev/null | sort > "$TEST_TMP/q_after"
+if [ "$after" = "$before_f" ] && cmp -s "$TEST_TMP/q_before" "$TEST_TMP/q_after"; then
+    pass "CX-23" "the six questions write nothing in the project and leave no scratch copy behind"
+else fail "CX-23" "the project or the scratch directory changed"; fi
+if [ "$(q 2 written)" = "(a ban: its text is not shown)" ] && ! grep -q 'eval' "$d/ctx.json"; then
+    pass "CX-24" "a ban's line is not shown as what was written"
+else fail "CX-24" "a ban's text reached the report" "$(q 2 written)"; fi
+if [ "$(q 3 asked)|$(q 9 asked)|$(q 10 asked)|$(q 11 asked)" = "hard|advisory|hard|unspecified" ]; then
+    pass "CX-25" "what a line asks: never / always -> hard, avoid -> advisory, neither -> unspecified"
+else fail "CX-25" "the asked strength is wrong" "$(q 3 asked)|$(q 9 asked)|$(q 10 asked)|$(q 11 asked)"; fi
+# A316: a description ("these sections never call") writes no ban; the same
+# name in an instruction does (CONTROL)
+if [ "$(jq_py "$d/ctx.json" 'sum(1 for x in j["project_context"]["extractions"] if x["category"] == "banned")')" = "1" ] &&
+   [ "$(jq_py "$d/ctx.json" '[x["category"] for x in j["project_context"]["extractions"] if x.get("line") == 6]')" = "['requirement']" ]; then
+    pass "CX-26" "a sentence describing code writes no ban (A316)"
+else fail "CX-26" "a description wrote a ban" "$(jq_py "$d/ctx.json" '[(x.get("line"), x["category"]) for x in j["project_context"]["extractions"]]')"; fi
+d2="$TEST_TMP/cx6c"; mkdir -p "$d2"; cp "$d/govern.json" "$d2/"; printf -- '- Never call `reset_frame()`.\n' > "$d2/CLAUDE.md"
+ctxj "$d2" file:CLAUDE.md
+if [ "$(jq_py "$d2/ctx.json" 'sum(1 for x in j["project_context"]["extractions"] if x["category"] == "banned")')" = "1" ]; then
+    pass "CX-26c" "CONTROL: the same name in an instruction writes the ban"
+else fail "CX-26c" "an instruction wrote no ban"; fi
 
 echo ""
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed, $SKIP_COUNT skipped"

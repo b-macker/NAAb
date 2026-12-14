@@ -2226,9 +2226,10 @@ std::string GovernanceEngine::checkPolyglotOptimization(
     // CLAUDE.md "prefer X for Y", a manifest's +5), applied in order exactly
     // as they used to be written into the table, then calibration over both.
     // Priority: calibration > govern.json matrix > hardcoded defaults.
-    auto buildMatrix = [&](bool with_project) {
+    using SourceMatrix = std::map<std::string, std::map<std::string, TaskLanguageScore>>;
+    auto buildMatrix = [&](bool with_project, const SourceMatrix& source) {
         std::map<std::string, std::map<std::string, int>> matrix;
-        for (const auto& [task, lang_scores] : po.task_language_matrix) {
+        for (const auto& [task, lang_scores] : source) {
             for (const auto& [lang, score_data] : lang_scores) {
                 matrix[task][lang] = score_data.score;
             }
@@ -2276,7 +2277,7 @@ std::string GovernanceEngine::checkPolyglotOptimization(
         return suggest;
     };
 
-    auto result = analyzer::ComprehensiveTaskDetector(buildMatrix(true)).analyze(code, language);
+    auto result = analyzer::ComprehensiveTaskDetector(buildMatrix(true, po.task_language_matrix)).analyze(code, language);
     bool should_suggest = shouldSuggest(result);
 
     // A213: the project's preferences come from files the program can write
@@ -2285,10 +2286,25 @@ std::string GovernanceEngine::checkPolyglotOptimization(
     // one: before this, a CLAUDE.md preference or a pyproject.toml let a block
     // this check refused at hard run (observed).
     if (!should_suggest && !po.project_preferences.empty()) {
-        auto base = analyzer::ComprehensiveTaskDetector(buildMatrix(false)).analyze(code, language);
+        auto base = analyzer::ComprehensiveTaskDetector(buildMatrix(false, po.task_language_matrix)).analyze(code, language);
         if (shouldSuggest(base)) {
             result = base;
             should_suggest = true;
+        }
+    }
+    // A315: decided under the matrix of each file this one extends as well, and
+    // refused when any decision refuses: a child's matrix can add a refusal but
+    // not lift its parent's (a score moved either way can lift one).
+    for (size_t i = 0; !should_suggest && i < po.inherited_matrices.size(); ++i) {
+        for (bool with_project : {true, false}) {
+            if (!with_project && po.project_preferences.empty()) continue;
+            auto r = analyzer::ComprehensiveTaskDetector(
+                buildMatrix(with_project, po.inherited_matrices[i])).analyze(code, language);
+            if (shouldSuggest(r)) {
+                result = r;
+                should_suggest = true;
+                break;
+            }
         }
     }
     if (!should_suggest) return "";

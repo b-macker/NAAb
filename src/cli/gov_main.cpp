@@ -767,7 +767,7 @@ int cmdHistory(const std::vector<std::string>& args);
 int cmdEfficacy(const std::vector<std::string>& args);
 // gov_claims.cpp: what the claim reader makes of a reply (Bundle 20 PR 5).
 int cmdClaims(const std::vector<std::string>& args);
-int cmdContext(const std::vector<std::string>& args);
+int cmdContext(const std::vector<std::string>& args, const char* argv0);
 // gov_diff.cpp (Bundle 13)
 int cmdDiff(const std::vector<std::string>& args);
 // gov_manifest.cpp (Bundle 11 PR 2)
@@ -1010,7 +1010,7 @@ int main(int argc, char* argv[]) {
         }
 
         if (cmd == "context") {
-            return cmdContext(rest);
+            return cmdContext(rest, argv[0]);
         }
     } catch (const naab::governance::GovernanceHardError& e) {
         std::cerr << e.what() << "\n";

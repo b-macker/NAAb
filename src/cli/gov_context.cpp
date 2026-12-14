@@ -46,6 +46,7 @@
 #include "naab/parser.h"
 #include "naab/project_context.h"
 #include "naab/run_history.h"
+#include "naab/rx.h"
 #include "naab/shape.h"
 #include <nlohmann/json.hpp>
 
@@ -199,6 +200,211 @@ json ruleEntry(Ctx& c, const std::string& rule) {
     return e;
 }
 
+// ---------------------------------------------------------------------------
+// The six questions (A317): for each written requirement, what was written,
+// who it governs, which NAAb mechanism applies, whether it is protected now,
+// what edit would protect it, and what that edit would weaken -- the last
+// measured by running `naab-gov diff` on a scratch copy of govern.json and the
+// proposed copy (nothing is written in the project). Who a line governs is
+// decided by fixed word lists (screened, measured on 140 published files in
+// docs/requirement-status-measurement.md); a line they cannot place reads
+// "undetermined". Report only: nothing here changes what a run enforces.
+// ---------------------------------------------------------------------------
+std::string self_path_for_context;   // set by cmdContext from argv[0]
+
+std::string lowerCopy(std::string s) {
+    for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return s;
+}
+bool hasWord(const std::string& lower, const char* pattern) {
+    return naab::rx::regex_search(lower, naab::rx::regex(pattern));
+}
+
+std::string governsOf(const naab::governance::ContextExtraction& x) {
+    if (x.category != "requirement") return "running program";
+    // A line that reads as a description is not placed (measured: nearly
+    // every misplaced sampled line was a description of the project)
+    if (!naab::governance::ProjectContextLoader::readsAsInstruction(x.original_line)) return "undetermined";
+    const std::string s = lowerCopy(x.original_line);
+    // In an instruction file, "agent" nearly always means the coding assistant
+    // the file is written for (measured: 7 of 8 sampled lines naming agents
+    // were about it), so AI agents need a cue about a model a program runs.
+    // The assistant's own actions are checked before workflow words: "do not
+    // edit CHANGELOG.md, release-please writes it" is an edit instruction.
+    if (hasWord(s, R"(\b(edit|edits|modify|change|touch|overwrite|commit|commits|push|merge|rebase|amend|stage|install|uninstall|delete|remove|rename|bump|run|execute|git|branch|branches|lockfile|pull requests?)\b)"))
+        return "coding assistant";
+    if (hasWord(s, R"(\b(llms?|prompts?|tool calls?|model output|model's output|subagents?)\b)")) return "AI agents";
+    if (hasWord(s, R"(\b(ci|pipelines?|deploy|deployments?|releases?|publish|publishing|workflows?|github actions)\b)"))
+        return "external workflow";
+    if (hasWord(s, R"(\b(function|functions|class|classes|code|return|returns|exceptions?|logging|variables?|types?|imports?|errors?)\b)"))
+        return "running program";
+    return "undetermined";
+}
+
+// RFC 2119 / 8174 words, and NEVER / AVOID as authors use them: what the line
+// asks for, read from its words, beside what NAAb does.
+std::string askedStrength(const std::string& line) {
+    const std::string s = lowerCopy(line);
+    if (hasWord(s, R"(\b(never|must not|mustn't|do not|don't|shall not|may not|cannot|forbidden|prohibited|under no circumstances)\b)"))
+        return "hard";
+    if (hasWord(s, R"(\b(should not|shouldn't|avoid|prefer not|try not|discouraged)\b)")) return "advisory";
+    if (hasWord(s, R"(\b(must|shall|always|required)\b)")) return "hard";
+    if (hasWord(s, R"(\b(should|prefer|recommended)\b)")) return "advisory";
+    return "unspecified";
+}
+
+bool pathShaped(const std::string& x) {
+    if (x.empty() || x.find(' ') != std::string::npos || x.find('(') != std::string::npos) return false;
+    if (x.rfind("http://", 0) == 0 || x.rfind("https://", 0) == 0) return false;
+    return x.find('/') != std::string::npos || x[0] == '.' || x[0] == '~' ||
+           naab::rx::regex_search(x, naab::rx::regex(R"(\.[A-Za-z0-9]{1,6}$)"));
+}
+
+struct Proposal {
+    std::string setting;   // patch_check.protected_paths or patch_check.test_paths
+    std::string add;
+    size_t keeps = 0;      // entries already listed, kept
+};
+
+// What `naab-gov diff OLD PROPOSED` says the edit loosens, run on copies in a
+// scratch directory so both are judged from the same place.
+std::string weakensOf(const Ctx& c, const Proposal& p) {
+    if (self_path_for_context.empty()) return "UNMEASURABLE: naab-gov's own path is unknown";
+    json cfg;
+    try {
+        std::ifstream in(c.config_path);
+        cfg = json::parse(in);
+    } catch (...) {
+        return "UNMEASURABLE: govern.json could not be read as JSON";
+    }
+    if (cfg.contains("extends") && cfg["extends"].is_string()) {
+        fs::path e = cfg["extends"].get<std::string>();
+        if (e.is_relative()) cfg["extends"] = (c.config_dir / e).lexically_normal().string();
+    }
+    json proposed = cfg;
+    const std::string key = p.setting.substr(std::string("patch_check.").size());
+    if (!proposed.contains("patch_check") || !proposed["patch_check"].is_object()) proposed["patch_check"] = json::object();
+    if (!proposed["patch_check"].contains(key) || !proposed["patch_check"][key].is_array())
+        proposed["patch_check"][key] = json::array();
+    proposed["patch_check"][key].push_back(p.add);
+    std::error_code ec;
+    const fs::path dir = fs::temp_directory_path(ec) /
+                         ("naab_ctx_q_" + std::to_string(std::hash<std::string>{}(c.config_path.string() + p.add)));
+    fs::remove_all(dir, ec);
+    if (!fs::create_directories(dir, ec) || ec) return "UNMEASURABLE: no scratch directory";
+    {
+        std::ofstream(dir / "old.json") << cfg.dump(1);
+        std::ofstream(dir / "new.json") << proposed.dump(1);
+    }
+    std::string out, err;
+    const int rc = naab::govcli::runSelf(self_path_for_context,
+        {"diff", (dir / "old.json").string(), (dir / "new.json").string(), "--json"}, out, err);
+    fs::remove_all(dir, ec);
+    if (rc != 0 && rc != 1) return "UNMEASURABLE: naab-gov diff could not judge the edit (exit " + std::to_string(rc) + ")";
+    try {
+        const json d = json::parse(out);
+        size_t req = 0;
+        for (const auto& r : d.at("requests"))
+            if (r.value("change", "") == "loosened" || r.value("change", "") == "mixed") ++req;
+        const size_t set = d.at("settings").at("loosened").size();
+        const size_t pc = d.contains("patch_check") ? d["patch_check"].at("loosened").size() : 0;
+        const size_t judged = d.value("probes", static_cast<size_t>(0));
+        if (req + set + pc == 0)
+            return "nothing (naab-gov diff judged " + std::to_string(judged) +
+                   " requests, the settings and patch-check's paths: none loosened)";
+        return std::to_string(req) + " request(s), " + std::to_string(set) + " setting(s) and " +
+               std::to_string(pc) + " patch-check path(s) loosened: run naab-gov diff on the edit";
+    } catch (...) {
+        return "UNMEASURABLE: naab-gov diff's report could not be read";
+    }
+}
+
+json sixQuestions(const Ctx& c, const naab::governance::ContextExtraction& x, size_t& diffs_run) {
+    json q;
+    // 1. What was written: a ban's text is a detection pattern and is not shown.
+    q["written"] = x.category == "banned" ? json("(a ban: its text is not shown)") : json(plain(x.original_line, 160));
+    // 2. Who is governed
+    const std::string who = governsOf(x);
+    q["governs"] = who;
+    q["asked"] = askedStrength(x.original_line);
+    const std::string enf = x.enforcement;
+    auto protectedFromEnforcement = [&]() -> std::string {
+        if (enf == "enforced") return "yes";
+        if (enf == "partial") return "partly";
+        if (enf == "advisory") return "advisory only (nothing refuses)";
+        return "no";
+    };
+    if (x.category != "requirement") {
+        // 3/4: a rule NAAb wrote (or a style NAAb reads and enforces nothing for)
+        q["mechanism"] = x.category == "style" ? json("none: no check reads it") : json(plain(x.mapped_rule));
+        q["protected"] = protectedFromEnforcement();
+        return q;
+    }
+    const std::string s = lowerCopy(x.original_line);
+    const bool forbids = hasWord(s, R"(\b(never|must not|mustn't|do not|don't|shall not|may not|cannot)\b)");
+    const bool edit_verb = hasWord(s, R"(\b(edit|modify|change|touch|overwrite|delete|remove|rename|move|commit|bump)\b)");
+    std::vector<std::string> paths;
+    static const naab::rx::regex span_re("`([^`]{1,200})`");
+    for (auto it = naab::rx::sregex_iterator(x.original_line.begin(), x.original_line.end(), span_re);
+         it != naab::rx::sregex_iterator(); ++it) {
+        const std::string span = (*it)[1].str();
+        if (pathShaped(span)) paths.push_back(span);
+    }
+    const bool about_tests = hasWord(s, R"(\btests?\b)");
+    if (who == "coding assistant" && forbids && edit_verb && (!paths.empty() || about_tests)) {
+        const auto& pc = c.eng.getRules().patch_check;
+        const auto tests = pc.effectiveTestPaths();
+        q["mechanism"] = "naab-gov patch-check";
+        if (paths.empty()) {
+            q["protected"] = "yes, for tests under the test paths patch-check holds";
+            return q;
+        }
+        auto under = [](const std::string& p, const std::vector<std::string>& list) {
+            for (const auto& l : list)
+                if (!l.empty() && (p == l || p.rfind(l, 0) == 0 || p.rfind(l + "/", 0) == 0)) return true;
+            return false;
+        };
+        std::vector<std::string> unprotected;
+        for (const auto& p : paths)
+            if (!under(p, pc.protected_paths) && !under(p, tests)) unprotected.push_back(p);
+        if (unprotected.empty()) {
+            q["protected"] = "yes (patch-check)";
+            return q;
+        }
+        q["protected"] = "no";
+        Proposal pr;
+        pr.setting = (about_tests && unprotected[0].back() == '/') ? "patch_check.test_paths" : "patch_check.protected_paths";
+        pr.add = unprotected[0];
+        pr.keeps = pr.setting == "patch_check.test_paths" ? pc.test_paths.size() : pc.protected_paths.size();
+        q["proposal"] = {{"setting", pr.setting}, {"add", plain(pr.add)}, {"keeps", pr.keeps}};
+        // patch-check judges the bytes, not who changed them: a line that
+        // allows a tool's change ("by hand", "manually") is covered more
+        // strictly than it asks
+        if (hasWord(s, R"(\b(by hand|manually|directly)\b)"))
+            q["caveat"] = "patch-check refuses every change to it, a tool's as well as a hand edit";
+        if (diffs_run < 20) {
+            ++diffs_run;
+            q["weakens"] = weakensOf(c, pr);
+        } else {
+            q["weakens"] = "UNMEASURABLE: not judged (more than 20 proposals in one report)";
+        }
+        return q;
+    }
+    if (who == "coding assistant" || who == "external workflow") {
+        q["mechanism"] = "outside NAAb: the coding assistant's or the workflow's own settings";
+        q["protected"] = "not by NAAb";
+        return q;
+    }
+    if (who == "AI agents") {
+        q["mechanism"] = "none mapped (govern.json's agents: roles, tools, limits)";
+        q["protected"] = "no";
+        return q;
+    }
+    q["mechanism"] = "none recognised";
+    q["protected"] = "no";
+    return q;
+}
+
 // project_context: what the project's files add, applied to a copy of the
 // rules, so each extraction's status is the one a run would give it.
 json projectContext(Ctx& c, const std::string& start_dir,
@@ -233,6 +439,7 @@ json projectContext(Ctx& c, const std::string& start_dir,
         return pc;
     }
     json items = json::array();
+    size_t diffs_run = 0;
     for (const auto& x : ex) {
         if (related && !related(x)) continue;
         json it;
@@ -250,6 +457,7 @@ json projectContext(Ctx& c, const std::string& start_dir,
         // A line no pattern matched names nothing NAAb matches, so its text is.
         if (x.category != "banned") it["directive"] = plain(x.directive, 160);
         if (!x.language.empty()) it["language"] = plain(x.language);
+        it["questions"] = sixQuestions(c, x, diffs_run);
         items.push_back(it);
     }
     pc["extractions"] = items;
@@ -356,6 +564,9 @@ const std::vector<std::string>& notJudged() {
         "what a reload or another environment would change (naab-gov diff, naab-gov ratchet)",
         "a level raised during a run (advisory escalation, the governance level's HIGH promotion)",
         "guidance from https, command and MCP sources: naab-gov never fetches them",
+        "who a written line governs: read from word lists, so it can be wrong (its measured "
+        "precision is in docs/requirement-status-measurement.md); a line it cannot place reads "
+        "undetermined",
     };
     return v;
 }
@@ -501,6 +712,21 @@ void printReport(const json& out) {
             if (x["wrote_rule"].get<bool>()) std::cout << "  (wrote a rule; the file is read-only to the program)";
             if (x.contains("directive")) std::cout << "\n      " << x["directive"].get<std::string>();
             std::cout << "\n";
+            if (x.contains("questions")) {
+                const auto& q = x["questions"];
+                std::cout << "      governs: " << q["governs"].get<std::string>()
+                          << "   asked: " << q["asked"].get<std::string>() << "\n";
+                std::cout << "      mechanism: " << q["mechanism"].get<std::string>() << "\n";
+                std::cout << "      protected now: " << q["protected"].get<std::string>() << "\n";
+                if (q.contains("proposal")) {
+                    const auto& pr = q["proposal"];
+                    std::cout << "      would protect it: add " << pr["add"].get<std::string>() << " to "
+                              << pr["setting"].get<std::string>() << " (keeping the "
+                              << pr["keeps"].get<size_t>() << " already listed)\n";
+                    std::cout << "      that edit weakens: " << q["weakens"].get<std::string>() << "\n";
+                    if (q.contains("caveat")) std::cout << "      note: " << q["caveat"].get<std::string>() << "\n";
+                }
+            }
         }
     }
 
@@ -578,7 +804,8 @@ void usage() {
 
 }  // namespace
 
-int cmdContext(const std::vector<std::string>& args) {
+int cmdContext(const std::vector<std::string>& args, const char* argv0) {
+    self_path_for_context = naab::govcli::selfPath(argv0);
     std::string target, config_path, telemetry, env_name, agent_id, key;
     bool as_json = false, key_given = false;
     for (size_t i = 0; i < args.size(); ++i) {

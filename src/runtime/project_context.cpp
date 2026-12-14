@@ -402,6 +402,77 @@ bool codeShapedName(const std::string& name, const std::string& line) {
            line.find("`" + name) != std::string::npos;
 }
 
+// A316 (the owner's decision of 2026-12-14): a line writes a rule only when
+// its "never / don't / do not ..." is an INSTRUCTION -- it opens its clause:
+// the start of the line, or after . ! ? ; : ( , an em or en dash, a spaced
+// hyphen or a joining word, with nothing before it but words that address
+// the reader ("you must never", "we don't", "please don't"). "These sections never call
+// `reset()`" describes code and writes nothing. Measured on 140 published
+// instruction files (docs/requirement-status-measurement.md): every real
+// instruction a shape matched opened its clause; 7 of 17 misreads did not.
+bool isClauseBoundaryWord(const std::string& w) {
+    static const char* const kWords[] = {"and", "but", "so", "then", "or", "also"};
+    for (const char* k : kWords) if (w == k) return true;
+    return false;
+}
+bool isAddressWord(const std::string& w) {
+    // a personal subject states a norm ("we never use", "you must not"); a
+    // noun subject ("these sections never call") describes code
+    static const char* const kWords[] = {"you", "we", "please", "must", "should", "shall", "will",
+                                         "just", "simply", "absolutely", "really", "always"};
+    for (const char* k : kWords) if (w == k) return true;
+    return false;
+}
+bool opensClause(const std::string& line, size_t pos) {
+    size_t i = pos;
+    while (i > 0) {
+        const char c = line[i - 1];
+        if (std::isspace(static_cast<unsigned char>(c))) { --i; continue; }
+        if (c == '.' || c == '!' || c == '?' || c == ';' || c == ':' || c == '(' || c == ',')
+            return true;
+        if (static_cast<unsigned char>(c) >= 0x80) {
+            // an em or en dash (U+2014, U+2013: E2 80 94 / E2 80 93)
+            if (i >= 3 && static_cast<unsigned char>(line[i - 3]) == 0xE2 &&
+                static_cast<unsigned char>(line[i - 2]) == 0x80 &&
+                (static_cast<unsigned char>(c) == 0x94 || static_cast<unsigned char>(c) == 0x93))
+                return true;
+            return false;
+        }
+        if (c == '-') {
+            // a list marker or a spaced dash: a boundary; part of a word: not
+            const bool before = i < 2 || std::isspace(static_cast<unsigned char>(line[i - 2]));
+            if (before) return true;
+            return false;
+        }
+        if (std::isalpha(static_cast<unsigned char>(c))) {
+            size_t e = i;
+            while (i > 0 && (std::isalpha(static_cast<unsigned char>(line[i - 1])) || line[i - 1] == '\'')) --i;
+            std::string w = line.substr(i, e - i);
+            for (auto& ch : w) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (isClauseBoundaryWord(w)) return true;
+            if (!isAddressWord(w)) return false;
+            continue;
+        }
+        --i;  // markup: * _ ` " ' # > digits
+    }
+    return true;  // the start of the line
+}
+// Whether the clause ends right after `pos` (only markup until punctuation or
+// the end): "No `eval`." is a whole instruction, "(no `x` inheritance)" is not.
+bool closesClause(const std::string& line, size_t pos) {
+    size_t i = pos;
+    while (i < line.size()) {
+        const char c = line[i];
+        if (c == '`' || c == '*' || c == '_' || c == '"' || c == '\'' || std::isspace(static_cast<unsigned char>(c))) {
+            ++i;
+            continue;
+        }
+        return c == '.' || c == '!' || c == '?' || c == ';' || c == ',' || c == ':' ||
+               static_cast<unsigned char>(c) == 0xE2;  // a dash
+    }
+    return true;
+}
+
 struct ListedName {
     std::string name;   // as written, without "()"
     bool call = false;  // written with "()"
@@ -633,6 +704,7 @@ void ProjectContextLoader::extractFromLine(
         static const naab::rx::regex re(R"((never|don'?t|do\s+not|avoid)\s+(use|using|call|calling)\s+)", naab::rx::regex::icase);
         auto begin = naab::rx::sregex_iterator(line.begin(), line.end(), re);
         for (auto it = begin; it != naab::rx::sregex_iterator(); ++it) {
+            if (!opensClause(line, static_cast<size_t>((*it).position(0)))) continue;   // A316
             const std::string verb = [&] {
                 std::string v = (*it)[1].str();
                 for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -755,9 +827,14 @@ void ProjectContextLoader::extractFromLine(
         bool call_unused = false;
         size_t name_at = 0;
         std::string mod;
-        if (naab::rx::regex_search(line, m, re)) {
+        if (naab::rx::regex_search(line, m, re) &&
+            opensClause(line, static_cast<size_t>(m.position(0)))) {   // A316
             name_at = static_cast<size_t>(m.position(0) + m.length(0));
-            mod = readListedName(line, name_at, call_unused);
+            size_t end_at = name_at;
+            mod = readListedName(line, end_at, call_unused);
+            // "No `x`." is an instruction; "(no `x` inheritance)" names x in
+            // a description (A316)
+            if (!mod.empty() && !closesClause(line, end_at)) mod.clear();
         }
         if (!mod.empty()) {
             std::string mod_lower = mod;
@@ -794,6 +871,7 @@ void ProjectContextLoader::extractFromLine(
         static const naab::rx::regex re(R"((?:never|don'?t|do\s+not)\s+import\s+(?:from\s+)?)", naab::rx::regex::icase);
         for (auto it = naab::rx::sregex_iterator(line.begin(), line.end(), re);
              it != naab::rx::sregex_iterator(); ++it) {
+            if (!opensClause(line, static_cast<size_t>((*it).position(0)))) continue;   // A316
             size_t list_end = 0;
             const size_t list_at = static_cast<size_t>((*it).position(0) + (*it).length(0));
             for (const auto& item : parseNameList(line, list_at, list_end)) {
@@ -1717,6 +1795,26 @@ void ProjectContextLoader::applyToRules(
         ext.status = "applied";
     }
     classifyEnforcement(rules, extractions);
+}
+
+bool ProjectContextLoader::readsAsInstruction(const std::string& line) {
+    static const naab::rx::regex modal(R"(\b(must|should|shall|needs? to|required to)\b)", naab::rx::regex::icase);
+    if (naab::rx::regex_search(line, modal)) return true;
+    static const naab::rx::regex word(R"(\b([A-Za-z']+)\b)");
+    static const char* const kVerbs[] = {
+        "never", "don't", "dont", "do", "avoid", "use", "prefer", "keep", "make", "ensure", "run",
+        "start", "write", "add", "put", "set", "follow", "check", "read", "always", "only", "commit",
+        "push", "create", "update", "remove", "delete", "call", "import", "return", "throw", "log",
+        "document", "include", "exclude", "place", "name", "wrap", "pass", "handle", "verify",
+        "validate", "test", "stop", "refuse", "report", "ask", "tell", "cite", "surface", "preserve"};
+    for (auto it = naab::rx::sregex_iterator(line.begin(), line.end(), word); it != naab::rx::sregex_iterator(); ++it) {
+        std::string w = (*it)[1].str();
+        for (auto& ch : w) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        bool verb = false;
+        for (const char* v : kVerbs) verb = verb || w == v;
+        if (verb && opensClause(line, static_cast<size_t>((*it).position(1)))) return true;
+    }
+    return false;
 }
 
 void ProjectContextLoader::classifyEnforcement(const GovernanceRules& rules,

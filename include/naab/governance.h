@@ -15,6 +15,7 @@
 #include <array>
 #include <deque>
 #include <string>
+#include <algorithm>
 #include <vector>
 #include <unordered_set>
 #include <unordered_map>
@@ -2568,6 +2569,7 @@ struct VerificationConfig {
 struct TaskLanguageScore {
     int score = 0;            // 0-100 score
     std::string reason;       // Why this score
+    bool operator==(const TaskLanguageScore& o) const { return score == o.score && reason == o.reason; }
 };
 
 struct PolyglotOptimizationConfig {
@@ -2588,6 +2590,13 @@ struct PolyglotOptimizationConfig {
     // Task→Language scoring matrix loaded from JSON
     // Structure: task_language_matrix[task_name][language] = TaskLanguageScore
     std::map<std::string, std::map<std::string, TaskLanguageScore>> task_language_matrix;
+
+    // The matrices of the files this one extends, where they differ from its
+    // own (A315). The language-choice check decides under each as well and
+    // refuses when any decision refuses, so a child's matrix can add a
+    // refusal but never lift its parent's -- a score moved either way can
+    // lift one. Not read from govern.json.
+    std::vector<std::map<std::string, std::map<std::string, TaskLanguageScore>>> inherited_matrices;
 
     // Language preferences read from the project's files (project_context:
     // CLAUDE.md "prefer X for Y", a manifest's +5), in the order they were
@@ -2965,8 +2974,20 @@ struct GovernanceRules {
     // naab-gov patch-check (Bundle 15): which paths hold tests, and which extra
     // paths a patch may not touch. Read by that command only.
     struct PatchCheckConfig {
-        std::vector<std::string> test_paths;        // empty = the default, tests/ and test/
+        // Paths listed here ADD to the default tests/ and test/ (the owner's
+        // decision of 2026-12-14): listing ["spec/"] used to replace both
+        // defaults, so a suggested edit unprotected tests/. There is no key
+        // that removes a default -- that would be a way to loosen.
+        std::vector<std::string> test_paths;
         std::vector<std::string> protected_paths;
+        // The paths patch-check protects as tests: the defaults, then the
+        // listed ones, each once. One copy, read by patch-check and diff.
+        std::vector<std::string> effectiveTestPaths() const {
+            std::vector<std::string> out = {"tests/", "test/"};
+            for (const auto& p : test_paths)
+                if (std::find(out.begin(), out.end(), p) == out.end()) out.push_back(p);
+            return out;
+        }
     } patch_check;
     // Pipeline shapes (Bundle 23 PR 2): parsed and checked whole by the shape
     // core (include/naab/shape.h); run by agent.run_shape(). shapes_level is

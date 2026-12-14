@@ -3676,6 +3676,20 @@ else
     echo "  test_declared_types.sh: not found, skipping"
 fi
 
+EXTINH_SCRIPT="tests/governance_v4/test_extends_inherit.sh"
+if [ -f "$EXTINH_SCRIPT" ]; then
+    # A315: an extends child keeps its parent's settings in the sections the
+    # merge never named (plugins, role, environments, pins, override, ...).
+    if run_shell_test "$EXTINH_SCRIPT" 2>&1; then
+        echo "  test_extends_inherit.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_extends_inherit.sh")
+    fi
+else
+    echo "  test_extends_inherit.sh: not found, skipping"
+fi
+
 RESTGOV_SCRIPT="tests/api/test_rest_governance.sh"
 if [ -f "$RESTGOV_SCRIPT" ]; then
     # POST /api/v1/check under the server's govern.json; a request's own config

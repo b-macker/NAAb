@@ -119,6 +119,13 @@ public:
     // Sets each extraction's enforcement and enforcement_reason from the
     // rules a run would hold (applyToRules() calls it last; a dry run calls
     // it with the rules as loaded).
+    // Whether a line reads as an instruction rather than a description: a
+    // verb or a directive opens one of its clauses ("Never edit ...",
+    // "Run the tests", "..., never in main"), or it says must / should /
+    // shall ("Large lists must use ..."). The clause test is A316's, one
+    // copy (opensClause in project_context.cpp). Screened: word lists.
+    static bool readsAsInstruction(const std::string& line);
+
     static void classifyEnforcement(const GovernanceRules& rules,
                                     std::vector<ContextExtraction>& extractions);
 
