@@ -73,10 +73,12 @@ fn test_path_resolve_normalize() {
     let passed = 0
     let total = 0
 
-    // T27.3.1: resolve returns absolute path
+    // T27.3.1: resolve returns absolute path. "Absolute" is the host's own
+    // meaning (a drive on Windows), so it is judged by is_absolute(), not by
+    // a leading "/" (A313: build-windows read 3/5 here once the guard counted it)
     total = total + 1
     let r = path.resolve(".")
-    if string.starts_with(r, "/") { passed = passed + 1 }
+    if path.is_absolute(r) { passed = passed + 1 }
 
     // T27.3.2: normalize removes redundant separators
     total = total + 1
@@ -93,10 +95,10 @@ fn test_path_resolve_normalize() {
     let n3 = path.normalize("/home/user/../docs")
     if string.contains(n3, "docs") && !string.contains(n3, "..") { passed = passed + 1 }
 
-    // T27.3.5: resolve with absolute path
+    // T27.3.5: resolve with absolute path (host meaning, as T27.3.1)
     total = total + 1
     let r2 = path.resolve("/absolute/path")
-    if string.starts_with(r2, "/") { passed = passed + 1 }
+    if path.is_absolute(r2) && string.ends_with(r2, "/absolute/path") { passed = passed + 1 }
 
     return [passed, total]
 }
@@ -105,9 +107,10 @@ fn test_path_predicates() {
     let passed = 0
     let total = 0
 
-    // T27.4.1: is_absolute with absolute path
+    // T27.4.1: is_absolute with absolute path: one this host calls absolute
+    // ("/usr/bin" has no drive, so Windows reads it as relative)
     total = total + 1
-    if path.is_absolute("/usr/bin") == true { passed = passed + 1 }
+    if path.is_absolute(path.resolve("tests")) == true { passed = passed + 1 }
 
     // T27.4.2: is_absolute with relative path
     total = total + 1
@@ -233,4 +236,7 @@ main {
 
     print("")
     print("Stdlib Path: " + string(total_passed) + "/" + string(total_tests))
+    if total_passed < total_tests {
+        throw "Stdlib Path: " + string(total_tests - total_passed) + " check(s) failed"
+    }
 }
