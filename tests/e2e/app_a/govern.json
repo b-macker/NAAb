@@ -4,8 +4,7 @@
     "description": "E2E App A \u2014 STRICT governance (hard enforcement)",
     "languages": {
         "allowed": [
-            "python",
-            "shell"
+            "python"
         ],
         "blocked": [
             "ruby",

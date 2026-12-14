@@ -15,6 +15,12 @@
 #                                     GRACEFUL_FAIL: is not one), and <x> not
 #                                     the count 0 (`FAIL: 0` is a clean tally)
 #   FAILURES: N / Failures: N      -- N from 1 (UNEXPECTED FAILURES: N too)
+#   <label>: N/M [passed|tests|checks]  -- a whole line that is a tally, with
+#                                     N below M (A313: six tests printed
+#                                     "Type Enforcement: 23/41" or
+#                                     "Stdlib Path: 28/30" and exited 0, observed
+#                                     2026-12-14 sweeping all 570 runner .naab
+#                                     tests; nothing else of that shape fell short)
 # Blind spot, stated: a test that reports failure in other words (a cross mark
 # alone, "Failed: 1", "not ok") is not caught. The set is narrow on purpose,
 # so that it only misses and never invents: a false FAIL here would train
@@ -27,7 +33,19 @@ silent_failure_marker() {
     [ -f "$f" ] || return 1
     hit=$(grep -a -m1 -E \
         '(^|[^A-Za-z_])(FAIL|FAILED):[[:space:]]*([^0[:space:]]|0[0-9]|$)|(FAILURES|Failures):[[:space:]]*[1-9]' \
-        "$f" 2>/dev/null) || return 1
+        "$f" 2>/dev/null) || hit=""
+    if [ -z "$hit" ]; then
+        # A313: a tally line whose count falls short of its total
+        hit=$(awk '{
+            line = $0; sub(/\r$/, "", line)
+            if (line ~ /^[[:space:]]*[A-Za-z][^:]*:[[:space:]]*[0-9]+[[:space:]]*\/[[:space:]]*[0-9]+([[:space:]]+(passed|tests|checks))?[[:space:]]*$/) {
+                t = line; sub(/^[^:]*:[[:space:]]*/, "", t)
+                split(t, a, "/"); n = a[1] + 0; m = a[2] + 0
+                if (n < m) { print line; exit }
+            }
+        }' "$f" 2>/dev/null) || hit=""
+    fi
+    [ -n "$hit" ] || return 1
     hit="${hit%$'\r'}"
     printf '%s\n' "$hit"
     return 0

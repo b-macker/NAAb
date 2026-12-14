@@ -139,7 +139,7 @@ export fn hash_report(data: string) -> string {
 // === Time Operations ===
 
 export fn get_timestamp() -> int {
-    return time.now()
+    return int(time.now())
 }
 
 // === Report Generation ===

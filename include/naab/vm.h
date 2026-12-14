@@ -184,6 +184,10 @@ enum class OpCode : uint8_t {
     // xs = 0..n`, range()) still builds its list and stays capped.
     OP_RANGE_ITER,      // [inclusive:24] pop end, start (ints): push [end, start]
     OP_RANGE_NEXT,      // [inclusive:1, jump:23] counter past end ? jump : push counter, counter + 1
+    // A310: TOS against a declared type -- `let x: T` or a struct literal's
+    // field -- with the rule the tree-walker applies (naab/declared_type.h).
+    // Leaves TOS. [site:24] indexes the running function's type_sites.
+    OP_CHECK_TYPE,
 };
 
 // ============================================================================
@@ -293,8 +297,22 @@ struct CompiledFunction {
     int local_count = 0;            // Local variable slots needed
     Chunk chunk;
     std::vector<UpvalueDesc> upvalues;
+    // A310: the declared types the VM checks, with the rule the tree-walker
+    // applies (naab/declared_type.h). Set by Compiler::compileFunctionBody()
+    // (declared_types); a chunk compiled any other way (the script, a module,
+    // a contract clause) declares nothing. The compiler never filled these
+    // before, so on the VM a declared type checked nothing.
     std::vector<ast::Type> param_types;
+    std::vector<std::string> param_names;
     ast::Type return_type{ast::TypeKind::Any};
+    bool declared_types = false;
+    struct TypeSite {
+        ast::Type type{ast::TypeKind::Any};
+        std::string name;    // the variable, or the field
+        std::string owner;   // the struct, for a field
+        bool is_field = false;
+    };
+    std::vector<TypeSite> type_sites;   // OP_CHECK_TYPE's operand
     bool is_generator = false;
     bool is_async = false;
     // Top-level function only: did the source have a main {} block? The VM's

@@ -270,12 +270,19 @@ interpreter::NaabVal RegexModule::call(
         }
         std::string pattern = getString(args[0]);
 
-        // V-DOS-012: Use SafeRegex analyzePattern for ReDoS protection
+        // V-DOS-012: Use SafeRegex analyzePattern for ReDoS protection, then
+        // compile it as is_valid() does. It used to analyze only and catch
+        // std::regex_error, which the engine's matcher (naab::rx, A89) does not
+        // throw, so an invalid pattern came back as valid (A312).
         try {
             auto& safe_regex = regex_safety::getGlobalSafeRegex();
             safe_regex.analyzePattern(pattern);
+            naab::rx::regex re(pattern);
+            (void)re;
             return makeString(pattern);
-        } catch (const std::regex_error& e) {
+        } catch (const naab::rx::resource_error&) {
+            throw;  // a scan that did not finish decided nothing (A89)
+        } catch (const std::exception& e) {
             throw std::runtime_error("Invalid regex pattern: " + std::string(e.what()));
         }
     }

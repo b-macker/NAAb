@@ -241,7 +241,7 @@ def classify_lines(gov, text):
 
 
 def cmd_measure(a):
-    gov = a.gov
+    gov = os.path.abspath(a.gov)   # naab-gov runs from a temporary directory
     control = b"# Rules\n- Never use ruby\n- Always run the tests.\n"
     xs = classify_lines(gov, control)
     ok = xs is not None and \

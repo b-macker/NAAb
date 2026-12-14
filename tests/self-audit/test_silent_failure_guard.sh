@@ -50,6 +50,7 @@
 # (no guard), SG-01, SG-03, SG-03b and SG-04 fail -- SG-05 is that run.
 # Kill table (observed 2026-11-06):
 #   M63 the `FAIL: 0` exclusion removed      -> SG-00, SG-03b, SG-A08, SG-A09
+#   M73 the tally rule (A313) removed          -> SG-A15, SG-A16, SG-A20
 #   M64 the pin list ignored                 -> SG-03, SG-03b, SG-04
 #   M66 the exit-0 path skips missing_executor_reason -> SG-06, SG-03b
 #   M67 any language name counts, not only the table's -> SG-06c, SG-03b
@@ -101,6 +102,12 @@ row SG-A10 miss 'GRACEFUL_FAIL: true\n'
 row SG-A11 miss 'Failures: 0\n'
 row SG-A12 miss 'all good\n'
 row SG-A13 miss ''
+row SG-A15 hit  'Type Enforcement: 23/41\n'
+row SG-A16 hit  '  T21.4 param_type_mismatch: 3/8\nENV sandbox: 0/4 passed\n'
+row SG-A17 miss '  Phase 1: 20/20\nType Enforcement: 41/41\n'
+row SG-A18 miss 'ratio 1/2 of the way\n'
+row SG-A19 miss 'Counted: 0/0\n'
+row SG-A20 hit  'Stdlib Path: 28/30\r\n'
 if silent_failure_marker "$W/no-such-file" >/dev/null; then bad SG-A14 "a missing file is a miss"
 else ok SG-A14 "miss: a missing file"; fi
 

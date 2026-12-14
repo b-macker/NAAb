@@ -124,6 +124,18 @@ def scan(members, accessors, declaring_file, decl_lo, decl_hi):
     # is consumed as a chain link. Second instrument bug the self-test caught.
     chain = r'(?:\s*\[[^\];]*\]|\s*(?:\.|->)\s*[a-z_]\w*\b(?!\s*\())*'
     result = {m: {"w": [], "r": []} for m in members}
+    # A309: a statement is matched against a member's pattern only when the
+    # member's name follows a `.` or `->` in it. Every member pattern needs
+    # exactly that (`accessor . member`, the member a whole word), so this
+    # superset drops no match. The first version anchored the prefilter on the
+    # accessor pattern instead; the permissive accessor swallows `.member`
+    # chains itself, so `state.x.insert(` read as member `insert`, 20 members
+    # were lost and the tool's own self-test failed. The screen ran ~110-130 s
+    # against a 120 s unit bound.
+    prefix = re.compile(r'(?:\.|->)\s*([A-Za-z_]\w*)')
+    member_set = set(members)
+    member_pat = {m: re.compile(rf'\b({acc})\s*(?:\.|->)\s*{re.escape(m)}\b({chain})')
+                  for m in members}
     for path in source_files():
         rel = os.path.relpath(path, REPO)
         stmts = statements(path)
@@ -145,9 +157,13 @@ def scan(members, accessors, declaring_file, decl_lo, decl_hi):
                         r'\s*(?:\.|->)?\s*(push_back|emplace_back|emplace|insert|clear|erase|assign|resize|pop_front|pop_back)\s*\(', tail2):
                         result[amem]["w"].append(f"{rel}:{line} (via &{aname})")
         for stmt, line in stmts:
+            present = set(prefix.findall(stmt)) & member_set
+            if not present:
+                continue
             for m in members:
-                pat = rf'\b({acc})\s*(?:\.|->)\s*{re.escape(m)}\b({chain})'
-                for mo in re.finditer(pat, stmt):
+                if m not in present:
+                    continue
+                for mo in member_pat[m].finditer(stmt):
                     tail = stmt[mo.end():]
                     is_write = bool(re.match(
                         r'\s*(=[^=]|=\s*$|\+=|-=|\*=|/=|%=|\|=|&=|\^=|<<=|>>=|\+\+|--)', tail

@@ -33,13 +33,14 @@ the policy owners' own examples; none were available.
 | Kind | Files | Read by the reader today |
 |---|---|---|
 | CLAUDE.md | 63 | yes |
-| AGENTS.md | 63 | **no** (A307) |
+| AGENTS.md | 63 | yes, since A307 (was **no**) |
 | copilot-instructions.md | 8 | yes |
-| GEMINI.md | 4 | **no** -- only lower-case `gemini.md` is (A307) |
+| GEMINI.md | 4 | yes, since A307 (only lower-case `gemini.md` was) |
 | .cursorrules | 2 | yes |
 
-67 of the 140 files (48%) are of a kind the reader never opens, so none of
-their requirements gets any status at all.
+At first 67 of the 140 files (48%) were of a kind the reader never opened, so
+none of their requirements got any status at all. Since A307 (2026-12-14) every
+kind in the sample is read.
 
 ## What the requirements became
 
@@ -97,10 +98,32 @@ there would need the same care as the bans above.
 - The status report is what this branch adds that holds up on real files: it
   says, line by line, that a requirement is not enforced, instead of saying
   "applied".
-- Two decisions are the owner's, and A308 comes first: whether the reader
-  should keep writing bans from plain words (A308), and whether to read
-  AGENTS.md and GEMINI.md (A307) -- which today would mostly add more
-  not-recognised lines and, until A308 is decided, more misread bans.
+- Two decisions were the owner's, A308 first: whether the reader should keep
+  writing bans from plain words (A308), and whether to read AGENTS.md and
+  GEMINI.md (A307). Both were decided on 2026-12-13; the section below
+  measures the result.
+
+## After the owner's decisions (2026-12-14)
+
+A308 (the owner's decision of 2026-12-13): a ban is written only for a name the
+line shows as code -- a call, a dotted name or a code span -- and the name
+reader now reads a name inside backticks. The same 140 files, measured again
+with that build (observed; the tool places every file as CLAUDE.md, so A307's
+file names do not enter these counts):
+
+| | Before | After |
+|---|---|---|
+| Bans written | 22 | 17 |
+| Bans that match their sentence (authored: my reading of each line) | 2 | 9 |
+| Files with a rule that refuses something | 20 | 14 |
+| Requirement-shaped lines not recognised | 1,064 | 1,072 |
+
+The 8 bans left that do not match their sentence are a code span in a sentence
+that describes code (a function the project "never calls", stated as a fact),
+a code span that is not a function (a word in backticks naming a kind of
+dependency), and the "no `x.y`" pattern reading a dotted name in passing.
+Narrowing those is a further decision; the counts are here so it can be made
+on them.
 
 ## Reproduce
 

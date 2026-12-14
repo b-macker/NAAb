@@ -146,7 +146,9 @@ bool underPrefix(const std::string& rel, std::string prefix) {
 
 // The project context files the engine reads into governance
 // (project_context.cpp, LLM_FILES), matched at any depth: discovery walks up.
-const char* const kContextFiles[] = {"claude.md", ".cursorrules", "gemini.md", ".aider.conf.yml"};
+// Names are compared in lower case, so gemini.md covers GEMINI.md (A307 added
+// AGENTS.md and GEMINI.md to the reader).
+const char* const kContextFiles[] = {"claude.md", "agents.md", ".cursorrules", "gemini.md", ".aider.conf.yml"};
 const char* const kContextPaths[] = {".github/copilot-instructions.md", ".claude/settings.json",
                                      ".gemini/settings.json", ".continue/config.json"};
 

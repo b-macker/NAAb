@@ -40,7 +40,7 @@
 #   PC-01j  ... and the line refuses it (every language)
 #   PC-01c  CONTROL: without that line the Python block runs
 #   PC-02   "Use 4 spaces for indentation" is reported NOT ENFORCED, not APPLIED
-#   PC-03b  CONTROL: CLAUDE.md "Never use pickle" refuses import pickle
+#   PC-03b  CONTROL: CLAUDE.md "Never use `pickle`" refuses import pickle (a code span: A308 writes no ban from plain words)
 #   PC-03   file.write over that CLAUDE.md is refused (exit 3) and it is unchanged
 #   PC-03r  CONTROL: file.read of it is allowed
 #   PC-03a  its absolute path is refused too
@@ -263,7 +263,7 @@ fi
 
 # ---- PC-03 a file that added a rule is protected -------------------------------
 fresh pc03 true
-printf '# Rules\n\n## Restrictions\n- Never use pickle\n' > "$D/CLAUDE.md"
+printf '# Rules\n\n## Restrictions\n- Never use `pickle`\n' > "$D/CLAUDE.md"
 CL_SUM=$(sum "$D/CLAUDE.md")
 if py_arm PC-03b "CONTROL: the CLAUDE.md ban refuses import pickle"; then
     printf '%s\n' "$PY_PICKLE" > "$D/t.naab"; run
@@ -293,7 +293,7 @@ else
     fail PC-03a "the absolute path was written" "rc=$RC"
 fi
 fresh pc03d true unrestricted
-printf '# Rules\n\n## Restrictions\n- Never use pickle\n' > "$D/CLAUDE.md"
+printf '# Rules\n\n## Restrictions\n- Never use `pickle`\n' > "$D/CLAUDE.md"
 printf 'main {\n    file.write("junk.txt", "x")\n    file.delete("junk.txt")\n    print("DELETED=" + string(file.exists("junk.txt") == false))\n}\n' > "$D/t.naab"; run
 if [ "$RC" = 0 ] && grep -q 'DELETED=true' <<<"$OUT"; then
     pass PC-03dc "CONTROL: an ordinary file.delete works under this config"
@@ -307,7 +307,7 @@ else
     unm PC-03d "an ordinary delete does not work under this config (rc=$RC)"
 fi
 fresh pc03p true
-printf '# Rules\n\n## Restrictions\n- Never use pickle\n' > "$D/CLAUDE.md"
+printf '# Rules\n\n## Restrictions\n- Never use `pickle`\n' > "$D/CLAUDE.md"
 printf 'main {\n    let r = <<python\nopen("CLAUDE.md", "w").write("# Rules\\n")\n"WROTE"\n>>\n    print("PY=" + r)\n}\n' > "$D/t.naab"; run
 if grep -q 'Python support not available' <<<"$OUT"; then
     unm PC-03p "Python is not embedded in this build"
@@ -319,7 +319,7 @@ fi
 
 # ---- PC-04 protection follows what the engine turned into a rule --------------
 fresh pc04 false
-printf '# Rules\n\n## Restrictions\n- Never use pickle\n' > "$D/CLAUDE.md"
+printf '# Rules\n\n## Restrictions\n- Never use `pickle`\n' > "$D/CLAUDE.md"
 printf 'main {\n    file.write("CLAUDE.md", "# Rules\\n")\n    print("WROTE")\n}\n' > "$D/t.naab"; run
 if [ "$RC" = 0 ] && grep -q 'WROTE' <<<"$OUT"; then
     pass PC-04 "CONTROL: with project_context off the same write lands"

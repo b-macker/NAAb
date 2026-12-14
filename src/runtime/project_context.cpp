@@ -224,6 +224,19 @@ std::vector<std::string> ProjectContextLoader::walkUpward(
                         continue;
                     }
 
+                    // A symbolic link is never read (parseMarkdownFile(),
+                    // V-RT-014); skipping it here keeps it from standing in
+                    // for the file it names below.
+                    std::error_code lec;
+                    if (fs::is_symlink(candidate, lec)) continue;
+                    // One file under two names (gemini.md / GEMINI.md where
+                    // case is ignored) is read once.
+                    bool seen = false;
+                    for (const auto& f : found) {
+                        std::error_code eq;
+                        if (fs::equivalent(f, candidate, eq) && !eq) { seen = true; break; }
+                    }
+                    if (seen) continue;
                     found.push_back(candidate.string());
                 }
             } catch (const std::exception& e) {
@@ -245,11 +258,17 @@ std::vector<std::string> ProjectContextLoader::walkUpward(
 // Layer 1: LLM Instruction Files
 // ============================================================================
 
+// A307: AGENTS.md and upper-case GEMINI.md were never read, though they were
+// 48% of 140 published instruction files measured (A308's corpus). Where the
+// filesystem ignores case, gemini.md and GEMINI.md are one file; walkUpward()
+// reads each file once.
 static const std::vector<std::string> LLM_FILES = {
     "CLAUDE.md",
+    "AGENTS.md",
     ".cursorrules",
     ".github/copilot-instructions.md",
     "gemini.md",
+    "GEMINI.md",
     ".claude/settings.json",
     ".gemini/settings.json",
     ".aider.conf.yml",
@@ -369,6 +388,20 @@ std::vector<ContextExtraction> ProjectContextLoader::parseMarkdownFile(
 // parts of a name (`os.system`), and one that ends the sentence is the
 // sentence's. `c++` and `c#` are names too (language names).
 namespace {
+// A308 (the owner's decision of 2026-12-13): an instruction file's line
+// writes a ban only when it shows the name as code -- written as a call
+// (`name(`), dotted (`os.getenv`), or in a code span (`` `name` ``). Measured
+// on 140 published instruction files, 20 of the 22 bans the reader wrote
+// banned an ordinary word from a sentence ("do NOT use the enum" banned
+// `the`), and a ban refuses that word as a name in every language (A212).
+// Such a line is listed as a requirement the reader did not recognise.
+bool codeShapedName(const std::string& name, const std::string& line) {
+    if (name.empty()) return false;
+    return name.find('.') != std::string::npos ||
+           line.find(name + "(") != std::string::npos ||
+           line.find("`" + name) != std::string::npos;
+}
+
 struct ListedName {
     std::string name;   // as written, without "()"
     bool call = false;  // written with "()"
@@ -378,6 +411,12 @@ bool nameChar(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c 
 // One name at `pos`, or "" (pos unchanged).
 std::string readListedName(const std::string& s, size_t& pos, bool& call) {
     size_t p = pos;
+    // A308: a name in a code span (`pickle`, `round()`) is read without its
+    // backticks. The reader used to stop at the opening backtick, so a name
+    // written as code was never read, and "never import from `x`" banned
+    // the word "from".
+    const bool span = p < s.size() && s[p] == '`';
+    if (span) ++p;
     if (p >= s.size() || !nameStart(s[p])) return "";
     std::string out;
     while (true) {
@@ -391,6 +430,10 @@ std::string readListedName(const std::string& s, size_t& pos, bool& call) {
     }
     call = false;
     if (p + 1 < s.size() && s[p] == '(' && s[p + 1] == ')') { call = true; p += 2; }
+    if (span) {
+        if (p >= s.size() || s[p] != '`') return "";   // not a code span of one name
+        ++p;
+    }
     pos = p;
     return out;
 }
@@ -644,6 +687,7 @@ void ProjectContextLoader::extractFromLine(
                     continue;
                 }
                 if (gerund && !item.call) continue;
+                if (!codeShapedName(item.name, raw_line)) continue;   // A308
                 std::string inferred_lang = inferLanguageFromFunction(item.name);
                 ContextExtraction ext;
                 ext.id = generateRuleId(ContextLayer::LLM, source_file, "ban", lower_name);
@@ -745,13 +789,16 @@ void ProjectContextLoader::extractFromLine(
     // "never import <module>" -- every item of a list ("never import os,
     // sys or pickle"), and every such phrase on the line.
     {
-        static const naab::rx::regex re(R"((?:never|don'?t|do\s+not)\s+import\s+)", naab::rx::regex::icase);
+        // "never import from `x`" names the module after "from" (A308: the
+        // word itself was banned)
+        static const naab::rx::regex re(R"((?:never|don'?t|do\s+not)\s+import\s+(?:from\s+)?)", naab::rx::regex::icase);
         for (auto it = naab::rx::sregex_iterator(line.begin(), line.end(), re);
              it != naab::rx::sregex_iterator(); ++it) {
             size_t list_end = 0;
             const size_t list_at = static_cast<size_t>((*it).position(0) + (*it).length(0));
             for (const auto& item : parseNameList(line, list_at, list_end)) {
                 const std::string& mod = item.name;
+                if (!codeShapedName(mod, raw_line)) continue;   // A308
                 std::string mod_lower = mod;
                 std::transform(mod_lower.begin(), mod_lower.end(), mod_lower.begin(),
                               [](unsigned char c) { return std::tolower(c); });
@@ -1714,19 +1761,6 @@ void ProjectContextLoader::classifyEnforcement(const GovernanceRules& rules,
                 verdict = "partial";
                 why = import ? "refuses the import as written in code, not one built at run time"
                              : "refuses the name as written in code, not a call assembled at run time";
-                // Measured (A308): most bans read from published instruction
-                // files were words lifted from prose ("do not use the enum"
-                // banned `the`). One whose line shows no call, dotted name or
-                // code span is said to be read from plain words.
-                std::string name = ext.directive;
-                if (name.rfind("ban import ", 0) == 0) name = name.substr(11);
-                else if (name.rfind("ban ", 0) == 0) name = name.substr(4);
-                const std::string& ln = ext.original_line;
-                const bool code_shaped = name.find('.') != std::string::npos ||
-                    ln.find(name + "(") != std::string::npos ||
-                    ln.find("`" + name) != std::string::npos;
-                if (!code_shaped)
-                    why += ", and it was read from plain words: check that it names a function";
             }
         } else if (ext.category == "style") {
             verdict = "not_enforced";
