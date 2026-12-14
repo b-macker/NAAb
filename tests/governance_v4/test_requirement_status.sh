@@ -336,8 +336,10 @@ pickle')" > "$T/rs12/p.naab"
 pw="$(cd "$T/rs12" && "$NAAB" p.naab 2>&1)"; prc=$?
 # rs12: no ban, four requirements not recognised ("No cron." is not shaped as
 # one); rs12c: eval, exec, compile
-# and the import zqmod (never the word "from")
-if [ "$b12" = "0 4" ] && [ "$b12c" = "4 0" ] && [ "$prc" = 0 ] && grep -q 'V=7' <<<"$pw"; then
+# and the import zqmod (never the word "from"). The prose's name runs:
+# ran_clean reads its value only where a <<python>> value is readable (not
+# on build-windows, which failed RS-12/RS-13 on V=7 before they used it)
+if [ "$b12" = "0 4" ] && [ "$b12c" = "4 0" ] && ran_clean "$prc" "$pw"; then
     pass RS-12 "plain words write no ban (listed as not recognised); a call, dotted name or code span does"
 else
     fail RS-12 "a ban was written from plain words, or a code span was not read" "prose: bans,unrecognised=$b12 (want 0 4); code spans=$b12c (want 4 0); a name the prose mentions ran: rc=$prc"
@@ -354,7 +356,7 @@ run "$T/rs13g" "$ROUND"; g_rc=$RC
 mk "$T/rs13n" "# Notes"; rm -f "$T/rs13n/CLAUDE.md"; printf -- '- Never call round()\n' > "$T/rs13n/NOTES.md"
 run "$T/rs13n" "$ROUND"; n_rc=$RC; n_out="$OUT"
 if [ "$a_rc" = 3 ] && grep -q 'Rule: languages.per_language.python.banned_functions' <<<"$a_out" && [ "$g_rc" = 3 ] &&
-   [ "$n_rc" = 0 ] && grep -q 'V=7' <<<"$n_out"; then
+   ran_clean "$n_rc" "$n_out"; then
     pass RS-13 "AGENTS.md and GEMINI.md are read (a ban refuses); NOTES.md, which no reader names, is not"
 else
     fail RS-13 "an instruction file was not read, or an unnamed one was" "AGENTS.md rc=$a_rc, GEMINI.md rc=$g_rc, NOTES.md rc=$n_rc (control, want 0)"
