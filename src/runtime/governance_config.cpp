@@ -9727,12 +9727,24 @@ void GovernanceEngine::applyDefaultGuidance(bool has_guidance_key, GovernanceRul
             {"CLAUDE.md", "CLAUDE.md"},
             {"AGENTS.md", "AGENTS.md"},
             {"gemini.md", "gemini.md"},
+            {"GEMINI.md", "GEMINI.md"},   // A307: Gemini CLI's own spelling
             {".github/copilot-instructions.md", "copilot-instructions.md"},
             {"README.md", "README.md"},
         };
         std::error_code dec;
+        std::vector<std::filesystem::path> taken;
         for (const auto& [rel, name] : kInstructionFiles) {
-            if (!std::filesystem::is_regular_file(std::filesystem::path(govern_json_dir_) / rel, dec)) continue;
+            const auto full = std::filesystem::path(govern_json_dir_) / rel;
+            if (!std::filesystem::is_regular_file(full, dec)) continue;
+            // One file under two names (gemini.md / GEMINI.md where case is
+            // ignored) is one source.
+            bool seen = false;
+            for (const auto& t : taken) {
+                std::error_code eq;
+                if (std::filesystem::equivalent(t, full, eq) && !eq) { seen = true; break; }
+            }
+            if (seen) continue;
+            taken.push_back(full);
             GuidanceSourceConfig sc;
             sc.name = name; sc.type = "file"; sc.path = rel;
             gc.sources.push_back(std::move(sc));

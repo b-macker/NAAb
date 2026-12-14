@@ -24,7 +24,8 @@
 #   RS-04   "Never call round() or abs() in Python." refuses abs (the second
 #           item); RS-04c CONTROL: round refused
 #   RS-05   the block is PARTIAL with shell enabled, ENFORCED with it disabled
-#   RS-06   a requirement no pattern reads is counted as not recognised, and
+#   RS-06   a requirement no pattern reads is counted as not recognised (and,
+#           since A308, "Never use pickle" in plain words is one), and
 #           `naab-gov context file:CLAUDE.md` lists the line
 #   RS-07   a style line is NOT ENFORCED, a ban PARTIAL, and under audit mode
 #           the block is ADVISORY (refusals are reported, not enforced)
@@ -40,12 +41,14 @@
 #           "Never use pickle" still refuses
 #   RS-11   naab-gov context --json gives each line its enforcement and
 #           reason, and still hides a ban's text (no detection pattern shown)
-#   RS-12   a list the sentence runs on past ("never use borrowed, virtual or
-#           made-up identities") bans its first item only, "No cron." bans
-#           no `cron.`, and "Avoid using predicates" bans no word; RS-12's control half: "Never use eval, exec or
-#           compile." bans all three (A308, from the corpus measurement);
-#           a ban read from plain words says so in its reason, one written as
-#           a call ("round()") does not
+#   RS-12   A308: a ban is written only for a name shown as code (a call,
+#           a dotted name, a code span); plain words ("Never use pickle",
+#           "never use borrowed, virtual or made-up identities", "No cron.")
+#           write none and are counted as not recognised, and a name they
+#           mention still runs; "Never use `eval`, `exec` or `compile`." and
+#           "Never import from `zqmod`" ban exactly those (never "from")
+#   RS-13   A307: AGENTS.md and upper-case GEMINI.md are read; NOTES.md is
+#           not (control); RS-13d one file under two names is read once
 #
 # Binaries: NAAB / NAAB_GOV, else build/naab-lang and build/naab-gov.
 #
@@ -63,7 +66,12 @@
 #   K11 naab-gov context shows a ban's directive                -> RS-11
 #   K12 a qualified list keeps every item                       -> RS-12
 #   K13 the "no X" pattern keeps a trailing dot                 -> RS-12
-#   K14 the plain-words reason never added                      -> RS-12
+#   K14 codeShapedName() admits every name                     -> RS-12
+#   K16 AGENTS.md not in the reader's list                     -> RS-13
+#   K17 GEMINI.md not in the reader's list                     -> RS-13
+#   K18 walkUpward() keeps a file it already found             -> RS-13d
+#   K19 walkUpward() keeps a symbolic link                     -> RS-13d
+#   K20 "never import from" reads the word "from"              -> RS-12
 #   K15 "using" bans plain words like "use" does                -> RS-12
 # ============================================================
 set -uo pipefail
@@ -195,7 +203,7 @@ mk "$T/rs06" "# Rules
 - Never use pickle"
 run "$T/rs06" "$(block python '7')"
 ctx="$(cd "$T/rs06" && "$GOV" context file:CLAUDE.md 2>&1)"
-if grep -q 'Requirements: .* 1 not recognised' <<<"$OUT" &&
+if grep -q 'Requirements: .* 2 not recognised' <<<"$OUT" &&
    grep -q 'Always run the tests before committing' <<<"$ctx" && grep -q 'not recognised' <<<"$ctx"; then
     pass RS-06 "an unread requirement is counted as not recognised and listed by naab-gov context"
 else
@@ -204,7 +212,7 @@ fi
 
 # --- RS-07 (style and ban) ------------------------------------------------
 mk "$T/rs07" "- Use 4 spaces for indentation
-- Never use pickle"
+- Never use \`pickle\`"
 run "$T/rs07" "$(block python '7')"
 if grep -q 'indent.*= NOT ENFORCED' <<<"$OUT" && grep -q 'ban pickle.*= PARTIAL' <<<"$OUT"; then
     pass RS-07 "a style line is NOT ENFORCED and a ban PARTIAL"
@@ -278,7 +286,7 @@ if refused_by 'languages.per_language.python.banned_functions'; then pass RS-09c
 else fail RS-09c "<<py>> escaped python's ban" "rc=$RC $(grep -m1 -oE 'V=[^ ]*' <<<"$OUT")"; fi
 
 # --- RS-10 ----------------------------------------------------------------
-mk "$T/rs10" "- Never use pickle" '{"project_context": {"enabled": true, "enforcement_level": "advisory"}}'
+mk "$T/rs10" "- Never use \`pickle\`" '{"project_context": {"enabled": true, "enforcement_level": "advisory"}}'
 run "$T/rs10" "$(block python 'import pickle
 7')"
 if refused_by 'languages.per_language.python.banned_functions' && grep -q 'enforcement_level.*parsed but not enforced' <<<"$OUT"; then
@@ -286,7 +294,7 @@ if refused_by 'languages.per_language.python.banned_functions' && grep -q 'enfor
 else fail RS-10 "the level changed a ban, or drew no warning" "rc=$RC $(grep -m1 'enforcement_level' <<<"$OUT")"; fi
 
 # --- RS-11 ----------------------------------------------------------------
-mk "$T/rs11" "- Never use pickle
+mk "$T/rs11" "- Never use \`pickle\`
 - Always run the tests before committing."
 j="$(cd "$T/rs11" && "$GOV" context file:CLAUDE.md --json 2>/dev/null)"
 verdict="$(python3 -I -c '
@@ -304,30 +312,67 @@ if [ "$verdict" = OK ]; then pass RS-11 "context --json: a status and reason per
 else fail RS-11 "context JSON wrong" "$verdict"; fi
 
 # --- RS-12 ----------------------------------------------------------------
-# Measured prose (A308): a list the sentence runs on past keeps only its first
-# item unless a later one is written as a call; "No cron." is no dotted name.
-nbans() {  # DIR -> the number of bans naab-gov context lists
+# A308 (the owner's decision of 2026-12-13): a ban is written only for a name
+# shown as code -- a call, a dotted name or a code span. Measured on 140
+# published instruction files, 20 of 22 bans the reader wrote banned a word
+# from a sentence.
+nbans() {  # DIR -> the names the bans naab-gov context lists, sorted
     (cd "$1" && "$GOV" context file:CLAUDE.md --json 2>/dev/null) | python3 -I -c '
 import json, sys
 d = json.loads(sys.stdin.buffer.read())
-print(sum(1 for x in d["project_context"]["extractions"] if x["category"] == "banned"))' 2>/dev/null
+xs = d["project_context"]["extractions"]
+print(sum(1 for x in xs if x["category"] == "banned"), sum(1 for x in xs if x["category"] == "requirement"))' 2>/dev/null
 }
 mk "$T/rs12" "- Never use borrowed, virtual or made-up identities.
 - No cron.
-- AVOID using predicates or manual parsing."
-mk "$T/rs12c" "- Never use eval, exec or compile."
+- AVOID using predicates or manual parsing.
+- Never use pickle
+- Never use eval, exec or compile."
+mk "$T/rs12c" "- Never use \`eval\`, \`exec\` or \`compile\`.
+- Never import from \`zqmod\`"
 b12="$(nbans "$T/rs12")"; b12c="$(nbans "$T/rs12c")"
-# The reason says when a ban was read from plain words; a ban written as a
-# call (RS-04's "round()") is not said to be.
-printf '%s\n' "$(block python '7')" > "$T/rs12/p.naab"
-pw="$(cd "$T/rs12" && "$NAAB" p.naab 2>&1)"
-printf '%s\n' "$(block python '7')" > "$T/rs04/p.naab"
-pc="$(cd "$T/rs04" && "$NAAB" p.naab 2>&1)"
-if [ "$b12" = 1 ] && [ "$b12c" = 3 ] && grep -q 'ban borrowed.*read from plain words' <<<"$pw" &&
-   grep -q 'ban round.*= PARTIAL' <<<"$pc" && ! grep -q 'ban round.*read from plain words' <<<"$pc"; then
-    pass RS-12 "prose lists keep their first item only, \"No cron.\" bans nothing; a list that ends the sentence keeps all three"
+printf '%s\n' "$(block python 'pickle = 7
+pickle')" > "$T/rs12/p.naab"
+pw="$(cd "$T/rs12" && "$NAAB" p.naab 2>&1)"; prc=$?
+# rs12: no ban, four requirements not recognised ("No cron." is not shaped as
+# one); rs12c: eval, exec, compile
+# and the import zqmod (never the word "from")
+if [ "$b12" = "0 4" ] && [ "$b12c" = "4 0" ] && [ "$prc" = 0 ] && grep -q 'V=7' <<<"$pw"; then
+    pass RS-12 "plain words write no ban (listed as not recognised); a call, dotted name or code span does"
 else
-    fail RS-12 "prose read as names, or the plain-words reason is wrong" "prose bans=$b12 (want 1), eval/exec/compile bans=$b12c (want 3), $(grep -m1 'ban borrowed' <<<"$pw" | cut -c1-120)"
+    fail RS-12 "a ban was written from plain words, or a code span was not read" "prose: bans,unrecognised=$b12 (want 0 4); code spans=$b12c (want 4 0); a name the prose mentions ran: rc=$prc"
+fi
+
+# --- RS-13 ----------------------------------------------------------------
+# A307: AGENTS.md and upper-case GEMINI.md are read, and one file under two
+# names is read once.
+ROUND="$(block python 'round(7.2)')"
+mk "$T/rs13a" "# Notes"; rm -f "$T/rs13a/CLAUDE.md"; printf -- '- Never call round()\n' > "$T/rs13a/AGENTS.md"
+run "$T/rs13a" "$ROUND"; a_rc=$RC; a_out="$OUT"
+mk "$T/rs13g" "# Notes"; rm -f "$T/rs13g/CLAUDE.md"; printf -- '- Never call round()\n' > "$T/rs13g/GEMINI.md"
+run "$T/rs13g" "$ROUND"; g_rc=$RC
+mk "$T/rs13n" "# Notes"; rm -f "$T/rs13n/CLAUDE.md"; printf -- '- Never call round()\n' > "$T/rs13n/NOTES.md"
+run "$T/rs13n" "$ROUND"; n_rc=$RC; n_out="$OUT"
+if [ "$a_rc" = 3 ] && grep -q 'Rule: languages.per_language.python.banned_functions' <<<"$a_out" && [ "$g_rc" = 3 ] &&
+   [ "$n_rc" = 0 ] && grep -q 'V=7' <<<"$n_out"; then
+    pass RS-13 "AGENTS.md and GEMINI.md are read (a ban refuses); NOTES.md, which no reader names, is not"
+else
+    fail RS-13 "an instruction file was not read, or an unnamed one was" "AGENTS.md rc=$a_rc, GEMINI.md rc=$g_rc, NOTES.md rc=$n_rc (control, want 0)"
+fi
+# gemini.md as a second name of GEMINI.md -- a hard link here; where the
+# filesystem ignores case the two names are one file -- is one source. A
+# symbolic link is never read (V-RT-014) and must not stand in for the file.
+mk "$T/rs13d" "# Notes"; rm -f "$T/rs13d/CLAUDE.md"; printf -- '- Never call round()\n' > "$T/rs13d/GEMINI.md"
+mk "$T/rs13s" "# Notes"; rm -f "$T/rs13s/CLAUDE.md"; printf -- '- Never call round()\n' > "$T/rs13s/GEMINI.md"
+if ln "$T/rs13d/GEMINI.md" "$T/rs13d/gemini.md" 2>/dev/null && ln -s GEMINI.md "$T/rs13s/gemini.md" 2>/dev/null; then
+    run "$T/rs13d" "$ROUND"; d_rc=$RC; d_out="$OUT"
+    run "$T/rs13s" "$ROUND"; s_rc=$RC
+    nread="$(grep -cE 'ban round.*= ' <<<"$d_out")"
+    if [ "$d_rc" = 3 ] && [ "$nread" = 1 ] && [ "$s_rc" = 3 ]; then
+        pass RS-13d "one file under two names is read once, and a symbolic link does not hide the file it names"
+    else fail RS-13d "a file was read twice, or a link hid it" "hard link: rc=$d_rc, ban lines $nread (want 3, 1); symbolic link: rc=$s_rc (want 3)"; fi
+else
+    unm RS-13d "cannot make links here"
 fi
 
 echo ""

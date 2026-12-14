@@ -3635,7 +3635,8 @@ REQSTATUS_SCRIPT="tests/governance_v4/test_requirement_status.sh"
 if [ -f "$REQSTATUS_SCRIPT" ]; then
     # What each written requirement in a project's instruction files became,
     # the reader's lists and punctuation, "never use X" blocks, whole-name bans
-    # and short block tags (A301-A306); kill table of 11 mutants in its header.
+    # and short block tags (A301-A306), code-shaped bans and the instruction
+    # files read (A307, A308); kill table in its header.
     if run_shell_test "$REQSTATUS_SCRIPT" 2>&1; then
         echo "  test_requirement_status.sh: ALL PASSED"
     else
@@ -3644,6 +3645,35 @@ if [ -f "$REQSTATUS_SCRIPT" ]; then
     fi
 else
     echo "  test_requirement_status.sh: not found, skipping"
+fi
+
+E2E_SCRIPT="tests/e2e/run_e2e.sh"
+if [ -f "$E2E_SCRIPT" ]; then
+    # One application under a strict and an advisory govern.json: each runs to
+    # its end with every check passing, and their output matches (A300: the
+    # runner ran nowhere and both configs were refused at load).
+    if run_shell_test "$E2E_SCRIPT" 2>&1; then
+        echo "  run_e2e.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("run_e2e.sh")
+    fi
+else
+    echo "  run_e2e.sh: not found, skipping"
+fi
+
+DTYPES_SCRIPT="tests/vm/test_declared_types.sh"
+if [ -f "$DTYPES_SCRIPT" ]; then
+    # A310: declared types (parameters, returns, let, struct fields) checked
+    # on the VM by the tree-walker's rule (naab/declared_type.h).
+    if run_shell_test "$DTYPES_SCRIPT" 2>&1; then
+        echo "  test_declared_types.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_declared_types.sh")
+    fi
+else
+    echo "  test_declared_types.sh: not found, skipping"
 fi
 
 RESTGOV_SCRIPT="tests/api/test_rest_governance.sh"

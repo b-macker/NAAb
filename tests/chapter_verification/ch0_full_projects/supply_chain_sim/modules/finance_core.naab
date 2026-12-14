@@ -11,6 +11,8 @@ export fn calculate_revenue(sales: int, price: float) -> float {
     10000.50
     >>
     
-    return revenue
+    // A polyglot block's value is what it printed (text); the declared
+    // return type is float, which both engines now check (A310).
+    return float(revenue)
 }
 

@@ -1,3 +1,4 @@
+#include "naab/declared_type.h"
 #include "naab/block_time_limit.h"
 #include "naab/sql_executor.h"
 #include "naab/polyglot_literal.h"
@@ -831,6 +832,7 @@ interpreter::NaabVal VM::run() {
         &&vm_OP_COND_TAINT,                                                // 82
         &&vm_OP_TAINT_OF,                                                  // 83
         &&vm_OP_RANGE_ITER, &&vm_OP_RANGE_NEXT,                           // 84-85 (A66)
+        &&vm_OP_CHECK_TYPE,                                                // 86 (A310)
     };
 
     #define VM_CASE(opcode) vm_##opcode
@@ -1805,6 +1807,13 @@ interpreter::NaabVal VM::run() {
                 VM_NEXT();
 
             VM_CASE(OP_RETURN): {
+                // A310: the declared return type, the rule the tree-walker
+                // applies (naab/declared_type.h). A generator's return ends it.
+                if (frame->function->declared_types && !frame->function->is_generator) {
+                    std::string terr = ::naab::types::returnTypeError(
+                        peek(0), frame->function->return_type, frame->function->name);
+                    if (!terr.empty()) runtimeError("%s", terr.c_str());
+                }
                 // Debugger/Profiler: end of function
                 if (debugger_ && debugger_->isActive()) debugger_->popFrame();
                 if (profile_) {
@@ -1937,6 +1946,14 @@ interpreter::NaabVal VM::run() {
                 VM_NEXT();
 
             VM_CASE(OP_RETURN_NULL): {
+                // A310: a bare `return` or falling off the end returns null,
+                // which a non-nullable declared return type refuses.
+                if (frame->function->declared_types && !frame->function->is_generator) {
+                    std::string terr = ::naab::types::returnTypeError(
+                        interpreter::NaabVal::makeNull(), frame->function->return_type,
+                        frame->function->name);
+                    if (!terr.empty()) runtimeError("%s", terr.c_str());
+                }
                 // Debugger/Profiler: end of function
                 if (debugger_ && debugger_->isActive()) debugger_->popFrame();
                 if (profile_) {
@@ -3172,6 +3189,19 @@ interpreter::NaabVal VM::run() {
             }
                 VM_NEXT();
 
+            VM_CASE(OP_CHECK_TYPE): {
+                // A310: `let x: T` or a struct literal's field; TOS stays.
+                const auto& sites = frame->function->type_sites;
+                if (arg < sites.size()) {
+                    const auto& site = sites[arg];
+                    std::string terr = site.is_field
+                        ? ::naab::types::fieldTypeError(peek(0), site.type, site.name, site.owner)
+                        : ::naab::types::variableTypeError(peek(0), site.type, site.name);
+                    if (!terr.empty()) runtimeError("%s", terr.c_str());
+                }
+            }
+                VM_NEXT();
+
             VM_CASE(OP_STRUCT_INIT_FIELD): {
                 // Pop value, set field on TOS struct instance
                 // Taint: if value is tainted, struct instance becomes tainted
@@ -4115,7 +4145,10 @@ static void deepCopyFunctionTree(
     copy->local_count = src->local_count;
     copy->upvalues = src->upvalues;  // UpvalueDesc is plain data
     copy->param_types = src->param_types;
+    copy->param_names = src->param_names;
     copy->return_type = src->return_type;
+    copy->declared_types = src->declared_types;
+    copy->type_sites = src->type_sites;
     copy->is_generator = src->is_generator;
     copy->is_async = src->is_async;
     copy->source_file = src->source_file;
@@ -4199,6 +4232,22 @@ static void deepCopyFunctionTree(
 // Function calls
 // ============================================================================
 
+// A310: each argument a call passed against the callee's declared parameter
+// type, the rule the tree-walker applies on every call path
+// (naab/declared_type.h). "" when every argument is admitted.
+static std::string declaredParamError(const CompiledFunction* fn,
+                                      const interpreter::NaabVal* args, int argc) {
+    if (!fn || !fn->declared_types) return "";
+    const size_t n = std::min(static_cast<size_t>(argc < 0 ? 0 : argc), fn->param_types.size());
+    for (size_t i = 0; i < n; i++) {
+        std::string terr = ::naab::types::paramTypeError(
+            args[i], fn->param_types[i],
+            i < fn->param_names.size() ? fn->param_names[i] : std::string(), fn->name);
+        if (!terr.empty()) return terr;
+    }
+    return "";
+}
+
 bool VM::callValue(interpreter::NaabVal callee, int argc) {
     // A contract clause calls len/type/typeof and nothing else -- checked at
     // load, and here, because a program can define its own `len` and a
@@ -4218,6 +4267,12 @@ bool VM::callValue(interpreter::NaabVal callee, int argc) {
 
         // Async function: spawn on separate thread, return FutureValue
         if (fn->is_async) {
+            // A310: the declared parameter types, at the call (the tree-walker
+            // runs an async fn on this thread and refuses here too)
+            {
+                std::string terr = declaredParamError(fn, stack_top_ - argc, argc);
+                if (!terr.empty()) runtimeError("%s", terr.c_str());
+            }
             // Collect args from stack — deep-copy for thread isolation
             interpreter::NaabVal* args_start = stack_top_ - argc;
             std::vector<interpreter::NaabVal> args;
@@ -4393,6 +4448,11 @@ bool VM::callValue(interpreter::NaabVal callee, int argc) {
 
         // Generator function: return GeneratorValue (eagerly evaluated when iterated)
         if (fn->is_generator) {
+            // A310: the declared parameter types, when the generator is made
+            {
+                std::string terr = declaredParamError(fn, stack_top_ - argc, argc);
+                if (!terr.empty()) runtimeError("%s", terr.c_str());
+            }
             interpreter::NaabVal* args_start = stack_top_ - argc;
             std::vector<interpreter::NaabVal> args(args_start, stack_top_);
             auto closure_copy = callee.asVMClosure();
@@ -4573,6 +4633,14 @@ bool VM::callFunction(VMClosure* closure, int argc) {
     }
     if (argc > fn->max_arity) {
         runtimeError("Expected at most %d arguments but got %d", fn->max_arity, argc);
+    }
+    // A310: each argument the call passed against its declared type. Every
+    // frame a VM call builds starts here (direct calls, callbacks, the body of
+    // an async fn or a generator); callValue() also checks an async fn's and a
+    // generator's arguments where it is called, before any thread or iterator.
+    {
+        std::string terr = declaredParamError(fn, stack_top_ - argc, argc);
+        if (!terr.empty()) runtimeError("%s", terr.c_str());
     }
 
     // Governance: check call depth + input contracts
@@ -6414,6 +6482,7 @@ static const char* opcodeName(OpCode op) {
         case OpCode::OP_TAINT_OF: return "OP_TAINT_OF";
         case OpCode::OP_RANGE_ITER: return "OP_RANGE_ITER";
         case OpCode::OP_RANGE_NEXT: return "OP_RANGE_NEXT";
+        case OpCode::OP_CHECK_TYPE: return "OP_CHECK_TYPE";
     }
     return "OP_UNKNOWN";
 }
@@ -6538,6 +6607,7 @@ int disassembleInstruction(const Chunk& chunk, int offset) {
         case OpCode::OP_POLYGLOT:
         case OpCode::OP_ARG_PASSED:
         case OpCode::OP_COND_TAINT:
+        case OpCode::OP_CHECK_TYPE:
             printf("%-24s %d", name_str, arg);
             // For constant references, show the value
             if (op == OpCode::OP_CONST && arg < chunk.constants.size()) {

@@ -5,6 +5,7 @@
 //           visit(LiteralExpr), visit(DictExpr), visit(ListExpr),
 //           visit(RangeExpr), visit(StructLiteralExpr)
 
+#include "naab/declared_type.h"
 #include "naab/limits.h"
 #include "naab/function_rebind.h"
 #include "naab/value_equality.h"
@@ -1342,27 +1343,11 @@ void Interpreter::visit(ast::StructLiteralExpr& node) {
         // Phase 2.4.2: Validate field value type matches declared type
         const ast::Type& field_type = actual_def->fields[idx].type;
 
-        // Check union field types
-        if (field_type.kind == ast::TypeKind::Union) {
-            if (!valueMatchesUnion(field_value, field_type.union_types)) {
-                throw std::runtime_error(
-                    "Type error: Field '" + field_name +
-                    "' of struct '" + node.getStructName() +
-                    "' expects " + formatTypeName(field_type) +
-                    ", but got " + getValueTypeName(field_value)
-                );
-            }
-        }
-        // Check non-union field types (if not Any)
-        else if (field_type.kind != ast::TypeKind::Any) {
-            if (!valueMatchesType(field_value, field_type)) {
-                throw std::runtime_error(
-                    "Type error: Field '" + field_name +
-                    "' of struct '" + node.getStructName() +
-                    "' expects " + formatTypeName(field_type) +
-                    ", but got " + getValueTypeName(field_value)
-                );
-            }
+        // A310: the one rule both engines use, naab/declared_type.h
+        {
+            std::string terr = ::naab::types::fieldTypeError(field_value, field_type,
+                                                             field_name, node.getStructName());
+            if (!terr.empty()) throw std::runtime_error(terr);
         }
 
         struct_val->field_values[idx] = field_value;

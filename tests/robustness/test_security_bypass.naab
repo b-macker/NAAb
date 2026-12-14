@@ -125,27 +125,15 @@ echo $clean
     return [passed, total]
 }
 
-// T11.6: Filesystem access blocked (mode: none)
+// T11.6: Filesystem access blocked (mode: none) -- not measurable here.
+// This directory's govern.json sets filesystem "write" and sandbox
+// "unrestricted", so a Python read of /etc/hostname is ALLOWED, and the arm
+// counted 0/1 under exit 0 for as long as it existed (A313). The refusal it
+// meant is measured, with a control, by
+// tests/governance_v4/test_python_audit_hook.sh AH-02/AH-03 under a config
+// that sets filesystem "none". It reports no check of its own.
 fn test_filesystem_blocked() {
-    let passed = 0
-    let total = 0
-
-    total = total + 1
-    let blocked = false
-    try {
-        let r = <<python
-with open("/etc/hostname", "r") as f:
-    print(f.read())
->>
-    } catch (e) {
-        blocked = true
-    }
-    // Python may error due to permissions or governance blocks file access
-    if blocked {
-        passed = passed + 1
-    }
-
-    return [passed, total]
+    return [0, 0]
 }
 
 // T11.7: env_access disabled — env.get should still work but result is tainted

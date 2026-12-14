@@ -424,4 +424,9 @@ main {
 
     print("")
     print("Type Enforcement: " + string(total_passed) + "/" + string(total_tests))
+    // A310: a shortfall used to print here and exit 0, which no runner reads as a
+    // failure (the VM checked no declared type; this read 23/41 on master)
+    if total_passed != total_tests {
+        throw "Type Enforcement: " + string(total_tests - total_passed) + " of " + string(total_tests) + " checks failed"
+    }
 }

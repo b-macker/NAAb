@@ -195,7 +195,17 @@ private:
     // Compile a function body (shared by FunctionDecl, LambdaExpr, FunctionDeclStmt)
     void compileFunctionBody(const std::string& name,
                              const std::vector<ast::Parameter>& params,
-                             ast::Stmt* body, bool is_async, int line);
+                             ast::Stmt* body, bool is_async, int line,
+                             const ast::Type* return_type = nullptr);
+
+    // A310: emit OP_CHECK_TYPE for TOS against a declared type (a `let x: T`,
+    // or a struct literal's field), recorded in the function being compiled.
+    void emitTypeCheck(const ast::Type& type, const std::string& name,
+                       const std::string& owner, bool is_field, int line);
+    // A310: each struct this file declares, its fields' declared types, so a
+    // literal of it checks each field as the tree-walker does. A literal of a
+    // struct another module declares (`m.Point { ... }`) is not checked here.
+    std::unordered_map<std::string, std::unordered_map<std::string, ast::Type>> struct_field_types_;
 
     // contracts.<name>.requires / ensures (Bundle 11): compile each clause
     // into its own closure-free function of the parameters (plus `result`

@@ -5,6 +5,7 @@
 // These three methods are kept together because BUG-E1 was caused by
 // callFunction and CallExpr having divergent type checking paths.
 
+#include "naab/declared_type.h"
 #include "naab/block_time_limit.h"
 #include "naab/interpreter.h"
 #include "naab/logger.h"
@@ -94,28 +95,12 @@ NaabVal Interpreter::callFunction(NaabVal fn,
 
     // Phase 5: Generator function — return GeneratorValue instead of executing
     if (func->is_generator) {
-        // FIX-E1b: Validate param types before creating generator
+        // FIX-E1b: Validate param types before creating generator (A310: the
+        // one rule both engines use, naab/declared_type.h)
         for (size_t i = 0; i < args.size() && i < func->param_types.size(); i++) {
-            const auto& pt = func->param_types[i];
-            if (pt.kind == ast::TypeKind::Any) continue;
-            if (!pt.is_nullable && isNull(args[i])) {
-                throw std::runtime_error(
-                    "Null safety error: Cannot pass null to non-nullable parameter '" +
-                    func->params[i] + "' of function '" + func->name + "'");
-            }
-            if (pt.kind == ast::TypeKind::Union) {
-                if (!valueMatchesUnion(args[i], pt.union_types)) {
-                    throw std::runtime_error(
-                        "Type error: Parameter '" + func->params[i] + "' of function '" +
-                        func->name + "' expects " + formatTypeName(pt) +
-                        ", but got " + getValueTypeName(args[i]));
-                }
-            } else if (!valueMatchesType(args[i], pt)) {
-                throw std::runtime_error(
-                    "Type error: Parameter '" + func->params[i] + "' of function '" +
-                    func->name + "' expects " + formatTypeName(pt) +
-                    ", but got " + getValueTypeName(args[i]));
-            }
+            std::string terr = ::naab::types::paramTypeError(args[i], func->param_types[i],
+                                                     func->params[i], func->name);
+            if (!terr.empty()) throw std::runtime_error(terr);
         }
         auto gen = std::make_shared<GeneratorValue>();
         gen->func = func;
@@ -309,45 +294,13 @@ NaabVal Interpreter::callFunction(NaabVal fn,
         }
     }
 
-    // FIX-E1: Validate parameter types (same as CallExpr path at line ~6494)
-    // This ensures pipeline, stdlib callbacks, and method dispatch all enforce types
+    // FIX-E1: Validate parameter types (same as the CallExpr path) so pipeline,
+    // stdlib callbacks and method dispatch all enforce them. A310: one rule
+    // for both engines, naab/declared_type.h.
     for (size_t i = 0; i < args.size() && i < func->param_types.size(); i++) {
-        const auto& param_type = func->param_types[i];
-        // Skip Any types (no constraint)
-        if (param_type.kind == ast::TypeKind::Any) continue;
-
-        // Null safety check
-        if (!param_type.is_nullable && isNull(args[i])) {
-            throw std::runtime_error(
-                "Null safety error: Cannot pass null to non-nullable parameter '" +
-                func->params[i] + "' of function '" + func->name + "'" +
-                "\n  Expected: " + formatTypeName(param_type) +
-                "\n  Got: null" +
-                "\n  Help: Change parameter to nullable: " +
-                formatTypeName(param_type) + "?"
-            );
-        }
-
-        // Union type check
-        if (param_type.kind == ast::TypeKind::Union) {
-            if (!valueMatchesUnion(args[i], param_type.union_types)) {
-                throw std::runtime_error(
-                    "Type error: Parameter '" + func->params[i] +
-                    "' of function '" + func->name +
-                    "' expects " + formatTypeName(param_type) +
-                    ", but got " + getValueTypeName(args[i])
-                );
-            }
-        }
-        // Non-union type check
-        else if (!valueMatchesType(args[i], param_type)) {
-            throw std::runtime_error(
-                "Type error: Parameter '" + func->params[i] +
-                "' of function '" + func->name +
-                "' expects " + formatTypeName(param_type) +
-                ", but got " + getValueTypeName(args[i])
-            );
-        }
+        std::string terr = ::naab::types::paramTypeError(args[i], func->param_types[i],
+                                                 func->params[i], func->name);
+        if (!terr.empty()) throw std::runtime_error(terr);
     }
 
     // Save current environment and execute function body
@@ -2395,40 +2348,11 @@ void Interpreter::visit(ast::CallExpr& node) {
                     param_type = substituteTypeParams(param_type, type_substitutions);
                 }
 
-                // Phase 2.4.5: Null safety - cannot pass null to non-nullable parameter
-                if (!param_type.is_nullable && isNull(args[i])) {
-                    throw std::runtime_error(
-                        "Null safety error: Cannot pass null to non-nullable parameter '" +
-                        func->params[i] + "' of function '" + func->name + "'" +
-                        "\n  Expected: " + formatTypeName(param_type) +
-                        "\n  Got: null" +
-                        "\n  Help: Change parameter to nullable: " +
-                        formatTypeName(param_type) + "?"
-                    );
-                }
-
-                // Check union types
-                if (param_type.kind == ast::TypeKind::Union) {
-                    if (!valueMatchesUnion(args[i], param_type.union_types)) {
-                        throw std::runtime_error(
-                            "Type error: Parameter '" + func->params[i] +
-                            "' of function '" + func->name +
-                            "' expects " + formatTypeName(param_type) +
-                            ", but got " + getValueTypeName(args[i])
-                        );
-                    }
-                }
-                // Check non-union types (if not Any)
-                else if (param_type.kind != ast::TypeKind::Any) {
-                    if (!valueMatchesType(args[i], param_type)) {
-                        throw std::runtime_error(
-                            "Type error: Parameter '" + func->params[i] +
-                            "' of function '" + func->name +
-                            "' expects " + formatTypeName(param_type) +
-                            ", but got " + getValueTypeName(args[i])
-                        );
-                    }
-                }
+                // Phase 2.4.5: null safety, unions and plain types (A310: the
+                // one rule both engines use, naab/declared_type.h)
+                std::string terr = ::naab::types::paramTypeError(args[i], param_type,
+                                                         func->params[i], func->name);
+                if (!terr.empty()) throw std::runtime_error(terr);
             }
 
             // ISS-022: Create new environment for function execution with closure as parent

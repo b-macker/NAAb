@@ -1,161 +1,74 @@
-#!/bin/bash
-# ═══════════════════════════════════════════════════════════════
-#  NAAb v0.6.0 A/B E2E Conformance Test Harness
-#  Runs identical app under STRICT vs ADVISORY governance
-#  Compares functional output for parity
-# ═══════════════════════════════════════════════════════════════
-
+#!/usr/bin/env bash
+# A/B end-to-end conformance: one application (tests/e2e/app_a, app_b -- the
+# same program under a strict and an advisory govern.json) must run to its end
+# with every check passing, and print the same functional output, under both.
+#
+# A300: this script ran nowhere, and both apps had been refused at config load
+# (CONTRA-001: shell among the allowed languages with shell disabled) since
+# that check existed, while its parity line still printed PASS -- two empty
+# outputs compare equal. It also rewrote a tracked log. Now:
+#   E2E-01  app A runs to its end: exit 0 and "E2E RESULT: N/N passed"
+#   E2E-02  app B the same
+#   E2E-03  the two functional outputs are identical (governance lines and
+#           each app's header removed), and neither is empty
+# The trust store is isolated (unsigned configs), and the log goes to
+# $E2E_LOG or a temporary file, never into the tree.
+#
+# Kill table (each turns the named arm red; revert-checked):
+#   K1  a dead interpreter (prints nothing, exits 0)          -> E2E-01, E2E-02, E2E-03
+#   K2  app B's config refused at load (shell put back)       -> E2E-02
+#   K3  the VM checks no declared type (call and return check
+#       removed, A310; either alone still catches P5.11)          -> E2E-01, E2E-02
+set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
-NAAB="$PROJECT_DIR/build/naab-lang"
-LOG="$SCRIPT_DIR/e2e_log.txt"
+REPO="$(cd "$SCRIPT_DIR/../.." && pwd)"
+NAAB="${NAAB:-${1:-$REPO/build/naab-lang}}"
+[ -x "$NAAB" ] || { echo "naab-lang not built"; exit 1; }
+source "$REPO/tests/helpers/trust_setup.sh"
+isolate_trust_store   # the apps' configs are unsigned
 
-echo "═══════════════════════════════════════════════════════════" | tee "$LOG"
-echo "  NAAb v0.6.0 A/B E2E Conformance Test" | tee -a "$LOG"
-echo "  Date: $(date)" | tee -a "$LOG"
-echo "  Binary: $NAAB" | tee -a "$LOG"
-echo "═══════════════════════════════════════════════════════════" | tee -a "$LOG"
-echo "" | tee -a "$LOG"
+LOG="${E2E_LOG:-$(mktemp "${TMPDIR:-/tmp}/naab_e2e_XXXXXX.log")}"
+: > "$LOG"
+PASS=0; FAIL=0
+pass() { PASS=$((PASS+1)); echo "  PASS [$1] $2"; }
+fail() { FAIL=$((FAIL+1)); echo "  FAIL [$1] $2"; [ -n "${3:-}" ] && echo "       -> $3"; }
 
-# Check binary exists
-if [ ! -f "$NAAB" ]; then
-    echo "ERROR: naab-lang binary not found at $NAAB" | tee -a "$LOG"
-    exit 1
-fi
+# run_app NAME -> OUT RC (from the repo root, as a user would; discovery finds
+# the app's own govern.json from the script's directory)
+run_app() {
+    OUT="$(cd "$REPO" && timeout 120 "$NAAB" "$SCRIPT_DIR/$1/main.naab" 2>&1)"; RC=$?
+    { echo "--- $1 (exit $RC) ---"; printf '%s\n' "$OUT"; } >> "$LOG"
+}
+# full_result OUT -> 0 when "E2E RESULT: N/N passed" with N > 0
+full_result() {
+    local line; line="$(grep -m1 '^E2E RESULT:' <<<"$1")"
+    [[ "$line" =~ ^E2E\ RESULT:\ ([0-9]+)/([0-9]+)\ passed ]] || return 1
+    [ "${BASH_REMATCH[2]}" -gt 0 ] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ]
+}
+functional() {  # OUT -> the lines both apps must print alike
+    grep -v -e '^=== E2E App' -e '^\[governance\]' -e '^\[hint\]' -e '^       ' \
+            -e '^-- Governance' -e '^Shell cwd' <<<"$1" || true
+}
 
-# ─── Run App A (STRICT) ───
-echo "[A] Running App A with STRICT governance..." | tee -a "$LOG"
-APP_A_START=$(date +%s)
-APP_A_OUT=$(timeout 120s "$NAAB" "$SCRIPT_DIR/app_a/main.naab" 2>&1)
-APP_A_EXIT=$?
-APP_A_END=$(date +%s)
-APP_A_TIME=$((APP_A_END - APP_A_START))
+echo "=== A/B end-to-end conformance (A300) ==="
+run_app app_a; A_OUT="$OUT"; A_RC=$RC
+run_app app_b; B_OUT="$OUT"; B_RC=$RC
 
-echo "--- App A Output ---" >> "$LOG"
-echo "$APP_A_OUT" >> "$LOG"
-echo "--- App A Exit: $APP_A_EXIT (${APP_A_TIME}s) ---" >> "$LOG"
-echo "" >> "$LOG"
+if [ "$A_RC" = 0 ] && full_result "$A_OUT"; then pass E2E-01 "app A (strict) runs to its end, every check passing"
+else fail E2E-01 "app A did not finish clean" "exit $A_RC; $(grep -m1 -E '^E2E RESULT|^Error|Rule:' <<<"$A_OUT")"; fi
+if [ "$B_RC" = 0 ] && full_result "$B_OUT"; then pass E2E-02 "app B (advisory) runs to its end, every check passing"
+else fail E2E-02 "app B did not finish clean" "exit $B_RC; $(grep -m1 -E '^E2E RESULT|^Error|Rule:' <<<"$B_OUT")"; fi
 
-if [ $APP_A_EXIT -ne 0 ]; then
-    echo "  [A] CRASHED (exit $APP_A_EXIT)" | tee -a "$LOG"
+A_FUNC="$(functional "$A_OUT")"; B_FUNC="$(functional "$B_OUT")"
+if [ -n "$A_FUNC" ] && [ "$A_FUNC" = "$B_FUNC" ]; then
+    pass E2E-03 "the two apps print the same functional output ($(wc -l <<<"$A_FUNC") lines)"
 else
-    echo "  [A] Completed in ${APP_A_TIME}s" | tee -a "$LOG"
+    fail E2E-03 "the functional outputs differ, or are empty" \
+        "$(diff <(printf '%s\n' "$A_FUNC") <(printf '%s\n' "$B_FUNC") | head -4 | tr '\n' ' ')"
 fi
 
-# ─── Run App B (ADVISORY) ───
-echo "[B] Running App B with ADVISORY governance..." | tee -a "$LOG"
-APP_B_START=$(date +%s)
-APP_B_OUT=$(timeout 120s "$NAAB" "$SCRIPT_DIR/app_b/main.naab" 2>&1)
-APP_B_EXIT=$?
-APP_B_END=$(date +%s)
-APP_B_TIME=$((APP_B_END - APP_B_START))
-
-echo "--- App B Output ---" >> "$LOG"
-echo "$APP_B_OUT" >> "$LOG"
-echo "--- App B Exit: $APP_B_EXIT (${APP_B_TIME}s) ---" >> "$LOG"
-echo "" >> "$LOG"
-
-if [ $APP_B_EXIT -ne 0 ]; then
-    echo "  [B] CRASHED (exit $APP_B_EXIT)" | tee -a "$LOG"
-else
-    echo "  [B] Completed in ${APP_B_TIME}s" | tee -a "$LOG"
-fi
-
-# ─── Extract Results ───
-echo "" | tee -a "$LOG"
-echo "═══════════════════════════════════════════════════════════" | tee -a "$LOG"
-echo "  RESULTS ANALYSIS" | tee -a "$LOG"
-echo "═══════════════════════════════════════════════════════════" | tee -a "$LOG"
-
-# Extract E2E RESULT lines
-A_RESULT=$(echo "$APP_A_OUT" | grep "^E2E RESULT:")
-B_RESULT=$(echo "$APP_B_OUT" | grep "^E2E RESULT:")
-
-echo "  App A: $A_RESULT (exit $APP_A_EXIT)" | tee -a "$LOG"
-echo "  App B: $B_RESULT (exit $APP_B_EXIT)" | tee -a "$LOG"
-
-# Extract pass/fail counts
-A_PASS=$(echo "$A_RESULT" | grep -oP '\d+(?=/)' | head -1)
-A_TOTAL=$(echo "$A_RESULT" | grep -oP '/\K\d+' | head -1)
-B_PASS=$(echo "$B_RESULT" | grep -oP '\d+(?=/)' | head -1)
-B_TOTAL=$(echo "$B_RESULT" | grep -oP '/\K\d+' | head -1)
-
-# ─── A/B Comparison ───
-echo "" | tee -a "$LOG"
-echo "  --- A/B Functional Parity Check ---" | tee -a "$LOG"
-
-# Extract phase lines and assertion results (strip governance-specific lines)
-A_PHASES=$(echo "$APP_A_OUT" | grep -E "^\s+(Phase|P[0-9])" | head -20)
-B_PHASES=$(echo "$APP_B_OUT" | grep -E "^\s+(Phase|P[0-9])" | head -20)
-
-# Extract FAIL lines
-A_FAILS=$(echo "$APP_A_OUT" | grep "FAIL:" || true)
-B_FAILS=$(echo "$APP_B_OUT" | grep "FAIL:" || true)
-
-# Compare functional output (everything except header line)
-A_FUNC=$(echo "$APP_A_OUT" | grep -v "^=== E2E App" | grep -v "^\[governance\]")
-B_FUNC=$(echo "$APP_B_OUT" | grep -v "^=== E2E App" | grep -v "^\[governance\]")
-
-DIFF=$(diff <(echo "$A_FUNC") <(echo "$B_FUNC") 2>/dev/null || true)
-
-if [ -z "$DIFF" ]; then
-    echo "  A/B Diff: IDENTICAL (functional parity CONFIRMED)" | tee -a "$LOG"
-    AB_PARITY="PASS"
-else
-    echo "  A/B Diff: DIVERGENT" | tee -a "$LOG"
-    echo "$DIFF" | head -30 | tee -a "$LOG"
-    AB_PARITY="FAIL"
-fi
-
-# ─── Failure Details ───
-if [ -n "$A_FAILS" ]; then
-    echo "" | tee -a "$LOG"
-    echo "  App A Failures:" | tee -a "$LOG"
-    echo "$A_FAILS" | tee -a "$LOG"
-fi
-
-if [ -n "$B_FAILS" ]; then
-    echo "" | tee -a "$LOG"
-    echo "  App B Failures:" | tee -a "$LOG"
-    echo "$B_FAILS" | tee -a "$LOG"
-fi
-
-# ─── Error Logs ───
-A_ERRORS=$(echo "$APP_A_OUT" | grep -A100 "^ERRORS:" || true)
-B_ERRORS=$(echo "$APP_B_OUT" | grep -A100 "^ERRORS:" || true)
-
-if [ -n "$A_ERRORS" ]; then
-    echo "" >> "$LOG"
-    echo "  App A Error Details:" >> "$LOG"
-    echo "$A_ERRORS" >> "$LOG"
-fi
-
-if [ -n "$B_ERRORS" ]; then
-    echo "" >> "$LOG"
-    echo "  App B Error Details:" >> "$LOG"
-    echo "$B_ERRORS" >> "$LOG"
-fi
-
-# ─── Final Summary ───
-echo "" | tee -a "$LOG"
-echo "═══════════════════════════════════════════════════════════" | tee -a "$LOG"
-echo "  FINAL SUMMARY" | tee -a "$LOG"
-echo "═══════════════════════════════════════════════════════════" | tee -a "$LOG"
-echo "  App A (STRICT):   ${A_PASS:-?}/${A_TOTAL:-?} passed (exit $APP_A_EXIT, ${APP_A_TIME}s)" | tee -a "$LOG"
-echo "  App B (ADVISORY): ${B_PASS:-?}/${B_TOTAL:-?} passed (exit $APP_B_EXIT, ${APP_B_TIME}s)" | tee -a "$LOG"
-echo "  A/B Parity:       $AB_PARITY" | tee -a "$LOG"
-
-# Overall verdict
-if [ "$APP_A_EXIT" -eq 0 ] && [ "$APP_B_EXIT" -eq 0 ] && [ "$AB_PARITY" = "PASS" ] && [ "${A_PASS:-0}" = "${A_TOTAL:-1}" ] && [ "${B_PASS:-0}" = "${B_TOTAL:-1}" ]; then
-    echo "  VERDICT:          ALL CHECKS PASSED" | tee -a "$LOG"
-    EXIT=0
-else
-    echo "  VERDICT:          FAILURES DETECTED — see $LOG" | tee -a "$LOG"
-    EXIT=1
-fi
-
-echo "═══════════════════════════════════════════════════════════" | tee -a "$LOG"
 echo ""
-echo "Full log: $LOG"
-
-exit $EXIT
+if [ "$FAIL" -eq 0 ] && [ -z "${E2E_LOG:-}" ]; then rm -f "$LOG"
+else echo "  log: $LOG"; fi
+echo "=== Results: $PASS passed, $FAIL failed ==="
+[ "$FAIL" -eq 0 ]

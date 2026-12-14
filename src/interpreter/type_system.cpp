@@ -2,6 +2,7 @@
 // Type checking, inference, generics, monomorphization
 // Split from interpreter.cpp for maintainability
 
+#include "naab/declared_type.h"
 #include "naab/interpreter.h"
 #include "naab/logger.h"
 #include <fmt/core.h>
@@ -172,132 +173,24 @@ std::shared_ptr<StructDef> Interpreter::monomorphizeStruct(
 // Phase 2.4.2: Union Type Validation Implementation
 // ============================================================================
 
-// Check if a value's runtime type matches a declared type
-bool Interpreter::valueMatchesType(
-    NaabVal nval,
-    const ast::Type& type
-) {
-    // Phase 2.4.5: If type is nullable and value is null, that's valid
-    if (type.is_nullable && nval.isNull()) {
-        return true;
-    }
-
-    // Handle union types specially
-    if (type.kind == ast::TypeKind::Union) {
-        return valueMatchesUnion(nval, type.union_types);
-    }
-
-    // NaabVal fast path for primitive types (no toLegacy needed)
-    if (type.kind == ast::TypeKind::Int) {
-        return nval.isInt();
-    } else if (type.kind == ast::TypeKind::Float) {
-        return nval.isDouble();
-    } else if (type.kind == ast::TypeKind::String) {
-        return nval.isString();
-    } else if (type.kind == ast::TypeKind::Bool) {
-        return nval.isBool();
-    } else if (type.kind == ast::TypeKind::Void) {
-        return nval.isNull();
-    }
-
-    // Complex types: use NaabVal type checks directly
-    if (type.kind == ast::TypeKind::List) {
-        return nval.isList();
-    } else if (type.kind == ast::TypeKind::Dict) {
-        return nval.isDict();
-    } else if (type.kind == ast::TypeKind::Struct) {
-        if (nval.isStructVal()) {
-            const auto& sv = nval.asStructConst();
-            const std::string& actual_name = sv->type_name;
-            std::string expected_name = type.struct_name;
-
-            // ISS-024 Fix: If type has module prefix, compare without it
-            // e.g., if expected is "types.Config", just compare "Config"
-            if (!type.module_prefix.empty()) {
-                // Module-qualified type - use only the struct name part
-                expected_name = type.struct_name;  // This already has module prefix stripped by parser
-            }
-
-            // Exact match
-            if (actual_name == expected_name) {
-                return true;
-            }
-
-            // Check if actual is a specialization of expected (e.g., Box_int is a Box)
-            std::string prefix = expected_name + "_";
-            if (actual_name.size() >= prefix.size() &&
-                actual_name.substr(0, prefix.size()) == prefix) {
-                return true;
-            }
-
-            return false;
-        }
-        return false;
-    } else if (type.kind == ast::TypeKind::Function) {
-        return nval.isFunction();
-    } else if (type.kind == ast::TypeKind::Enum) {
-        return nval.isInt();
-    }
-
-    // Any type matches anything
-    if (type.kind == ast::TypeKind::Any) {
-        return true;
-    }
-
-    return false;
+// A310: these forward to the one rule both engines use (naab/declared_type.h).
+bool Interpreter::valueMatchesType(NaabVal nval, const ast::Type& type) {
+    return ::naab::types::valueMatchesType(nval, type);
 }
 
-// Check if a value matches any type in a union
-bool Interpreter::valueMatchesUnion(
-    NaabVal nval,
-    const std::vector<ast::Type>& union_types
-) {
+bool Interpreter::valueMatchesUnion(NaabVal nval, const std::vector<ast::Type>& union_types) {
     for (const auto& type : union_types) {
-        if (valueMatchesType(nval, type)) {
-            return true;
-        }
+        if (::naab::types::valueMatchesType(nval, type)) return true;
     }
     return false;
 }
 
-// Get runtime type name of a value
 std::string Interpreter::getValueTypeName(NaabVal nval) {
-    return nval.getTypeName();
+    return ::naab::types::valueTypeName(nval);
 }
 
-// Format a type name for error messages
 std::string Interpreter::formatTypeName(const ast::Type& type) {
-    std::string base_name;
-
-    if (type.kind == ast::TypeKind::Int) base_name = "int";
-    else if (type.kind == ast::TypeKind::Float) base_name = "float";
-    else if (type.kind == ast::TypeKind::String) base_name = "string";
-    else if (type.kind == ast::TypeKind::Bool) base_name = "bool";
-    else if (type.kind == ast::TypeKind::Void) base_name = "null";
-    else if (type.kind == ast::TypeKind::List) base_name = "array";
-    else if (type.kind == ast::TypeKind::Dict) base_name = "dict";
-    else if (type.kind == ast::TypeKind::Any) base_name = "any";
-    else if (type.kind == ast::TypeKind::Function) base_name = "function";  // ISS-002
-    else if (type.kind == ast::TypeKind::Struct) base_name = type.struct_name;
-    else if (type.kind == ast::TypeKind::Enum) base_name = type.enum_name;  // Phase 4.1
-    else if (type.kind == ast::TypeKind::Union) {
-        std::string result;
-        for (size_t i = 0; i < type.union_types.size(); i++) {
-            if (i > 0) result += " | ";
-            result += formatTypeName(type.union_types[i]);
-        }
-        base_name = result;
-    }
-    else {
-        base_name = "unknown";
-    }
-
-    // Phase 2.4.5: Add nullable marker
-    if (type.is_nullable) {
-        base_name += "?";
-    }
-
-    return base_name;
+    return ::naab::types::formatTypeName(type);
 }
 
 // Phase 2.4.5: Null safety helper - check if value is null

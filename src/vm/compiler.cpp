@@ -387,14 +387,36 @@ void Compiler::emitSetVariable(const std::string& name, int line) {
 // Function compilation helper
 // ============================================================================
 
+void Compiler::emitTypeCheck(const ast::Type& type, const std::string& name,
+                             const std::string& owner, bool is_field, int line) {
+    if (!current_ || !current_->function) return;
+    // A field typed any, or a generic parameter, admits anything: no check.
+    if (is_field && (type.kind == ast::TypeKind::Any ||
+                     type.kind == ast::TypeKind::TypeParameter)) return;
+    auto& sites = current_->function->type_sites;
+    CompiledFunction::TypeSite site;
+    site.type = type; site.name = name; site.owner = owner; site.is_field = is_field;
+    sites.push_back(std::move(site));
+    emitWide(OpCode::OP_CHECK_TYPE, static_cast<uint32_t>(sites.size() - 1), line);
+}
+
 void Compiler::compileFunctionBody(const std::string& name,
                                    const std::vector<ast::Parameter>& params,
-                                   ast::Stmt* body, bool is_async, int line) {
+                                   ast::Stmt* body, bool is_async, int line,
+                                   const ast::Type* return_type) {
     CompiledFunction* fn = newFunction(name);
     fn->arity = 0;
     fn->max_arity = static_cast<int>(params.size());
     fn->is_async = is_async;
     fn->source_line = line;
+    // A310: what VM::callFunction() and the return opcodes check. An
+    // undeclared return type is the parser's nullable any.
+    fn->declared_types = true;
+    for (const auto& p : params) {
+        fn->param_types.push_back(p.type);
+        fn->param_names.push_back(p.name);
+    }
+    fn->return_type = return_type ? *return_type : ast::Type::makeAny();
 
     // Detect if function body contains yield → mark as generator
     std::function<bool(ast::Stmt*)> containsYield = [&](ast::Stmt* stmt) -> bool {
@@ -799,6 +821,10 @@ void Compiler::visit(ast::VarDeclStmt& node) {
         emitOp(OpCode::OP_COPY_VALUE, line);
     } else {
         emitOp(OpCode::OP_NULL, line);
+    }
+    // A310: `let x: T = v` checks v as the tree-walker does
+    if (node.getType().has_value()) {
+        emitTypeCheck(node.getType().value(), node.getName(), "", false, line);
     }
 
     // Pre-flight: emit OP_GOV_TAINT_MARK to set taint on shadow taint stack
@@ -1507,8 +1533,9 @@ void Compiler::visit(ast::FunctionDecl& node) {
     }
 
     // Compile the function body into a new CompiledFunction
+    const ast::Type declared_return = node.getReturnType();
     compileFunctionBody(node.getName(), node.getParams(), node.getBody(),
-                        node.isAsync(), node.getLocation().line);
+                        node.isAsync(), node.getLocation().line, &declared_return);
 
     // A top-level declaration of the entry program is what a shape's fn:
     // actor binds to (Bundle 23 PR 2): the function as compiled here, not
@@ -1535,7 +1562,10 @@ void Compiler::visit(ast::StructDecl& node) {
     def["__struct_name__"] = interpreter::NaabVal::makeString(node.getName());
     // Store field names as a list for validation
     std::vector<interpreter::NaabVal> field_names;
+    auto& field_types = struct_field_types_[node.getName()];   // A310
+    field_types.clear();
     for (auto& field : node.getFields()) {
+        field_types.insert_or_assign(field.name, field.type);
         field_names.push_back(interpreter::NaabVal::makeString(field.name));
         def[field.name] = interpreter::NaabVal::makeNull(); // default
     }
@@ -1622,8 +1652,9 @@ void Compiler::visit(ast::FunctionDeclStmt& node) {
         current_->locals.back().is_function = true;  // A244
     }
 
+    const ast::Type declared_return = decl->getReturnType();
     compileFunctionBody(decl->getName(), decl->getParams(), decl->getBody(),
-                        decl->isAsync(), line);
+                        decl->isAsync(), line, &declared_return);
 
     if (existing != -1) {
         // Pre-hoisted: update the existing slot with the compiled closure
@@ -1642,7 +1673,10 @@ void Compiler::visit(ast::StructDeclStmt& node) {
     std::unordered_map<std::string, interpreter::NaabVal> def;
     def["__struct_name__"] = interpreter::NaabVal::makeString(decl->getName());
     std::vector<interpreter::NaabVal> field_names;
+    auto& field_types = struct_field_types_[decl->getName()];   // A310
+    field_types.clear();
     for (auto& field : decl->getFields()) {
+        field_types.insert_or_assign(field.name, field.type);
         field_names.push_back(interpreter::NaabVal::makeString(field.name));
         def[field.name] = interpreter::NaabVal::makeNull();
     }
@@ -2211,8 +2245,18 @@ void Compiler::visit(ast::StructLiteralExpr& node) {
     emitWide(OpCode::OP_STRUCT_NEW, 0, line);
     // Initialize fields (the instance is beneath each value)
     TempHold hold(current_->expr_temps, 1);
+    // A310: a struct this file declares checks each field's declared type
+    const std::unordered_map<std::string, ast::Type>* field_types = nullptr;
+    if (dot == std::string::npos) {
+        auto st = struct_field_types_.find(name);
+        if (st != struct_field_types_.end()) field_types = &st->second;
+    }
     for (auto& [field_name, expr] : node.getFieldInits()) {
         expr->accept(*this);
+        if (field_types) {
+            auto ft = field_types->find(field_name);
+            if (ft != field_types->end()) emitTypeCheck(ft->second, field_name, name, true, line);
+        }
         int field_idx = identifierConstant(field_name);
         emitWide(OpCode::OP_STRUCT_INIT_FIELD, static_cast<uint32_t>(field_idx), line);
     }
@@ -2254,7 +2298,7 @@ void Compiler::visit(ast::InlineCodeExpr& node) {
 
 void Compiler::visit(ast::LambdaExpr& node) {
     compileFunctionBody("<lambda>", node.getParams(), node.getBody(),
-                        false, node.getLocation().line);
+                        false, node.getLocation().line, &node.getReturnType());
     // Closure value is now on the stack
 }
 

@@ -1,6 +1,7 @@
 // NAAb Interpreter - Direct AST execution
 // Core interpreter implementation
 
+#include "naab/declared_type.h"
 #include "naab/interpreter.h"
 #include "naab/child_groups.h"
 #include "naab/string_interpolation.h"
@@ -1774,37 +1775,11 @@ void Interpreter::visit(ast::ReturnStmt& node) {
             return_type = substituteTypeParams(return_type, current_type_substitutions_);
         }
 
-        // Phase 2.4.5: Null safety - cannot return null from non-nullable function
-        if (!return_type.is_nullable && return_type.kind != ast::TypeKind::Void && isNull(result_)) {
-            throw std::runtime_error(
-                "Null safety error: Cannot return null from function '" +
-                current_function_->name + "' with non-nullable return type " +
-                formatTypeName(return_type) +
-                "\n  Help: Change return type to nullable: " +
-                formatTypeName(return_type) + "?"
-            );
-        }
-
-        // Check union return types
-        if (return_type.kind == ast::TypeKind::Union) {
-            if (!valueMatchesUnion(result_, return_type.union_types)) {
-                throw std::runtime_error(
-                    "Type error: Function '" + current_function_->name +
-                    "' expects return type " + formatTypeName(return_type) +
-                    ", but got " + getValueTypeName(result_)
-                );
-            }
-        }
-        // Check non-union return types (if not Any or Void)
-        else if (return_type.kind != ast::TypeKind::Any && return_type.kind != ast::TypeKind::Void) {
-            if (!valueMatchesType(result_, return_type)) {
-                throw std::runtime_error(
-                    "Type error: Function '" + current_function_->name +
-                    "' expects return type " + formatTypeName(return_type) +
-                    ", but got " + getValueTypeName(result_)
-                );
-            }
-        }
+        // Phase 2.4.5: null safety, unions and plain types (A310: the one
+        // rule both engines use, naab/declared_type.h)
+        std::string terr = ::naab::types::returnTypeError(result_, return_type,
+                                                          current_function_->name);
+        if (!terr.empty()) throw std::runtime_error(terr);
     }
 
     // BUG-D + BUG-3: Track if return expression contains tainted data (REFACTOR-1)
@@ -2695,34 +2670,11 @@ void Interpreter::visit(ast::VarDeclStmt& node) {
 
     // Phase 2.4.2 & 2.4.5: Type validation (union types and null safety)
     if (has_explicit_type) {
-        // Phase 2.4.5: Null safety - cannot assign null to non-nullable type
-        if (!effective_type.is_nullable && isNull(value)) {
-            throw std::runtime_error(
-                "Null safety error: Cannot assign null to non-nullable variable '" +
-                node.getName() + "' of type " + formatTypeName(effective_type) +
-                "\n  Help: Change to nullable type if null values are expected: " +
-                formatTypeName(effective_type) + "?"
-            );
-        }
-
-        // For union types, validate value matches one of the union members
-        if (effective_type.kind == ast::TypeKind::Union) {
-            if (!valueMatchesUnion(value, effective_type.union_types)) {
-                throw std::runtime_error(
-                    "Type error: Variable '" + node.getName() +
-                    "' expects " + formatTypeName(effective_type) +
-                    ", but got " + getValueTypeName(value)
-                );
-            }
-        }
-        // For other types, validate value matches declared type
-        else if (!valueMatchesType(value, effective_type)) {
-            throw std::runtime_error(
-                "Type error: Variable '" + node.getName() +
-                "' expects " + formatTypeName(effective_type) +
-                ", but got " + getValueTypeName(value)
-            );
-        }
+        // Phase 2.4.5: null safety, unions and plain types (A310: the one
+        // rule both engines use, naab/declared_type.h)
+        std::string terr = ::naab::types::variableTypeError(value, effective_type,
+                                                            node.getName());
+        if (!terr.empty()) throw std::runtime_error(terr);
     }
     // If type was inferred, it already matches the value by construction
 

@@ -9,5 +9,6 @@ export fn run_simulation(days: int) -> bool {
 true
     >>
 
-    return success
+    // The block prints "true"; the declared return type is bool (A310).
+    return string(success) == "true"
 }

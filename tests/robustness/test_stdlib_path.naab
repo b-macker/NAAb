@@ -113,9 +113,11 @@ fn test_path_predicates() {
     total = total + 1
     if path.is_absolute("relative/path") == false { passed = passed + 1 }
 
-    // T27.4.3: exists for real directory
+    // T27.4.3: exists for real directory (the runner runs from the repo root;
+    // this read "/data", which exists only on the Android machine the test
+    // was written on, A313)
     total = total + 1
-    if path.exists("/data") == true { passed = passed + 1 }
+    if path.exists("tests/robustness") == true { passed = passed + 1 }
 
     // T27.4.4: exists for nonexistent path
     total = total + 1
@@ -150,7 +152,7 @@ fn test_path_edge_cases() {
 
     // T27.5.4: path.exists on actual test file
     total = total + 1
-    if path.exists("/data/data/com.termux/files/home/.naab/language/tests/robustness/test_stdlib_path.naab") == true { passed = passed + 1 }
+    if path.exists("tests/robustness/test_stdlib_path.naab") == true { passed = passed + 1 }
 
     // T27.5.5: extension of hidden file with extension
     total = total + 1
