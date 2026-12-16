@@ -52,6 +52,19 @@
 #          neither -> unspecified
 #   CX-26  (A316) a sentence describing code writes no ban; CX-26c CONTROL:
 #          the same name in an instruction does
+#   CX-27  (A318) a line NAAb did not read gets the closest setting as a hint,
+#          labelled not protection (protected stays no), with what the edit
+#          would do as naab-gov diff judged it (the counts are diff's own,
+#          computed by this suite from the files); CX-27b each shape names
+#          its setting; CX-27c CONTROL: no hint for the coding assistant's
+#          line, a description, or a forbidding word in another sentence
+#   CX-28  the measured effect says LOOSENS when the hinted edit widens an
+#          allowlist the project already has
+#   CX-29  an edit govern.json already makes reads "changes nothing"
+#   CX-30  a hint for a line about part of the project says the setting is
+#          project-wide; CONTROL: none on a plain line
+#   CX-31  the hints write nothing in the project, leave no scratch copy
+#   CX-32  a code span's backticks are shown; CONTROL: an escape byte reads ?
 #   CX-15  (Bundle 22 PR 3) no telemetry: the refusal a run kept in
 #          .naab_cache/history.jsonl is listed for its rule; CX-15c CONTROL: a
 #          project no run has kept history for reads UNMEASURABLE
@@ -74,6 +87,15 @@
 #   C14 governsOf() always "undetermined"               -> CX-21
 #   C15 opensClause() always true (A316)                -> CX-26
 #   C16 the scratch copies not removed                  -> CX-23
+#   A318 (observed 2026-12-16, same method):
+#   C17 hintFor() returns no hint                       -> CX-27 CX-27b CX-28 CX-29 CX-30
+#   C18 hintEffectOf() returns a fixed "loosens nothing" -> CX-27 CX-28 CX-29
+#   C19 a hint for every subject (no governs gate)      -> CX-27c
+#   C20 forbidsNear() reads across sentence ends        -> CX-27c
+#   C21 no readsAsInstruction() gate on hints           -> CX-27c
+#   C22 the scope note never set                        -> CX-30
+#   C23 plain() back to its old character set           -> CX-32
+#   C24 the scratch copies of an edit's diff not removed -> CX-23 CX-31
 #   (C4, the rationale shown unfiltered, is caught by test_rationale_sections.sh
 #   RS-03..RS-06, which read it through naab-gov context.)
 # ============================================================
@@ -489,6 +511,86 @@ ctxj "$d2" file:CLAUDE.md
 if [ "$(jq_py "$d2/ctx.json" 'sum(1 for x in j["project_context"]["extractions"] if x["category"] == "banned")')" = "1" ]; then
     pass "CX-26c" "CONTROL: the same name in an instruction writes the ban"
 else fail "CX-26c" "an instruction wrote no ban"; fi
+
+# ------------------------------------------------------------------
+# A318 (b): the closest setting to a line NAAb did not read -- a hint, never
+# protection -- and what the edit would do, measured by naab-gov diff on
+# scratch copies (nothing is written in the project)
+d="$TEST_TMP/cx7"; mkdir -p "$d"
+echo '{"version": "5.0", "mode": "enforce", "project_context": {"enabled": true}}' > "$d/govern.json"
+printf '%s\n' "# Rules" \
+  "- The code must never make network calls." \
+  "- Only read files in ./data." \
+  "- Never read \`secrets.json\`." \
+  "- Never hardcode API keys in the code." \
+  "- Never run shell commands." \
+  "- This module never makes network calls itself." \
+  "- Cloudflare Workers: never make network calls." \
+  "- Do not rely on network access in unit tests." \
+  "- Never guess. Network access is mocked." \
+  "- Never edit \`uv.lock\` by hand." > "$d/CLAUDE.md"
+printf -- '- Never edit `a\033[31mb.txt`.\n' >> "$d/CLAUDE.md"
+before="$(cd "$d" && find . -type f | sort | xargs sha256sum)"
+ls -d "${TMPDIR:-/tmp}"/naab_ctx_q_* 2>/dev/null | sort > "$TEST_TMP/q7_before"
+ctxj "$d" file:CLAUDE.md
+ctx "$d" file:CLAUDE.md
+Q='{x["line"]: x["questions"] for x in j["project_context"]["extractions"] if "line" in x}'
+q7() { jq_py "$d/ctx.json" "$Q[$1].get('$2')"; }
+h7() { jq_py "$d/ctx.json" "($Q[$1].get('hint') or {}).get('$2')"; }
+# what diff itself says the network edit does, computed here from the files
+python3 -I -c '
+import json, sys
+c = json.load(open(sys.argv[1]))
+json.dump(c, open(sys.argv[2], "w"))
+c.setdefault("capabilities", {}).setdefault("network", {})["enabled"] = False
+json.dump(c, open(sys.argv[3], "w"))' "$d/govern.json" "$TEST_TMP/cx7_a.json" "$TEST_TMP/cx7_b.json"
+read -r probes tight <<<"$("$GOV" diff "$TEST_TMP/cx7_a.json" "$TEST_TMP/cx7_b.json" --json 2>/dev/null | python3 -I -c '
+import json, sys
+d = json.loads(sys.stdin.buffer.read())
+print(d["probes"], sum(1 for r in d["requests"] if r.get("change") in ("tightened", "mixed")))')"
+e2="$(q7 2 hint_effect)"
+if [ "$(h7 2 setting)" = "capabilities.network.enabled" ] && grep -q "not protection" <<<"$(h7 2 label)" &&
+   [ "$(q7 2 protected)" = "no" ] && [ -n "$probes" ] && [ "${tight:-0}" -gt 0 ] &&
+   grep -q "^refuses more: $tight of the $probes requests naab-gov diff judged.*loosens nothing" <<<"$e2" &&
+   grep -q 'hint (not protection): looks like capabilities.network.enabled' "$d/ctx.txt"; then
+    pass "CX-27" "a line NAAb did not read gets the closest setting as a hint (protected stays no), its effect as naab-gov diff judged it ($tight of $probes)"
+else fail "CX-27" "the hint or its measured effect is wrong" "setting=$(h7 2 setting) effect=$e2 want=$tight/$probes"; fi
+if [ "$(h7 3 setting)" = "capabilities.filesystem.allowed_paths" ] && [ "$(h7 4 setting)" = "capabilities.filesystem.blocked_paths" ] &&
+   [ "$(h7 5 setting)" = "code_quality.no_secrets" ] && grep -q "^refuses" <<<"$(q7 3 hint_effect)"; then
+    pass "CX-27b" "files only in one place, a file never read and secrets in code each name their setting"
+else fail "CX-27b" "a hint named the wrong setting" "$(h7 3 setting) | $(h7 4 setting) | $(h7 5 setting)"; fi
+if [ "$(q7 6 hint)" = "None" ] && [ "$(q7 7 hint)" = "None" ] && [ "$(q7 10 hint)" = "None" ] && [ "$(q7 6 governs)" = "coding assistant" ]; then
+    pass "CX-27c" "CONTROL: no hint for the coding assistant's line, a description, or a forbidding word in another sentence"
+else fail "CX-27c" "a hint where none belongs" "6:$(q7 6 hint) 7:$(q7 7 hint) 10:$(q7 10 hint)"; fi
+# the same line, a project that already lists another path: the edit WIDENS
+d2="$TEST_TMP/cx7b"; mkdir -p "$d2"
+echo '{"version": "5.0", "mode": "enforce", "project_context": {"enabled": true}, "capabilities": {"filesystem": {"allowed_paths": ["./src"]}}}' > "$d2/govern.json"
+printf -- '- Only read files in ./data.\n' > "$d2/CLAUDE.md"
+ctxj "$d2" file:CLAUDE.md
+e28="$(jq_py "$d2/ctx.json" '[x["questions"].get("hint_effect") for x in j["project_context"]["extractions"]][0]')"
+if grep -q "^LOOSENS: [1-9]" <<<"$e28"; then
+    pass "CX-28" "the measured effect says when the hinted edit loosens (an allowlist already holding another path)"
+else fail "CX-28" "a widening edit read as safe" "$e28"; fi
+d3="$TEST_TMP/cx7c"; mkdir -p "$d3"
+echo '{"version": "5.0", "mode": "enforce", "project_context": {"enabled": true}, "capabilities": {"network": {"enabled": false}}}' > "$d3/govern.json"
+printf -- '- The code must never make network calls.\n' > "$d3/CLAUDE.md"
+ctxj "$d3" file:CLAUDE.md
+e29="$(jq_py "$d3/ctx.json" '[x["questions"].get("hint_effect") for x in j["project_context"]["extractions"]][0]')"
+if grep -q "^changes nothing: govern.json already does this" <<<"$e29"; then
+    pass "CX-29" "an edit govern.json already makes reads \"changes nothing\""
+else fail "CX-29" "an edit already in effect read as a change" "$e29"; fi
+if [ "$(h7 8 scope)" != "None" ] && [ "$(h7 9 scope)" != "None" ] && [ "$(h7 2 scope)" = "None" ]; then
+    pass "CX-30" "a hint for a line about part of the project (\"Cloudflare Workers:\", \"in unit tests\") says the setting is project-wide; CONTROL: a plain line has no such note"
+else fail "CX-30" "the scope note is missing or misplaced" "8:$(h7 8 scope) 9:$(h7 9 scope) 2:$(h7 2 scope)"; fi
+after="$(cd "$d" && find . -type f ! -name 'ctx.json' ! -name 'ctx.txt' ! -name 'ctx_err.txt' ! -name 'ctx_rc' | sort | xargs sha256sum)"
+ls -d "${TMPDIR:-/tmp}"/naab_ctx_q_* 2>/dev/null | sort > "$TEST_TMP/q7_after"
+if [ "$after" = "$(grep -v ' ./ctx' <<<"$before")" ] && cmp -s "$TEST_TMP/q7_before" "$TEST_TMP/q7_after"; then
+    pass "CX-31" "the hints write nothing in the project and leave no scratch copy behind"
+else fail "CX-31" "the project or the scratch directory changed"; fi
+if [ "$(q7 11 written)" = '- Never edit `uv.lock` by hand.' ] && grep -q 'a?\[31mb.txt' "$d/ctx.txt" &&
+   ! LC_ALL=C grep -q $'\033' "$d/ctx.txt"; then
+    pass "CX-32" "a code span's backticks are shown as written; CONTROL: an escape byte still reads ?"
+else fail "CX-32" "the written text is filtered wrongly" "$(q7 11 written)"; fi
 
 echo ""
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed, $SKIP_COUNT skipped"

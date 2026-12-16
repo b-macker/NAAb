@@ -3636,7 +3636,9 @@ if [ -f "$REQSTATUS_SCRIPT" ]; then
     # What each written requirement in a project's instruction files became,
     # the reader's lists and punctuation, "never use X" blocks, whole-name bans
     # and short block tags (A301-A306), code-shaped bans and the instruction
-    # files read (A307, A308); kill table in its header.
+    # files read (A307, A308); scoped, tool and kind-of-thing lines write no
+    # ban, weak words and length wordings are read, one bad line drops only
+    # itself (A318, A319); kill table in its header.
     if run_shell_test "$REQSTATUS_SCRIPT" 2>&1; then
         echo "  test_requirement_status.sh: ALL PASSED"
     else
@@ -3645,6 +3647,20 @@ if [ -f "$REQSTATUS_SCRIPT" ]; then
     fi
 else
     echo "  test_requirement_status.sh: not found, skipping"
+fi
+
+RULEPAGE_SCRIPT="tests/governance_v4/test_rule_writing_page.sh"
+if [ -f "$RULEPAGE_SCRIPT" ]; then
+    # Every example on docs/writing-rules-naab-reads.md behaves as the page
+    # says, read from the page itself (A318 (d)); kill table in its header.
+    if run_shell_test "$RULEPAGE_SCRIPT" 2>&1; then
+        echo "  test_rule_writing_page.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_rule_writing_page.sh")
+    fi
+else
+    echo "  test_rule_writing_page.sh: not found, skipping"
 fi
 
 E2E_SCRIPT="tests/e2e/run_e2e.sh"

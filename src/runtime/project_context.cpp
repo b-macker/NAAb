@@ -371,8 +371,34 @@ std::vector<ContextExtraction> ProjectContextLoader::parseMarkdownFile(
         if (line.find_first_not_of(" \t") != std::string::npos &&
             line[line.find_first_not_of(" \t")] == '>') continue;
 
-        // Extract directives from this line
-        extractFromLine(line, line_num, filename, path, current_section, results);
+        // Extract directives from this line. A319: a line the reader fails on
+        // loses only itself, and is listed. A throw here used to end the
+        // whole file (the caller catches per file), so one line such as "Use
+        // 99999999999 spaces" (std::stoi out of range) dropped every rule the
+        // file's other lines wrote, with one warning (observed).
+        try {
+            extractFromLine(line, line_num, filename, path, current_section, results);
+        } catch (const std::exception&) {
+            ContextExtraction ext;
+            ext.id = generateRuleId(ContextLayer::LLM, filename, "req", std::to_string(line_num));
+            ext.layer = ContextLayer::LLM;
+            ext.source_file = filename;
+            ext.source_path = path;
+            ext.line_number = line_num;
+            ext.category = "requirement";
+            std::string text = stripMarkdownFormatting(line);
+            const size_t first = text.find_first_not_of(" \t");
+            text = first == std::string::npos ? std::string() : text.substr(first);
+            if (text.size() > 160) text = text.substr(0, 157) + "...";
+            ext.directive = text;
+            ext.original_line = line;
+            ext.status = "unrecognized";
+            ext.skip_reason = "The reader failed on this line";
+            ext.enforcement = "not_recognised";
+            ext.enforcement_reason = "the reader failed on this line: no rule was taken from it";
+            ext.confidence = 0;
+            results.push_back(ext);
+        }
     }
 
     return results;
@@ -473,9 +499,165 @@ bool closesClause(const std::string& line, size_t pos) {
     return true;
 }
 
+// A318 (the owner's decision of 2026-12-16: fix the bans A316 left misread).
+// An instruction can be an instruction and still not be a rule for the whole
+// project. Measured on 140 published instruction files, the 4 misread bans
+// left after A316 were all of three shapes, reproduced here with paraphrased
+// lines (test_requirement_status.sh RS-14):
+//
+// 1. A scope before it: "Cloudflare Workers: do NOT import `fs`" asks for
+//    something in part of the project, and a ban refuses it everywhere.
+//    The clause the instruction opens is scoped when the text before its
+//    ':' / dash / ',' in the same sentence names a part of a project -- a
+//    path or file name, or one of kScopeWords. A topic ("Security:",
+//    "Important:", "For safety,") is not a part of a project, and a
+//    condition on an activity ("When handling user input,") is not either:
+//    both stay project-wide.
+// 2. A command-line tool: "Never use `pip`; use `uv`" is about a command the
+//    coding assistant runs, not a function a program calls. kToolNames is
+//    package managers, version control and build tools only -- commands that
+//    change the project; sudo, curl, rm and the like stay banned names.
+// 3. A code span describing a kind of thing: "Never use `path`
+//    dependencies", "Don't use `any` types" -- the span modifies the noun
+//    after it. A span followed by a code noun ("`print` statements",
+//    "`eval` calls") still names the thing to refuse.
+//
+// Each writes no rule; the line is listed as not recognised with the reason.
+bool isScopeWord(const std::string& w) {
+    static const char* const kScopeWords[] = {
+        "worker", "workers", "runtime", "runtimes", "browser", "browsers", "frontend", "front-end",
+        "backend", "back-end", "server", "servers", "server-side", "client", "clients", "client-side",
+        "edge", "lambda", "lambdas", "test", "tests", "testing", "spec", "specs", "fixture",
+        "fixtures", "script", "scripts", "example", "examples", "notebook", "notebooks", "migration",
+        "migrations", "cli", "production", "staging", "development", "dev", "benchmark", "benchmarks",
+        "demo", "demos", "template", "templates", "plugin", "plugins", "extension", "extensions",
+        "docs", "documentation", "container", "containers", "ios", "android", "mobile", "wasm",
+        "webassembly"};
+    for (const char* k : kScopeWords) if (w == k) return true;
+    return false;
+}
+bool isToolName(const std::string& lower_name) {
+    static const char* const kToolNames[] = {
+        "pip", "pip3", "pipx", "uv", "uvx", "poetry", "pipenv", "conda", "mamba", "virtualenv",
+        "tox", "nox", "twine", "npm", "npx", "yarn", "pnpm", "bun", "bunx", "cargo", "rustup",
+        "gem", "composer", "brew", "git", "gh", "make", "cmake", "docker", "kubectl", "helm",
+        "terraform", "nvm", "pyenv"};
+    for (const char* k : kToolNames) if (lower_name == k) return true;
+    return false;
+}
+// The words a part of a project is named by: a path or file name, or a scope
+// word. `text` is the clause's leading text, as written.
+bool namesProjectPart(const std::string& text) {
+    std::string w;
+    auto judge = [&](const std::string& tok) -> bool {
+        if (tok.empty()) return false;
+        if (tok.find('/') != std::string::npos) return true;
+        // a file name: letters, then a dot and a short extension
+        const size_t dot = tok.rfind('.');
+        if (dot != std::string::npos && dot > 0 && dot + 1 < tok.size() && tok.size() - dot - 1 <= 5) {
+            bool ext_ok = true;
+            for (size_t k = dot + 1; k < tok.size(); ++k)
+                ext_ok = ext_ok && std::isalnum(static_cast<unsigned char>(tok[k]));
+            if (ext_ok && std::isalpha(static_cast<unsigned char>(tok[0]))) return true;
+        }
+        std::string lw;
+        for (char c : tok) lw += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        while (!lw.empty() && (lw.back() == '.' || lw.back() == '-')) lw.pop_back();
+        return isScopeWord(lw);
+    };
+    for (char c : text) {
+        if (std::isalnum(static_cast<unsigned char>(c)) || c == '/' || c == '.' || c == '_' || c == '-') {
+            w += c;
+        } else {
+            if (judge(w)) return true;
+            w.clear();
+        }
+    }
+    return judge(w);
+}
+// Whether the clause opened at `pos` is scoped to a part of the project by the
+// text before it in the same sentence (shape 1 above). Only a clause after
+// ':', a dash or ',' has leading text of its own; one after the start, a
+// sentence end, ';' or a joining word stands alone.
+bool scopedClause(const std::string& line, size_t pos) {
+    size_t i = pos;
+    size_t boundary = std::string::npos;
+    while (i > 0) {
+        const char c = line[i - 1];
+        if (std::isspace(static_cast<unsigned char>(c))) { --i; continue; }
+        if (c == ':' || c == ',') { boundary = i - 1; break; }
+        if (c == '.' || c == '!' || c == '?' || c == ';' || c == '(') return false;
+        if (static_cast<unsigned char>(c) >= 0x80) {
+            if (i >= 3 && static_cast<unsigned char>(line[i - 3]) == 0xE2 &&
+                static_cast<unsigned char>(line[i - 2]) == 0x80 &&
+                (static_cast<unsigned char>(c) == 0x94 || static_cast<unsigned char>(c) == 0x93)) {
+                boundary = i - 3;
+                break;
+            }
+            return false;
+        }
+        if (c == '-') {
+            if (i < 2 || std::isspace(static_cast<unsigned char>(line[i - 2]))) {
+                if (i < 2) return false;   // a list marker: the start of the line
+                boundary = i - 1;
+                break;
+            }
+            return false;
+        }
+        if (std::isalpha(static_cast<unsigned char>(c))) {
+            // an address word ("we never") is skipped as opensClause() skips
+            // it; a joining word ends the search: the clause stands alone
+            size_t e = i;
+            while (i > 0 && (std::isalpha(static_cast<unsigned char>(line[i - 1])) || line[i - 1] == '\'')) --i;
+            std::string w = line.substr(i, e - i);
+            for (auto& ch : w) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (w == "and" || w == "but" || w == "so" || w == "then" || w == "or" || w == "also") return false;
+            continue;
+        }
+        --i;
+    }
+    if (boundary == std::string::npos) return false;
+    // The leading text: from the last sentence end before the boundary
+    size_t start = 0;
+    for (size_t k = boundary; k > 0; --k) {
+        const char c = line[k - 1];
+        if ((c == '.' || c == '!' || c == '?' || c == ';') &&
+            (k >= line.size() || std::isspace(static_cast<unsigned char>(line[k])))) {
+            start = k;
+            break;
+        }
+    }
+    return namesProjectPart(line.substr(start, boundary - start));
+}
+// Shape 3: a single name in a code span (no call, no dot) followed directly by
+// a word that is neither a function word nor a code noun modifies that word.
+bool spanModifiesNoun(const std::string& line, size_t end) {
+    size_t p = end;
+    while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) ++p;
+    size_t b = p;
+    while (p < line.size() && (std::isalpha(static_cast<unsigned char>(line[p])) || line[p] == '-')) ++p;
+    if (p == b) return false;
+    std::string w = line.substr(b, p - b);
+    for (auto& ch : w) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    static const char* const kFunctionWords[] = {
+        "in", "on", "at", "to", "for", "from", "with", "without", "within", "inside", "outside", "into",
+        "onto", "by", "as", "or", "and", "nor", "but", "if", "when", "unless", "until", "while",
+        "because", "since", "so", "then", "here", "there", "anywhere", "anymore", "ever", "again",
+        "directly", "instead", "except", "over", "under", "during", "before", "after", "even", "unnecessarily",
+        "manually", "explicitly", "either", "anyway", "is", "are", "unless", "where", "which", "that"};
+    static const char* const kCodeNouns[] = {
+        "statement", "statements", "call", "calls", "function", "functions", "method", "methods",
+        "keyword", "keywords", "builtin", "builtins", "built-in", "built-ins", "operator", "operators",
+        "expression", "expressions", "command", "commands"};
+    for (const char* k : kFunctionWords) if (w == k) return false;
+    for (const char* k : kCodeNouns) if (w == k) return false;
+    return true;
+}
+
 struct ListedName {
     std::string name;   // as written, without "()"
     bool call = false;  // written with "()"
+    bool span = false;  // written in a code span
 };
 bool nameStart(char c) { return std::isalpha(static_cast<unsigned char>(c)) || c == '_'; }
 bool nameChar(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
@@ -526,6 +708,7 @@ std::vector<ListedName> parseNameList(const std::string& s, size_t pos, size_t& 
     size_t p = pos;
     skipSpaces(s, p);
     ListedName first;
+    first.span = p < s.size() && s[p] == '`';
     first.name = readListedName(s, p, first.call);
     if (first.name.empty()) { end = pos; return out; }
     out.push_back(first);
@@ -541,6 +724,7 @@ std::vector<ListedName> parseNameList(const std::string& s, size_t pos, size_t& 
         if (!sep) break;
         ListedName item;
         size_t r = q;
+        item.span = r < s.size() && s[r] == '`';
         item.name = readListedName(s, r, item.call);
         if (item.name.empty()) break;
         out.push_back(item);
@@ -556,6 +740,17 @@ std::vector<ListedName> parseNameList(const std::string& s, size_t pos, size_t& 
 bool looksLikeRequirement(const std::string& lower) {
     static const naab::rx::regex re(
         R"((^|[^a-z])(never|must|mustn'?t|shall|always|don'?t|do not|avoid|required|forbidden|prohibited|only use|only allow|not allowed|not permitted)([^a-z]|$))");
+    return naab::rx::regex_search(lower, re);
+}
+// A318 (a): weaker words that mark a requirement only in a line that reads
+// as an instruction (ProjectContextLoader::readsAsInstruction()): "Tests
+// should pass before merging", "Only read files in ./data", "Keep functions
+// small", "Prefer `pathlib`". Alone they are common in descriptions ("this
+// module only parses", "requires Python 3.10"), so the instruction test
+// decides. Screened, like the words above.
+bool looksLikeWeakRequirement(const std::string& lower) {
+    static const naab::rx::regex re(
+        R"((^|[^a-z])(should|shouldn'?t|needs?|require[sd]?|only|prefer|keep)([^a-z]|$))");
     return naab::rx::regex_search(lower, re);
 }
 bool qualifiedAfter(const std::string& s, size_t end) {
@@ -587,6 +782,9 @@ void ProjectContextLoader::extractFromLine(
         return;
     }
     const size_t before = out.size();
+    // A318: why a rule this line asks for was not written, when one was not
+    // (a scope, a tool, a span describing a kind of thing); listed below
+    std::string not_written;
 
     // ---- Language Preference Patterns ----
 
@@ -722,6 +920,13 @@ void ProjectContextLoader::extractFromLine(
             const auto items = parseNameList(line, list_at, list_end);
             const bool qualified = qualifiedAfter(line, list_end);
             const bool forbids = verb != "avoid";
+            // A318: a scoped instruction writes no refusing rule, and a code
+            // span that modifies the noun after it names no function
+            const bool scoped = scopedClause(line, static_cast<size_t>((*it).position(0)));
+            // the noun follows the list's last item, which must be the span
+            const bool modifier = !items.empty() && items.back().span && !items.back().call &&
+                                  items.back().name.find('.') == std::string::npos &&
+                                  spanModifiesNoun(line, list_end);
             // A list the sentence runs on past ("never use borrowed, virtual or
             // made-up identities") is usually prose: its later items are read
             // only when written as a call ("round() or abs() in Python").
@@ -744,7 +949,7 @@ void ProjectContextLoader::extractFromLine(
                     ext.original_line = raw_line;
                     ext.confidence = 80;
                     ext.language = lang;
-                    if (forbids && is_use && !qualified) {
+                    if (forbids && is_use && !qualified && !scoped) {
                         ext.id = generateRuleId(ContextLayer::LLM, source_file, "lang", "block-" + lang);
                         ext.directive = fmt::format("block {}", lang);
                         ext.mapped_rule = "languages.blocked";
@@ -760,6 +965,19 @@ void ProjectContextLoader::extractFromLine(
                 }
                 if (gerund && !item.call) continue;
                 if (!codeShapedName(item.name, raw_line)) continue;   // A308
+                const bool bare = !item.call && item.name.find('.') == std::string::npos;
+                if (scoped) {   // A318 shape 1
+                    not_written = "scoped to part of the project: NAAb writes no rule for part of a project";
+                    continue;
+                }
+                if (bare && isToolName(lower_name)) {   // A318 shape 2
+                    not_written = "names a command-line tool, not a function a program calls";
+                    continue;
+                }
+                if (bare && item.span && modifier) {   // A318 shape 3
+                    not_written = "the code span describes a kind of thing (the word after it), not a function to refuse";
+                    continue;
+                }
                 std::string inferred_lang = inferLanguageFromFunction(item.name);
                 ContextExtraction ext;
                 ext.id = generateRuleId(ContextLayer::LLM, source_file, "ban", lower_name);
@@ -835,6 +1053,12 @@ void ProjectContextLoader::extractFromLine(
             // "No `x`." is an instruction; "(no `x` inheritance)" names x in
             // a description (A316)
             if (!mod.empty() && !closesClause(line, end_at)) mod.clear();
+            // A318 shape 1: "Tests: no `time.sleep`." is scoped
+            if (!mod.empty() && mod.find('.') != std::string::npos &&
+                scopedClause(line, static_cast<size_t>(m.position(0)))) {
+                not_written = "scoped to part of the project: NAAb writes no rule for part of a project";
+                mod.clear();
+            }
         }
         if (!mod.empty()) {
             std::string mod_lower = mod;
@@ -874,9 +1098,22 @@ void ProjectContextLoader::extractFromLine(
             if (!opensClause(line, static_cast<size_t>((*it).position(0)))) continue;   // A316
             size_t list_end = 0;
             const size_t list_at = static_cast<size_t>((*it).position(0) + (*it).length(0));
-            for (const auto& item : parseNameList(line, list_at, list_end)) {
+            const auto items = parseNameList(line, list_at, list_end);
+            const bool scoped = scopedClause(line, static_cast<size_t>((*it).position(0)));   // A318
+            const bool modifier = !items.empty() && items.back().span && !items.back().call &&
+                                  items.back().name.find('.') == std::string::npos &&
+                                  spanModifiesNoun(line, list_end);
+            for (const auto& item : items) {
                 const std::string& mod = item.name;
                 if (!codeShapedName(mod, raw_line)) continue;   // A308
+                if (scoped) {   // A318 shape 1
+                    not_written = "scoped to part of the project: NAAb writes no rule for part of a project";
+                    continue;
+                }
+                if (item.span && !item.call && mod.find('.') == std::string::npos && modifier) {   // A318 shape 3
+                    not_written = "the code span describes a kind of thing (the word after it), not a module to refuse";
+                    continue;
+                }
                 std::string mod_lower = mod;
                 std::transform(mod_lower.begin(), mod_lower.end(), mod_lower.begin(),
                               [](unsigned char c) { return std::tolower(c); });
@@ -904,7 +1141,7 @@ void ProjectContextLoader::extractFromLine(
 
     // "use N spaces"
     {
-        naab::rx::regex re(R"(use\s+(\d+)\s+spaces?(?:\s+(?:for\s+)?indent)?)", naab::rx::regex::icase);
+        naab::rx::regex re(R"(use\s+(\d{1,6})\s+spaces?(?:\s+(?:for\s+)?indent)?)", naab::rx::regex::icase);
         naab::rx::smatch m;
         if (naab::rx::regex_search(line, m, re)) {
             int n = std::stoi(m[1].str());
@@ -985,11 +1222,21 @@ void ProjectContextLoader::extractFromLine(
         }
     }
 
-    // "max N lines per function"
+    // "max N lines per function", and (A318 (c)) the wordings instruction
+    // files use for the same limit: "Keep functions under 40 lines",
+    // "Functions should be no longer than 50 lines", "methods: 30 lines or
+    // fewer". Read as the same style setting, which no check reads.
     {
-        naab::rx::regex re(R"((?:max(?:imum)?|limit)\s+(\d+)\s+lines?\s+(?:per|in)\s+(?:function|method))", naab::rx::regex::icase);
+        static const naab::rx::regex re(R"((?:max(?:imum)?|limit)\s+(\d{1,6})\s+lines?\s+(?:per|in)\s+(?:function|method))", naab::rx::regex::icase);
+        static const naab::rx::regex re_under(
+            R"(\b(?:functions?|methods?)\b[^.;]{0,40}?\b(?:under|below|less than|fewer than|at most|no (?:more|longer) than|shorter than|max(?:imum)?(?:\s+of)?|up to|within)\s+(\d{1,6})\s+lines?\b)",
+            naab::rx::regex::icase);
+        static const naab::rx::regex re_orless(
+            R"(\b(?:functions?|methods?)\b[^.;]{0,40}?\b(\d{1,6})\s+lines?\s+(?:or\s+(?:fewer|less)|max(?:imum)?)\b)",
+            naab::rx::regex::icase);
         naab::rx::smatch m;
-        if (naab::rx::regex_search(line, m, re)) {
+        if (naab::rx::regex_search(line, m, re) || naab::rx::regex_search(line, m, re_under) ||
+            naab::rx::regex_search(line, m, re_orless)) {
             int n = std::stoi(m[1].str());
             ContextExtraction ext;
             ext.id = generateRuleId(ContextLayer::LLM, source_file, "style", fmt::format("max-func-lines-{}", n));
@@ -1006,12 +1253,48 @@ void ProjectContextLoader::extractFromLine(
         }
     }
 
+    // A318 (c): a line-length limit, as linter files state it
+    // (max_line_length): "Keep lines under 100 characters", "max line length
+    // 120", "lines at most 88 columns". A style setting no check reads.
+    {
+        static const naab::rx::regex re_len(
+            R"(\bline[- ]length\b[^.;\d]{0,20}?(\d{2,3})\b)", naab::rx::regex::icase);
+        static const naab::rx::regex re_under(
+            R"(\blines?\b[^.;]{0,30}?\b(?:under|below|less than|fewer than|at most|no (?:more|longer) than|shorter than|max(?:imum)?(?:\s+of)?|up to|within)\s+(\d{2,3})\s+(?:characters?|chars?|columns?|cols?)\b)",
+            naab::rx::regex::icase);
+        // a commit subject's or a title's length is not the code's (measured:
+        // "Keep the subject line under 72 characters"); "pre-commit" is not a
+        // commit
+        static const naab::rx::regex not_code(
+            R"(\b(subject|commit (messages?|subjects?|titles?)|titles?|headings?|summary|messages?|pr titles?|pull requests?|changelog)\b)",
+            naab::rx::regex::icase);
+        naab::rx::smatch m;
+        if ((naab::rx::regex_search(line, m, re_len) || naab::rx::regex_search(line, m, re_under)) &&
+            !naab::rx::regex_search(line, not_code)) {
+            const int n = std::stoi(m[1].str());
+            ContextExtraction ext;
+            ext.id = generateRuleId(ContextLayer::LLM, source_file, "style", fmt::format("max-line-length-{}", n));
+            ext.layer = ContextLayer::LLM;
+            ext.source_file = source_file;
+            ext.source_path = source_path;
+            ext.line_number = line_num;
+            ext.category = "style";
+            ext.directive = fmt::format("max_line_length={}", n);
+            ext.mapped_rule = fmt::format("complexity.max_line_length={}", n);
+            ext.original_line = raw_line;
+            ext.confidence = 80;
+            out.push_back(ext);
+        }
+    }
+
     // A line that reads like a requirement and that no pattern above turned
     // into anything: recorded, so a written requirement NAAb does nothing with
     // is listed as such instead of vanishing (status "not_recognised"). The
     // test is screened -- words that usually mark a requirement -- so a count
     // of these is a lead, not a verdict on the document.
-    if (out.size() == before && looksLikeRequirement(lower)) {
+    if (out.size() == before &&
+        (looksLikeRequirement(lower) || !not_written.empty() ||
+         (looksLikeWeakRequirement(lower) && readsAsInstruction(line)))) {
         ContextExtraction ext;
         ext.id = generateRuleId(ContextLayer::LLM, source_file, "req", std::to_string(line_num));
         ext.layer = ContextLayer::LLM;
@@ -1026,9 +1309,11 @@ void ProjectContextLoader::extractFromLine(
         ext.directive = text;
         ext.original_line = raw_line;
         ext.status = "unrecognized";
-        ext.skip_reason = "No pattern NAAb reads matched this line";
+        ext.skip_reason = not_written.empty() ? "No pattern NAAb reads matched this line"
+                                              : "No rule written: " + not_written;
         ext.enforcement = "not_recognised";
-        ext.enforcement_reason = "NAAb found no rule in this line";
+        ext.enforcement_reason = not_written.empty() ? "NAAb found no rule in this line"
+                                                     : "no rule written: " + not_written;
         ext.confidence = 0;
         out.push_back(ext);
     }
@@ -1244,7 +1529,7 @@ std::vector<ContextExtraction> ProjectContextLoader::parseJsonConfig(
 
     // Prettier
     if (filename.find("prettierrc") != std::string::npos) {
-        if (j.contains("tabWidth")) {
+        if (j.contains("tabWidth") && j["tabWidth"].is_number_integer()) {   // A319
             ContextExtraction ext;
             ext.id = generateRuleId(ContextLayer::LINTER, filename, "style", "tabwidth");
             ext.layer = ContextLayer::LINTER;
@@ -1278,7 +1563,7 @@ std::vector<ContextExtraction> ProjectContextLoader::parseJsonConfig(
     if (filename == "biome.json") {
         if (j.contains("formatter") && j["formatter"].is_object()) {
             auto& fmt_cfg = j["formatter"];
-            if (fmt_cfg.contains("indentWidth")) {
+            if (fmt_cfg.contains("indentWidth") && fmt_cfg["indentWidth"].is_number_integer()) {   // A319
                 ContextExtraction ext;
                 ext.id = generateRuleId(ContextLayer::LINTER, filename, "style", "indent-width");
                 ext.layer = ContextLayer::LINTER;
@@ -1795,6 +2080,31 @@ void ProjectContextLoader::applyToRules(
         ext.status = "applied";
     }
     classifyEnforcement(rules, extractions);
+}
+
+namespace {
+// Where the first instruction word of a line opens its clause (the modal
+// verbs anywhere, or a verb kInstructionVerbs names), or npos.
+const char* const kInstructionVerbs[] = {
+        "never", "don't", "dont", "do", "avoid", "use", "prefer", "keep", "make", "ensure", "run",
+        "start", "write", "add", "put", "set", "follow", "check", "read", "always", "only", "commit",
+        "push", "create", "update", "remove", "delete", "call", "import", "return", "throw", "log",
+        "document", "include", "exclude", "place", "name", "wrap", "pass", "handle", "verify",
+        "validate", "test", "stop", "refuse", "report", "ask", "tell", "cite", "surface", "preserve"};
+}  // namespace
+
+bool ProjectContextLoader::readsAsScoped(const std::string& raw) {
+    const std::string line = ProjectContextLoader().stripMarkdownFormatting(raw);
+    static const naab::rx::regex word(R"(\b([A-Za-z']+)\b)");
+    for (auto it = naab::rx::sregex_iterator(line.begin(), line.end(), word); it != naab::rx::sregex_iterator(); ++it) {
+        std::string w = (*it)[1].str();
+        for (auto& ch : w) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        bool verb = w == "must" || w == "should" || w == "shall";
+        for (const char* v : kInstructionVerbs) verb = verb || w == v;
+        const size_t pos = static_cast<size_t>((*it).position(1));
+        if (verb && opensClause(line, pos)) return scopedClause(line, pos);
+    }
+    return false;
 }
 
 bool ProjectContextLoader::readsAsInstruction(const std::string& line) {
