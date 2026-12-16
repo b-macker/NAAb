@@ -49,6 +49,19 @@
 #           "Never import from `zqmod`" ban exactly those (never "from")
 #   RS-13   A307: AGENTS.md and upper-case GEMINI.md are read; NOTES.md is
 #           not (control); RS-13d one file under two names is read once
+#   RS-14   A318: a scoped instruction ("Cloudflare Workers: do NOT import"),
+#           a command-line tool (`pip`) and a span naming a kind of thing
+#           (`path` dependencies) write no ban, listed with the reason, and
+#           the names run; the same names unscoped are refused (control).
+#           RS-14r CONTROL: a topic label, a condition, a code noun after the
+#           span ("`print` statements"), a function word ("at all") and "we
+#           never" keep their bans. RS-14l: a scoped "never use ruby" stays a
+#           preference
+#   RS-15   A318 (a): should/need/require/only/prefer/keep list a line that
+#           reads as an instruction, not a description with the same words
+#   RS-16   A318 (c): function-length and line-length wordings are read (NOT
+#           ENFORCED); a commit subject's length is not read as the code's
+#   RS-17   A319: one unreadable line does not drop the file's other rules
 #
 # Binaries: NAAB / NAAB_GOV, else build/naab-lang and build/naab-gov.
 #
@@ -73,6 +86,22 @@
 #   K19 walkUpward() keeps a symbolic link                     -> RS-13d
 #   K20 "never import from" reads the word "from"              -> RS-12
 #   K15 "using" bans plain words like "use" does                -> RS-12
+#   A318/A319 (each applied alone, naab-lang and naab-gov rebuilt, this
+#   suite run; observed 2026-12-16 on the default build):
+#   K21 scopedClause() always false                           -> RS-14 RS-14l
+#   K22 isToolName() always false                             -> RS-14
+#   K23 spanModifiesNoun() always true                        -> RS-07 RS-10 RS-11 RS-12 RS-14r
+#   K24 spanModifiesNoun() always false                       -> RS-14
+#   K25 isScopeWord() true for every word                     -> RS-14r
+#   K26 a scoped language still blocked                       -> RS-14l
+#   K27 the weak words not gated on readsAsInstruction()      -> RS-15
+#   K28 looksLikeWeakRequirement() always false               -> RS-15
+#   K29 the "functions ... under N lines" pattern removed      -> RS-16
+#   K30 the commit-subject exclusion removed                  -> RS-16
+#   K31 the per-line catch and the 6-digit bound both removed -> RS-17
+#   K31a the bound alone removed, K31b the catch alone: both SURVIVE (the
+#       catch keeps a throw to its line; the bound keeps stoi from throwing)
+#       -- defence in depth, recorded as such
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -376,6 +405,112 @@ if ln "$T/rs13d/GEMINI.md" "$T/rs13d/gemini.md" 2>/dev/null && ln -s GEMINI.md "
 else
     unm RS-13d "cannot make links here"
 fi
+
+# --- RS-14 ----------------------------------------------------------------
+# A318 (the owner's decision of 2026-12-16): the bans A316 left misread are of
+# three shapes -- a scope before the instruction, a command-line tool, a code
+# span describing a kind of thing. Each writes no ban; the line is listed as
+# not recognised with the reason. Paraphrased: the measured lines belong to
+# their authors and are not in this repository.
+reasons() {  # DIR -> "bans requirements reason-kinds..." from naab-gov context
+    (cd "$1" && "$GOV" context file:CLAUDE.md --json 2>/dev/null) | python3 -I -c '
+import json, sys
+xs = json.loads(sys.stdin.buffer.read())["project_context"]["extractions"]
+kinds = []
+for x in xs:
+    r = x.get("enforcement_reason", "")
+    if x["category"] == "requirement":
+        kinds.append("scoped" if "scoped" in r else "tool" if "command-line tool" in r else
+                     "kind" if "kind of thing" in r else "other")
+print(sum(1 for x in xs if x["category"] == "banned"), len(kinds), " ".join(sorted(kinds)))' 2>/dev/null
+}
+mk "$T/rs14" "- **Cloudflare Workers**: do NOT import \`json\`.
+- Never use \`pip\`; use \`uv\` instead.
+- Never use \`path\` dependencies in Cargo.toml.
+- In tests, never call \`round()\`."
+r14="$(reasons "$T/rs14")"
+run "$T/rs14" "$(block python 'import json
+pip = 1
+path = 2
+round(7.2) + pip + path')"; s14=$RC; o14="$OUT"
+mk "$T/rs14c" "- Never import \`json\`.
+- Never call \`round()\`."
+run "$T/rs14c" "$(block python 'import json
+round(7.2)')"
+if [ "$r14" = "0 4 kind scoped scoped tool" ] && [ "$s14" = 0 ] && grep -q DONE <<<"$o14" && ! grep -q 'Rule:' <<<"$o14" &&
+   { [ $PY_VAL = 0 ] || grep -q 'V=10' <<<"$o14"; } && [ "$RC" = 3 ] && grep -q 'Rule: languages.per_language.python.banned_' <<<"$OUT"; then
+    pass RS-14 "a scoped instruction, a tool and a span naming a kind write no ban (listed with the reason); the same names unscoped are refused"
+else
+    fail RS-14 "a misread ban was written, or the control was not refused" "context: $r14 (want 0 4 kind scoped scoped tool); run rc=$s14; control rc=$RC"
+fi
+# CONTROL: instructions with a topic label, a condition on an activity, a code
+# noun after the span, a function word after it, and a team norm keep their bans
+mk "$T/rs14r" "- Security: never use \`eval\`.
+- When handling user input, never call \`compile()\`.
+- Never use \`print\` statements.
+- Never use \`marshal\` at all.
+- We NEVER use \`os.getenv()\`."
+r14r="$(reasons "$T/rs14r")"
+if [ "$r14r" = "5 0 " ]; then
+    pass RS-14r "CONTROL: a topic label, a condition, a code noun, a function word and \"we never\" keep their bans"
+else
+    fail RS-14r "a real ban was dropped" "context: $r14r (want 5 0)"
+fi
+if [ "$RUBY_OK" = 1 ]; then
+    mk "$T/rs14l" "- Cloudflare Workers: never use ruby"; run "$T/rs14l" "$RUBY"
+    if ran 7 && grep -q 'avoid ruby.*= ADVISORY' <<<"$OUT"; then
+        pass RS-14l "a scoped \"never use ruby\" stays a preference: Ruby runs (RS-01 is its unscoped control)"
+    else fail RS-14l "a scoped instruction blocked a language" "rc=$RC $(grep -m1 'ruby' <<<"$OUT")"; fi
+fi
+
+# --- RS-15 ----------------------------------------------------------------
+# A318 (a): should / need / require / only / prefer / keep mark a requirement
+# when the line reads as an instruction; a description with the same words is
+# not listed
+mk "$T/rs15" "# Rules
+- Tests should pass before merging.
+- Only read files in ./data.
+- Keep functions small.
+- Prefer \`pathlib\` over \`os.path\`.
+- This module only parses headers.
+- Requires Python 3.10 or newer."
+lines15="$( (cd "$T/rs15" && "$GOV" context file:CLAUDE.md --json 2>/dev/null) | python3 -I -c '
+import json, sys
+xs = json.loads(sys.stdin.buffer.read())["project_context"]["extractions"]
+print(" ".join(str(x["line"]) for x in xs if x["category"] == "requirement"))' 2>/dev/null)"
+if [ "$lines15" = "2 3 4 5" ]; then
+    pass RS-15 "weak requirement words list an instruction (lines 2-5) and not a description (lines 6, 7)"
+else fail RS-15 "the weak words listed the wrong lines" "listed: $lines15 (want 2 3 4 5)"; fi
+
+# --- RS-16 ----------------------------------------------------------------
+# A318 (c): the wordings files use for a function-length or line-length limit
+# are read as those style settings (which no check reads, so NOT ENFORCED);
+# a commit subject's length is not the code's
+mk "$T/rs16" "- Keep functions under 40 lines.
+- Functions should be no longer than 50 lines.
+- Keep lines under 100 characters.
+- Keep the subject line under 72 characters."
+run "$T/rs16" "$(block python '7')"
+if grep -q 'max_function_length=40.*= NOT ENFORCED' <<<"$OUT" && grep -q 'max_function_length=50.*= NOT ENFORCED' <<<"$OUT" &&
+   grep -q 'max_line_length=100.*= NOT ENFORCED' <<<"$OUT" && ! grep -q 'max_line_length=72' <<<"$OUT"; then
+    pass RS-16 "function and line length wordings are read (NOT ENFORCED); a commit subject's length is not"
+else fail RS-16 "a length wording was missed, or a subject line read as code" "$(grep -E 'max_(function|line)_length' <<<"$OUT" | head -4 | tr '\n' ' ')"; fi
+
+# --- RS-17 ----------------------------------------------------------------
+# A319: one line the reader cannot read loses only itself. "Use 99999999999
+# spaces" made std::stoi throw, and the file's every rule was dropped (a ban
+# on exec() stopped refusing -- observed on master be2a5a01)
+mk "$T/rs17" "- Never call \`exec()\`
+- Use 99999999999 spaces for indentation"
+run "$T/rs17" "$(block python 'exec("q = 1")
+7')"; s17=$RC; o17="$OUT"
+mk "$T/rs17c" "- Never call \`exec()\`"
+run "$T/rs17c" "$(block python 'exec("q = 1")
+7')"
+if [ "$s17" = 3 ] && grep -q 'Rule: languages.per_language.python.banned_functions' <<<"$o17" && ! grep -q 'failed to parse' <<<"$o17" &&
+   [ "$RC" = 3 ]; then
+    pass RS-17 "a line the reader cannot read does not drop the file's other rules (exec() is still refused)"
+else fail RS-17 "one bad line dropped the file" "with the line rc=$s17 $(grep -m1 'failed to parse' <<<"$o17"); control rc=$RC"; fi
 
 echo ""
 echo "=== Results: $PASS passed, $FAIL failed, $UNM unmeasurable ==="

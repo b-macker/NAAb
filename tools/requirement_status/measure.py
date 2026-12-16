@@ -271,6 +271,10 @@ def cmd_measure(a):
     shapes["none of these"] = 0
     measured = unreadable = with_req = with_rule = 0
     ban_shapes = {}
+    # A318: why a ban a line asked for was not written, and the settings
+    # naab-gov context points to (hints and patch-check proposals)
+    not_written = {}
+    pointers = {}
     for h in files:
         body = open(os.path.join(fdir, h), "rb").read()
         xs = classify_lines(gov, body)
@@ -294,13 +298,23 @@ def cmd_measure(a):
                 ban_shapes[shape] = ban_shapes.get(shape, 0) + 1
             st = x.get("enforcement", "-")
             status[st] = status.get(st, 0) + 1
+            reason = x.get("enforcement_reason", "")
+            if reason.startswith("no rule written: "):
+                k = ("scoped" if "scoped" in reason else "tool" if "command-line tool" in reason
+                     else "kind of thing" if "kind of thing" in reason else "other")
+                not_written[k] = not_written.get(k, 0) + 1
+            q = x.get("questions", {})
+            for kind, key in (("hint", "hint"), ("proposal", "proposal")):
+                if q.get(key):
+                    name = kind + " " + q[key].get("setting", "-")
+                    pointers[name] = pointers.get(name, 0) + 1
             c = x.get("category", "-")
             category[c] = category.get(c, 0) + 1
             bk["lines"] += 1
             if st == "not_recognised":
-                # The raw line: naab-gov context's text is filtered to a small
-                # character set (a backtick reads "?"), which hid every
-                # backticked span from this count.
+                # The raw line: naab-gov context's text is filtered (printable
+                # ASCII since A318; before it, a backtick read "?", which hid
+                # every backticked span from this count).
                 ln = x.get("line", 0)
                 raw_lines = body.decode("utf-8", "replace").split("\n")
                 t = raw_lines[ln - 1] if 0 < ln <= len(raw_lines) else x.get("directive", "")
@@ -320,6 +334,8 @@ def cmd_measure(a):
         "files_and_lines_by_kind": dict(sorted(by_kind.items())),
         "not_recognised_lines_by_shape": shapes,
         "ban_lines_by_shape": ban_shapes,
+        "bans_not_written_by_reason": dict(sorted(not_written.items())),
+        "settings_pointed_to": dict(sorted(pointers.items())),
     }
     if a.json:
         print(json.dumps(rep, indent=1))

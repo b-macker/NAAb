@@ -125,6 +125,10 @@ public:
     // shall ("Large lists must use ..."). The clause test is A316's, one
     // copy (opensClause in project_context.cpp). Screened: word lists.
     static bool readsAsInstruction(const std::string& line);
+    // A318: whether the line's instruction is scoped to part of the project
+    // by the text before it ("Cloudflare Workers: never ...", "In tests,
+    // never ..."): a path, a file name or a scope word. Screened.
+    static bool readsAsScoped(const std::string& line);
 
     static void classifyEnforcement(const GovernanceRules& rules,
                                     std::vector<ContextExtraction>& extractions);

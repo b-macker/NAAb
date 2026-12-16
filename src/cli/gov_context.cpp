@@ -68,19 +68,19 @@ namespace hist = naab::history;
 
 namespace {
 
-// Text from a file or a config, for the report: letters, digits and a few
-// marks, at most `max` bytes; anything else reads '?', so no file can write
-// escape sequences or forged report lines to the reader's terminal.
+// Text from a file or a config, for the report: printable ASCII, at most
+// `max` bytes; anything else -- a control character, an escape, a line break,
+// a byte of a multi-byte character -- reads '?', so no file can write escape
+// sequences or forged report lines to the reader's terminal. (A code span's
+// backticks used to read '?' too, which no terminal needs: "Never edit
+// ?uv.lock?" -- A318.)
 std::string plain(const std::string& s, size_t max = 96) {
     if (s.empty()) return "-";
     std::string out;
     for (char ch : s) {
         if (out.size() >= max) { out += "..."; break; }
         unsigned char c = static_cast<unsigned char>(ch);
-        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                  c == '.' || c == '_' || c == '-' || c == ':' || c == '/' || c == '+' ||
-                  c == '=' || c == ',' || c == '[' || c == ']' || c == '#' || c == ' ' ||
-                  c == '(' || c == ')' || c == '\'' || c == '"' || c == '*';
+        const bool ok = c >= 0x20 && c <= 0x7E;
         out.push_back(ok ? ch : '?');
     }
     return out;
@@ -266,32 +266,42 @@ struct Proposal {
     size_t keeps = 0;      // entries already listed, kept
 };
 
-// What `naab-gov diff OLD PROPOSED` says the edit loosens, run on copies in a
-// scratch directory so both are judged from the same place.
-std::string weakensOf(const Ctx& c, const Proposal& p) {
-    if (self_path_for_context.empty()) return "UNMEASURABLE: naab-gov's own path is unknown";
+// What `naab-gov diff OLD EDITED` says an edit of govern.json changes, run on
+// copies in a scratch directory so both are judged from the same place. The
+// one copy the A317 proposal and the A318 hint share.
+struct EditEffect {
+    std::string unmeasurable;   // set when the edit could not be judged
+    size_t judged = 0;          // requests diff judged
+    size_t req_loosened = 0, req_tightened = 0;
+    size_t set_loosened = 0, set_other = 0, pc_loosened = 0;
+};
+EditEffect diffEdit(const Ctx& c, const std::function<void(json&)>& edit, const std::string& salt) {
+    EditEffect e;
+    if (self_path_for_context.empty()) { e.unmeasurable = "naab-gov's own path is unknown"; return e; }
     json cfg;
     try {
         std::ifstream in(c.config_path);
         cfg = json::parse(in);
     } catch (...) {
-        return "UNMEASURABLE: govern.json could not be read as JSON";
+        e.unmeasurable = "govern.json could not be read as JSON";
+        return e;
     }
     if (cfg.contains("extends") && cfg["extends"].is_string()) {
-        fs::path e = cfg["extends"].get<std::string>();
-        if (e.is_relative()) cfg["extends"] = (c.config_dir / e).lexically_normal().string();
+        fs::path ex = cfg["extends"].get<std::string>();
+        if (ex.is_relative()) cfg["extends"] = (c.config_dir / ex).lexically_normal().string();
     }
     json proposed = cfg;
-    const std::string key = p.setting.substr(std::string("patch_check.").size());
-    if (!proposed.contains("patch_check") || !proposed["patch_check"].is_object()) proposed["patch_check"] = json::object();
-    if (!proposed["patch_check"].contains(key) || !proposed["patch_check"][key].is_array())
-        proposed["patch_check"][key] = json::array();
-    proposed["patch_check"][key].push_back(p.add);
+    try {
+        edit(proposed);
+    } catch (...) {
+        e.unmeasurable = "the edit could not be made on a copy of govern.json";
+        return e;
+    }
     std::error_code ec;
     const fs::path dir = fs::temp_directory_path(ec) /
-                         ("naab_ctx_q_" + std::to_string(std::hash<std::string>{}(c.config_path.string() + p.add)));
+                         ("naab_ctx_q_" + std::to_string(std::hash<std::string>{}(c.config_path.string() + salt)));
     fs::remove_all(dir, ec);
-    if (!fs::create_directories(dir, ec) || ec) return "UNMEASURABLE: no scratch directory";
+    if (!fs::create_directories(dir, ec) || ec) { e.unmeasurable = "no scratch directory"; return e; }
     {
         std::ofstream(dir / "old.json") << cfg.dump(1);
         std::ofstream(dir / "new.json") << proposed.dump(1);
@@ -300,23 +310,209 @@ std::string weakensOf(const Ctx& c, const Proposal& p) {
     const int rc = naab::govcli::runSelf(self_path_for_context,
         {"diff", (dir / "old.json").string(), (dir / "new.json").string(), "--json"}, out, err);
     fs::remove_all(dir, ec);
-    if (rc != 0 && rc != 1) return "UNMEASURABLE: naab-gov diff could not judge the edit (exit " + std::to_string(rc) + ")";
+    if (rc != 0 && rc != 1) {
+        e.unmeasurable = "naab-gov diff could not judge the edit (exit " + std::to_string(rc) + ")";
+        return e;
+    }
     try {
         const json d = json::parse(out);
-        size_t req = 0;
-        for (const auto& r : d.at("requests"))
-            if (r.value("change", "") == "loosened" || r.value("change", "") == "mixed") ++req;
-        const size_t set = d.at("settings").at("loosened").size();
-        const size_t pc = d.contains("patch_check") ? d["patch_check"].at("loosened").size() : 0;
-        const size_t judged = d.value("probes", static_cast<size_t>(0));
-        if (req + set + pc == 0)
-            return "nothing (naab-gov diff judged " + std::to_string(judged) +
-                   " requests, the settings and patch-check's paths: none loosened)";
-        return std::to_string(req) + " request(s), " + std::to_string(set) + " setting(s) and " +
-               std::to_string(pc) + " patch-check path(s) loosened: run naab-gov diff on the edit";
+        for (const auto& r : d.at("requests")) {
+            const std::string ch = r.value("change", "");
+            if (ch == "loosened" || ch == "mixed") ++e.req_loosened;
+            if (ch == "tightened" || ch == "mixed") ++e.req_tightened;
+        }
+        e.set_loosened = d.at("settings").at("loosened").size();
+        if (d.at("settings").contains("other")) e.set_other = d["settings"]["other"].size();
+        e.pc_loosened = d.contains("patch_check") ? d["patch_check"].at("loosened").size() : 0;
+        e.judged = d.value("probes", static_cast<size_t>(0));
     } catch (...) {
-        return "UNMEASURABLE: naab-gov diff's report could not be read";
+        e.unmeasurable = "naab-gov diff's report could not be read";
     }
+    return e;
+}
+
+// What the A317 proposal weakens.
+std::string weakensOf(const Ctx& c, const Proposal& p) {
+    const std::string key = p.setting.substr(std::string("patch_check.").size());
+    const EditEffect e = diffEdit(c, [&](json& proposed) {
+        if (!proposed.contains("patch_check") || !proposed["patch_check"].is_object()) proposed["patch_check"] = json::object();
+        if (!proposed["patch_check"].contains(key) || !proposed["patch_check"][key].is_array())
+            proposed["patch_check"][key] = json::array();
+        proposed["patch_check"][key].push_back(p.add);
+    }, p.add);
+    if (!e.unmeasurable.empty()) return "UNMEASURABLE: " + e.unmeasurable;
+    if (e.req_loosened + e.set_loosened + e.pc_loosened == 0)
+        return "nothing (naab-gov diff judged " + std::to_string(e.judged) +
+               " requests, the settings and patch-check's paths: none loosened)";
+    return std::to_string(e.req_loosened) + " request(s), " + std::to_string(e.set_loosened) + " setting(s) and " +
+           std::to_string(e.pc_loosened) + " patch-check path(s) loosened: run naab-gov diff on the edit";
+}
+
+// ---------------------------------------------------------------------------
+// A318 (b): the closest setting to a requirement NAAb did not read. A HINT,
+// never protection: the line's words resemble a setting NAAb has (word lists,
+// screened; precision measured in docs/requirement-status-measurement.md), and
+// what the edit would do is measured, not asserted -- `naab-gov diff` on a
+// copy of govern.json and the edited copy, as for the A317 proposal. Only a
+// line that reads as an instruction and is not placed with the coding
+// assistant, a workflow or AI agents gets one: these settings govern the
+// program a NAAb run executes. Nothing is written in the project.
+// ---------------------------------------------------------------------------
+struct Hint {
+    std::string setting;   // the dotted key
+    std::string edit;      // the edit, in words
+    std::string checks;    // what NAAb checks there, in a sentence
+    std::function<void(json&)> apply;
+};
+
+json& objectAt(json& root, const std::vector<std::string>& path) {
+    json* j = &root;
+    for (const auto& k : path) {
+        if (!j->is_object()) *j = json::object();
+        if (!j->contains(k) || !(*j)[k].is_object()) {
+            // the bare forms ("network": false, "shell": false) become objects
+            // holding the same switch
+            json prev = j->contains(k) ? (*j)[k] : json();
+            (*j)[k] = json::object();
+            if (prev.is_boolean()) (*j)[k]["enabled"] = prev;
+            else if (prev.is_string() && k == "filesystem") (*j)[k]["mode"] = prev;
+        }
+        j = &(*j)[k];
+    }
+    return *j;
+}
+void appendUnique(json& obj, const std::string& key, const std::string& v) {
+    if (!obj.contains(key) || !obj[key].is_array()) obj[key] = obj.contains(key) && obj[key].is_string()
+        ? json::array({obj[key]}) : json::array();
+    for (const auto& e : obj[key]) if (e.is_string() && e.get<std::string>() == v) return;
+    obj[key].push_back(v);
+}
+std::string trimPathToken(std::string t) {
+    while (!t.empty() && (t.back() == '.' || t.back() == ',' || t.back() == ';' || t.back() == ':' ||
+                          t.back() == ')' || t.back() == '`' || t.back() == '"' || t.back() == '\'')) t.pop_back();
+    size_t b = 0;
+    while (b < t.size() && (t[b] == '`' || t[b] == '"' || t[b] == '\'' || t[b] == '(')) ++b;
+    return t.substr(b);
+}
+
+// A file a line names: a path (a '/'), or a name with a file extension a
+// project keeps data, configuration or secrets in. A dotted identifier
+// (`ctx.state`, `JSON.parse`, `.Shape`) is not one -- measured on the
+// 2026-12-16 corpus, reading those as paths made most hints wrong.
+bool fileShaped(const std::string& p) {
+    if (!pathShaped(p)) return false;
+    if (p.find('/') != std::string::npos) return p.find('(') == std::string::npos;
+    static const naab::rx::regex ext_re(
+        R"(^\.?[a-z0-9_][a-z0-9_.-]*\.(json|jsonl|env|ya?ml|toml|txt|md|cfg|ini|conf|db|sqlite3?|csv|lock|log|pem|key|crt|p12|pfx|sh|py|js|ts)$|^\.env(\.[a-z0-9_-]+)?$)",
+        naab::rx::regex::icase);
+    return naab::rx::regex_search(p, ext_re);
+}
+
+// Each shape asks that the forbidding word govern the setting's object in the
+// same clause (no '.', ';', '!' or '?' between them), so a description that
+// says "no" or "read" somewhere else in a long line draws no hint.
+bool hintFor(const naab::governance::ContextExtraction& x, Hint& h) {
+    const std::string& line = x.original_line;
+    const std::string s = lowerCopy(line);
+    const char* const kForbid = R"(\b(never|must not|mustn't|do not|don't|shall not|may not|cannot|can't|should not|shouldn't|no)\b)";
+    auto forbidsNear = [&](const std::string& object, int gap) {
+        const std::string pat = std::string(kForbid) + "[^.;!?]{0," + std::to_string(gap) + "}" + object;
+        return hasWord(s, pat.c_str());
+    };
+    naab::rx::smatch m;
+    // 1. secrets written into code
+    if (forbidsNear(R"(\b(hard-?cod\w*|embed\w*|inline|put|store|include|write|print\w*|log\w*)\b[^.;!?]{0,30}\b(secrets?|api[ -]?keys?|credentials?|passwords?|access tokens?|private keys?)\b)", 10) ||
+        forbidsNear(R"(\b(secrets?|api[ -]?keys?|credentials?|passwords?|access tokens?|private keys?)\b[^.;!?]{0,20}\b(in|into) (the )?(code|source|repo\w*)\b)", 20)) {
+        h = {"code_quality.no_secrets", "enable it at hard",
+             "refuses secret-shaped text in the code a run reads and in model output; it does not see a secret assembled or printed at run time",
+             [](json& j) { objectAt(j, {"code_quality"})["no_secrets"] = json{{"enabled", true}, {"level", "hard"}}; }};
+        return true;
+    }
+    // 2. the network
+    if (forbidsNear(R"(\b(network (access|calls?|requests?|connections?)|the internet|internet access|outbound (calls?|requests?|connections?|traffic)|https? (calls?|requests?)|external (apis?|services?|calls?|requests?))\b)", 30)) {
+        h = {"capabilities.network.enabled", "set it to false",
+             "refuses connections from the standard library and in-process languages; a separate-process block is refused TCP only where Landlock confines it",
+             [](json& j) { objectAt(j, {"capabilities", "network"})["enabled"] = false; }};
+        return true;
+    }
+    // 3. starting processes
+    if (forbidsNear(R"(\b(shell commands?|shell out|subprocess(es)?|child process(es)?|spawn(ing)? (a |new )?process(es)?|os\.system|system\(\))\b)", 30)) {
+        h = {"capabilities.shell.enabled", "set it to false",
+             "refuses shell blocks, process.run and every language that runs as a separate process",
+             [](json& j) { objectAt(j, {"capabilities", "shell"})["enabled"] = false; }};
+        return true;
+    }
+    // 4. files only in one place
+    static const naab::rx::regex only_re(
+        R"(\b(?:only\s+(?:read|write|access|modify|touch|open|create)\b[^.;!?]{0,30}?\b(?:in|from|under|to|inside|within)|(?:read|write|access)(?:es|s)?\s+only\s+(?:from|to|in|under|inside|within))\s+(\S+))",
+        naab::rx::regex::icase);
+    if (naab::rx::regex_search(line, m, only_re)) {
+        const std::string p = trimPathToken(m[1].str());
+        if (p.find('/') != std::string::npos || fileShaped(p)) {
+            h = {"capabilities.filesystem.allowed_paths", "add " + p,
+                 "the program's file reads and writes outside the listed paths are refused (an empty list allows every path)",
+                 [p](json& j) { appendUnique(objectAt(j, {"capabilities", "filesystem"}), "allowed_paths", p); }};
+            return true;
+        }
+    }
+    // 5. a file never read: the file is the verb's object
+    static const naab::rx::regex never_read_re(
+        R"(\b(?:never|do not|don't|must not|mustn't|should not|shouldn't)\s+(?:read|access|open|load|print|log)\s+(?:the\s+|any\s+)?`([^`]{1,200})`)",
+        naab::rx::regex::icase);
+    if (naab::rx::regex_search(line, m, never_read_re) && fileShaped(m[1].str())) {
+        const std::string p = m[1].str();
+        h = {"capabilities.filesystem.blocked_paths", "add " + p,
+             "the program's reads and writes of the path are refused (the longest matching entry decides)",
+             [p](json& j) { appendUnique(objectAt(j, {"capabilities", "filesystem"}), "blocked_paths", p); }};
+        return true;
+    }
+    // 6. environment variables read
+    if (forbidsNear(R"(\b(read|access|print|log|expose|dump)\w*\b[^.;!?]{0,30}\b(environment variables?|env vars?|os\.environ|process\.env)\b)", 10)) {
+        static const naab::rx::regex var_re(R"(\b([A-Z][A-Z0-9]*_[A-Z0-9_]+)\b)");
+        if (naab::rx::regex_search(line, m, var_re)) {
+            const std::string v = m[1].str();
+            h = {"capabilities.env_vars.blocked_read", "add " + v,
+                 "the program cannot read the variable, and child processes do not receive it",
+                 [v](json& j) { appendUnique(objectAt(j, {"capabilities", "env_vars"}), "blocked_read", v); }};
+        } else {
+            h = {"capabilities.env_vars.read", "set it to false",
+                 "env.get() and the other env functions are refused",
+                 [](json& j) { objectAt(j, {"capabilities", "env_vars"})["read"] = false; }};
+        }
+        return true;
+    }
+    // 7. personal data
+    if (forbidsNear(R"(\b(pii|personal (data|information)|personally identifiable|social security numbers?|credit card numbers?)\b)", 30)) {
+        h = {"code_quality.no_pii", "enable it",
+             "refuses PII-shaped text (an SSN, a card number, ...) in the code a run reads and in model output",
+             [](json& j) { objectAt(j, {"code_quality"})["no_pii"] = json{{"enabled", true}, {"level", "soft"}}; }};
+        return true;
+    }
+    // 8. placeholders left in code
+    if (forbidsNear(R"(\b(leave|leaving|commit|ship|write|add)?\s*(todos?|placeholders?|stubs?|fixmes?|not ?implemented|dummy implementations?)\b)", 20)) {
+        h = {"code_quality.no_placeholders", "enable it",
+             "refuses TODO and placeholder markers in the code a run reads",
+             [](json& j) { objectAt(j, {"code_quality"})["no_placeholders"] = json{{"enabled", true}, {"level", "soft"}}; }};
+        return true;
+    }
+    return false;
+}
+
+std::string hintEffectOf(const Ctx& c, const Hint& h) {
+    const EditEffect e = diffEdit(c, h.apply, h.setting + h.edit);
+    if (!e.unmeasurable.empty()) return "UNMEASURABLE: " + e.unmeasurable;
+    if (e.req_loosened + e.set_loosened + e.pc_loosened > 0)
+        return "LOOSENS: " + std::to_string(e.req_loosened) + " request(s), " + std::to_string(e.set_loosened) +
+               " setting(s) and " + std::to_string(e.pc_loosened) + " patch-check path(s): run naab-gov diff on the edit";
+    if (e.req_tightened + e.set_other == 0)
+        return "changes nothing: govern.json already does this (naab-gov diff judged " + std::to_string(e.judged) +
+               " requests and the settings)";
+    std::string r = e.req_tightened
+        ? "refuses more: " + std::to_string(e.req_tightened) + " of the " + std::to_string(e.judged) +
+              " requests naab-gov diff judged"
+        : "refuses none of the " + std::to_string(e.judged) + " requests naab-gov diff judges (it does not probe this check)";
+    if (e.set_other) r += "; " + std::to_string(e.set_other) + " setting change(s) the reload ratchet accepts";
+    return r + "; loosens nothing";
 }
 
 json sixQuestions(const Ctx& c, const naab::governance::ContextExtraction& x, size_t& diffs_run) {
@@ -402,6 +598,25 @@ json sixQuestions(const Ctx& c, const naab::governance::ContextExtraction& x, si
     }
     q["mechanism"] = "none recognised";
     q["protected"] = "no";
+    // A318 (b): the closest setting, as a hint (never as protection), with
+    // what the edit would do measured by naab-gov diff
+    Hint h;
+    if (naab::governance::ProjectContextLoader::readsAsInstruction(x.original_line) && hintFor(x, h)) {
+        json hint = {{"setting", h.setting}, {"edit", plain(h.edit)}, {"checks", h.checks},
+                     {"label", "a hint, not protection: the line's words resemble this setting (screened)"}};
+        if (x.enforcement_reason.find("scoped to part of the project") != std::string::npos ||
+            naab::governance::ProjectContextLoader::readsAsScoped(x.original_line) ||
+            hasWord(lowerCopy(x.original_line),
+                    R"(\b(in|inside|within|during)\s+(the\s+)?(unit\s+|integration\s+|e2e\s+)?(tests?|test suites?|specs?|scripts?|examples?|ci|workers?|browser|frontend|backend|notebooks?)\b|^\W*tests?\b)"))
+            hint["scope"] = "the line names part of the project; this setting applies to the whole project";
+        q["hint"] = hint;
+        if (diffs_run < 20) {
+            ++diffs_run;
+            q["hint_effect"] = hintEffectOf(c, h);
+        } else {
+            q["hint_effect"] = "UNMEASURABLE: not judged (more than 20 edits in one report)";
+        }
+    }
     return q;
 }
 
@@ -697,8 +912,13 @@ void printReport(const json& out) {
         for (const auto& x : pc["extractions"]) {
             std::cout << "  " << x["source"].get<std::string>();
             if (x.contains("line")) std::cout << ":" << x["line"].get<int>();
-            if (x["category"].get<std::string>() == "requirement")
+            if (x["category"].get<std::string>() == "requirement") {
                 std::cout << "  requirement -> no rule  [not recognised]";
+                // A318: why no rule was written, when the reader says
+                if (x.contains("enforcement_reason") &&
+                    x["enforcement_reason"].get<std::string>() != "NAAb found no rule in this line")
+                    std::cout << " (" << x["enforcement_reason"].get<std::string>() << ")";
+            }
             else
                 std::cout << "  " << x["category"].get<std::string>() << " -> " << x["maps_to"].get<std::string>()
                           << "  [" << x["status"].get<std::string>() << "]";
@@ -718,6 +938,14 @@ void printReport(const json& out) {
                           << "   asked: " << q["asked"].get<std::string>() << "\n";
                 std::cout << "      mechanism: " << q["mechanism"].get<std::string>() << "\n";
                 std::cout << "      protected now: " << q["protected"].get<std::string>() << "\n";
+                if (q.contains("hint")) {
+                    const auto& h = q["hint"];
+                    std::cout << "      hint (not protection): looks like " << h["setting"].get<std::string>()
+                              << " -- " << h["edit"].get<std::string>() << "\n";
+                    std::cout << "        what NAAb checks there: " << h["checks"].get<std::string>() << "\n";
+                    if (h.contains("scope")) std::cout << "        note: " << h["scope"].get<std::string>() << "\n";
+                    std::cout << "        that edit, by naab-gov diff: " << q["hint_effect"].get<std::string>() << "\n";
+                }
                 if (q.contains("proposal")) {
                     const auto& pr = q["proposal"];
                     std::cout << "      would protect it: add " << pr["add"].get<std::string>() << " to "

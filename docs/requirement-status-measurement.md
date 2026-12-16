@@ -192,6 +192,53 @@ Most remaining errors are descriptions that slip past the instruction test. A
 wrong label can only say "not protected" or "not by NAAb", never claim a
 protection that does not exist.
 
+## Re-measured 2026-12-16: the requirement reader (A318, A319)
+
+The 140 files above could not be fetched again: the npm searches return
+different packages over time, and the PyPI sample draws from an index that has
+grown. So master and the branch were measured on one fresh corpus, fetched once
+the same way (`fetch --limit 1500`, `fetch-pypi --limit 6000 --seed 20261213
+--since 2026-01-01`). It has 124 distinct files: npm 24 and PyPI 100. One file,
+holding the scoped Cloudflare line, appears in both samples. Counts are
+**observed** with `measure.py`, except where a line says **authored**.
+
+| | master `be2a5a01` | this branch |
+|---|---|---|
+| bans written | 6 | 4 |
+| files with a refusing rule | 5 | 4 |
+| lines listed as not recognised | 925 | 1,268 |
+| files with any requirement line | 101 | 105 |
+| style lines (not enforced) | 0 | 9 |
+| bans not written, by reason | -- | scoped: 1 line (two names) |
+| settings `naab-gov context` points to | (proposals only) | hints: no_secrets 4, network 2, shell 1, no_pii 1; proposals: 36 |
+
+- **The bans.** The 2 dropped bans both came from the scoped Cloudflare line.
+  Of the 4 left, 3 match their sentence (`eval()`, the `os.remove` list,
+  "never call `httpx` directly"). The fourth is qualified by a purpose: "do not
+  use `importlib.resources` to expose skills from the package" (authored).
+  A308's rule still reads the first item of a qualified list.
+- **The newly listed lines.** 343 lines are new. Of a seeded random 40 (seed
+  20261216), 34 read as requirements and 6 as descriptions or a table header
+  (authored). The weak words count only in a line that reads as an
+  instruction. A description using them, such as "this module only parses",
+  is not listed.
+- **The hints.** There are 8. Six name the setting the line is about. The
+  other 2 name it for lines about the test suite ("in unit tests"), and both
+  carry the scope note (authored). A first version gave 28 hints, of which 3
+  were right (authored). Its errors came from words matched anywhere in a long
+  line, and from dotted code names such as `JSON.parse` read as file paths.
+  Each shape now needs the forbidding word to govern the object in the same
+  clause, and a path must be a real path or file name.
+- **The style lines.** All 9 are line-length settings stated by a linter
+  sentence or a flake8 command. A first version also read a commit subject's
+  length ("Keep the subject line under 72 characters") and lost a
+  "pre-commit" line. Both are fixed.
+
+Blind spots: the precision figures come from one reader's hand-check on small
+samples (authored). The hint shapes and scope words are word lists (screened).
+A line placed with the coding assistant, a workflow or AI agents gets no hint,
+by design. A320 records three gaps measured here and not fixed.
+
 ## Reproduce
 
 ```bash
