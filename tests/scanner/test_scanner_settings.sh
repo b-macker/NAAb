@@ -47,6 +47,13 @@
 #   scanner.style.long_lines.max_length ................ SS-01c, SS-01, SS-03, SS-05, SS-05c
 #   scanner.style.debug_leftovers.enabled .............. SS-02
 #   scanner.lang_rules.naab.unsafe_args_access.level ... SS-04
+#
+# OUTPUT CHANNEL (2026-12-18). The first version print()ed each helper's
+# answer: on Windows print() ends a line with CRLF, command substitution keeps
+# the CR, and "hard\r" never equals "hard". A python3 stand-in first on PATH
+# that runs the real one after sys.stdout.reconfigure(newline="\r\n") turned 7
+# of 12 arms red on Linux; with every answer written as bytes, 12 of 12 pass
+# under it.
 
 set -uo pipefail
 PASS=0; FAIL=0; SKIP=0
@@ -69,15 +76,20 @@ scan() {
     printf '%s\n' "$3" > "$1/p.naab"
     OUT="$(cd "$1" && timeout 60 "$NAAB" --scan p.naab naab 2>&1)"; RC=$?
 }
-# levels DIR RULE -> the levels the report gives RULE, sorted, comma-joined
+# levels DIR RULE -> the levels the report gives RULE, sorted, comma-joined.
+# Every answer a python helper hands back is written as bytes with no line
+# end: print() ends a line with CRLF on Windows and command substitution keeps
+# the CR, so "hard\r" never equalled "hard" (reproduced on Linux with a
+# python3 stand-in that sets newline="\r\n": 7 of 12 arms failed).
 levels() {
     python3 -I -c '
 import json, sys
 try:
     d = json.load(open(sys.argv[1], "rb"))
+    out = ",".join(sorted({i.get("level","") for i in d.get("issues", []) if i.get("rule") == sys.argv[2]}))
 except Exception:
-    print("NO_REPORT"); sys.exit(0)
-print(",".join(sorted({i.get("level","") for i in d.get("issues", []) if i.get("rule") == sys.argv[2]})))' "$1/quality-report.json" "$2"
+    out = "NO_REPORT"
+sys.stdout.buffer.write(out.encode("ascii", "replace"))' "$1/quality-report.json" "$2"
 }
 
 echo "=== the scanner's settings reach its findings ==="
@@ -90,7 +102,7 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "checks_*.cpp"))):
     s = open(f, encoding="utf-8", errors="replace").read()
     for m in re.finditer(r'addIssue\((.*?)\);', s, re.S):
         if re.search(r',\s*"(hard|soft|advisory)"\s*$', m.group(1).strip()):
-            print("%s:%d" % (os.path.basename(f), s[:m.start()].count("\n") + 1))
+            sys.stdout.buffer.write(("%s:%d\n" % (os.path.basename(f), s[:m.start()].count("\n") + 1)).encode("ascii", "replace"))
 PY
 }
 mkdir -p "$W/plant"; cp "$REPO"/src/scanner/checks_*.cpp "$W/plant/"
@@ -185,7 +197,7 @@ for spec in sys.argv[1].split():
     cat, rule = spec.split(":")
     if cat == "naab": o.setdefault("lang_rules", {}).setdefault("naab", {})[rule] = {"enabled": True, "level": "hard"}
     else: o.setdefault(cat, {})[rule] = {"enabled": True, "level": "hard"}
-print(json.dumps(o))' "$RULES")"
+sys.stdout.buffer.write(json.dumps(o).encode("ascii"))' "$RULES")"
 scan "$W/s04c" '{}' "$FIX"
 scan "$W/s04" "$hard_cfg" "$FIX"
 bad_c=""; bad_s=""
