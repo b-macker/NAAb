@@ -22,7 +22,9 @@
 #   UL-05/05c  languages.per_language.python.max_lines      HARD block
 #   UL-06/06c  languages.per_language.javascript.max_lines  HARD block
 #   UL-14/14c  languages.per_language.python.max_output_size  HARD block on a
-#              result larger than the limit (A167 re-sweep, 2026-12-17)
+#              result larger than the limit (A167 re-sweep, 2026-12-17);
+#              UNMEASURABLE where the block's value does not reach the program
+#              (no embedded Python: build-windows), which the control checks
 #   UL-15/15c  agents.<n>.allowed_paths   a read outside the role's paths,
 #              under --agent-id, is a HARD block (A167 re-sweep)
 #   UL-16/16c  contracts.functions.<fn>.return_type   a return of another
@@ -120,8 +122,9 @@ run() {
 has(){ grep -qF -- "$1" <<<"$OUT"; }
 
 # pair ID "what" CTL_CFG SET_CFG PROGRAM SET_RC SET_TEXT [FLAG]
-# control: must exit 0 and print DONE. set: must exit SET_RC, print SET_TEXT
-# and never print DONE.
+# control: must exit 0 and print DONE (and PAIR_CTL_MARK, when set). set:
+# must exit SET_RC, print SET_TEXT and never print DONE.
+PAIR_CTL_MARK=""
 pair() {
     local id="$1" what="$2"
     CTL_OK=0
@@ -129,6 +132,11 @@ pair() {
     if [ "$CFG_OK" != 1 ]; then bad "${id}c" "fixture config is not JSON"; return; fi
     if [ "$RC" != 0 ] || ! has DONE; then
         skip "${id}c" "the control program does not run here (rc=$RC: $(head -c 160 <<<"$OUT" | tr '\n' ' '))"
+        skip "$id" "no control"
+        return
+    fi
+    if [ -n "$PAIR_CTL_MARK" ] && ! has "$PAIR_CTL_MARK"; then
+        skip "${id}c" "the control ran but did not print $PAIR_CTL_MARK: what the arm measures never reached the program here ($(head -c 160 <<<"$OUT" | tr '\n' ' '))"
         skip "$id" "no control"
         return
     fi
@@ -191,14 +199,21 @@ PY_OK=$CTL_OK
 pair UL-06 "languages.per_language.javascript.max_lines is a HARD block on a longer block" \
     '' ',"languages":{"per_language":{"javascript":{"max_lines":2}}}' "$JS" 3 "javascript block has"
 # A167 re-sweep (2026-12-17): a survivor that refuses and defaults to no limit.
+# The control must show the block's VALUE reached the program (LEN=100): a
+# build without embedded Python runs the block as a subprocess, whose
+# expression value is null (build-windows), and the cap then has nothing to
+# measure -- UL-14 read FAIL there at 517c1e61 with a control that checked
+# only DONE. UNMEASURABLE, not a pass, where the value does not arrive.
 PYOUT='main {
   let v = <<python
 "x" * 100
 >>
-  print(string(len(v))) print("DONE")
+  print("LEN=" + string(len(v))) print("DONE")
 }'
+PAIR_CTL_MARK="LEN=100"
 pair UL-14 "languages.per_language.python.max_output_size is a HARD block on a larger result" \
     '' ',"languages":{"per_language":{"python":{"max_output_size":10}}}' "$PYOUT" 3 "exceeds limit of 10 bytes"
+PAIR_CTL_MARK=""
 
 # A role's allowed_paths narrows what a program running under it may read
 # (--agent-id). A167 re-sweep: no suite noticed it removed.

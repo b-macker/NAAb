@@ -96,7 +96,7 @@ and November's sweep read it `survives`. Each runs its control first.
 
 | Setting | What the arm shows (observed) | Removed on a test build of this change |
 |---|---|---|
-| `languages.per_language.python.max_output_size` | a block result larger than the limit is a HARD block | UL-14 fails |
+| `languages.per_language.python.max_output_size` | a block result larger than the limit is a HARD block; UNMEASURABLE where the block's value never reaches the program (no embedded Python, as on build-windows, whose first run of this arm read FAIL with a control that checked only that the program finished) | UL-14 fails |
 | `agents.<name>.allowed_paths` | a read outside the role's paths, under `--agent-id`, is a HARD block | UL-15 fails |
 | `contracts.functions.<fn>.return_type` | a return of another type is refused | UL-16 fails |
 | `exposure_tracking.coherence_floor` | after a failed validation drops coherence below the floor, the next send is refused and makes no provider call | UL-17 fails |
