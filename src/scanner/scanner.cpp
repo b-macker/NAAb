@@ -174,6 +174,14 @@ std::string ScannerEngine::getLevel(const std::string& category,
     return it->second.level;
 }
 
+std::string ScannerEngine::levelOr(const std::string& category,
+                                   const std::string& check_id,
+                                   const std::string& fallback) const {
+    auto it = config_.checks.find(category + "." + check_id);
+    if (it == config_.checks.end() || !it->second.level_set) return fallback;
+    return it->second.level;
+}
+
 std::string ScannerEngine::levelToSeverity(const std::string& level) const {
     if (level == "hard") return "high";
     if (level == "soft") return "medium";
@@ -304,6 +312,7 @@ static void loadCheckConfigs(const json& category_json,
         }
         if (check_val.contains("level") && check_val["level"].is_string()) {
             cc.level = check_val["level"].get<std::string>();
+            cc.level_set = true;
             // Level names are case-insensitive, as in the governance loader
             // (normalizeLevelName): every comparison below is lower-case.
             std::string lower = cc.level;

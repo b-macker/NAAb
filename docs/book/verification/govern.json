@@ -80,8 +80,7 @@
   "capabilities": {
     "network": {
       "enabled": true,
-      "blocked_hosts": ["169.254.169.254", "metadata.google.internal"],
-      "allow_raw_sockets": false
+      "blocked_hosts": ["169.254.169.254", "metadata.google.internal"]
     },
     "filesystem": {
       "mode": "write",

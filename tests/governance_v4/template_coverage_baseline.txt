@@ -194,6 +194,34 @@ restrictions.dangerous_calls.allowlist
 telemetry.tamper_evidence.algorithm
 trust.check_key_expiry
 trust.check_revocation
+# A321 (2026-12-17, the step-3 rule applied): parsed into a field no check
+# reads, found by tracing each loader field to a reader. The sub-switches fail
+# closed (the sub-check runs whatever they say); `markers` never replaced the
+# built-in list (init wrote TEMP, which was never a marker -- custom_markers
+# adds one now); the rest are tuning or notes nothing consults.
+agents.<name>.retry.retry_on
+agents.<name>.stop_reason_action
+agents.<name>.stream
+code_quality.no_incomplete_logic.check_always_true_false
+code_quality.no_incomplete_logic.check_bare_raise
+code_quality.no_incomplete_logic.check_empty_catch
+code_quality.no_incomplete_logic.check_generic_errors
+code_quality.no_incomplete_logic.check_missing_validation
+code_quality.no_incomplete_logic.check_single_iteration_loops
+code_quality.no_incomplete_logic.check_swallowed_exceptions
+code_quality.no_incomplete_logic.check_vague_error_messages
+code_quality.no_oversimplification.check_comment_only_bodies
+code_quality.no_oversimplification.check_empty_bodies
+code_quality.no_oversimplification.check_fabricated_results
+code_quality.no_oversimplification.check_identity_functions
+code_quality.no_oversimplification.check_not_implemented
+code_quality.no_oversimplification.check_trivial_returns
+code_quality.no_placeholders.markers
+exposure_tracking.utilization_check_after_turns
+languages.per_language.<lang_name>.version_hint
+polyglot_optimization.calibration.iterations
+code_quality.no_oversimplification.min_function_lines
+code_quality.no_placeholders.case_sensitive
 
 # --- WARNED, settings-liveness step 3 (the owner's decision of 2026-11-16:
 # the safety-shaped settings with no clear meaning, no detector, or a working
@@ -255,6 +283,24 @@ restrictions.code_injection.block_xpath_injection
 restrictions.polyglot_output.max_size
 restrictions.polyglot_output.require_structured
 restrictions.polyglot_output.validate_json
+# A321 (2026-12-17, the step-3 rule applied): parsed into a field no check
+# reads (the ratchet and naab-lang init named them, which read as consumers);
+# the loader warns only on a value that asks for the effect. The two
+# filesystem flags were warned by their own code since A16.
+agents.<name>.rate_limit.requests_per_minute
+capabilities.filesystem.allow_absolute_paths
+capabilities.filesystem.allow_hidden_files
+capabilities.filesystem.allowed_extensions
+capabilities.filesystem.max_file_size
+capabilities.network.allow_raw_sockets
+capabilities.network.allow_websockets
+capabilities.shell.allow_pipes
+capabilities.shell.allow_redirects
+capabilities.filesystem.max_files
+code_quality.max_complexity.max_nesting_depth
+languages.require_explicit
+context_drift.max_contradictions
+exposure_tracking.min_capability_utilization
 
 # --- OBJECT FORM of a WARNED key (A302): the {enabled, level} spelling of a
 # switch in the WARNED group above. The loader's warning names the switch

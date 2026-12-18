@@ -212,7 +212,6 @@ Checks intent mismatches, evasion, cosmetic sanitizers, but only on **static cod
     "enabled": true,
     "level": "advisory",
     "coherence_threshold": 0.6,
-    "max_contradictions": 3,
     "check_interval_turns": 5,
     "signals": {
         "intent_divergence": true,

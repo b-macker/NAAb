@@ -383,8 +383,7 @@ void ScannerEngine::checkLangNaab(const std::string& filepath,
                              "unsafe_args_access", CAT,
                              fmt::format("args[{}] accessed without length check or ?? fallback", m[1].str()),
                              s,
-                             "Guard with `if len(args) > N` or use `args[N] ?? default`",
-                             "advisory");
+                             "Guard with `if len(args) > N` or use `args[N] ?? default`", levelOr(CAT, "unsafe_args_access", "advisory"));
                 }
             }
         }
@@ -410,16 +409,14 @@ void ScannerEngine::checkLangNaab(const std::string& filepath,
                              "json.dumps() inside '-> JSON' block causes double-encoding",
                              s,
                              "Remove json.dumps() — the -> JSON pipe handles serialization. "
-                             "Use the bare dict/list as the last expression.",
-                             "advisory");
+                             "Use the bare dict/list as the last expression.", levelOr(CAT, "json_double_encode", "advisory"));
                 }
                 if (naab::rx::regex_search(s, js_stringify)) {
                     addIssue(issues, filepath, i + 1, "json_double_encode", CAT,
                              "JSON.stringify() inside '-> JSON' block causes double-encoding",
                              s,
                              "Remove JSON.stringify() — the -> JSON pipe handles serialization. "
-                             "Use the bare object as the last expression.",
-                             "advisory");
+                             "Use the bare object as the last expression.", levelOr(CAT, "json_double_encode", "advisory"));
                 }
             }
         }
@@ -484,8 +481,7 @@ void ScannerEngine::checkLangNaab(const std::string& filepath,
                          "hardcoded_return_value", CAT,
                          fmt::format("Return key \"{}\" has a hardcoded literal value — ensure it is computed from input", key),
                          s,
-                         "Compute the value from input data instead of using a constant",
-                         "advisory");
+                         "Compute the value from input data instead of using a constant", levelOr(CAT, "hardcoded_return_value", "advisory"));
             }
         }
     }
@@ -594,8 +590,7 @@ void ScannerEngine::checkLangNaab(const std::string& filepath,
                 addIssue(issues, filepath, static_cast<int>(i + 1),
                          "agent_unchecked_send", CAT,
                          "agent.send() result not checked for success or wrapped in try/catch",
-                         s, "Wrap in try/catch or check result.get(\"success\")",
-                         "advisory");
+                         s, "Wrap in try/catch or check result.get(\"success\")", levelOr(CAT, "agent_unchecked_send", "advisory"));
             }
         }
     }
@@ -629,8 +624,7 @@ void ScannerEngine::checkLangNaab(const std::string& filepath,
                         addIssue(issues, filepath, static_cast<int>(i + 1),
                                  "agent_prompt_from_file", CAT,
                                  "file.read() data sent to agent.send() without sanitization",
-                                 s, "Sanitize file data before sending to external LLM API",
-                                 "advisory");
+                                 s, "Sanitize file data before sending to external LLM API", levelOr(CAT, "agent_prompt_from_file", "advisory"));
                     }
                 }
             }

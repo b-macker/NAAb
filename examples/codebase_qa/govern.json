@@ -37,7 +37,6 @@
         "enabled": true,
         "level": "advisory",
         "coherence_threshold": 0.20,
-        "max_contradictions": 10,
         "check_interval_turns": 5,
         "fingerprint_window": 10,
         "signals": {

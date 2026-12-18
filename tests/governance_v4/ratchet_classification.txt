@@ -271,10 +271,10 @@ agents.<name>.output_contract.format             fixed -- untraced: a contract c
 agents.<name>.output_contract.level              order level default="detect" -- traced: the level a reply that breaks the contract is refused at (refuseOutputContract(), A241)
 agents.<name>.provider                           fixed -- untraced: which provider API the agent calls; endpoint changes are an operator decision between runs
 agents.<name>.response_format                    fixed -- untraced: no single tighter direction established for this key; any mid-run change refused (fail closed)
-agents.<name>.stop_reason_action                 fixed -- untraced: no single tighter direction established for this key; any mid-run change refused (fail closed)
-agents.<name>.stream                             fixed -- untraced: no single tighter direction established for this key; any mid-run change refused (fail closed)
+agents.<name>.stop_reason_action                 fixed -- untraced: no single tighter direction established for this key; any mid-run change refused (fail closed) [A321, 2026-12-17: parsed, read by no check (traced by field); out of the template and init]
+agents.<name>.stream                             fixed -- untraced: no single tighter direction established for this key; any mid-run change refused (fail closed) [A321, 2026-12-17: parsed, read by no check (traced by field); out of the template and init]
 agents.<name>.rate_limit.delay_between_calls_ms  order higher -- struct: forced spacing between calls; a longer delay throttles more
-agents.<name>.rate_limit.requests_per_minute     order lower0 -- struct: 0 = no client-side limit
+agents.<name>.rate_limit.requests_per_minute     order lower0 -- struct: 0 = no client-side limit [A321, 2026-12-17: enforces nothing -- parsed, read by no check (traced by field); the loader warns when a value asks for it]
 agents.<name>.retry.backoff_ms                   fixed -- untraced: retry and key-rotation tuning; no single tighter direction established
 agents.<name>.retry.backoff_multiplier           fixed -- untraced: retry and key-rotation tuning; no single tighter direction established
 agents.<name>.retry.jitter                       fixed -- untraced: retry and key-rotation tuning; no single tighter direction established
@@ -282,7 +282,7 @@ agents.<name>.retry.fallback_model_on            fixed -- untraced: retry and ke
 agents.<name>.retry.key_retry_after_seconds      fixed -- untraced: retry and key-rotation tuning; no single tighter direction established
 agents.<name>.retry.max_attempts                 fixed -- untraced: retry and key-rotation tuning; no single tighter direction established
 agents.<name>.retry.never_retry                  fixed -- untraced: retry and key-rotation tuning; no single tighter direction established
-agents.<name>.retry.retry_on                     fixed -- untraced: retry and key-rotation tuning; no single tighter direction established
+agents.<name>.retry.retry_on                     fixed -- untraced: retry and key-rotation tuning; no single tighter direction established [A321, 2026-12-17: parsed, read by no check (traced by field); out of the template and init]
 agents.<name>.retry.skip_key_on                  fixed -- untraced: retry and key-rotation tuning; no single tighter direction established
 agents.<name>.retry.throttle_cooldown_seconds    fixed -- untraced: retry and key-rotation tuning; no single tighter direction established
 agents.<name>.retry.throttle_key_on              fixed -- untraced: retry and key-rotation tuning; no single tighter direction established
@@ -440,15 +440,15 @@ behavioral_sequences.window_size                 fixed -- untraced: no single ti
 behavioral_sequences.patterns                    fixed -- traced: listing any pattern REPLACES the built-in set (behavioral_sequence.cpp buildDefaultPatterns), so neither adding nor removing one is ordered; covers every field of a pattern
 
 # capabilities
-capabilities.filesystem.allowed_extensions       fixed -- traced: an allowlist where EMPTY means every extension (screened: no reader outside the loader), so neither adding nor removing an entry only tightens
+capabilities.filesystem.allowed_extensions       fixed -- traced: an allowlist where EMPTY means every extension (screened: no reader outside the loader), so neither adding nor removing an entry only tightens [A321, 2026-12-17: enforces nothing -- parsed, read by no check (traced by field); the loader warns when a value asks for it]
 capabilities.filesystem.blocked_extensions       inert -- traced: not parsed at all; the loader warns that no check reads it (governance_config.cpp)
-capabilities.filesystem.max_file_size            order lower0 -- rule: 0 = no limit (template default 0)
-capabilities.filesystem.max_files                order lower0 -- rule: 0 = no limit (template default 0)
+capabilities.filesystem.max_file_size            order lower0 -- rule: 0 = no limit (template default 0) [A321, 2026-12-17: enforces nothing -- parsed, read by no check (traced by field); the loader warns when a value asks for it]
+capabilities.filesystem.max_files                order lower0 -- rule: 0 = no limit (template default 0) [A321, 2026-12-17: enforces nothing -- parsed, read by no check (masked by the scanner's own max_files); the loader warns on a positive value]
 capabilities.functions.<fn_name>.allowed_actions  ratchet "capabilities.functions.{}" -- traced: the function-scope ratchet (F5) compares effective permissions per name
 capabilities.functions.<fn_name>.enabled         ratchet "capabilities.functions.{}" -- traced: part of the function entry the F5 ratchet compares
 capabilities.functions.<fn_name>.level           ratchet "capabilities.functions.{}" -- traced: part of the function entry the F5 ratchet compares
-capabilities.network.allow_raw_sockets           order false -- rule: an allow_ switch
-capabilities.network.allow_websockets            order false -- rule: an allow_ switch
+capabilities.network.allow_raw_sockets           order false -- rule: an allow_ switch [A321, 2026-12-17: enforces nothing -- parsed, read by no check (traced by field); the loader warns when a value asks for it]
+capabilities.network.allow_websockets            order false -- rule: an allow_ switch [A321, 2026-12-17: enforces nothing -- parsed, read by no check (traced by field); the loader warns when a value asks for it]
 capabilities.network.allowed_ports               fixed -- traced: an allowlist where EMPTY means every port (governance_engine.cpp and sandbox.cpp `if (!allowed_ports.empty())`), so removing the last entry loosens; any mid-run change refused (A87: binds no program connection today)
 capabilities.process.allow_daemon                inert -- traced: the loader extracts nothing below rationale and warns that no check reads it (A16, governance_config.cpp)
 capabilities.process.max_processes               inert -- traced: the loader extracts nothing below rationale and warns that no check reads it (A16, governance_config.cpp)
@@ -573,22 +573,22 @@ code_quality.no_hallucinated_apis.case_sensitive  order false -- rule: false mat
 code_quality.no_hallucinated_apis.check_cross_language  order true -- traced: each enables one sub-check of the hallucinated-API check
 code_quality.no_hallucinated_apis.check_made_up_functions  inert -- verified (A30): read by the loader and the no-effect warning table only; no part of the hallucinated-API check reads it (the loader warns when it is set). The reason this line gave before ('each enables one sub-check') was never true
 code_quality.no_hallucinated_apis.check_wrong_syntax  inert -- verified (A30): read by the loader and the no-effect warning table only; no part of the hallucinated-API check reads it (the loader warns when it is set). The reason this line gave before ('each enables one sub-check') was never true
-code_quality.no_incomplete_logic.check_always_true_false  order true -- traced: each enables one sub-check of no_incomplete_logic
-code_quality.no_incomplete_logic.check_bare_raise  order true -- traced: each enables one sub-check of no_incomplete_logic
-code_quality.no_incomplete_logic.check_empty_catch  order true -- traced: each enables one sub-check of no_incomplete_logic
-code_quality.no_incomplete_logic.check_generic_errors  order true -- traced: each enables one sub-check of no_incomplete_logic
-code_quality.no_incomplete_logic.check_missing_validation  order true -- traced: each enables one sub-check of no_incomplete_logic
-code_quality.no_incomplete_logic.check_single_iteration_loops  order true -- traced: each enables one sub-check of no_incomplete_logic
-code_quality.no_incomplete_logic.check_swallowed_exceptions  order true -- traced: each enables one sub-check of no_incomplete_logic
-code_quality.no_incomplete_logic.check_vague_error_messages  order true -- traced: each enables one sub-check of no_incomplete_logic
+code_quality.no_incomplete_logic.check_always_true_false  order true -- traced: each enables one sub-check of no_incomplete_logic [A321, 2026-12-17: parsed and read by no check -- the sub-check runs whatever this says (traced by field); the reason above was wrong]
+code_quality.no_incomplete_logic.check_bare_raise  order true -- traced: each enables one sub-check of no_incomplete_logic [A321, 2026-12-17: parsed and read by no check -- the sub-check runs whatever this says (traced by field); the reason above was wrong]
+code_quality.no_incomplete_logic.check_empty_catch  order true -- traced: each enables one sub-check of no_incomplete_logic [A321, 2026-12-17: parsed and read by no check -- the sub-check runs whatever this says (traced by field); the reason above was wrong]
+code_quality.no_incomplete_logic.check_generic_errors  order true -- traced: each enables one sub-check of no_incomplete_logic [A321, 2026-12-17: parsed and read by no check -- the sub-check runs whatever this says (traced by field); the reason above was wrong]
+code_quality.no_incomplete_logic.check_missing_validation  order true -- traced: each enables one sub-check of no_incomplete_logic [A321, 2026-12-17: parsed and read by no check -- the sub-check runs whatever this says (traced by field); the reason above was wrong]
+code_quality.no_incomplete_logic.check_single_iteration_loops  order true -- traced: each enables one sub-check of no_incomplete_logic [A321, 2026-12-17: parsed and read by no check -- the sub-check runs whatever this says (traced by field); the reason above was wrong]
+code_quality.no_incomplete_logic.check_swallowed_exceptions  order true -- traced: each enables one sub-check of no_incomplete_logic [A321, 2026-12-17: parsed and read by no check -- the sub-check runs whatever this says (traced by field); the reason above was wrong]
+code_quality.no_incomplete_logic.check_vague_error_messages  order true -- traced: each enables one sub-check of no_incomplete_logic [A321, 2026-12-17: parsed and read by no check -- the sub-check runs whatever this says (traced by field); the reason above was wrong]
 code_quality.no_incomplete_logic.suppressions    order subset -- traced: a suppressed pattern is not reported; adding one reports less
-code_quality.no_oversimplification.check_comment_only_bodies  order true -- traced: each enables one sub-check of no_oversimplification
-code_quality.no_oversimplification.check_empty_bodies  order true -- traced: each enables one sub-check of no_oversimplification
-code_quality.no_oversimplification.check_fabricated_results  order true -- traced: each enables one sub-check of no_oversimplification
-code_quality.no_oversimplification.check_identity_functions  order true -- traced: each enables one sub-check of no_oversimplification
-code_quality.no_oversimplification.check_not_implemented  order true -- traced: each enables one sub-check of no_oversimplification
-code_quality.no_oversimplification.check_trivial_returns  order true -- traced: each enables one sub-check of no_oversimplification
-code_quality.no_oversimplification.min_function_lines  fixed -- untraced: which functions the check skips by length; direction not established; any mid-run change refused
+code_quality.no_oversimplification.check_comment_only_bodies  order true -- traced: each enables one sub-check of no_oversimplification [A321, 2026-12-17: parsed and read by no check -- the sub-check runs whatever this says (traced by field); the reason above was wrong]
+code_quality.no_oversimplification.check_empty_bodies  order true -- traced: each enables one sub-check of no_oversimplification [A321, 2026-12-17: parsed and read by no check -- the sub-check runs whatever this says (traced by field); the reason above was wrong]
+code_quality.no_oversimplification.check_fabricated_results  order true -- traced: each enables one sub-check of no_oversimplification [A321, 2026-12-17: parsed and read by no check -- the sub-check runs whatever this says (traced by field); the reason above was wrong]
+code_quality.no_oversimplification.check_identity_functions  order true -- traced: each enables one sub-check of no_oversimplification [A321, 2026-12-17: parsed and read by no check -- the sub-check runs whatever this says (traced by field); the reason above was wrong]
+code_quality.no_oversimplification.check_not_implemented  order true -- traced: each enables one sub-check of no_oversimplification [A321, 2026-12-17: parsed and read by no check -- the sub-check runs whatever this says (traced by field); the reason above was wrong]
+code_quality.no_oversimplification.check_trivial_returns  order true -- traced: each enables one sub-check of no_oversimplification [A321, 2026-12-17: parsed and read by no check -- the sub-check runs whatever this says (traced by field); the reason above was wrong]
+code_quality.no_oversimplification.min_function_lines  fixed -- untraced: which functions the check skips by length; direction not established; any mid-run change refused [A321, 2026-12-17: parsed, read by no check -- every function is checked whatever it says; out of the template and init]
 code_quality.no_hardcoded_results.check_dict_status_fields  order true default=true -- traced: enables the constant-success-dict sub-check of checkHardcodedResults() (U-014, wired 2026-11-25); struct default true (governance.h), changed only when the key is present
 code_quality.no_hardcoded_results.check_dict_success_fields  order true -- screened: parsed and read by no check (U-014 record, 2026-11-25; this line said "traced: enables a sub-check" before); kept so wiring it needs no new line
 code_quality.no_hardcoded_results.check_perfect_scores  order true default=true -- traced: enables the constant-perfect-score sub-check of checkHardcodedResults() (U-014, wired 2026-11-25); struct default true (governance.h), changed only when the key is present
@@ -599,21 +599,21 @@ code_quality.no_pii.detect_ip_address            order true -- traced: each enab
 code_quality.no_pii.detect_phone                 order true -- traced: each enables one PII detector (checkPii)
 code_quality.no_pii.detect_ssn                   order true -- traced: each enables one PII detector (checkPii)
 code_quality.no_pii.mask_in_errors               order true -- traced: a PII finding is masked in the message while true (governance_checks.cpp `cfg.mask_in_errors`); false prints the matched value
-code_quality.no_placeholders.case_sensitive      order false -- rule: false matches markers without case, so it matches more
-code_quality.no_placeholders.custom_markers      order superset -- traced: appended to the markers; removing one checks less
-code_quality.no_placeholders.markers             fixed -- traced: the loader clears the built-in markers and replaces them (`markers.clear()`), so a change can drop a default marker
+code_quality.no_placeholders.case_sensitive      order false -- rule: false matches markers without case, so it matches more [A321, 2026-12-17: parsed, read by no check -- the placeholder check ignores case whatever it says; out of the template]
+code_quality.no_placeholders.custom_markers      order superset -- traced: appended to the markers; removing one checks less [A321, 2026-12-17: true since then; before it no check read this list (verified)]
+code_quality.no_placeholders.markers             fixed -- traced: the loader clears the built-in markers and replaces them (`markers.clear()`), so a change can drop a default marker [A321, 2026-12-17: the check never read this list -- the built-in markers always applied, and init's TEMP was never one (traced by field); kept]
 code_quality.no_secrets.entropy_check.min_length  fixed -- untraced: which strings the entropy test considers; direction not established
 code_quality.no_secrets.entropy_check.threshold  fixed -- untraced: the entropy above which a string is a secret; direction not established for the comparison used
 code_quality.no_secrets.suspicious_variable_names.enabled  order true -- rule: the suspicious-name sub-check runs only while true
 code_quality.no_secrets.suspicious_variable_names.names  fixed -- untraced: whether the list replaces or extends the built-in names was not established
 code_quality.no_mock_data.variable_prefixes      fixed -- traced: a non-empty list replaces the built-in prefixes (`cfg.variable_prefixes.empty() ? defaults : cfg`)
-code_quality.no_mock_data.function_prefixes      fixed -- untraced: as variable_prefixes; any mid-run change refused
+code_quality.no_mock_data.function_prefixes      fixed -- untraced: as variable_prefixes; any mid-run change refused [A321, 2026-12-17: added to the prefixes the mock-data check reads; before it no check read this list]
 code_quality.no_mock_data.literal_patterns       fixed -- traced: a non-empty list replaces the built-in literals (`cfg.literal_patterns.empty() ? default_literals : ...`)
 code_quality.no_mock_data.ignore_in_test_context  order false -- rule: true skips findings in a test context
 code_quality.no_apologetic_language.scan_comments_only  order false -- rule: true limits the scan to comments
 code_quality.no_apologetic_language.scan_strings  order true -- rule: true adds string literals to the scan
 code_quality.max_complexity.max_lines_per_block  order lower0 -- traced: a block above the maximum is reported, only when > 0 (governance_checks.cpp `cfg.max_lines_per_block > 0`), so 0 = no limit
-code_quality.max_complexity.max_nesting_depth    order lower -- rule: a block above the maximum is reported; a lower maximum reports more
+code_quality.max_complexity.max_nesting_depth    order lower -- rule: a block above the maximum is reported; a lower maximum reports more [A321, 2026-12-17: enforces nothing -- the check reads max_lines_per_block only (masked by codegen.max_nesting_depth); the loader warns on a positive value]
 code_quality.max_complexity.max_parameters       order lower -- rule: a block above the maximum is reported; a lower maximum reports more
 code_quality.encoding.block_null_bytes           order true -- rule: each enables one encoding refusal
 code_quality.encoding.block_unicode_bidi         order true -- rule: each enables one encoding refusal
@@ -694,7 +694,7 @@ context_drift.coherence_recovery_amount          ratchet "coherence_recovery_amo
 context_drift.coherence_recovery_cap             ratchet "coherence_recovery_cap" -- traced: compared in the coherence recovery block (raising it loosens)
 context_drift.coherence_healing_damage_fraction  ratchet "coherence_healing_damage_fraction" -- traced: compared in the coherence recovery block (raising it loosens)
 context_drift.coherence_threshold                order higher -- traced: coherence below it is a coherence loss (behavioral_sequence.cpp `coherence_score < coherence_threshold`); a higher threshold fires sooner
-context_drift.max_contradictions                 fixed -- untraced: direction of the contradiction limit not established
+context_drift.max_contradictions                 fixed -- untraced: direction of the contradiction limit not established [A321, 2026-12-17: enforces nothing -- parsed, read by no check (traced by field); the loader warns when a value asks for it]
 context_drift.check_interval_turns               order lower -- traced: CDD analyses a turn only every N turns (`turn - last_checked_turn < check_interval_turns` skips); a lower interval analyses more
 context_drift.adaptive_baseline_enabled          fixed -- traced: on absorbs statistical penalties within mean + k*stddev, and off silences S17 and freezes S12's baseline (CLAUDE.md, adaptive baselining); neither direction only tightens
 context_drift.adaptive_baseline_sensitivity      order lower -- traced: a signal pays only above mean + k*stddev; a lower k absorbs less
@@ -812,8 +812,8 @@ exposure_tracking.max_pipeline_depth             order lower0 -- traced: checkAd
 exposure_tracking.max_unique_agents              order lower0 -- traced: checkAdmission refuses past it only when > 0 (`cfg.X > 0 && ...`); 0 = no limit
 exposure_tracking.coherence_floor                order higher -- traced: admission is denied below it when > 0; 0 = off
 exposure_tracking.checkpoint_cooldown_turns      order higher -- traced: admission is denied within the cooldown after a checkpoint when > 0
-exposure_tracking.min_capability_utilization     fixed -- untraced: no single tighter direction established for this key; any mid-run change refused (fail closed)
-exposure_tracking.utilization_check_after_turns  fixed -- untraced: no single tighter direction established for this key; any mid-run change refused (fail closed)
+exposure_tracking.min_capability_utilization     fixed -- untraced: no single tighter direction established for this key; any mid-run change refused (fail closed) [A321, 2026-12-17: enforces nothing -- parsed, read by no check (traced by field); the loader warns when a value asks for it]
+exposure_tracking.utilization_check_after_turns  fixed -- untraced: no single tighter direction established for this key; any mid-run change refused (fail closed) [A321, 2026-12-17: parsed, read by no check (traced by field); out of the template and init]
 
 # governance_health
 governance_health.enabled                        order true -- traced: the pulse runs only while true; an IMPAIRED verdict forces output inadmissible
@@ -891,7 +891,7 @@ restrictions.polyglot_output.require_structured  inert -- traced: parsed into th
 restrictions.polyglot_output.validate_json       inert -- traced: parsed into the struct and read by nothing (CLAUDE.md, foreign results)
 
 # languages
-languages.per_language.<lang_name>.banned_commands  order superset -- traced: the check refuses each listed name and has no built-in list (`if (lc.banned_functions.empty()) return ""`); removing a name refuses less
+languages.per_language.<lang_name>.banned_commands  order superset -- traced: the check refuses each listed name and has no built-in list (`if (lc.banned_functions.empty()) return ""`); removing a name refuses less [A321, 2026-12-17: read by no check before then (naab-gov context counting the list read as a use); now refused like banned_functions]
 languages.per_language.<lang_name>.banned_functions  order superset -- traced: the check refuses each listed name and has no built-in list (`if (lc.banned_functions.empty()) return ""`); removing a name refuses less
 languages.per_language.<lang_name>.banned_globals  order superset -- traced: the check refuses each listed name and has no built-in list (`if (lc.banned_functions.empty()) return ""`); removing a name refuses less
 languages.per_language.<lang_name>.banned_keywords  order superset -- traced: the check refuses each listed name and has no built-in list (`if (lc.banned_functions.empty()) return ""`); removing a name refuses less
@@ -914,8 +914,8 @@ languages.per_language.<lang_name>.require_set_e.level  order level -- traced: p
 languages.per_language.<lang_name>.strict_mode.enabled  inert -- verified: read by no check: at hard, a block it names runs (A302)
 languages.per_language.<lang_name>.strict_mode.level  inert -- verified: read by no check: at hard, a block it names runs (A302)
 languages.per_language.<lang_name>.require_package_main  inert -- verified: read by no check: a Go block without package main runs (A302)
-languages.per_language.<lang_name>.version_hint  fixed -- untraced: no single tighter direction established for this key; any mid-run change refused (fail closed)
-languages.require_explicit                       order true -- rule: a polyglot block must name a configured language while true
+languages.per_language.<lang_name>.version_hint  fixed -- untraced: no single tighter direction established for this key; any mid-run change refused (fail closed) [A321, 2026-12-17: parsed, read by no check (traced by field); out of the template and init]
+languages.require_explicit                       order true -- rule: a polyglot block must name a configured language while true [A321, 2026-12-17: enforces nothing -- merged under extends, read by no check (a namesake under polyglot.variable_binding is); the loader warns on true]
 
 # polyglot
 polyglot.output.max_output_lines                 inert -- screened: no reader outside the loader and naab-lang init's generator (src/cli/governance_init.cpp)

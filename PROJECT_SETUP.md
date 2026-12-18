@@ -118,7 +118,6 @@ Minimal template covering the most important sections:
   "languages": {
     "allowed": ["python", "javascript"],
     "blocked": ["shell", "go", "rust", "nim", "c++", "c#", "ruby", "php", "zig", "julia"],
-    "require_explicit": true,
     "per_language": {
       "python": {
         "timeout": 15,

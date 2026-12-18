@@ -862,6 +862,21 @@ else
     echo "  test_scanner_false_positives.sh: not found, skipping"
 fi
 
+# The scanner's settings reach its findings: level, enabled, a threshold, the
+# nine findings that hard-coded "advisory", and a VM run's pre-flight notes
+# showing hard and soft findings (A167, A322).
+SCANSET_SCRIPT="tests/scanner/test_scanner_settings.sh"
+if [ -f "$SCANSET_SCRIPT" ]; then
+    if run_shell_test "$SCANSET_SCRIPT" 2>&1; then
+        echo "  test_scanner_settings.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_scanner_settings.sh")
+    fi
+else
+    echo "  test_scanner_settings.sh: not found, skipping"
+fi
+
 STATIC_REPORT_SCRIPT="tests/cli/test_static_block_reports.sh"
 if [ -f "$STATIC_REPORT_SCRIPT" ]; then
     if run_shell_test "$STATIC_REPORT_SCRIPT" 2>&1; then

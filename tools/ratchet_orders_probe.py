@@ -176,6 +176,14 @@ WELL_TYPED_CHANGE = {
     "capabilities.network.allowed_ports": [443],
 }
 
+# A starting value for a fixed key the template no longer writes (A321 moved
+# warned settings out of it). Without one the probe used the number 1, which
+# the loader refuses for a list-valued key (exit 4), and every arm read
+# UNMEASURABLE instead of asking the ratchet.
+WELL_TYPED_OLD = {
+    "capabilities.filesystem.allowed_extensions": [".txt"],
+}
+
 
 def probe(gov, path, cls, arg, tmp):
     segs = concrete_path(path)
@@ -183,7 +191,7 @@ def probe(gov, path, cls, arg, tmp):
     if cls == "fixed":
         old = template_value(path)
         if old is None:
-            old = 1
+            old = WELL_TYPED_OLD.get(path, 1)
         arms.append(("same", old, old, 0, False))
         changed = WELL_TYPED_CHANGE.get(path, None)
         arms.append(("change", old, mutate(old) if changed is None else changed, 1, True))

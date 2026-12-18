@@ -3083,37 +3083,53 @@ int main(int argc, char** argv) {
                                 }
                             }
 
-                            int total_adv_count = 0;
-                            std::vector<std::string> adv_lines;
+                            // Every finding is shown, hard first (A322): this
+                            // printed advisory ones only, so on the VM -- every
+                            // enforce run -- a scanner finding at "hard" or
+                            // "soft" was silent while `naab-lang --scan` failed
+                            // on it. Display only: the scanner refuses nothing
+                            // when a program runs (the tree-walker printed hard
+                            // and soft findings the same way).
+                            int counts[3] = {0, 0, 0};  // hard, soft, advisory
+                            std::vector<std::pair<int, std::string>> notes;
                             for (const auto& scan_file : scan_files) {
                                 auto scan_result = preflight_scanner.scan(scan_file, "auto");
                                 for (const auto& issue : scan_result.issues) {
-                                    if (issue.level == "advisory") {
-                                        total_adv_count++;
-                                        if (adv_lines.size() < 10) {
-                                            std::string line_str = fmt::format("  - Line {}: {}.{} — {}",
-                                                issue.line, issue.category, issue.rule, issue.message);
-                                            if (scan_file != filename) {
-                                                // Show relative path for imported files
-                                                line_str = fmt::format("  - {} Line {}: {}.{} — {}",
-                                                    std::filesystem::path(scan_file).filename().string(),
-                                                    issue.line, issue.category, issue.rule, issue.message);
-                                            }
-                                            if (!issue.fix.empty()) {
-                                                line_str += fmt::format("\n    Fix: {}", issue.fix);
-                                            }
-                                            adv_lines.push_back(line_str);
-                                        }
+                                    const int rank = issue.level == "hard" ? 0
+                                                   : issue.level == "advisory" ? 2 : 1;
+                                    counts[rank]++;
+                                    std::string where = fmt::format("Line {}", issue.line);
+                                    if (scan_file != filename) {
+                                        // Show relative path for imported files
+                                        where = fmt::format("{} Line {}",
+                                            std::filesystem::path(scan_file).filename().string(),
+                                            issue.line);
                                     }
+                                    std::string line_str = fmt::format("  - [{}] {}: {}.{} -- {}",
+                                        rank == 0 ? "hard" : rank == 2 ? "advisory" : "soft",
+                                        where, issue.category, issue.rule, issue.message);
+                                    if (!issue.fix.empty()) {
+                                        line_str += fmt::format("\n    Fix: {}", issue.fix);
+                                    }
+                                    notes.emplace_back(rank, std::move(line_str));
                                 }
                             }
-                            if (total_adv_count > 0) {
-                                fprintf(stderr, "\n[scanner] Pre-flight notes (%d advisory):\n", total_adv_count);
-                                for (const auto& line : adv_lines) {
-                                    fprintf(stderr, "%s\n", line.c_str());
+                            const int total = counts[0] + counts[1] + counts[2];
+                            if (total > 0) {
+                                std::stable_sort(notes.begin(), notes.end(),
+                                    [](const auto& x, const auto& y) { return x.first < y.first; });
+                                fprintf(stderr, "\n[scanner] Pre-flight notes (%d hard, %d soft, %d advisory):\n",
+                                        counts[0], counts[1], counts[2]);
+                                const size_t shown = std::min<size_t>(notes.size(), 10);
+                                for (size_t k = 0; k < shown; ++k) {
+                                    fprintf(stderr, "%s\n", notes[k].second.c_str());
                                 }
-                                if (total_adv_count > 10) {
-                                    fprintf(stderr, "  ... and %d more\n", total_adv_count - 10);
+                                if (notes.size() > shown) {
+                                    fprintf(stderr, "  ... and %zu more\n", notes.size() - shown);
+                                }
+                                if (counts[0] > 0) {
+                                    fprintf(stderr, "  The scanner refuses nothing when a program runs; "
+                                                    "naab-lang --scan fails on a hard finding.\n");
                                 }
                                 fprintf(stderr, "\n");
                             }

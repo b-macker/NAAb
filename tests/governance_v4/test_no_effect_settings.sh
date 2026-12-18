@@ -82,6 +82,8 @@
 #   K15 restrictions.crypto.block_hardcoded_ivs dropped from the table -> NE-06, NE-08
 #   K16 UNKNOWN_RE matching the top-level wording only (harness mutant; it was
 #       the first version of this suite) -> NE-09c
+#   K17 (A321, 2026-12-17) the capabilities.shell.allow_pipes entry dropped
+#       from the table -> NE-01, NE-02 (observed)
 #
 # OUTPUT CHANNEL. build-windows at fbe08de5 failed NE-01/NE-02 with the engine
 # right: the group lists were print()ed, Windows ends each line with CRLF, and
@@ -183,8 +185,15 @@ fi
 # A WARNED key as a config sets it and as the warning names it (A302): a
 # per-language key's <lang_name> is javascript, and a switch listed by its
 # ".enabled" leaf is set {"enabled": true} and named as the switch itself.
-cfg_key()  { local k="${1//<lang_name>/javascript}"; printf '%s' "$k"; }
-cfg_val()  { case "$1" in *.enabled) printf 'true' ;; *) printf '1' ;; esac; }
+cfg_key()  { local k="${1//<lang_name>/javascript}"; k="${k//<name>/reviewer}"; printf '%s' "$k"; }
+# The value that asks for the setting's effect (A321): an allow_ switch asks
+# when it is false, an extension list when it names one, anything else at 1.
+cfg_val()  { case "$1" in
+    *.enabled) printf 'true' ;;
+    *.allow_pipes|*.allow_redirects|*.allow_websockets|*.allow_raw_sockets|*.allow_hidden_files|*.allow_absolute_paths) printf 'false' ;;
+    *.allowed_extensions) printf '[".txt"]' ;;
+    *.require_explicit) printf 'true' ;;
+    *) printf '1' ;; esac; }
 warn_key() { local k; k="$(cfg_key "$1")"; printf '%s' "${k%.enabled}"; }
 
 # --- NE-01: each, alone ---------------------------------------------------

@@ -781,7 +781,7 @@ void ScannerEngine::checkCodeQuality(const std::string& filepath,
                         addIssue(issues, filepath, i + 1, "recursive_no_base_case", CAT,
                                  fmt::format("Recursive function '{}' without effective depth/visited guard", fname),
                                  cq_trim(lines[i]),
-                                 "Add depth limit or visited set and CHECK it in a conditional", "advisory");
+                                 "Add depth limit or visited set and CHECK it in a conditional", levelOr(CAT, "recursive_no_base_case", "advisory"));
                     }
                 }
             }
@@ -879,7 +879,7 @@ void ScannerEngine::checkCodeQuality(const std::string& filepath,
                     }
 
                     addIssue(issues, filepath, d.line + 1, "assigned_never_read", CAT,
-                             msg, cq_trim(lines[d.line]), fix, "advisory");
+                             msg, cq_trim(lines[d.line]), fix, levelOr(CAT, "assigned_never_read", "advisory"));
                 }
             }
 
