@@ -4793,10 +4793,36 @@ std::string GovernanceEngine::checkPlaceholders(
 
     if (!rules().no_placeholders) return "";
 
-    for (const auto& placeholder : PLACEHOLDER_PATTERNS_DB) {
+    // The markers searched: the built-in table, then each entry of
+    // code_quality.no_placeholders.custom_markers (A321: parsed and read by
+    // nothing before). A custom marker is literal text -- its regex
+    // metacharacters are escaped -- matched case-insensitively like the
+    // built-in ones, with a word boundary at each end that is a letter, digit
+    // or `_` (a built-in marker is all word characters, so this is the
+    // built-in rule too). The list only ADDS markers: it cannot remove one.
+    struct Marker { std::string core; std::string label; };
+    std::vector<Marker> searched;
+    for (const auto& p : PLACEHOLDER_PATTERNS_DB) searched.push_back({p, p});
+    for (const auto& m : rules().code_quality.no_placeholders.custom_markers) {
+        if (m.empty()) continue;
+        std::string escaped;
+        for (char c : m) {
+            if (std::string("\\^$.|?*+()[]{}").find(c) != std::string::npos) escaped += '\\';
+            escaped += c;
+        }
+        searched.push_back({escaped, m});
+    }
+    auto word_char = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    };
+
+    for (const auto& marker : searched) {
+        const std::string& placeholder = marker.core;   // regex text
         // Case-insensitive word boundary search
         try {
-            naab::rx::regex re("\\b" + placeholder + "\\b", naab::rx::regex::icase);
+            const std::string pattern = (word_char(marker.label.front()) ? "\\b" : "") + placeholder +
+                                        (word_char(marker.label.back()) ? "\\b" : "");
+            naab::rx::regex re(pattern, naab::rx::regex::icase);
             naab::rx::smatch match;
             if (naab::rx::regex_search(code, match, re)) {
                 // Find the line containing the match
@@ -4849,7 +4875,7 @@ std::string GovernanceEngine::checkPlaceholders(
                 return enforce("code_quality.no_placeholders",
                     rules().no_placeholders_level,
                     formatError(rules().no_placeholders_level,
-                        fmt::format("Placeholder \"{}\" found in code", placeholder),
+                        fmt::format("Placeholder \"{}\" found in code", marker.label),
                         location,
                         fmt::format("code_quality.no_placeholders = \"{}\"",
                             levelToString(rules().no_placeholders_level)),

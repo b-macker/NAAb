@@ -21,6 +21,12 @@
 #   UL-04/04c  limits.execution.call_depth     recursion past it is a HARD block
 #   UL-05/05c  languages.per_language.python.max_lines      HARD block
 #   UL-06/06c  languages.per_language.javascript.max_lines  HARD block
+#   UL-14/14c  languages.per_language.python.max_output_size  HARD block on a
+#              result larger than the limit (A167 re-sweep, 2026-12-17)
+#   UL-15/15c  agents.<n>.allowed_paths   a read outside the role's paths,
+#              under --agent-id, is a HARD block (A167 re-sweep)
+#   UL-16/16c  contracts.functions.<fn>.return_type   a return of another
+#              type is refused at contracts.level (A167 re-sweep)
 #   restrictions (both on by default at soft)
 #   UL-07/07c  restrictions.obfuscation.level hard: --governance-override does
 #              not pass it; at the default (soft) the override does
@@ -34,6 +40,9 @@
 #   agent (tests/helpers/agent_stub.py; the observable is what the stub got)
 #   UL-10/10c  exposure_tracking.max_autonomous_actions  the send past it makes
 #              no provider call
+#   UL-17/17c  exposure_tracking.coherence_floor  the send after a failed
+#              validation, below the floor, is refused and makes no call (A167
+#              re-sweep)
 #   UL-11/11c  exposure_tracking.max_unique_agents       a second agent is refused
 #              (at agent.create, a governance block at the configured level -- A168)
 #   UL-12/12c  agents.<n>.tool_result_max_chars          the model receives the
@@ -63,6 +72,12 @@
 #   exposure_tracking.max_unique_agents ............. UL-11
 #   agents.*.tool_result_max_chars .................. UL-12
 #   agents.*.tool_result_max_total_chars ............ UL-13
+# The four arms added by the A167 re-sweep, on a test build of that change
+# (40 of 40 with no removal; observed 2026-12-18):
+#   languages.per_language.python.max_output_size ... UL-14
+#   agents.*.allowed_paths .......................... UL-15
+#   contracts.functions.*.return_type ............... UL-16
+#   exposure_tracking.coherence_floor ............... UL-17
 #
 # NOT HERE, and why: limits.code.max_lines_per_block, limits.timeout.per_block
 # and languages.per_language.<lang>.timeout refused nothing when this suite
@@ -175,6 +190,51 @@ a + b + c
 PY_OK=$CTL_OK
 pair UL-06 "languages.per_language.javascript.max_lines is a HARD block on a longer block" \
     '' ',"languages":{"per_language":{"javascript":{"max_lines":2}}}' "$JS" 3 "javascript block has"
+# A167 re-sweep (2026-12-17): a survivor that refuses and defaults to no limit.
+PYOUT='main {
+  let v = <<python
+"x" * 100
+>>
+  print(string(len(v))) print("DONE")
+}'
+pair UL-14 "languages.per_language.python.max_output_size is a HARD block on a larger result" \
+    '' ',"languages":{"per_language":{"python":{"max_output_size":10}}}' "$PYOUT" 3 "exceeds limit of 10 bytes"
+
+# A role's allowed_paths narrows what a program running under it may read
+# (--agent-id). A167 re-sweep: no suite noticed it removed.
+role_run() {  # DIR ROLE_EXTRA -> OUT RC (the program reads other.txt under --agent-id worker)
+    local d="$T/$1"; mkdir -p "$d/data"
+    printf '{%s,"agents":{"worker":{"provider":"gemini","model":"x","api_key_env":"FAKE_KEY_UL"%s}}}\n' "$BASE" "$2" > "$d/govern.json"
+    printf 'role_secret\n' > "$d/other.txt"
+    printf 'use file\nmain {\n    print("GOT " + file.read("other.txt"))\n    print("DONE")\n}\n' > "$d/p.naab"
+    OUT="$(cd "$d" && timeout 60 "$NAAB" run p.naab --agent-id worker 2>&1)"; RC=$?
+}
+role_run ul15c ''
+if [ "$RC" = 0 ] && has "GOT role_secret" && has DONE; then
+    ok "UL-15c" "CONTROL: a role with no allowed_paths reads the file"
+    role_run ul15 ',"allowed_paths":["./data"]'
+    if [ "$RC" = 3 ] && has "not allowed to access" && ! has "GOT role_secret"; then
+        ok "UL-15" "agents.<n>.allowed_paths: a read outside the role's paths is a HARD block"
+    else
+        bad "UL-15" "the role's allowed_paths did not refuse the read" "rc=$RC out=$(head -c 200 <<<"$OUT" | tr '\n' ' ')"
+    fi
+else
+    skip "UL-15c" "the control does not run here (rc=$RC: $(head -c 160 <<<"$OUT" | tr '\n' ' '))"; skip "UL-15" "no control"
+fi
+
+# A contract's return_type (A167 re-sweep): the function returns a string where
+# the contract declares int.
+CTR='fn label(n) {
+    return "n=" + string(n)
+}
+main {
+    print("GOT " + label(3))
+    print("DONE")
+}'
+pair UL-16 "contracts.functions.<fn>.return_type refuses a return of another type" \
+    ',"contracts":{"level":"hard","functions":{"label":{"params":["n:int"]}}}' \
+    ',"contracts":{"level":"hard","functions":{"label":{"params":["n:int"],"return_type":"int"}}}' \
+    "$CTR" 3 "expected return_type 'int', got 'string'"
 
 echo ""
 echo "== restrictions on by default: the level decides whether the override passes"
@@ -313,6 +373,36 @@ else
         ok "UL-10" "exposure_tracking.max_autonomous_actions: the third send is refused and makes no call"
     else
         bad "UL-10" "the send past max_autonomous_actions was not refused" "rc=$RC reqs=$REQS out=$(head -c 200 <<<"$OUT" | tr '\n' ' ')"
+    fi
+fi
+
+# exposure_tracking.coherence_floor (A167 re-sweep): a failed validation is
+# charged to coherence when the next reply is analysed (S22, a flat 0.15 that
+# baselining never absorbs), so the send after that one is refused below 0.9.
+FLOOR='use agent
+main {
+  let h = agent.create("a")
+  let r1 = agent.send(h, "check invoice one")
+  agent.record_validation(h, false, "totals wrong")
+  let r2 = agent.send(h, "check invoice two")
+  let r3 = agent.send(h, "check invoice three")
+  print("DONE")
+}'
+# CDD analyses only turns the sequence detector feeds it (behavioral_sequences
+# on) and, by default, every third turn; the arm analyses every turn so the
+# failure is charged on the second reply.
+FLOOR_TOP=',"behavioral_sequences":{"enabled":true},"context_drift":{"enabled":true,"check_interval_turns":1},"exposure_tracking":{"enabled":true,"level":"hard"'
+agent ul17c "$TEXT_FX" "$FLOOR_TOP}" '' "$FLOOR"
+if [ "$OUT" = STUBFAIL ] || [ "$CFG_OK" != 1 ] || [ "$RC" != 0 ] || [ "$REQS" != 3 ]; then
+    skip "UL-17c" "three sends do not reach the stub here (rc=$RC reqs=$REQS: $(head -c 160 <<<"$OUT" | tr '\n' ' '))"
+    skip "UL-17" "no control"
+else
+    ok "UL-17c" "CONTROL: with no coherence floor the send after a failed validation is made"
+    agent ul17 "$TEXT_FX" "$FLOOR_TOP,\"coherence_floor\":0.9}" '' "$FLOOR"
+    if [ "$CFG_OK" = 1 ] && [ "$RC" = 3 ] && [ "$REQS" = 2 ] && ! has DONE; then
+        ok "UL-17" "exposure_tracking.coherence_floor: the send below the floor is refused and makes no call"
+    else
+        bad "UL-17" "the send below coherence_floor was not refused" "rc=$RC reqs=$REQS out=$(grep -m2 -i 'error\|coherence' <<<"$OUT" | tr '\n' ' ' | cut -c1-240)"
     fi
 fi
 

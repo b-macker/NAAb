@@ -10,6 +10,77 @@ and again the same day with the tool fixed ([`settings-liveness/results-2026-11-
 The run with the fixed tool is the next section, the first re-measurement the
 one after it; everything after those describes the first run.
 
+## Re-measured 2026-12-17, and what no test noticed (A167, A321, A322)
+
+The owner chose "untested protections" as the next theme (2026-12-17), with
+decisions delegated as for the other theme PRs. Master `1c019a28`; the test
+build (`build-mut`) now also builds `naab-lsp` and `naab-verify-audit`, which
+carry no hook because neither reads govern.json itself (observed: the removal
+variable's name is not in either binary).
+
+<!-- sweep-results:start -->
+SWEEP_RESULTS
+<!-- sweep-results:end -->
+
+### Four more refusals pinned (step 2, continued)
+
+`tests/governance_v4/test_untested_limits.sh` gains four arms (40 in all), by
+step 2's rule: the setting refuses an action, its default is off or weaker,
+and November's sweep read it `survives`. Each runs its control first.
+
+| Setting | What the arm shows (observed) | Removed on a test build of this change |
+|---|---|---|
+| `languages.per_language.python.max_output_size` | a block result larger than the limit is a HARD block | UL-14 fails |
+| `agents.<name>.allowed_paths` | a read outside the role's paths, under `--agent-id`, is a HARD block | UL-15 fails |
+| `contracts.functions.<fn>.return_type` | a return of another type is refused | UL-16 fails |
+| `exposure_tracking.coherence_floor` | after a failed validation drops coherence below the floor, the next send is refused and makes no provider call | UL-17 fails |
+
+Each removal turned exactly its own arm red (observed 2026-12-18; with no
+removal the suite passes on that build, 40 of 40). The new suites' own
+removal tables (`test_traced_settings.sh`, `test_scanner_settings.sh`) are in
+their headers.
+
+### Settings no check read (A321)
+
+The name-based sweeps (`test_inert_key_sweep.sh`, step 3) count any mention of
+a key outside the loader as a reader. This round traced each FIELD the loader
+assigns to a reader in another file. It found 34 template settings no check
+read; listing every field assigned under more than one parent, and reading
+each check by hand, found 6 more that a shared field name or a reader that
+only displays the setting had hidden (`naab-gov context` counting
+`banned_commands` read as a use). Every one is classified by the step-3 rule:
+
+| What | Settings | Evidence |
+|---|---|---|
+| **Wired**, adding only | `languages.per_language.<lang>.banned_commands`, `code_quality.no_placeholders.custom_markers`, `code_quality.no_mock_data.function_prefixes` | verified: before, a shell block running a listed command ran and a custom marker was not refused (exit 0) beside a built-in one refused (exit 3); after, `test_traced_settings.sh` TS-01..TS-06, each beside a control |
+| **Warned** at load, out of both templates and init (14) | `languages.require_explicit`, `capabilities.shell.allow_pipes` / `allow_redirects`, `capabilities.network.allow_websockets` / `allow_raw_sockets`, `capabilities.filesystem.allow_hidden_files` / `allow_absolute_paths` / `allowed_extensions` / `max_file_size` / `max_files`, `code_quality.max_complexity.max_nesting_depth`, `agents.<name>.rate_limit.requests_per_minute`, `context_drift.max_contradictions`, `exposure_tracking.min_capability_utilization` | traced to no reader; `test_no_effect_settings.sh` NE-01/NE-02 read them from the baseline's WARNED group |
+| **Out quietly** (23) | the fourteen `check_*` switches of `no_oversimplification` and `no_incomplete_logic`, `no_oversimplification.min_function_lines`, `no_placeholders.markers` / `case_sensitive`, `languages.per_language.<lang>.version_hint`, `agents.<name>.stream` / `stop_reason_action` / `retry.retry_on`, `polyglot_optimization.calibration.iterations`, `exposure_tracking.utilization_check_after_turns` | traced; each fails closed (the check runs whatever it says) or guards nothing |
+
+Not wired: `no_placeholders.markers`. `naab-lang init` writes `TEMP` there and
+the check ignores case, so honouring the list would refuse every `temp`.
+`limits.code.max_nesting_depth` is unread too and was decided earlier (a
+knob over the parser's fixed depth limit), so it is left as it is.
+
+The field trace is screened past this point. 429 fields have readers in one
+or two files, and a reader that only reports a setting was not separated from
+one that decides by it by machine. A new setting read through a field name
+another struct shares needs its reader checked by hand.
+
+### The scanner's settings (A322)
+
+A167 left open whether the scanner's 310 settings get tests. They decide
+`naab-lang --scan`, `naab-gov scan` and what a governed run's pre-flight
+prints, and nothing a run refuses. Most cannot be noticed removed by design:
+a check the config does not name is on, at "soft" (`ScannerEngine::isEnabled`,
+`getLevel`), so a removed `"enabled": true` or `"level": "soft"` changes
+nothing. `tests/scanner/test_scanner_settings.sh` pins the one reader instead
+(a level, a switch, a threshold). Tracing it found two defects. The VM's
+pre-flight printed advisory findings only, so on every enforce run a finding
+`--scan` fails on was silent (observed: exit 0, PASS, nothing printed). And
+nine `addIssue()` sites passed a literal `"advisory"`, so a configured
+`"hard"` never failed `--scan`. Both are fixed; whether a hard scanner finding
+should refuse a run is the owner's call.
+
 ## Re-measured with the tool fixed (2026-11-13, #378)
 
 The first re-measurement named three ways the tool read "no test notices"

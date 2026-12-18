@@ -1322,9 +1322,17 @@ std::string GovernanceEngine::checkMockData(const std::string& code, int line) {
     if (!cfg.enabled) return "";
     clearTrace();
 
-    auto& prefixes = cfg.variable_prefixes.empty()
-        ? (const std::vector<std::string>&)(std::vector<std::string>{"mock_", "fake_", "dummy_", "stub_", "sample_", "example_"})
+    // The names looked for: variable_prefixes (or the built-in list when it is
+    // empty), plus function_prefixes (A321: parsed and read by nothing
+    // before -- and the load warning for custom_prefixes pointed operators at
+    // it). Both lists are matched by the same rule, a name starting with the
+    // prefix; function_prefixes only ADDS names.
+    std::vector<std::string> prefixes = cfg.variable_prefixes.empty()
+        ? std::vector<std::string>{"mock_", "fake_", "dummy_", "stub_", "sample_", "example_"}
         : cfg.variable_prefixes;
+    for (const auto& f : cfg.function_prefixes)
+        if (!f.empty() && std::find(prefixes.begin(), prefixes.end(), f) == prefixes.end())
+            prefixes.push_back(f);
 
     for (const auto& prefix : prefixes) {
         try {
@@ -7242,8 +7250,31 @@ std::string GovernanceEngine::checkBannedFunctions(const std::string& language,
     auto it = rules().languages.per_language.find(language);
     if (it == rules().languages.per_language.end()) return "";
     auto& lc = it->second;
-    if (lc.banned_functions.empty()) return "";
+    if (lc.banned_functions.empty() && lc.banned_commands.empty()) return "";
     clearTrace();
+
+    // banned_commands (A321): parsed, merged under extends and written by
+    // `naab-lang init` for shell ("rm -rf /", "mkfs", "dd if=/dev/zero"), and
+    // read by no check -- `naab-gov context` counting the list read as a use.
+    // Matched by the same literal matcher as banned_functions, so an entry
+    // with a space ends at whitespace: "rm -rf /" refuses `rm -rf /` and not
+    // `rm -rf /tmp/build`. A text check: a command assembled at run time is
+    // not seen (CONTRA-013 names the boundary for subprocess languages).
+    for (const auto& cmd : lc.banned_commands) {
+        if (cmd.empty()) continue;
+        try {
+            if (literalEntryMatches(code, cmd, language)) {
+                return enforce("languages.per_language.banned_commands", EnforcementLevel::HARD,
+                    formatError(EnforcementLevel::HARD,
+                        fmt::format("Banned command in {} block: \"{}\"", language, cmd),
+                        line > 0 ? fmt::format("line {}", line) : "",
+                        fmt::format("languages.per_language.{}.banned_commands", language),
+                        "This command is prohibited by governance policy", "", ""));
+            }
+        } catch (const std::regex_error& re) {
+            fprintf(stderr, "[governance] Warning: regex pattern failed: %s\n", re.what());
+        }
+    }
 
     for (const auto& func : lc.banned_functions) {
         try {

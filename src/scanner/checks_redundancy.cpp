@@ -577,7 +577,7 @@ void ScannerEngine::checkRedundancy(const std::string& filepath,
             if (!found) {
                 addIssue(issues, filepath, i + 1, "unused_imports", CAT,
                          fmt::format("Module '{}' imported but never used", module_name),
-                         trim(lines[i]), "Remove unused import", "advisory");
+                         trim(lines[i]), "Remove unused import", levelOr(CAT, "unused_imports", "advisory"));
             }
         }
     }

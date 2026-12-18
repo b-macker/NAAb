@@ -1358,6 +1358,44 @@ static const NoEffectSetting kNoEffectSettings[] = {
     {"context_drift.thresholds.claim_accuracy_min",
      " S19 charges each reply that misstates a tool's outcome; no accuracy threshold applies."},
 
+    // A321 (2026-12-17, the step-3 rule applied): settings the loader parses
+    // into a field that no check reads -- found by tracing each loader field
+    // to a reader, after the name-based sweeps missed them (the ratchet and
+    // `naab-lang init` mention them, which read as consumers). The two
+    // filesystem flags were warned by their own lambda since A16; they join
+    // the table so there is one copy.
+    {"capabilities.shell.allow_pipes",
+     " \"capabilities.shell.enabled\": false refuses every shell command.", kAskFalse, true},
+    {"capabilities.shell.allow_redirects",
+     " \"capabilities.shell.enabled\": false refuses every shell command.", kAskFalse, true},
+    {"capabilities.network.allow_websockets",
+     " \"capabilities.network.enabled\": false refuses network access.", kAskFalse, true},
+    {"capabilities.network.allow_raw_sockets",
+     " \"capabilities.network.enabled\": false refuses network access.", kAskFalse, true},
+    {"capabilities.filesystem.allow_hidden_files",
+     " Use \"capabilities.filesystem.blocked_paths\" instead.", kAskFalse, true},
+    {"capabilities.filesystem.allow_absolute_paths",
+     " Use \"capabilities.filesystem.blocked_paths\" instead.", kAskFalse, true},
+    {"capabilities.filesystem.allowed_extensions",
+     " \"capabilities.filesystem.allowed_paths\" and \"blocked_paths\" decide which files a program reaches.",
+     kAskNonEmpty, true},
+    {"capabilities.filesystem.max_file_size", "", kAskPositive, true},
+    {"agents.*.rate_limit.requests_per_minute",
+     " \"rate_limit.delay_between_calls_ms\" spaces an agent's calls.", kAskPositive, true},
+    {"context_drift.max_contradictions",
+     " The intent_contradictions signal charges each contradiction to coherence.", kAskPositive, true},
+    {"exposure_tracking.min_capability_utilization", "", kAskPositive, true},
+    // Masked by a field name another struct shares (codegen.max_nesting_depth,
+    // the scanner's own max_files), so the field trace read them as consumed.
+    {"capabilities.filesystem.max_files", "", kAskPositive, true},
+    // languages.require_explicit: merged under extends, read by no check (a
+    // namesake, polyglot.variable_binding.require_explicit, is); what "true"
+    // asks for was never defined.
+    {"languages.require_explicit",
+     " \"languages.allowed\" lists the languages a block may use.", kAskTrue, true},
+    {"code_quality.max_complexity.max_nesting_depth",
+     " The scanner's deep_nesting check reports nesting (naab-lang --scan).", kAskPositive, true},
+
     // --- never parsed (A175(b)) ---------------------------------------------
     {"audit.log_events.checks_warned",
      " The audit trail records no check results; the telemetry file records each one.", kAskTrue, false},
@@ -2125,25 +2163,10 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
             if (fs.contains("allow_hidden_files") && fs["allow_hidden_files"].is_boolean()) fc.allow_hidden_files = fs["allow_hidden_files"].get<bool>();
             if (fs.contains("allow_absolute_paths") && fs["allow_absolute_paths"].is_boolean()) fc.allow_absolute_paths = fs["allow_absolute_paths"].get<bool>();
 
-            // A16. These two are parsed AND ratcheted (governance_config.cpp:3542)
-            // and emitted by `naab governance init`, but no check reads either --
-            // the ratchet is what makes the silence worse, because guarding a key
-            // against loosening implies it does something.
-            //
-            // Warned only on the RESTRICTIVE value. Both default true and the
-            // template ships them true, so warning on "true" would fire on every
-            // generated config and teach operators to ignore the channel. A
-            // warning that cries wolf on the default is worse than none.
-            auto warnInertFsFlag = [&fs](const char* key) {
-                if (fs.contains(key) && fs[key].is_boolean() && !fs[key].get<bool>()) {
-                    fprintf(stderr,
-                            "[governance] Warning: \"capabilities.filesystem.%s\": false is parsed "
-                            "but not enforced — no check reads it. Use "
-                            "\"capabilities.filesystem.blocked_paths\" instead.\n", key);
-                }
-            };
-            warnInertFsFlag("allow_hidden_files");
-            warnInertFsFlag("allow_absolute_paths");
+            // A16. These two are parsed AND ratcheted and read by no check.
+            // The warning, on the RESTRICTIVE value only (both default true),
+            // is in kNoEffectSettings since A321, beside their shell and
+            // network siblings, so there is one copy of it.
 
             // blocked_extensions is DECLARED in governance.h and emitted by
             // `naab governance init`, and is not parsed here at all -- so unlike

@@ -463,8 +463,6 @@ std::string naab::cli::generateGovernJson(const GovernanceInitConfig& config) {
         net["enabled"] = net_enabled;
         net["blocked_hosts"] = json::array({"169.254.169.254", "metadata.google.internal"});
         net["https_only"] = false;
-        net["allow_websockets"] = net_enabled;
-        net["allow_raw_sockets"] = false;
         root["capabilities"]["network"] = net;
     }
     // filesystem
@@ -475,8 +473,6 @@ std::string naab::cli::generateGovernJson(const GovernanceInitConfig& config) {
         else fs["mode"] = "write";
         fs["blocked_paths"] = json::array({"/etc/shadow", "/etc/passwd"});
         fs["allow_symlinks"] = true;
-        fs["allow_hidden_files"] = true;
-        fs["allow_absolute_paths"] = true;
         root["capabilities"]["filesystem"] = fs;
     }
     // shell
@@ -484,8 +480,6 @@ std::string naab::cli::generateGovernJson(const GovernanceInitConfig& config) {
         json sh;
         sh["enabled"] = (cap != CapabilityLevel::MINIMAL);
         sh["blocked_commands"] = json::array({"sudo", "su", "chmod +s"});
-        sh["allow_pipes"] = true;
-        sh["allow_redirects"] = true;
         root["capabilities"]["shell"] = sh;
     }
     // env_vars
@@ -762,8 +756,7 @@ std::string naab::cli::generateGovernJson(const GovernanceInitConfig& config) {
     {
         root["code_quality"]["no_placeholders"] = {
             {"enabled", isEnabled(s, 1)},
-            {"level", fixedLevel(s, "off", "soft", "hard", "hard")},
-            {"markers", json::array({"TODO", "FIXME", "STUB", "PLACEHOLDER", "HACK", "XXX", "TEMP"})}
+            {"level", fixedLevel(s, "off", "soft", "hard", "hard")}
         };
     }
     // no_hardcoded_results
@@ -874,8 +867,7 @@ std::string naab::cli::generateGovernJson(const GovernanceInitConfig& config) {
         root["code_quality"]["max_complexity"] = {
             {"enabled", strict_plus},
             {"level", fixedLevel(s, "off", "off", "advisory", "soft")},
-            {"max_lines_per_block", 100},
-            {"max_nesting_depth", 5}
+            {"max_lines_per_block", 100}
         };
     }
     // no_oversimplification
@@ -886,27 +878,14 @@ std::string naab::cli::generateGovernJson(const GovernanceInitConfig& config) {
         else os_level = fixedLevel(s, "advisory", "hard", "hard", "hard");
         root["code_quality"]["no_oversimplification"] = {
             {"enabled", true},
-            {"level", os_level},
-            {"check_empty_bodies", true},
-            {"check_trivial_returns", true},
-            {"check_identity_functions", true},
-            {"check_not_implemented", true},
-            {"check_comment_only_bodies", true},
-            {"check_fabricated_results", true},
-            {"min_function_lines", 2}
+            {"level", os_level}
         };
     }
     // no_incomplete_logic
     {
         root["code_quality"]["no_incomplete_logic"] = {
             {"enabled", true},
-            {"level", fixedLevel(s, "advisory", "hard", "hard", "hard")},
-            {"check_empty_catch", true},
-            {"check_swallowed_exceptions", true},
-            {"check_generic_errors", strict_plus},
-            {"check_vague_error_messages", strict_plus},
-            {"check_single_iteration_loops", true},
-            {"check_missing_validation", strict_plus}
+            {"level", fixedLevel(s, "advisory", "hard", "hard", "hard")}
         };
     }
     // no_hallucinated_apis
@@ -1182,8 +1161,7 @@ std::string naab::cli::generateGovernJson(const GovernanceInitConfig& config) {
         po["calibration"] = {
             {"enabled", true},
             {"calibration_path", "~/.naab/calibration.json"},
-            {"max_age_days", 30},
-            {"iterations", 3}
+            {"max_age_days", 30}
         };
         po["confidence"] = {
             {"min_display_level", "estimated"},

@@ -395,27 +395,12 @@ Error: Governance error: Oversimplified code: "def process_data(data):
 ```json
 "no_oversimplification": {
   "level": "soft",
-  "check_empty_bodies": true,
-  "check_trivial_returns": true,
-  "check_identity_functions": true,
-  "check_not_implemented": true,
-  "check_comment_only_bodies": true,
-  "check_fabricated_results": true,
   "case_sensitive": false,
-  "min_function_lines": 2,
   "custom_patterns": []
 }
 ```
 
-Each sub-check can be toggled independently. For example, if you want to allow `NotImplementedError` in development but block empty bodies:
-
-```json
-"no_oversimplification": {
-  "level": "hard",
-  "check_not_implemented": false,
-  "check_empty_bodies": true
-}
-```
+Every sub-check runs whenever the check is on. The `check_empty_bodies`, `check_not_implemented` and other `check_*` switches that earlier templates wrote, and `min_function_lines`, are read by nothing (A321): setting a switch to `false` does not turn its sub-check off. To allow a pattern, lower the check's level.
 
 ### 21.5.2 `no_incomplete_logic`
 
@@ -467,18 +452,12 @@ Error: Governance error: Incomplete logic: "except:
 ```json
 "no_incomplete_logic": {
   "level": "soft",
-  "check_empty_catch": true,
-  "check_swallowed_exceptions": true,
-  "check_generic_errors": true,
-  "check_vague_error_messages": true,
-  "check_single_iteration_loops": true,
-  "check_bare_raise": true,
-  "check_always_true_false": true,
-  "check_missing_validation": true,
   "case_sensitive": false,
   "custom_patterns": []
 }
 ```
+
+As for `no_oversimplification`, every sub-check runs whenever the check is on; the `check_*` switches are read by nothing (A321).
 
 ### 21.5.3 `no_hallucinated_apis`
 
@@ -1241,7 +1220,6 @@ CDD monitors LLM agent conversations for coherence drift — detecting when an a
     "enabled": true,
     "level": "advisory",
     "coherence_threshold": 0.5,
-    "max_contradictions": 3,
     "check_interval_turns": 5,
     "fingerprint_window": 10,
     "signals": {

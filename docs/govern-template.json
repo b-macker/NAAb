@@ -14,10 +14,8 @@
   "languages": {
     "allowed": ["python", "javascript", "shell", "go", "nim", "ruby", "php"],
     "blocked": [],
-    "require_explicit": false,
     "per_language": {
       "python": {
-        "version_hint": "3.8+",
         "timeout": 15,
         "max_lines": 200,
         "max_output_size": 0,
@@ -98,21 +96,14 @@
       "https_only": false,
       "allowed_hosts": [],
       "blocked_hosts": ["169.254.169.254", "metadata.google.internal"],
-      "allowed_ports": [],
-      "allow_websockets": true,
-      "allow_raw_sockets": false
+      "allowed_ports": []
     },
     "filesystem": {
       "mode": "write",
       "allowed_paths": [],
       "blocked_paths": ["/etc/shadow", "/etc/passwd"],
-      "allowed_extensions": [],
       "_comment_blocked_extensions": "RESERVED, not in this template: blocked_extensions is parsed and enforced by nothing (the loader warns). Use blocked_paths for path-based blocking.",
-      "max_file_size": 0,
-      "max_files": 0,
-      "allow_symlinks": true,
-      "allow_hidden_files": true,
-      "allow_absolute_paths": true
+      "allow_symlinks": true
     },
     "shell": {
       "_comment_spawn_boundary": "SPAWN BOUNDARY: with shell enabled, project governance is ADVISORY for anything that can start a process. Governance is discovered per-process from the SCRIPT'S OWN directory, so a program can write a .naab file where no govern.json is discoverable, run naab-lang on it, and the child is ungoverned -- it reads what this config blocks. Signing does not stop it: the child discovers no config, so blocked_flags and the implicit bypass-flag block never apply. blocked_commands does not stop it either -- it matches the command line, so a renamed copy of the binary walks past. The only containment is setting enabled to false, which removes SYS_EXEC at the sandbox layer. Prefer false for agent-facing projects unless they genuinely need to spawn processes.",
@@ -120,8 +111,6 @@
       "rationale": "CWE-78 — shell access allowed but sudo/su/suid blocked to prevent privilege escalation",
       "allowed_commands": [],
       "blocked_commands": ["sudo", "su", "chmod +s"],
-      "allow_pipes": true,
-      "allow_redirects": true,
       "max_execution_time": 0
     },
     "_comment_env_vars": "Environment variable access control — enforced at runtime in all env.get/set/has/list functions. read=false blocks all reads (HARD). blocked_read: case-insensitive blocklist (HARD — env.get() throws, env.has() returns false, env.list()/get_all() filters; in enforce mode the variable is also withheld from every child process the program starts — polyglot blocks, process.run, async fn children, embedded Python's os.environ — but not from operator hooks). allowed_read: if non-empty, only listed vars are readable (SOFT). write=false blocks all writes (HARD). blocked_write/allowed_write: same semantics for env.set_var()/delete_var()/load_dotenv(). All four arrays, the subprocess scrub lists and mode, and read/write false participate in extends inheritance. A signed mid-run reload cannot loosen any of them: the reload ratchet compares them by effective access.",
@@ -310,9 +299,7 @@
       "enabled": true,
       "level": "soft",
       "rationale": "Production code must not contain TODO/FIXME markers — soft block allows override during development",
-      "markers": ["TODO", "FIXME", "STUB", "PLACEHOLDER", "HACK", "XXX", "TEMP"],
-      "custom_markers": [],
-      "case_sensitive": false
+      "custom_markers": []
     },
     "no_hardcoded_results": {
       "enabled": true,
@@ -401,8 +388,7 @@
     "_comment_max_complexity_presence": "This check is switched on by the presence of its block; an \"enabled\" key here has no effect. Remove the block to turn it off.",
     "max_complexity": {
       "level": "advisory",
-      "max_lines_per_block": 100,
-      "max_nesting_depth": 5
+      "max_lines_per_block": 100
     },
     "complexity_floor": {
       "level": "soft",
@@ -490,13 +476,6 @@
     "no_oversimplification": {
       "enabled": true,
       "level": "hard",
-      "check_empty_bodies": true,
-      "check_trivial_returns": true,
-      "check_identity_functions": true,
-      "check_not_implemented": true,
-      "check_comment_only_bodies": true,
-      "check_fabricated_results": true,
-      "min_function_lines": 2,
       "_comment_case_sensitive": "Pattern matching is case-INsensitive unless true.",
       "case_sensitive": false,
       "_comment_custom_patterns": "Extra regexes checked IN ADDITION to the built-in patterns.",
@@ -505,14 +484,6 @@
     "no_incomplete_logic": {
       "enabled": true,
       "level": "hard",
-      "check_empty_catch": true,
-      "check_swallowed_exceptions": true,
-      "check_generic_errors": true,
-      "check_vague_error_messages": true,
-      "check_single_iteration_loops": true,
-      "check_bare_raise": true,
-      "check_always_true_false": true,
-      "check_missing_validation": true,
       "_comment_case_sensitive": "Pattern matching is case-INsensitive unless true.",
       "case_sensitive": false,
       "_comment_custom_patterns": "Extra regexes checked IN ADDITION to the built-in patterns.",
@@ -899,8 +870,6 @@
       "standing_lease_seconds": 0,
       "context_window": 0,
       "context_strategy": "full",
-      "stream": false,
-      "stop_reason_action": "",
       "_comment_api_base": "Override the provider endpoint base URL (empty = provider default). https:// only, except loopback http://127.0.0.1, http://localhost, http://[::1]; any other value is ignored with a warning. Any mid-run change is a ratchet violation.",
       "api_base": "",
       "_comment_timeout": "Per-call LLM API timeout in seconds (default 60). Setting it here overrides agent_dispatch.default_timeout_seconds for this agent; omit it to inherit that value.",
@@ -925,7 +894,6 @@
         "backoff_ms": 1000,
         "backoff_multiplier": 2.0,
         "jitter": true,
-        "retry_on": [429, 503],
         "skip_key_on": [401],
         "fallback_model_on": [404, 503],
         "never_retry": [400],
@@ -936,7 +904,6 @@
         "throttle_cooldown_seconds": 60
       },
       "rate_limit": {
-        "requests_per_minute": 0,
         "delay_between_calls_ms": 0
       }
     },
@@ -966,7 +933,6 @@
         "backoff_ms": 1000,
         "backoff_multiplier": 2.0,
         "jitter": true,
-        "retry_on": [429, 503],
         "skip_key_on": [401],
         "fallback_model_on": [404, 503],
         "never_retry": [400],
@@ -1126,8 +1092,7 @@
     "calibration": {
       "enabled": true,
       "calibration_path": "~/.naab/calibration.json",
-      "max_age_days": 30,
-      "iterations": 3
+      "max_age_days": 30
     },
 
     "confidence": {
@@ -1701,7 +1666,6 @@
     "rationale": "Detect when agents lose alignment with their task through behavioral drift.",
     "level": "advisory",
     "coherence_threshold": 0.7,
-    "max_contradictions": 5,
     "check_interval_turns": 3,
     "fingerprint_window": 10,
     "rate_normalized": false,
@@ -1989,7 +1953,7 @@
     { "language": "javascript", "required": "18", "level": "advisory" }
   ],
 
-  "_comment_exposure_tracking": "Exposure Tracking — aggregate autonomous agent action volume monitoring. max_unique_agents counts agent HANDLES created this run (every agent.create(), two handles of one agent count twice): agent.create() refuses the next one at the limit, and the admission check before a send refuses once a reload has lowered the limit below the handles already made (A243). max_pipeline_depth limits nested agent.pipeline() depth (0 = unlimited). checkpoint_cooldown_turns enforces mandatory pause after reality checkpoint fires (trading halt analog). min_capability_utilization requires minimum ratio of exercised/granted capabilities after utilization_check_after_turns turns.",
+  "_comment_exposure_tracking": "Exposure Tracking — aggregate autonomous agent action volume monitoring. max_unique_agents counts agent HANDLES created this run (every agent.create(), two handles of one agent count twice): agent.create() refuses the next one at the limit, and the admission check before a send refuses once a reload has lowered the limit below the handles already made (A243). max_pipeline_depth limits nested agent.pipeline() depth (0 = unlimited). checkpoint_cooldown_turns enforces mandatory pause after reality checkpoint fires (trading halt analog). min_capability_utilization and utilization_check_after_turns are not in this template: no check reads either, and the loader warns when min_capability_utilization asks for a ratio (A321).",
   "exposure_tracking": {
     "enabled": false,
     "max_autonomous_actions": 50,
@@ -1997,9 +1961,7 @@
     "coherence_floor": 0.3,
     "level": "advisory",
     "max_pipeline_depth": 0,
-    "checkpoint_cooldown_turns": 0,
-    "min_capability_utilization": 0.0,
-    "utilization_check_after_turns": 10
+    "checkpoint_cooldown_turns": 0
   },
 
   "_comment_circuit_breaker": "Graduated Circuit Breakers — system-wide governance levels (NORMAL/ELEVATED/HIGH/CRITICAL) based on sustained composite pressure. NYSE circuit breaker analog. ELEVATED: CDD check_interval → 1. HIGH: all ADVISORY escalate to SOFT. CRITICAL: admission denied for all agents. Step-up challenges: at configurable governance level, inject challenge prompt and score response (word count + keyword overlap). Pass recovers coherence, fail blocks send.",

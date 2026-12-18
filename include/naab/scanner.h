@@ -24,6 +24,7 @@ struct Issue {
 struct CheckConfig {
     bool enabled = true;
     std::string level = "soft";
+    bool level_set = false;   // the config wrote a "level" for this check
     // Options stored as key-value pairs for simple access
     std::unordered_map<std::string, double> num_options;
     std::unordered_map<std::string, std::string> str_options;
@@ -100,6 +101,10 @@ public:
     // Config helpers (public for check modules)
     bool isEnabled(const std::string& category, const std::string& check_id) const;
     std::string getLevel(const std::string& category, const std::string& check_id) const;
+    // The configured level when the config wrote one for this check, else
+    // `fallback` (A322: nine findings ignored a configured level).
+    std::string levelOr(const std::string& category, const std::string& check_id,
+                        const std::string& fallback) const;
     std::string levelToSeverity(const std::string& level) const;
     double getNumOption(const std::string& category, const std::string& check_id,
                         const std::string& key, double default_val) const;

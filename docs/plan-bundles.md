@@ -4,7 +4,7 @@ The project owner's ordered plan for governance work. It was recorded on 2026-10
 
 A **bundle** is one branch, one pull request and one validated push. **Confirm a bundle's scope with the owner before starting it.** A finding made along the way is recorded in `docs/open-investigations.md` in the same pull request, and is added to a bundle only by the owner's decision.
 
-## Status (2026-12-16)
+## Status (2026-12-17)
 
 | Bundle | State | Where |
 |---|---|---|
@@ -31,7 +31,7 @@ A **bundle** is one branch, one pull request and one validated push. **Confirm a
 
 Outside the bundles: A92 (the cycle collector cleared lists another engine was using) was fixed in #350 (`96a129b1`). A145 and A146 (node 24: the child memory budget, TypeScript's flags, and the runtime-pin message) were fixed in #366 (`97dab417`). The bundle plan itself was recorded in #351 (`86fc33c9`). Release 2.0.2 (CHANGELOG `[2.0.2]`) carries everything merged from #350 to #387; like 2.0.1, its tag is put on the merged release commit.
 
-After the bundles, one PR per theme by the owner's decision of 2026-12-11 ("big PRs, one per theme"; each record's decision quoted in `docs/open-investigations.md`): Bundle 22 PR 4 #423 (`aab92329`); the re-measure of every open record #424 (`e7603a44`); security and evidence #425 (`28d6f549`); language and engine #426 (`aa7330b4`); the A288 follow-up and A292 #427 (`111405b9`); engine, tree-walker and docs #428 (`ae262173`); approvals and refusal records, tests and CI #429 (`8baccf64`); what written requirements become, A301-A309 #430 (`8a7cc30e`); declared types on the VM and code-shaped bans, A300 and A307-A313 #431 (`8221714e`); extends keeps the parent's policy and who a written line governs, A314-A317 #432 (`be2a5a01`). Then the requirement reader (A318-A320; scope confirmed by the owner 2026-12-16, with the misread-ban fixes): this PR.
+After the bundles, one PR per theme by the owner's decision of 2026-12-11 ("big PRs, one per theme"; each record's decision quoted in `docs/open-investigations.md`): Bundle 22 PR 4 #423 (`aab92329`); the re-measure of every open record #424 (`e7603a44`); security and evidence #425 (`28d6f549`); language and engine #426 (`aa7330b4`); the A288 follow-up and A292 #427 (`111405b9`); engine, tree-walker and docs #428 (`ae262173`); approvals and refusal records, tests and CI #429 (`8baccf64`); what written requirements become, A301-A309 #430 (`8a7cc30e`); declared types on the VM and code-shaped bans, A300 and A307-A313 #431 (`8221714e`); extends keeps the parent's policy and who a written line governs, A314-A317 #432 (`be2a5a01`). Then the requirement reader (A318-A320; scope confirmed by the owner 2026-12-16, with the misread-ban fixes): #433 (`1c019a28`). Then untested protections (A167 re-measured, A321, A322; chosen by the owner 2026-12-17, decisions under the delegation of 2026-12-11): this PR.
 
 Bundle 8 is two PRs, by the owner's decision of 2026-10-31: PR 1 holds parts 1 and 2 (the `naab-gov ratchet` seam, the property harness, the same property for the overlays, and the CI job); PR 2 classifies the unclassified ratchet keys. The harness measures `extends` without asserting it, because a child can loosen its parent under both merge strategies today: A98 is the owner's decision. Progress and findings are under Bundle 8 below.
 

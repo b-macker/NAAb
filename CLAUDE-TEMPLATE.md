@@ -1280,14 +1280,12 @@ Key CDD options:
     "max_unique_agents": 5,
     "coherence_floor": 0.3,
     "max_pipeline_depth": 0,
-    "checkpoint_cooldown_turns": 0,
-    "min_capability_utilization": 0.0,
-    "utilization_check_after_turns": 10
+    "checkpoint_cooldown_turns": 0
 }
 ```
 - **max_pipeline_depth**: limit nested `agent.pipeline()` depth (0 = unlimited)
 - **checkpoint_cooldown_turns**: mandatory pause after reality checkpoint fires (trading halt analog)
-- **min_capability_utilization**: minimum `|exercised|/|granted|` ratio after configured turns
+- `min_capability_utilization` and `utilization_check_after_turns` are read by no check (A321); the loader warns when a config asks for a ratio
 
 ### Taint Tracking Extensions
 ```json
