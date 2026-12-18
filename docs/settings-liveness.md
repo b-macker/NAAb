@@ -106,6 +106,34 @@ removal the suite passes on that build, 40 of 40). The new suites' own
 removal tables (`test_traced_settings.sh`, `test_scanner_settings.sh`) are in
 their headers.
 
+### The next shortlist: survivors that refuse an action (screened)
+
+Of the master sweep's 241 survivors, the scanner (53) is decided by A322: its
+reader is pinned, and its findings stay display-only in a run (the owner's
+decision of 2026-12-18). A name filter (`max_`, `min_`, `limit`, `block`,
+`level`, `threshold`, `allowed`, `require`, `_floor`; screened) over the rest
+picks 69 (the `polyglot_optimization` section left out as tuning). Read by hand, they sort by the test shape each needs; the counts below are checked by a script over the results file. This PR adds
+no tests for them; the groups are for the next one.
+
+| Group | Settings | Why the sweep cannot see them | Test shape |
+|---|---|---|---|
+| **Switches on by default** (5) | `restrictions.privilege_escalation.block_sudo` / `block_su`, `restrictions.resource_abuse.block_fork_bomb`, `restrictions.information_disclosure.block_env_dump` / `block_system_info_leak` | each defaults to `true` (`governance.h`), so removing `"true"` changes nothing | UL-09's: set `false`, its own pattern runs, and another switch's pattern is still refused |
+| **Levels** (17) | `level` of `restrictions.code_injection` / `imports` / `privilege_escalation` / `resource_abuse` / `shell_injection`; of `code_quality.no_apologetic_language` / `no_dead_code` / `no_debug_artifacts` / `no_path_traversal` / `no_simulation_markers` / `no_sql_injection` / `no_temporary_code` / `no_unsafe_deserialization` / `drift_detection`; `code_quality.intent_validation.missing_level`; `context_drift.level`; `taint_tracking.cross_block_level` | a test that sets the default level, or asserts only that something refused, cannot tell | UL-07's: `hard` is not passed by `--governance-override`, the default is (each default to be read first) |
+| **Simple limits** (3) | `agents.<name>.network_allowed`, `contracts.functions.<fn>.min_arity`, `languages.per_language.shell.max_lines` | no suite sets the restrictive value and asserts the refusal | UL-15 / UL-05's: set against unset, control first |
+| **Limits needing a fixture** (4) | `exposure_tracking.max_pipeline_depth`, `codegen.max_nesting_depth`, `temporal_coupling.max_correlation` / `min_events` | nested pipelines, codegen inside codegen, a correlated event series | as above, once the fixture exists |
+| **Detection thresholds** (15) | `code_quality.drift_detection.max_*` (10) and `min_param_utilization`, `code_quality.complexity_floor.min_lines_for_check` / `check_naab`, `code_quality.intent_validation.min_function_lines` / `required` | drift needs a saved baseline; the others decide what is checked | a program on each side of the threshold |
+| **Scoring and agent-review zones** (5) | `scorers.security_review.red_threshold` / `yellow_threshold` / `threshold_mode`, `scoring.yellow_threshold`, `api.rate_limit` | agent review needs the stub; the REST limit needs a server | `agent_stub.py` routes; one REST arm (429) |
+| **Drift and challenge thresholds** (12) | `context_drift.thresholds.*` (7), `circuit_breaker.step_up_*` (4), `circuit_breaker.coherence_correction_threshold` | they move a score, which refuses only through a challenge or the admissibility gate | stub runs that reach the gate; lower priority |
+| **Not refusals** (4) | `agent_dispatch.max_concurrent`, `output.max_advisories`, `runtime.gc_threshold`, `limits.code.max_nesting_depth` (decided: a knob, A321) | they schedule, display or tune | none |
+| **Done in this PR** (4) | `languages.per_language.python.max_output_size`, `exposure_tracking.coherence_floor` (UL-14, UL-17); `languages.require_explicit`, `exposure_tracking.min_capability_utilization` warned (A321) | | |
+
+The groups are one reading of the names and the defaults (traced only for
+the five switches, whose defaults are in `governance.h`). A setting may need
+a different shape once its check is read. The other 119 survivors did not
+match the filter (most in `context_drift`, 36, and `code_quality`, 30, then
+`agents`, `governance_health`, `project_context` and `hooks`), and a refusal
+among them is not ruled out.
+
 ### Settings no check read (A321)
 
 The name-based sweeps (`test_inert_key_sweep.sh`, step 3) count any mention of
