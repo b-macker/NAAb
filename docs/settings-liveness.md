@@ -19,7 +19,73 @@ carry no hook because neither reads govern.json itself (observed: the removal
 variable's name is not in either binary).
 
 <!-- sweep-results:start -->
-SWEEP_RESULTS
+Every count below is **observed** on master `1c019a28`, classified against
+master's template (`docs/settings-liveness/results-2026-12-17.json`). The map
+ran all 520 units `run-all-tests.sh` lists. Two were left out as unstable
+(`test_telemetry_forward.sh`, `test_timeout_reach.sh`), and
+`test_ratchet_property.sh` failed in the copy and loaded no setting. 425 units
+load a template setting and were probed. The probe made 1,925 runs in two
+slices: the first was stopped by the 2-hour limit at 420 of 425 units, and
+the second resumed from the checkpoint.
+
+| | 2026-11-13 (`084ea160` + #378) | 2026-12-17 (`1c019a28`) |
+|---|---|---|
+| template settings (documentation leaves apart) | 1,535 | 1,298 |
+| live | 318 | **404** |
+| survives | 268 | 241 |
+| broad-only | 948 | 653 |
+| unmeasurable | 1 | 0 |
+
+Of the 1,304 settings in both runs:
+
+- **None that was live is live no longer.** 77 became live: 50 from
+  broad-only, 27 from survives. The suites that noticed most of them are
+  `test_untested_limits.sh` (11), `test_wired_settings.sh` (9),
+  `test_custom_patterns_add.sh` (8) and `tests/project_context/edge_case_tests.sh`
+  (7, registered since).
+- 29 moved from broad-only to survives (a smaller suite now loads them), one
+  the other way, and the one unmeasurable setting now survives.
+- 249 settings left the template between the runs (218 broad-only,
+  29 survives). One was live: `requirements.naming_conventions.enabled`,
+  noticed only by `test_nested_unknown_keys.sh`'s warning text, and removed
+  by step 3 (#385).
+- 11 settings are new, 10 of them live.
+
+The scanner's 310 settings are still not live in this sweep (53 survive,
+257 broad-only): it measured master, before `test_scanner_settings.sh`.
+
+**What this PR changes, measured by removal, not by a sweep.** The sweep ran
+on master. This PR's tests were checked by removing each setting they pin on
+a test build of this change (the kill tables in each suite's header). Ten
+settings the master sweep reads as not live now fail an arm when removed:
+
+- `custom_markers`, `function_prefixes` and `banned_commands` (TS-01/02,
+  TS-04, TS-06);
+- four scanner settings (SS-01..SS-04);
+- `python.max_output_size`, `return_type`, `coherence_floor` (UL-14, UL-16,
+  UL-17).
+
+`agents.*.allowed_paths` (UL-15) was already live on master, through
+`test_a64_untested_paths.sh`.
+
+37 of master's settings leave the template here: 30 broad-only, 5 survive,
+and 2 live. The two live ones are `capabilities.filesystem.allow_hidden_files`
+and `allow_absolute_paths`. They are noticed only by
+`test_inert_capability_keys.sh`, which asserts that their "enforces nothing"
+warning fires (A16), so removing the key removes the warning. They are
+among the 14 this PR warns about.
+
+- **Tier**: the statuses are screened, as in every run. "Survives" says no
+  suite noticed a removal, not that the setting does nothing. "Live" says a
+  suite noticed, not that it checks the setting's meaning (the two A16 flags
+  above are live through their own inert warning).
+- **Direction of error**: unchanged; the tool errs toward "no test notices".
+  Helpers without the hook (`libnaab.a`, `naab-lsp`, `naab-verify-audit`)
+  and the three units out of the map read as survivors.
+- **Re-tracings**: one sweep, one report re-run against master's template
+  (the report reads the template from the working tree, which held this PR's
+  removals at first). The re-run changed the counts by exactly those 37
+  settings.
 <!-- sweep-results:end -->
 
 ### Four more refusals pinned (step 2, continued)
