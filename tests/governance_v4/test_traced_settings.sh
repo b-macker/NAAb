@@ -23,7 +23,8 @@
 #          gen_bogus_rows() is refused; TS-04c CONTROL: without the setting it
 #          runs (UNMEASURABLE where the platform cannot run the block).
 #   TS-05  neither template copy nor any init preset writes a key the trace
-#          moved out (the WARNED keys are NE-04's).
+#          moved out (the WARNED keys are NE-04's). Each file must show a key
+#          it holds ("mode"), or the probe cannot judge and the arm fails.
 #   TS-06  languages.per_language.shell.banned_commands (init writes "rm -rf /",
 #          "mkfs", "dd if=/dev/zero" for every project; no check read it): a
 #          shell block running a banned command is refused before it runs;
@@ -37,6 +38,10 @@
 #   K3 custom markers replace the built-in table                     -> TS-03
 #   K4 checkMockData() reads variable_prefixes only (master)         -> TS-04
 #   K5 checkBannedFunctions() reads banned_functions only (master)   -> TS-06
+#   H1 (harness) the TS-05 probe cannot read its files              -> TS-05 (its control)
+#   H2 a moved-out key written back into govern-template.json        -> TS-05
+#   (H1, H2 observed 2026-12-18 on a copy of this suite; the first version of
+#   TS-05 passed H1: a probe that read nothing found nothing.)
 # The setting removed as the config loads, on a test build of this change
 # (NAAB=<build>/naab-lang NAAB_DROP_SETTING=<setting>), observed 2026-12-18;
 # with no removal the suite passes there (11 of 11):
@@ -151,20 +156,17 @@ else
 fi
 
 # --- TS-05: moved-out keys are written nowhere ---------------------------
-MOVED="$(python3 -I - "$REPO/tests/governance_v4/template_coverage_baseline.txt" <<'PY'
-import sys
-lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
-on = False
-for l in lines:
-    if l.startswith("# --- "): on = l.startswith("# --- MOVED OUT")
-    elif on and l.strip() and not l.startswith("#"): print(l.strip())
-PY
-)"
-A321="$(grep -A60 '^# A321 (2026-12-17, the step-3 rule applied): parsed into a field no check$' "$REPO/tests/governance_v4/template_coverage_baseline.txt" | sed -n '2,200p' | grep -v '^#' | sed '/^$/q' | grep .)"
+# One probe for every file: it writes HAS_CONTROL when the file holds
+# "mode" (every template copy and every init preset writes it) and one line
+# per moved-out key present. A probe that cannot read a file writes neither,
+# and nothing found would read as a pass, so each file must show its control.
+# Answers are written as bytes (no CRLF from print() on Windows).
+A321="$(tr -d '\r' < "$REPO/tests/governance_v4/template_coverage_baseline.txt" | grep -A60 '^# A321 (2026-12-17, the step-3 rule applied): parsed into a field no check$' | sed -n '2,200p' | grep -v '^#' | sed '/^$/q' | grep .)"
 n=$(grep -c . <<<"$A321")
-present="$(python3 -I - "$REPO/govern-template.json" "$REPO/docs/govern-template.json" <<PY
+probe() {  # LABEL FILE -> HAS_CONTROL and "LABEL: key" lines
+    python3 -I - "$1" "$2" "$A321" <<'PY'
 import json, sys
-keys = """$A321""".split()
+label, path, keys = sys.argv[1], sys.argv[2], sys.argv[3].split()
 def has(o, parts):
     if not parts: return True
     if not isinstance(o, dict): return False
@@ -172,40 +174,38 @@ def has(o, parts):
     if p.startswith("<"):
         return any(has(v, parts[1:]) for k, v in o.items() if not k.startswith("_"))
     return p in o and has(o[p], parts[1:])
-for f in sys.argv[1:]:
-    t = json.load(open(f, encoding="utf-8"))
-    for k in keys:
-        if has(t, k.split(".")): print(f.split("/")[-2] + "/" + f.split("/")[-1] + ": " + k)
+t = json.load(open(path, "rb"))
+out = []
+if "mode" in t: out.append("HAS_CONTROL")
+out += [label + ": " + k for k in keys if has(t, k.split("."))]
+sys.stdout.buffer.write(("\n".join(out) + "\n").encode("ascii", "replace"))
 PY
-)"
+}
+present=""; probed=0; controls=0
+check_file() {  # LABEL FILE
+    local r; r="$(probe "$1" "$2")"
+    probed=$((probed+1))
+    grep -qx HAS_CONTROL <<<"$r" && controls=$((controls+1))
+    present="$present$(grep -vx HAS_CONTROL <<<"$r" | grep .)"
+}
+check_file govern-template.json "$REPO/govern-template.json"
+check_file docs/govern-template.json "$REPO/docs/govern-template.json"
 inits=""
 for preset in relaxed standard strict paranoid; do
     d="$W/init_$preset"; mkdir -p "$d"
     ( cd "$d" && "$NAAB" init --governance-preset "$preset" --governance </dev/null >/dev/null 2>&1 )
     [ -f "$d/govern.json" ] || continue
     inits="$inits $preset"
-    present="$present$(python3 -I - "$d/govern.json" <<PY
-import json, sys
-keys = """$A321""".split()
-def has(o, parts):
-    if not parts: return True
-    if not isinstance(o, dict): return False
-    p = parts[0]
-    if p.startswith("<"):
-        return any(has(v, parts[1:]) for k, v in o.items() if not k.startswith("_"))
-    return p in o and has(o[p], parts[1:])
-t = json.load(open(sys.argv[1], encoding="utf-8"))
-for k in keys:
-    if has(t, k.split(".")): print("init $preset: " + k)
-PY
-)"
+    check_file "init $preset" "$d/govern.json"
 done
 if [ "$n" -lt 20 ]; then
     fail TS-05 "the A321 group of the baseline was not read (got $n keys)"
 elif [ -z "$inits" ]; then
     fail TS-05 "no init preset wrote a govern.json -- the probe cannot judge init"
+elif [ "$controls" != "$probed" ]; then
+    fail TS-05 "CONTROL: the probe read $controls of $probed files (each holds \"mode\") -- it cannot judge"
 elif [ -z "$present" ]; then
-    pass TS-05 "none of the $n moved-out keys is in either template copy or in init ($inits )"
+    pass TS-05 "none of the $n moved-out keys is in either template copy or in init ($inits ); the probe read all $probed files"
 else fail TS-05 "a moved-out key is still written" "$(tr '\n' ' ' <<<"$present")"; fi
 
 echo ""
