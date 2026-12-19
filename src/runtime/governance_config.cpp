@@ -5921,23 +5921,10 @@ void walkDeclared(const DeclaredOrderEntry& e, const std::vector<std::string>& s
 
 }  // namespace
 
-// Compares every declared key of the running config's raw JSON with the new
-// file's. Returns false when a reload would loosen one (or change a fixed one),
-// with each named in `violations`.
-static bool checkDeclaredOrderRatchet(const std::string& installed_text,
-                                      const nlohmann::json& new_json,
-                                      std::vector<std::string>& violations,
-                                      std::vector<std::string>& notices) {
-    nlohmann::json old_json;
-    try {
-        if (installed_text.empty()) throw std::runtime_error("empty");
-        old_json = nlohmann::json::parse(installed_text);
-    } catch (...) {
-        violations.push_back(
-            "the running configuration was not recorded, so its declared settings "
-            "cannot be compared (reload refused)");
-        return false;
-    }
+// Every declared key of one pair of raw JSON trees: what a reload from `old_json`
+// to `new_json` would loosen (into v) or tighten (into n).
+static void declaredOrderDiff(const nlohmann::json& old_json, const nlohmann::json& new_json,
+                              std::set<std::string>& v, std::set<std::string>& n) {
     auto split = [](const char* path) {
         std::vector<std::string> segs;
         std::string cur;
@@ -5950,7 +5937,6 @@ static bool checkDeclaredOrderRatchet(const std::string& installed_text,
     std::vector<std::vector<std::string>> present;
     for (const DeclaredOrderEntry* e = kDeclaredOrders; e->path; ++e)
         if (e->order == DeclaredOrder::Present) present.push_back(split(e->path));
-    std::set<std::string> v, n;
     for (const DeclaredOrderEntry* e = kDeclaredOrders; e->path; ++e) {
         const std::vector<std::string> segs = split(e->path);
         // The depths at which this key's walk passes a presence-enabled block.
@@ -5960,10 +5946,79 @@ static bool checkDeclaredOrderRatchet(const std::string& installed_text,
                 blocks.insert(p.size());
         walkDeclared(*e, segs, 0, &old_json, &new_json, "", blocks, v, n);
     }
+}
+
+// One level of an extends chain as the run reads its raw keys: the level's own
+// keys over the levels above it, objects merged key by key and any other value
+// taken from the nearer file.
+static nlohmann::json overlayRawJson(const nlohmann::json& nearer, const nlohmann::json& farther) {
+    if (!nearer.is_object() || !farther.is_object()) return nearer;
+    nlohmann::json out = farther;
+    for (auto it = nearer.begin(); it != nearer.end(); ++it) {
+        if (out.contains(it.key())) out[it.key()] = overlayRawJson(it.value(), out[it.key()]);
+        else out[it.key()] = it.value();
+    }
+    return out;
+}
+
+// views[i] = files[i] over files[i+1] over ... over the root.
+static std::vector<nlohmann::json> chainViews(const std::vector<nlohmann::json>& files) {
+    std::vector<nlohmann::json> views(files.size());
+    for (size_t i = files.size(); i-- > 0;)
+        views[i] = (i + 1 < files.size()) ? overlayRawJson(files[i], views[i + 1]) : files[i];
+    return views;
+}
+
+// Compares every declared key of the running config with the new one, at every
+// level of the extends chain (X12). Returns false when a reload would loosen
+// one (or change a fixed one), with each named in `violations`.
+//
+// The declared orders compare raw JSON, and they compared the child's text
+// alone: 184bc37e wrote them when a reload resolved no `extends` ("both sides
+// are unresolved"), and A135 (795b5885) then resolved the chain for every
+// comparison that reads the merged rules and left this one reading one file. A
+// key the child inherits was in neither text, so a parent loosened in place, or
+// a child pointed at a looser parent, was ACCEPTED (observed on 5b3fc793: a
+// banned shell command ran after the reload, where the same loosening in one
+// file is refused). Two comparisons per level, both needed:
+//   - level 0 is the child over every parent: a child that drops a key it set
+//     and so falls back to a looser parent value is a loosening there, where
+//     comparing the child's file alone reads the declared default;
+//   - level i > 0 is that parent over the levels above it: a parent that drops
+//     an entry while the child sets its own list (without that entry) is lost
+//     from the effective rules, because the floor unions the two lists, while
+//     the child's list hides the parent's in level 0's view; only the
+//     parent's level shows it.
+// At every level the file alone is compared too, as the child's file alone
+// always was: a key the merge does not hand to the child (A315's class, or a
+// child that keeps its own) falls to its declared default when the child
+// drops it, which the merged view would read as the parent's value. So
+// nothing a reload was refused for before is accepted now.
+// A level only one chain has is compared with an empty object, so a parent
+// added or dropped mid-run is judged as every key it sets appearing or
+// disappearing -- fail closed, as the same keys in one file are.
+static bool checkDeclaredOrderRatchet(const std::vector<std::string>& installed_texts,
+                                      const std::vector<nlohmann::json>& new_files,
+                                      std::vector<std::string>& violations,
+                                      std::vector<std::string>& notices) {
+    std::vector<nlohmann::json> old_files;
+    try {
+        if (installed_texts.empty() || installed_texts[0].empty()) throw std::runtime_error("empty");
+        for (const auto& t : installed_texts) old_files.push_back(nlohmann::json::parse(t));
+    } catch (...) {
+        violations.push_back(
+            "the running configuration was not recorded, so its declared settings "
+            "cannot be compared (reload refused)");
+        return false;
+    }
+    const std::vector<nlohmann::json> old_views = chainViews(old_files);
+    const std::vector<nlohmann::json> new_views = chainViews(new_files);
+    const nlohmann::json empty = nlohmann::json::object();
     // A key the hand-written comparisons already reported is not printed twice
-    // (the environment table compares overlaid levels there, A185); the
-    // decision still counts it.
-    auto add_new = [](std::vector<std::string>& into, const std::set<std::string>& from) {
+    // (the environment table compares overlaid levels there, A185), nor a key an
+    // earlier level reported; the decision still counts it.
+    auto add_new = [](std::vector<std::string>& into, const std::set<std::string>& from,
+                      const std::string& suffix) {
         const size_t before = into.size();
         for (const auto& m : from) {
             const size_t c = m.find(':');
@@ -5971,12 +6026,26 @@ static bool checkDeclaredOrderRatchet(const std::string& installed_text,
             if (c != std::string::npos)
                 for (size_t i = 0; i < before && !dup; ++i)
                     dup = into[i].compare(0, c + 1, m, 0, c + 1) == 0;
-            if (!dup) into.push_back(m);
+            if (!dup) into.push_back(m + suffix);
         }
     };
-    add_new(violations, v);
-    add_new(notices, n);
-    return v.empty();
+    bool ok = true;
+    const size_t levels = std::max(old_views.size(), new_views.size());
+    for (size_t i = 0; i < levels; ++i) {
+        std::set<std::string> v, n;
+        declaredOrderDiff(i < old_files.size() ? old_files[i] : empty,
+                          i < new_files.size() ? new_files[i] : empty, v, n);
+        declaredOrderDiff(i < old_views.size() ? old_views[i] : empty,
+                          i < new_views.size() ? new_views[i] : empty, v, n);
+        // A parent level is named by its distance, never its path: a rejected
+        // reload is printed where the program can read it.
+        const std::string suffix = i == 0 ? "" : fmt::format(" (in the extends chain, {} level{} up)",
+                                                              i, i == 1 ? "" : "s");
+        add_new(violations, v, suffix);
+        add_new(notices, n, suffix);
+        if (!v.empty()) ok = false;
+    }
+    return ok;
 }
 
 // ----------------------------------------------------------------------------
@@ -7832,6 +7901,8 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
         return ev;
     }
     ev.config_text = j.dump();
+    ev.chain_texts = {ev.config_text};
+    ev.chain_paths = {path};
 
     // Parse into temporary rules
     loadFromJson(j, ev.rules);
@@ -7880,7 +7951,8 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
             // the ratchet resolves them (resolvePolicyPath).
             const std::string run_dir = govern_json_dir_.empty() ? config_dir : govern_json_dir_;
             const bool hard_block_before = g_governance_hard_block.load();
-            chain_ok = loadWithExtends(resolved, 1, max_depth, visited, ev.rules, run_dir);
+            chain_ok = loadWithExtends(resolved, 1, max_depth, visited, ev.rules, run_dir,
+                                       &ev.chain_texts, &ev.chain_paths);
             g_governance_hard_block = hard_block_before;
         }
         if (!chain_ok) {
@@ -7952,8 +8024,13 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
     }
     // Every key the hand-written comparisons above do not cover is declared in
     // tests/governance_v4/ratchet_classification.txt; the ones with an order (or
-    // fixed) are compared here, on the raw JSON of the two files.
-    if (!checkDeclaredOrderRatchet(installed_config_text_, j, ev.violations, ev.notices)) {
+    // fixed) are compared here, on the raw JSON of every file of the two
+    // extends chains (X12).
+    std::vector<nlohmann::json> new_files;
+    new_files.push_back(j);
+    for (size_t i = 1; i < ev.chain_texts.size(); ++i)
+        new_files.push_back(nlohmann::json::parse(ev.chain_texts[i]));
+    if (!checkDeclaredOrderRatchet(installed_chain_texts_, new_files, ev.violations, ev.notices)) {
         tightening_only = false;
     }
     if (!tightening_only) {
@@ -7969,21 +8046,52 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
     return ev;
 }
 
+// What reloadIfChanged() compares to decide that the config changed: with no
+// `extends`, govern.json's modification time in whole seconds, as it always
+// was; with a chain, a hash over every file's path and time (a parent that
+// cannot be read counts as -1), so an edit to any file of the chain is a change
+// (X12: a parent edited alone was never re-read -- a tightening there never
+// applied mid-run, and a loosening waited for the next edit of the child to be
+// installed with it). False when govern.json itself cannot be read: no reload,
+// as before.
+static bool configChangeStamp(const std::vector<std::string>& chain_paths,
+                              const std::string& loaded_path, int64_t& out) {
+    auto secondsOf = [](const std::string& p, int64_t& secs) {
+        try {
+            auto ftime = std::filesystem::last_write_time(p);
+            secs = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+                ftime.time_since_epoch()).count());
+            return true;
+        } catch (...) {
+            return false;
+        }
+    };
+    int64_t child = 0;
+    if (!secondsOf(loaded_path, child)) return false;
+    if (chain_paths.size() <= 1) { out = child; return true; }
+    uint64_t h = 1469598103934665603ULL;   // FNV-1a over "path\0secs;" for each file
+    auto mix = [&h](const std::string& text) {
+        for (unsigned char c : text) { h ^= c; h *= 1099511628211ULL; }
+    };
+    for (size_t i = 0; i < chain_paths.size(); ++i) {
+        int64_t secs = -1;
+        if (i == 0) secs = child;
+        else if (!secondsOf(chain_paths[i], secs)) secs = -1;
+        mix(chain_paths[i]);
+        mix(std::string(1, '\0') + std::to_string(secs) + ";");
+    }
+    out = static_cast<int64_t>(h);
+    return true;
+}
+
 bool GovernanceEngine::reloadIfChanged() {
     std::lock_guard<std::mutex> reload_lock(reload_mutex_);
 
     if (loaded_path_.empty()) return false;
 
-    // Check mtime
+    // Check mtime -- of every file of the installed extends chain (X12).
     int64_t current_mtime = 0;
-    try {
-        auto ftime = std::filesystem::last_write_time(loaded_path_);
-        auto secs = std::chrono::duration_cast<std::chrono::seconds>(
-            ftime.time_since_epoch());
-        current_mtime = static_cast<int64_t>(secs.count());
-    } catch (...) {
-        return false;
-    }
+    if (!configChangeStamp(installed_chain_paths_, loaded_path_, current_mtime)) return false;
 
     if (current_mtime == loaded_mtime_ns_) return false;
 
@@ -8109,8 +8217,13 @@ bool GovernanceEngine::reloadIfChanged() {
         // C1: Atomic swap via shared_ptr — readers see consistent snapshot
         auto new_rp = std::make_shared<const GovernanceRules>(std::move(new_rules));
         std::atomic_store(&rules_ptr_, new_rp);
-        // The next reload's declared orders are compared with what is now installed.
-        installed_config_text_ = ev.config_text;
+        // The next reload's declared orders are compared with what is now
+        // installed, and its change detection watches the chain now installed:
+        // the stamp is taken again over the new chain, or a child re-pointed at
+        // another parent would read as changed once more on the next call.
+        installed_chain_texts_ = ev.chain_texts;
+        installed_chain_paths_ = ev.chain_paths;
+        configChangeStamp(installed_chain_paths_, loaded_path_, current_mtime);
         applyInstalledJsonDepth(ev.config_text);  // what the evaluation withheld (A106)
         // As at startup: active when the file's own mode is not off, or when an
         // overlay (an environment) raises it to audit or enforce. This read the
@@ -9304,6 +9417,82 @@ const char* taintLevelWord(EnforcementLevel l) {
 
 }  // namespace
 
+// capabilities.functions under `extends` (X15). A98 (2026-11-09) left this map
+// "for the owner"; A98's decided rule (2026-11-06: the floor holds for security
+// settings under both strategies, allowlists intersected) and A315's (the owner,
+// 2026-12-14: fix each section that loosens a parent) cover it. Before this the
+// merge and the floor named neither the map nor its level, so a parent that
+// denied a function an action denied it nothing in a child (observed:
+// file.read refused flat, exit 3; run in a child that set nothing, exit 0).
+//
+// A frame resolves as functionScopeBlocker() resolves it: its own entry, else
+// "default", else unrestricted (nullptr; the top level is the name "main").
+static const FunctionCapability* resolveFunctionScope(
+        const std::unordered_map<std::string, FunctionCapability>& m, const std::string& name) {
+    auto i = m.find(name);
+    if (i != m.end()) return &i->second;
+    i = m.find("default");
+    if (i != m.end()) return &i->second;
+    return nullptr;
+}
+
+// The child's map becomes, for every name either map holds (and "default"), the
+// child's resolved actions intersected with the parent's, so every frame
+// resolves to the intersection: a name in neither map falls to the merged
+// "default", which is the two defaults intersected. A child narrows and never
+// widens. An empty list means no actions (not unrestricted), so an empty
+// intersection is a refusal, not a config error. The level is the stricter by
+// refusal rank; a child whose own level string was unknown (the gate disabled,
+// NONE) takes the parent's.
+static void floorFunctionScopes(const GovernanceRules& base, GovernanceRules& child) {
+    const auto& pm = base.capabilities.functions;
+    auto& cm = child.capabilities.functions;
+    if (pm.empty() && !base.explicitly_set.count("capabilities.functions")) return;
+    if (!pm.empty()) {
+        std::set<std::string> names;
+        for (const auto& [k, v] : pm) names.insert(k);
+        for (const auto& [k, v] : cm) names.insert(k);
+        std::unordered_map<std::string, FunctionCapability> merged;
+        std::vector<std::string> narrowed;
+        for (const auto& n : names) {
+            const FunctionCapability* c = resolveFunctionScope(cm, n);
+            const FunctionCapability* p = resolveFunctionScope(pm, n);
+            if (!c && !p) continue;
+            FunctionCapability out;
+            if (!c) {
+                out = *p;
+            } else if (!p) {
+                out = *c;
+            } else {
+                for (const auto& a : c->allowed_actions) {
+                    const bool granted = std::find(p->allowed_actions.begin(),
+                                                   p->allowed_actions.end(), a) != p->allowed_actions.end();
+                    const bool dup = std::find(out.allowed_actions.begin(),
+                                               out.allowed_actions.end(), a) != out.allowed_actions.end();
+                    if (granted && !dup) out.allowed_actions.push_back(a);
+                    else if (!granted && cm.count(n)) narrowed.push_back(n);
+                }
+            }
+            merged[n] = std::move(out);
+        }
+        cm = std::move(merged);
+        if (!narrowed.empty()) {
+            std::sort(narrowed.begin(), narrowed.end());
+            narrowed.erase(std::unique(narrowed.begin(), narrowed.end()), narrowed.end());
+            std::string list;
+            for (const auto& n : narrowed) list += (list.empty() ? "" : ", ") + n;
+            fmt::print(stderr,
+                "[governance] Note: capabilities.functions: the extends parent grants less than "
+                "this config's entry for {}; only the actions both grant apply\n", list);
+        }
+    }
+    const EnforcementLevel pl = base.capabilities.functions_level;
+    const EnforcementLevel cl = child.capabilities.functions_level;
+    child.capabilities.functions_level =
+        (cl == EnforcementLevel::NONE && pl != EnforcementLevel::NONE) ? pl : stricterLevel(pl, cl);
+    child.explicitly_set.insert("capabilities.functions");
+}
+
 bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, GovernanceRules& child,
                                          const std::string& run_dir, std::string& error) {
     // The parent as it is ENFORCED: the minimum-level rule raises an advisory
@@ -9342,6 +9531,8 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
         child.code_quality.no_secrets.level =
             stricterLevel(lvl, child.code_quality.no_secrets.level);
     }
+
+    floorFunctionScopes(base, child);   // X15
 
     // --- Blocked lists: the union.
     unionInto(cc.shell.blocked_commands, bc.shell.blocked_commands);
@@ -9825,7 +10016,9 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
                                         int max_depth,
                                         std::set<std::string>& visited,
                                         GovernanceRules& child_rules,
-                                        const std::string& run_dir) {
+                                        const std::string& run_dir,
+                                        std::vector<std::string>* chain_texts,
+                                        std::vector<std::string>* chain_paths) {
     // Circular detection
     auto canonical = std::filesystem::weakly_canonical(path).string();
     if (visited.count(canonical)) {
@@ -9871,6 +10064,11 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
         g_governance_hard_block = true;
         return false;
     }
+    // This level of the chain as read, for the reload's declared orders and its
+    // change detection (X12). Recorded before the grandparent, so the order is
+    // the chain's: the nearest parent first.
+    if (chain_texts) chain_texts->push_back(j.dump());
+    if (chain_paths) chain_paths->push_back(path);
 
     // Recursively resolve base's extends (if it has one)
     if (!base_rules.extends_path.empty()) {
@@ -9883,7 +10081,8 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
         }
 
         // Recursively resolve grandparent — pass base_rules as the child
-        if (!loadWithExtends(resolved, depth + 1, max_depth, visited, base_rules, run_dir)) {
+        if (!loadWithExtends(resolved, depth + 1, max_depth, visited, base_rules, run_dir,
+                             chain_texts, chain_paths)) {
             return false;
         }
     }
@@ -9993,9 +10192,10 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
         applyDefaultGuidance(j.contains("guidance"), *new_rules);   // Bundle 22 PR 3
         loaded_path_ = path;
         // The raw JSON a reload's declared orders are compared with
-        // (checkDeclaredOrderRatchet). The file's own text: a reload parses the
-        // file alone and resolves no `extends`, so both sides are unresolved.
-        installed_config_text_ = j.dump();
+        // (checkDeclaredOrderRatchet), every file of the extends chain, child
+        // first (X12); the parents are added as the chain is resolved below.
+        std::vector<std::string> chain_texts{j.dump()};
+        std::vector<std::string> chain_paths{path};
 
         // H4: verify child signature BEFORE resolving extends chain —
         // reject untrusted children before touching anything they reference
@@ -10022,11 +10222,14 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
             visited.insert(std::filesystem::weakly_canonical(path).string());
             int max_depth = new_rules->meta.inheritance.max_depth;
             if (max_depth <= 0) max_depth = 5;
-            if (!loadWithExtends(resolved, 1, max_depth, visited, *new_rules, config_dir)) {
+            if (!loadWithExtends(resolved, 1, max_depth, visited, *new_rules, config_dir,
+                                 &chain_texts, &chain_paths)) {
                 return false;
             }
             chain_files = visited;   // every file that took part
         }
+        installed_chain_texts_ = std::move(chain_texts);
+        installed_chain_paths_ = std::move(chain_paths);
 
         // Run identity. std::set gives a deterministic traversal, and hashing
         // CONTENT rather than paths keeps the fingerprint identical across
@@ -10078,13 +10281,9 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
             telemetry_forwarder_ = std::make_shared<TelemetryForwarder>(fwd_cfg);
         }
 
-        // Store mtime for mid-run reload detection (truncate to seconds for portability)
-        try {
-            auto ftime = std::filesystem::last_write_time(path);
-            auto secs = std::chrono::duration_cast<std::chrono::seconds>(
-                ftime.time_since_epoch());
-            loaded_mtime_ns_ = static_cast<int64_t>(secs.count());
-        } catch (...) {
+        // Store mtime for mid-run reload detection (truncate to seconds for
+        // portability) -- of every file of the extends chain (X12).
+        if (!configChangeStamp(installed_chain_paths_, path, loaded_mtime_ns_)) {
             loaded_mtime_ns_ = 0;
         }
 

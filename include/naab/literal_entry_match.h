@@ -2,13 +2,15 @@
 // A config entry naming a function or command, matched against code as
 // literal text, case-insensitively: regex metacharacters are escaped, so
 // "curl |" or "Function(" mean exactly that, and an entry with a space must
-// end at whitespace or the end of the code ("rm -rf /" does not match
-// "rm -rf /tmp/safe").
+// end at whitespace, a shell or quoting delimiter (; & | ( ) < > ' " `) or the
+// end of the code ("rm -rf /" refuses `rm -rf /;`, not "rm -rf /tmp/safe").
 //
 // One copy for the lists that name things this way:
-// languages.per_language.<lang>.banned_functions (checkBannedFunctions) and
-// restrictions.dangerous_calls.blocklist_extra (checkDangerousCall), so the
-// two cannot come to read one entry differently. Throws std::regex_error only
+// languages.per_language.<lang>.banned_functions and banned_commands
+// (checkBannedFunctions) and restrictions.dangerous_calls.blocklist_extra
+// (checkDangerousCall), so they cannot come to read one entry differently;
+// banned_keywords, banned_globals and banned_namespaces use the same rule
+// bounded at both ends (literalNameMatches, below). Throws std::regex_error only
 // if the escaped entry still fails to compile.
 //
 // The language's reserved word (A184): case is ignored because PHP's function
@@ -60,14 +62,48 @@ inline std::string reservedWordFor(const std::string& language) {
 }
 }  // namespace literal_entry_detail
 
+namespace literal_entry_detail {
+inline bool matchesImpl(const std::string& code, const std::string& entry,
+                        const std::string& language, bool bound_end);
+}  // namespace literal_entry_detail
+
 inline bool literalEntryMatches(const std::string& code, const std::string& entry,
                                 const std::string& language) {
+    return literal_entry_detail::matchesImpl(code, entry, language, /*bound_end=*/false);
+}
+
+// A config entry naming a keyword, a global or a namespace
+// (languages.per_language.<lang>.banned_keywords / banned_globals /
+// banned_namespaces; X14): matched as literalEntryMatches() matches, and an
+// entry that ENDS with a letter, digit or `_` also ends a name -- "os" refuses
+// `import os` and `os.sep` but not `osmosis`, "$SAFE" refuses `$SAFE` but not
+// `$SAFE_X`, "System.Diagnostics.Process" refuses
+// `System.Diagnostics.Process.Start(` but not `...ProcessStartInfo`. The end
+// bound is not added to literalEntryMatches(): a banned_functions entry written
+// without its parenthesis ("eval") refuses `evaluate` today, and bounding it
+// would loosen every list that shares that matcher. Case is ignored, as there
+// (a ban on `lambda` also refuses an identifier spelled `Lambda`: the
+// direction that refuses more).
+inline bool literalNameMatches(const std::string& code, const std::string& entry,
+                               const std::string& language) {
+    return literal_entry_detail::matchesImpl(code, entry, language, /*bound_end=*/true);
+}
+
+namespace literal_entry_detail {
+inline bool matchesImpl(const std::string& code, const std::string& entry,
+                        const std::string& language, bool bound_end) {
     std::string escaped;
     for (char c : entry) {
         if (std::string("\\^$.|?*+()[]{}").find(c) != std::string::npos) escaped += '\\';
         escaped += c;
     }
-    if (entry.find(' ') != std::string::npos) escaped += "(?:\\s|$)";
+    // An entry with a space ends where a word ends (3dad4a40's intent: "rm -rf /"
+    // must not match "rm -rf /tmp/safe"): at whitespace, the end, or a shell or
+    // quoting delimiter. Whitespace alone let `rm -rf /;` and `"rm -rf /"` past
+    // `naab-lang init`'s own banned command (observed 2026-12-19).
+    if (entry.find(' ') != std::string::npos) escaped += "(?:[\\s;&|()<>'\"`]|$)";
+    else if (bound_end && !entry.empty() && literal_entry_detail::isNameChar(entry.back()))
+        escaped += "(?:[^A-Za-z0-9_]|$)";
     // The entry is group 1; a name-like entry is preceded by the start or a
     // character that cannot continue a name (A306).
     const bool name_like = !entry.empty() && literal_entry_detail::isNameChar(entry[0]);
@@ -83,6 +119,7 @@ inline bool literalEntryMatches(const std::string& code, const std::string& entr
     }
     return false;
 }
+}  // namespace literal_entry_detail
 
 }  // namespace governance
 }  // namespace naab

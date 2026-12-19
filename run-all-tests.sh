@@ -2675,6 +2675,54 @@ else
     echo "  test_capability_list_ratchet.sh: not found, skipping"
 fi
 
+# A reload cannot loosen an `extends` PARENT through a declared-order key
+# (banned_commands, banned_functions, custom_rules, blocklist_extra, ...), and a
+# running program reloads when a parent changes (X12 / A323); EP-SW sweeps every
+# declared key with the key in a parent.
+EXT_PARENT_RATCHET_SCRIPT="tests/governance_v4/test_extends_parent_ratchet.sh"
+if $IS_WINDOWS; then
+    echo "  test_extends_parent_ratchet.sh: skipped (requires shell executor — POSIX-only)"
+elif [ -f "$EXT_PARENT_RATCHET_SCRIPT" ]; then
+    if run_shell_test "$EXT_PARENT_RATCHET_SCRIPT" 2>&1; then
+        echo "  test_extends_parent_ratchet.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_extends_parent_ratchet.sh")
+    fi
+else
+    echo "  test_extends_parent_ratchet.sh: not found, skipping"
+fi
+
+# An `extends` child keeps its parent's capabilities.functions (entries,
+# "default", "main", section level), at startup and through the reload ratchet
+# (X15 / A324).
+EXT_FN_CAP_SCRIPT="tests/governance_v4/test_extends_function_capabilities.sh"
+if [ -f "$EXT_FN_CAP_SCRIPT" ]; then
+    if run_shell_test "$EXT_FN_CAP_SCRIPT" 2>&1; then
+        echo "  test_extends_function_capabilities.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_extends_function_capabilities.sh")
+    fi
+else
+    echo "  test_extends_function_capabilities.sh: not found, skipping"
+fi
+
+# per_language banned_keywords / banned_globals / banned_namespaces refuse a
+# block naming a listed name; banned_commands sees `cmd;` and `sh -c "cmd"`
+# (X14 / A325, A326).
+BANNED_LISTS_SCRIPT="tests/governance_v4/test_banned_language_lists.sh"
+if [ -f "$BANNED_LISTS_SCRIPT" ]; then
+    if run_shell_test "$BANNED_LISTS_SCRIPT" 2>&1; then
+        echo "  test_banned_language_lists.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_banned_language_lists.sh")
+    fi
+else
+    echo "  test_banned_language_lists.sh: not found, skipping"
+fi
+
 # A restriction the loader cannot read refuses the config (A111)
 RESTRICTION_TYPES_SCRIPT="tests/governance_v4/test_restriction_types.sh"
 if $IS_WINDOWS; then
