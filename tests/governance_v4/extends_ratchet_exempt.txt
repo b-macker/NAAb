@@ -1,0 +1,17 @@
+# Declared-order keys that test_extends_parent_ratchet.sh EP-SW does not require
+# to refuse when loosened in an `extends` PARENT.
+#
+# EP-SW asks tools/ratchet_orders_probe.py --extends, for every `order` / `fixed`
+# key in ratchet_classification.txt, the same questions as the flat pair with
+# the key moved into a parent and the child unchanged. A key listed here is a
+# key the merge does not hand to the child BY DECISION, so a parent change
+# cannot loosen the child. Each line needs that decision quoted:
+#
+#   <key>  -- <decision: where recorded (docs/... A-number, date) and what it says>
+#
+# A key not inherited WITHOUT a decision is A315's class of defect (the parent's
+# restriction never applied) and does not belong here. An exemption whose key
+# starts to PASS is reported stale, so the list can only shrink.
+#
+# Empty: no key is exempted (on 5b3fc793, before A323's fix, 419 of 463 keys
+# failed; with it, all 463 pass).

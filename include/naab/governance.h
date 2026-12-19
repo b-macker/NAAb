@@ -104,6 +104,15 @@ struct LanguageConfig {
     std::vector<std::string> banned_commands;      // Shell
     std::vector<std::string> required_imports;
 
+    // Any list checkBannedFunctions() refuses by: one definition for its own
+    // early return and the NAAb-text gate before it, which tested
+    // banned_functions alone and so skipped every other list (X14).
+    bool hasBanList() const {
+        return !banned_functions.empty() || !banned_commands.empty() ||
+               !banned_keywords.empty() || !banned_globals.empty() ||
+               !banned_namespaces.empty();
+    }
+
     // Style rules (each can be "hard"/"soft"/"advisory"/false)
     std::string indent_style;  // "spaces" or "tabs"
     int indent_size = 0;
@@ -3514,6 +3523,11 @@ public:
         GovernanceRules rules;              // the prepared rules (complete when Accepted)
         std::string update_reason;
         std::string config_text;            // the new file's JSON, recorded when installed
+        // The extends chain as this evaluation read it, child first: each file's
+        // raw JSON (compact) and its path (X12). One entry when there is no
+        // `extends`. Recorded as installed_chain_* when the reload is installed.
+        std::vector<std::string> chain_texts;
+        std::vector<std::string> chain_paths;
     };
     ReloadEvaluation evaluateReload(const std::string& path, bool verify_signature = true);
     bool reloadIfChanged();                        // check mtime, reload if tightened, return true if reloaded
@@ -4285,8 +4299,13 @@ public:
     // checked in its own language). One copy for the run (checkNaabSourceText)
     // and naab-gov lint, so the two cannot reach different verdicts.
     std::string checkNaabBannedFunctions(const std::string& source);
+    // `code` is the block with string literals stripped. `unstripped`, when
+    // given, is the same block with its strings kept: banned_commands reads it
+    // too, because a command run by a quoted string (`sh -c "..."`, `eval`,
+    // `os.system("...")`) is inside one.
     std::string checkBannedFunctions(const std::string& language,
-                                      const std::string& code, int line = 0);
+                                      const std::string& code, int line = 0,
+                                      const std::string* unstripped = nullptr);
     std::string checkLanguageStyle(const std::string& language,
                                     const std::string& code, int line = 0);
     std::string checkCodeSize(const std::string& language,
@@ -5048,9 +5067,14 @@ private:
                                     bool expression = false);
 
     // --- extends / policy distribution ---
+    // chain_texts / chain_paths, when given, receive each parent's raw JSON and
+    // path in chain order (the nearest parent first), for the reload's
+    // declared-order comparison and its change detection (X12).
     bool loadWithExtends(const std::string& path, int depth,
                          int max_depth, std::set<std::string>& visited,
-                         GovernanceRules& child_rules, const std::string& run_dir);
+                         GovernanceRules& child_rules, const std::string& run_dir,
+                         std::vector<std::string>* chain_texts = nullptr,
+                         std::vector<std::string>* chain_paths = nullptr);
     static void mergeRules(const GovernanceRules& base, GovernanceRules& child,
                            const InheritanceConfig& cfg);
     // The extends floor (A98): after the merge, every security setting is at
@@ -5085,9 +5109,15 @@ private:
     // approval_mutex_ held.
     void noteRefusedApprovalOnce(const std::string& rule_name, const std::string& why) const;
     std::string loaded_path_;
-    // The raw JSON (compact) of the installed config file: set by loadFromFile(),
-    // replaced by an accepted reload, compared by the declared-order ratchet.
-    std::string installed_config_text_;
+    // The raw JSON (compact) of every file of the installed config's extends
+    // chain, child first, and their paths: set by loadFromFile(), replaced by an
+    // accepted reload. The declared-order ratchet compares every level of the
+    // chain (X12: it compared the child's text alone, so a setting the child
+    // inherits was in neither text and a parent could be loosened by a reload),
+    // and reloadIfChanged() watches every path (a parent edited alone was never
+    // re-read).
+    std::vector<std::string> installed_chain_texts_;
+    std::vector<std::string> installed_chain_paths_;
     // Run identity, computed once at load and emitted on the RunStart anchor.
     //
     // Telemetry could not say WHICH config produced a run. report.py reads

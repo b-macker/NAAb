@@ -7240,30 +7240,75 @@ std::string GovernanceEngine::checkImports(const std::string& language,
 // --- Per-Language: Banned Functions ---
 std::string GovernanceEngine::checkNaabBannedFunctions(const std::string& source) {
     auto it = rules().languages.per_language.find("naab");
-    if (it == rules().languages.per_language.end() || it->second.banned_functions.empty())
+    // Any per-language ban list, not banned_functions alone: this gate skipped
+    // a NAAb list of banned commands (A321) or keywords, globals or namespaces
+    // (X14) whenever banned_functions was empty.
+    if (it == rules().languages.per_language.end() || !it->second.hasBanList())
         return "";
     return checkBannedFunctions("naab", naabTextWithoutBlockBodies(source));
 }
 
 std::string GovernanceEngine::checkBannedFunctions(const std::string& language,
-                                                    const std::string& code, int line) {
+                                                    const std::string& code, int line,
+                                                    const std::string* unstripped) {
     auto it = rules().languages.per_language.find(language);
     if (it == rules().languages.per_language.end()) return "";
     auto& lc = it->second;
-    if (lc.banned_functions.empty() && lc.banned_commands.empty()) return "";
+    if (!lc.hasBanList()) return "";
     clearTrace();
+
+    // banned_keywords, banned_globals, banned_namespaces (X14): parsed since
+    // bcf647a0, unioned under extends (314bccfd), ratcheted as entries that may
+    // be added and not removed (184bc37e), counted by `naab-gov context`, written
+    // by the template (python, ruby, csharp) and by `naab-lang init` (csharp) --
+    // and read by no check, so a block using a listed name ran under
+    // "Governance: PASS". Each entry is a NAME, matched at both ends
+    // (literalNameMatches): "os" refuses `import os`, not `osmosis`. A text
+    // check like banned_functions: it reads the block as written, so a name
+    // reached another way (`__import__("o" + "s")`, a `using` alias for a
+    // namespace) is not seen, and a name in a comment refuses.
+    struct NameList { const std::vector<std::string>* entries; const char* key; const char* noun; };
+    const NameList name_lists[] = {
+        {&lc.banned_keywords, "banned_keywords", "keyword"},
+        {&lc.banned_globals, "banned_globals", "global"},
+        {&lc.banned_namespaces, "banned_namespaces", "namespace"},
+    };
+    for (const auto& list : name_lists) {
+        for (const auto& name : *list.entries) {
+            if (name.empty()) continue;
+            try {
+                if (literalNameMatches(code, name, language)) {
+                    return enforce(std::string("languages.per_language.") + list.key,
+                        EnforcementLevel::HARD,
+                        formatError(EnforcementLevel::HARD,
+                            fmt::format("Banned {} in {} block: \"{}\"", list.noun, language, name),
+                            line > 0 ? fmt::format("line {}", line) : "",
+                            fmt::format("languages.per_language.{}.{}", language, list.key),
+                            fmt::format("This {} is prohibited by governance policy", list.noun),
+                            "", ""));
+                }
+            } catch (const std::regex_error& re) {
+                fprintf(stderr, "[governance] Warning: regex pattern failed: %s\n", re.what());
+            }
+        }
+    }
 
     // banned_commands (A321): parsed, merged under extends and written by
     // `naab-lang init` for shell ("rm -rf /", "mkfs", "dd if=/dev/zero"), and
     // read by no check -- `naab-gov context` counting the list read as a use.
     // Matched by the same literal matcher as banned_functions, so an entry
-    // with a space ends at whitespace: "rm -rf /" refuses `rm -rf /` and not
-    // `rm -rf /tmp/build`. A text check: a command assembled at run time is
+    // with a space ends where a word ends: "rm -rf /" refuses `rm -rf /` and
+    // `rm -rf /;`, and not `rm -rf /tmp/build`. Read in the block with its strings
+    // kept as well as stripped: a command a quoted string runs (`sh -c "..."`,
+    // `eval "..."`, `os.system("...")`) is only in the former, and reading the
+    // stripped text alone let `bash -c "rm -rf /"` past init's own ban
+    // (observed 2026-12-19). A text check: a command assembled at run time is
     // not seen (CONTRA-013 names the boundary for subprocess languages).
     for (const auto& cmd : lc.banned_commands) {
         if (cmd.empty()) continue;
         try {
-            if (literalEntryMatches(code, cmd, language)) {
+            if (literalEntryMatches(code, cmd, language) ||
+                (unstripped && literalEntryMatches(*unstripped, cmd, language))) {
                 return enforce("languages.per_language.banned_commands", EnforcementLevel::HARD,
                     formatError(EnforcementLevel::HARD,
                         fmt::format("Banned command in {} block: \"{}\"", language, cmd),
@@ -8089,7 +8134,7 @@ std::string GovernanceEngine::checkPolyglotBlockScan(
     // Per-language checks — checkImports matches require('mod')/import 'mod' patterns
     err = runBlockCheck(*this, BlockCheck::Imports, views, line);
     if (!err.empty()) return err;
-    err = checkBannedFunctions(lang, stripped, line);
+    err = checkBannedFunctions(lang, stripped, line, &normalized);
     if (!err.empty()) return err;
     err = checkLanguageStyle(lang, stripped, line);
     if (!err.empty()) return err;

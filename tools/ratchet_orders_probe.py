@@ -22,8 +22,18 @@ A pair the engine cannot load (exit 4), or whose `same` control is refused, is
 UNMEASURABLE for that key -- loudly, never folded into PASS. Every verdict comes
 from the engine binary; this script only writes the pairs.
 
+--extends (X12): every arm is asked again with the key moved into an `extends`
+PARENT. OLD and NEW are each a directory holding govern.json and parent.json;
+the two govern.json files are byte-identical ({"extends": "./parent.json"}) and
+only the parents differ, exactly as the flat pair differs. A reload resolves
+the chain (A135), so each arm must get the flat arm's verdict. An extends arm is
+UNMEASURABLE when the same arm of the flat pair did not PASS (the key is not
+measurable at all), or when the chain's own `same` control is refused. A FAIL
+means a signed reload can loosen the parent's value of that key without the
+child's reload refusing -- whether the ratchet or the merge is what drops it.
+
 Run:  python3 tools/ratchet_orders_probe.py --naab-gov build/naab-gov
-          [--only REGEX] [--table PATH] [--verbose]
+          [--only REGEX] [--table PATH] [--verbose] [--extends]
 Exit: 0 when every key PASSes, 1 on any FAIL or UNMEASURABLE.
 Output is ASCII.
 """
@@ -163,6 +173,31 @@ def ask(gov, tmp, old, new):
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
 
+CHILD = {"version": "3.0", "mode": "enforce", "extends": "./parent.json"}
+
+
+def ask_extends(gov, tmp, old_parent, new_parent):
+    """The same question with the key in a parent; the two children are identical."""
+    paths = {}
+    for side, parent in (("old", old_parent), ("new", new_parent)):
+        d = os.path.join(tmp, "ext_" + side)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "parent.json"), "w", encoding="utf-8", errors="strict") as f:
+            json.dump(parent, f)
+        with open(os.path.join(d, "govern.json"), "w", encoding="utf-8", errors="strict") as f:
+            json.dump(CHILD, f)
+        paths[side] = os.path.join(d, "govern.json")
+    st = os.stat(paths["old"])
+    for name in ("govern.json", "parent.json"):
+        os.utime(os.path.join(tmp, "ext_new", name), (st.st_atime + 2, st.st_mtime + 2))
+    with open(paths["old"], "rb") as a, open(paths["new"], "rb") as b:
+        if a.read() != b.read():
+            raise RuntimeError("extends probe: the two children differ")
+    p = subprocess.run([gov, "ratchet", paths["old"], paths["new"], "--ratchet-only"],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+    return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
 def names_key(out, segs):
     shown = ".".join(segs)
     return shown in out
@@ -185,7 +220,7 @@ WELL_TYPED_OLD = {
 }
 
 
-def probe(gov, path, cls, arg, tmp):
+def probe(gov, path, cls, arg, tmp, extends=False, flat=None):
     segs = concrete_path(path)
     arms = []  # (label, old, new, want_rc, must_name)
     if cls == "fixed":
@@ -220,7 +255,16 @@ def probe(gov, path, cls, arg, tmp):
     for label, o, n, want, must_name in arms:
         oc = build(segs, o, present=o is not None)
         nc = build(segs, n, present=n is not None)
-        rcode, out = ask(gov, tmp, oc, nc)
+        if extends:
+            rcode, out = ask_extends(gov, tmp, oc, nc)
+        else:
+            rcode, out = ask(gov, tmp, oc, nc)
+        if extends and flat is not None and flat.get(label) != "PASS":
+            if label == "same":
+                same_ok = False
+            results.append((label, "UNMEASURABLE", rcode,
+                            "the flat pair's %s arm is %s" % (label, flat.get(label, "missing"))))
+            continue
         if label == "same":
             same_ok = rcode == 0
             results.append((label, "PASS" if same_ok else "UNMEASURABLE", rcode, out))
@@ -238,7 +282,7 @@ def probe(gov, path, cls, arg, tmp):
 
 
 def main(argv):
-    gov, only, table, verbose = None, None, rc.TABLE, False
+    gov, only, table, verbose, extends = None, None, rc.TABLE, False, False
     i = 0
     while i < len(argv):
         if argv[i] == "--naab-gov" and i + 1 < len(argv):
@@ -249,6 +293,8 @@ def main(argv):
             table = argv[i + 1]; i += 2
         elif argv[i] == "--verbose":
             verbose = True; i += 1
+        elif argv[i] == "--extends":
+            extends = True; i += 1
         else:
             sys.stdout.buffer.write(("unknown argument: %s\n" % argv[i]).encode("ascii", "replace"))
             return 2
@@ -269,6 +315,9 @@ def main(argv):
                 continue
             keys += 1
             res = probe(gov, path, cls, arg, tmp)
+            if extends:
+                flat = {label: verdict for label, verdict, _, _ in res}
+                res = probe(gov, path, cls, arg, tmp, extends=True, flat=flat)
             worst = "PASS"
             for label, verdict, rcode, out in res:
                 counts[verdict] += 1
@@ -280,7 +329,7 @@ def main(argv):
                                         or "ACCEPTED" in l)[:300]
                     lines.append("%s %s [%s] exit %d: %s" % (verdict, path, label, rcode, detail))
             lines.append("key %s %s" % (worst, path))
-    lines.append("keys probed: %d" % keys)
+    lines.append("keys probed: %d%s" % (keys, " (each in an extends parent)" if extends else ""))
     lines.append("arms: %d PASS, %d FAIL, %d UNMEASURABLE" % (counts["PASS"], counts["FAIL"], counts["UNMEASURABLE"]))
     sys.stdout.buffer.write(("\n".join(lines) + "\n").encode("ascii", "replace"))
     return 0 if counts["FAIL"] == 0 and counts["UNMEASURABLE"] == 0 and keys > 0 else 1
