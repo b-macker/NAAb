@@ -828,6 +828,7 @@ const EnvironmentCheckKey* environmentCheckFor(const std::string& key, bool& nam
 }  // namespace
 
 static void enforceMinimumLevelsOnRules(GovernanceRules& rules);
+static bool trustPolicyDiffers(const TrustPolicyConfig& a, const TrustPolicyConfig& b);
 
 void GovernanceEngine::applyEnvironmentCheckKeys(
     GovernanceRules& r, const std::string& env_name,
@@ -7959,6 +7960,18 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
             ev.outcome = Outcome::ExtendsRefused;
             return ev;
         }
+        // X31: the child judged again by the trust policy merged over its new
+        // parents (each file by its ancestors), as startup judges it.
+        if (verify_signature && trustPolicyDiffers(ev.rules.trust_policy, rules().trust_policy)) {
+            std::string diag;
+            const bool sig_ok = verifyFileSignatureQuiet(path, ev.rules.trust_policy, diag);
+            if (!sig_ok) {
+                ev.signature_diag = diag;
+                ev.outcome = Outcome::SignatureRefused;
+                return ev;
+            }
+            if (!diag.empty()) fmt::print(stderr, "{}", diag);
+        }
     }
 
     // Apply minimum enforcement levels to new rules -- the SAME function
@@ -9318,8 +9331,12 @@ void GovernanceEngine::mergeRules(const GovernanceRules& base, GovernanceRules& 
 //     level by what it refuses (levelLoosens).
 // A child may still tighten, and still change what is not a security setting
 // (limits -- an inherited limit applies like a configured one and a child's
-// own limit is kept, the owner's decision of 2026-10-25 -- outputs, telemetry,
-// agents, and a check's parameters other than its switch and level).
+// own limit is kept, the owner's decision of 2026-10-25 -- outputs and agents).
+// Since 2026-12-20 (the owner's decisions, X17/X30-X33) the same rule covers
+// custom rules, trust, contracts, sequence detection, prerequisites, telemetry
+// and audit, the import allowlists, no_var, symlinks and ports, and three check
+// parameters (blocklist_extra, no_path_traversal.custom_patterns,
+// no_placeholders.custom_markers); a check's other parameters are not floored.
 namespace {
 
 EnforcementLevel stricterLevel(EnforcementLevel a, EnforcementLevel b) {
@@ -9493,6 +9510,270 @@ static void floorFunctionScopes(const GovernanceRules& base, GovernanceRules& ch
     child.explicitly_set.insert("capabilities.functions");
 }
 
+// --- X17, X30-X33 (the owner's decisions of 2026-12-20). A98's rule -- blocked
+// lists unioned, allow lists intersected, a switch on when either turns it on,
+// the stricter level -- covers the sections its PR left for the owner: trust,
+// contracts, sequence detection, telemetry and audit, per-language settings
+// beyond the banned lists, a check's parameters, prerequisites. Named entries
+// (custom rules, sequence patterns, prerequisite checks) are kept whole: each
+// parent entry stays, a child entry is added beside it even under the same name
+// or id, and an entry identical on both sides is kept once.
+
+static bool sameCustomRule(const CustomRule& a, const CustomRule& b) {
+    return a.id == b.id && a.name == b.name && a.description == b.description &&
+           a.rationale == b.rationale && a.pattern == b.pattern && a.languages == b.languages &&
+           a.level == b.level && a.message == b.message && a.help == b.help &&
+           a.good_example == b.good_example && a.bad_example == b.bad_example &&
+           a.tags == b.tags && a.enabled == b.enabled && a.case_sensitive == b.case_sensitive &&
+           a.multiline == b.multiline;
+}
+
+// X17/X30: the merge replaced a parent's rules with any child list (merge_arrays
+// "replace"), and under "append" a child rule with a parent rule's name replaced
+// it -- so a reload adding such a rule dropped the parent's live.
+static void floorCustomRules(const GovernanceRules& parent, GovernanceRules& child) {
+    for (const auto& pr : parent.custom_rules) {
+        bool have = false;
+        for (const auto& cr : child.custom_rules) have = have || sameCustomRule(pr, cr);
+        if (!have) child.custom_rules.push_back(pr);
+    }
+}
+
+// X31: the smaller positive age (0 = no limit), the stricter level, a fresh
+// signature required when either requires one. check_key_expiry and
+// check_revocation are read by nothing (A2 (B)), so they are not floored.
+static void floorTrustPolicy(const TrustPolicyConfig& parent, TrustPolicyConfig& child) {
+    if (parent.max_signature_age_days > 0 &&
+        (child.max_signature_age_days <= 0 ||
+         parent.max_signature_age_days < child.max_signature_age_days))
+        child.max_signature_age_days = parent.max_signature_age_days;
+    child.stale_signature_level = stricterLevel(parent.stale_signature_level,
+                                                child.stale_signature_level);
+    if (parent.require_fresh_signature) child.require_fresh_signature = true;
+}
+
+// Whether a file's own trust policy and the policy merged over its ancestors
+// judge a signature differently, so the file must be judged again.
+static bool trustPolicyDiffers(const TrustPolicyConfig& a, const TrustPolicyConfig& b) {
+    return a.max_signature_age_days != b.max_signature_age_days ||
+           a.stale_signature_level != b.stale_signature_level ||
+           a.require_fresh_signature != b.require_fresh_signature;
+}
+
+// An import allowlist: EMPTY admits no import (naab/import_allowlist.h), so an
+// empty intersection refuses every import -- a refusal, not a config error (the
+// X15 precedent). An entry of either side the other admits by the gate's own
+// nesting rule.
+static void meetImportList(std::vector<std::string>& child, const std::vector<std::string>& parent,
+                           char sep) {
+    std::vector<std::string> out;
+    for (const auto& e : child) if (governance::importAdmitted(e, parent, sep)) addOnce(out, e);
+    for (const auto& e : parent) if (governance::importAdmitted(e, child, sep)) addOnce(out, e);
+    child = std::move(out);
+}
+
+// X33: both contracts hold. Lists are unioned, bounds tightened; a scalar both
+// set differently cannot hold twice and refuses the config (exit 4); the
+// entry's level is the stricter of the two as each side resolved it.
+static bool meetContract(const FunctionContract& p, EnforcementLevel p_default,
+                         FunctionContract& c, EnforcementLevel c_default,
+                         const std::string& fn, std::string& error) {
+    auto clash = [&](const char* field) {
+        error = fmt::format("contracts.functions.{}.{} is set to a different value than in the "
+                            "config this one extends. Under `extends` both contracts hold, and "
+                            "these two cannot.", fn, field);
+        return false;
+    };
+    auto empty = [&](const char* field) {
+        error = fmt::format("contracts.functions.{}.{}: no value satisfies both this config and "
+                            "the config it extends. Under `extends` both contracts hold.", fn, field);
+        return false;
+    };
+    auto scalar = [&](std::string& cv, const std::string& pv, const char* field) {
+        if (pv.empty() || cv == pv) return true;
+        if (cv.empty()) { cv = pv; return true; }
+        return clash(field);
+    };
+    auto unionAll = [](auto& cv, const auto& pv, auto same) {
+        for (const auto& x : pv) {
+            bool have = false;
+            for (const auto& y : cv) have = have || same(x, y);
+            if (!have) cv.push_back(x);
+        }
+    };
+    if (c.description.empty()) c.description = p.description;
+    if (c.rationale.empty()) c.rationale = p.rationale;
+    if (!scalar(c.return_type, p.return_type, "return_type")) return false;
+    if (!scalar(c.return_matches, p.return_matches, "return_matches")) return false;
+    if (!p.params.empty()) {
+        if (c.params.empty()) c.params = p.params;
+        else if (c.params != p.params) return clash("params");
+    }
+    if (p.has_return_range) {
+        if (!c.has_return_range) {
+            c.has_return_range = true;
+            c.return_range_min = p.return_range_min;
+            c.return_range_max = p.return_range_max;
+        } else {
+            c.return_range_min = std::max(c.return_range_min, p.return_range_min);
+            c.return_range_max = std::min(c.return_range_max, p.return_range_max);
+            if (c.return_range_min > c.return_range_max) return empty("return_range");
+        }
+    }
+    if (p.has_return_min) {
+        c.return_min = c.has_return_min ? std::max(c.return_min, p.return_min) : p.return_min;
+        c.has_return_min = true;
+    }
+    if (p.has_return_max) {
+        c.return_max = c.has_return_max ? std::min(c.return_max, p.return_max) : p.return_max;
+        c.has_return_max = true;
+    }
+    if (c.has_return_min && c.has_return_max && c.return_min > c.return_max)
+        return empty("return_min");
+    if (!p.return_one_of.empty()) {
+        if (c.return_one_of.empty()) {
+            c.return_one_of = p.return_one_of;
+        } else {
+            std::vector<std::string> both;
+            for (const auto& v : c.return_one_of)
+                if (std::find(p.return_one_of.begin(), p.return_one_of.end(), v) != p.return_one_of.end())
+                    addOnce(both, v);
+            if (both.empty()) return empty("return_one_of");
+            c.return_one_of = std::move(both);
+        }
+    }
+    c.return_non_empty = c.return_non_empty || p.return_non_empty;
+    c.return_keys_non_null = c.return_keys_non_null || p.return_keys_non_null;
+    c.return_keys_non_empty = c.return_keys_non_empty || p.return_keys_non_empty;
+    c.return_not_null = c.return_not_null || p.return_not_null;
+    unionInto(c.return_keys, p.return_keys);
+    if (p.return_length_min >= 0)
+        c.return_length_min = std::max(c.return_length_min, p.return_length_min);
+    if (p.return_length_max >= 0)
+        c.return_length_max = c.return_length_max < 0 ? p.return_length_max
+                                                      : std::min(c.return_length_max, p.return_length_max);
+    if (c.return_length_min >= 0 && c.return_length_max >= 0 && c.return_length_min > c.return_length_max)
+        return empty("return_length_min");
+    if (p.min_arity >= 0) c.min_arity = std::max(c.min_arity, p.min_arity);
+    if (p.max_arity >= 0) c.max_arity = c.max_arity < 0 ? p.max_arity : std::min(c.max_arity, p.max_arity);
+    if (c.min_arity >= 0 && c.max_arity >= 0 && c.min_arity > c.max_arity) return empty("min_arity");
+    unionInto(c.must_call, p.must_call);
+    unionInto(c.must_contain, p.must_contain);
+    unionInto(c.must_satisfy, p.must_satisfy);
+    unionInto(c.must_satisfy_args_json, p.must_satisfy_args_json);
+    unionInto(c.requires_clauses, p.requires_clauses);
+    unionInto(c.ensures_clauses, p.ensures_clauses);
+    unionAll(c.must_produce, p.must_produce, [](const auto& a, const auto& b) {
+        return a.args_json == b.args_json && a.expect_json == b.expect_json; });
+    unionAll(c.must_derive_from, p.must_derive_from, [](const auto& a, const auto& b) {
+        return a.return_key == b.return_key && a.params == b.params; });
+    unionAll(c.must_vary, p.must_vary, [](const auto& a, const auto& b) {
+        return a.key == b.key && a.across == b.across && a.fixtures_json == b.fixtures_json; });
+    unionAll(c.must_differentiate, p.must_differentiate, [](const auto& a, const auto& b) {
+        return a.input_a_json == b.input_a_json && a.input_b_json == b.input_b_json && a.key == b.key; });
+    unionAll(c.must_handle_case, p.must_handle_case, [](const auto& a, const auto& b) {
+        return a.inputs_json == b.inputs_json && a.expect == b.expect; });
+    if (p.level != EnforcementLevel::NONE || c.level != EnforcementLevel::NONE) {
+        const EnforcementLevel pe = p.level == EnforcementLevel::NONE ? p_default : p.level;
+        const EnforcementLevel ce = c.level == EnforcementLevel::NONE ? c_default : c.level;
+        c.level = stricterLevel(pe, ce);
+    }
+    return true;
+}
+
+static bool floorContracts(const ContractsConfig& parent, ContractsConfig& child, std::string& error) {
+    if (parent.functions.empty()) return true;   // the parent's level governs no contract
+    const EnforcementLevel child_default = child.level;
+    child.level = stricterLevel(parent.level, child.level);
+    if (parent.validate_inputs) child.validate_inputs = true;
+    for (const auto& [name, pf] : parent.functions) {
+        auto it = child.functions.find(name);
+        if (it == child.functions.end()) {
+            child.functions[name] = pf;
+            continue;
+        }
+        if (!meetContract(pf, parent.level, it->second, child_default, name, error)) return false;
+    }
+    return true;
+}
+
+// X33: sequence detection on when either turns it on, every parent pattern
+// kept. A side with no pattern list runs the built-in set, which listing any
+// pattern replaces, so a parent relying on the built-ins has them listed for it.
+// The built-ins enforce at their declared levels when either side says so.
+static void floorSequences(const BehavioralSequenceConfig& parent, BehavioralSequenceConfig& child) {
+    if (!parent.enabled) return;
+    if (!child.enabled) { child = parent; return; }
+    if (parent.default_pattern_enforcement == "declared")
+        child.default_pattern_enforcement = "declared";
+    if (parent.patterns.empty() && child.patterns.empty()) return;   // both run the built-ins
+    const auto builtins = BehavioralSequenceDetector::builtInPatterns(child.default_pattern_enforcement);
+    if (child.patterns.empty()) child.patterns = builtins;
+    std::set<std::string> have;
+    for (const auto& p : child.patterns) have.insert(sequencePatternKey(p));
+    for (const auto& p : parent.patterns.empty() ? builtins : parent.patterns)
+        if (have.insert(sequencePatternKey(p)).second) child.patterns.push_back(p);
+}
+
+// X33: prerequisites on when either checks them; every parent check kept.
+static void floorPrerequisites(const PrerequisitesConfig& parent, PrerequisitesConfig& child) {
+    if (!parent.enabled) return;
+    if (!child.enabled) { child = parent; return; }
+    for (const auto& pc : parent.checks) {
+        bool have = false;
+        for (const auto& cc : child.checks)
+            have = have || (cc.type == pc.type && cc.name == pc.name && cc.required == pc.required &&
+                             cc.level == pc.level && cc.message == pc.message);
+        if (!have) child.checks.push_back(pc);
+    }
+}
+
+// X33: telemetry on when either records it. A child that records nothing of
+// its own takes the parent's settings; one that does keeps its file (or the
+// parent's when it names none), with the parent's tamper evidence and decision
+// snapshots kept on and its check deduplication off when the parent's is.
+static void floorTelemetry(const TelemetryOutputConfig& parent, TelemetryOutputConfig& child) {
+    if (!parent.enabled) return;
+    if (!child.enabled) { child = parent; return; }
+    if (child.output_file.empty()) child.output_file = parent.output_file;
+    if (parent.tamper_evidence.enabled && !child.tamper_evidence.enabled)
+        child.tamper_evidence = parent.tamper_evidence;
+    if (parent.decision_snapshots) child.decision_snapshots = true;
+    if (!parent.deduplicate_checks) child.deduplicate_checks = false;
+}
+
+// X33: the audit trail at the higher level (none < basic < full; a level the
+// writer does not know records like basic, since only "none" is read). A child
+// with no trail of its own writes the parent's file; tamper evidence and
+// provenance stay on when the parent's are, and each logged event stays logged.
+static void floorAudit(const GovernanceRules& parent, GovernanceRules& child) {
+    auto rank = [](const std::string& l) { return l == "none" ? 0 : l == "full" ? 2 : 1; };
+    const auto& pa = parent.audit;
+    auto& ca = child.audit;
+    if (rank(pa.level) > 0) {
+        if (rank(ca.level) == 0) ca.output_file = pa.output_file;
+        if (rank(pa.level) > rank(ca.level)) ca.level = pa.level;
+    }
+    if (pa.tamper_evidence.enabled && !ca.tamper_evidence.enabled) ca.tamper_evidence = pa.tamper_evidence;
+    if (pa.provenance.enabled && !ca.provenance.enabled) ca.provenance = pa.provenance;
+    auto& cl = ca.log_events;
+    const auto& pl = pa.log_events;
+    cl.checks_passed = cl.checks_passed || pl.checks_passed;
+    cl.checks_failed = cl.checks_failed || pl.checks_failed;
+    cl.checks_warned = cl.checks_warned || pl.checks_warned;
+    cl.overrides = cl.overrides || pl.overrides;
+    cl.config_loaded = cl.config_loaded || pl.config_loaded;
+    cl.execution_start = cl.execution_start || pl.execution_start;
+    cl.execution_end = cl.execution_end || pl.execution_end;
+    cl.polyglot_executed = cl.polyglot_executed || pl.polyglot_executed;
+    cl.polyglot_timing = cl.polyglot_timing || pl.polyglot_timing;
+    cl.taint_decisions = cl.taint_decisions || pl.taint_decisions;
+    cl.contract_checks = cl.contract_checks || pl.contract_checks;
+    // The legacy flat copies the loader writes beside them.
+    child.audit_level = ca.level;
+    child.tamper_evidence = ca.tamper_evidence.enabled;
+}
+
 bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, GovernanceRules& child,
                                          const std::string& run_dir, std::string& error) {
     // The parent as it is ENFORCED: the minimum-level rule raises an advisory
@@ -9533,6 +9814,25 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
     }
 
     floorFunctionScopes(base, child);   // X15
+
+    // X32: named by neither the merge nor the floor, so even an EMPTY child
+    // dropped them. Symlink imports allowed only when both allow them; the ports
+    // an allow list where EMPTY means every port, so what both admit.
+    cc.filesystem.allow_symlinks = cc.filesystem.allow_symlinks && bc.filesystem.allow_symlinks;
+    if (!bc.network.allowed_ports.empty()) {
+        if (cc.network.allowed_ports.empty()) {
+            cc.network.allowed_ports = bc.network.allowed_ports;
+        } else {
+            std::vector<int> both;
+            for (int port : cc.network.allowed_ports)
+                if (std::find(bc.network.allowed_ports.begin(), bc.network.allowed_ports.end(), port) !=
+                        bc.network.allowed_ports.end() &&
+                    std::find(both.begin(), both.end(), port) == both.end())
+                    both.push_back(port);
+            cc.network.allowed_ports = both;
+            if (both.empty()) disjoint.push_back("capabilities.network.allowed_ports");
+        }
+    }
 
     // --- Blocked lists: the union.
     unionInto(cc.shell.blocked_commands, bc.shell.blocked_commands);
@@ -9633,6 +9933,8 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
     const bool pii_both = bq.no_pii.enabled && q.no_pii.enabled;
     floorCheck(bq.no_secrets, q.no_secrets);
     floorCheck(bq.no_placeholders, q.no_placeholders);
+    if (bq.no_placeholders.enabled)     // X33: the markers a parent adds
+        unionInto(q.no_placeholders.custom_markers, bq.no_placeholders.custom_markers);
     floorCheck(bq.no_hardcoded_results, q.no_hardcoded_results);
     floorCheck(bq.no_pii, q.no_pii);
     floorCheck(bq.no_temporary_code, q.no_temporary_code);
@@ -9644,6 +9946,8 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
     floorCheck(bq.no_unsafe_deserialization, q.no_unsafe_deserialization);
     floorCheck(bq.no_sql_injection, q.no_sql_injection);
     floorCheck(bq.no_path_traversal, q.no_path_traversal);
+    if (bq.no_path_traversal.enabled)   // X33: the patterns a parent adds
+        unionInto(q.no_path_traversal.custom_patterns, bq.no_path_traversal.custom_patterns);
     floorCheck(bq.no_hardcoded_urls, q.no_hardcoded_urls);
     floorCheck(bq.no_hardcoded_ips, q.no_hardcoded_ips);
     floorCheck(bq.max_complexity, q.max_complexity);
@@ -9683,8 +9987,31 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
     auto& r = child.restrictions;
     const auto& br = base.restrictions;
     floorCheck(br.dangerous_calls, r.dangerous_calls);
+    if (br.dangerous_calls.enabled)     // X33: the names a parent adds
+        unionInto(r.dangerous_calls.blocklist_extra, br.dangerous_calls.blocklist_extra);
     floorCheck(br.shell_injection, r.shell_injection);
     floorCheck(br.imports, r.imports);
+    // X33: a parent's import allowlist holds. A child in blocklist mode had no
+    // list in force, so it takes the parent's; a child with its own list keeps,
+    // per language, what both admit (a language only the parent lists, the
+    // parent's list).
+    if (br.imports.enabled && br.imports.mode == "allowlist") {
+        if (r.imports.mode != "allowlist") {
+            r.imports.mode = "allowlist";
+            r.imports.allowed = br.imports.allowed;
+        } else {
+            for (const auto& [plang, plist] : br.imports.allowed) {
+                const std::string canon = naab::lang::canonicalLanguage(plang);
+                bool found = false;
+                for (auto& [clang, clist] : r.imports.allowed) {
+                    if (naab::lang::canonicalLanguage(clang) != canon) continue;
+                    found = true;
+                    meetImportList(clist, plist, governance::importNameSeparator(canon));
+                }
+                if (!found) r.imports.allowed[plang] = plist;
+            }
+        }
+    }
     floorCheck(br.data_exfiltration, r.data_exfiltration);
     floorCheck(br.resource_abuse, r.resource_abuse);
     floorCheck(br.privilege_escalation, r.privilege_escalation);
@@ -9693,8 +10020,13 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
     floorCheck(br.crypto, r.crypto);
     floorCheck(br.vcs_secret_extraction, r.vcs_secret_extraction);
     floorCheck(br.obfuscation, r.obfuscation);
-    if (r.polyglot_output.format.empty() && !br.polyglot_output.format.empty())
-        r.polyglot_output.format = br.polyglot_output.format;
+    // X33: a parent that requires JSON from foreign code holds the child to it.
+    // checkPolyglotOutput() reads the legacy flat copy, which the merge never
+    // named, so both copies are written.
+    if (base.polyglot_output == "json" || br.polyglot_output.format == "json") {
+        r.polyglot_output.format = "json";
+        child.polyglot_output = "json";
+    }
 
     auto& rq = child.requirements;
     const auto& brq = base.requirements;
@@ -9775,6 +10107,20 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
                 ? stricterLevel(pl.shell_injection_level, cl.shell_injection_level)
                 : pl.shell_injection_level;
             cl.shell_injection = true;
+        }
+        // X33: the language's import allowlist (empty admits nothing) and no_var.
+        if (pl.imports.mode == "allowlist") {
+            if (cl.imports.mode != "allowlist") {
+                cl.imports.mode = "allowlist";
+                cl.imports.allowed = pl.imports.allowed;
+            } else {
+                meetImportList(cl.imports.allowed, pl.imports.allowed,
+                               governance::importNameSeparator(naab::lang::canonicalLanguage(lang)));
+            }
+        }
+        if (pl.no_var) {
+            cl.no_var_level = cl.no_var ? stricterLevel(pl.no_var_level, cl.no_var_level) : pl.no_var_level;
+            cl.no_var = true;
         }
     }
 
@@ -10008,6 +10354,17 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
         it->red_threshold = std::min(it->red_threshold, bs.red_threshold);
     }
 
+    // X17/X30, X31, X33: the sections A98's PR left for the owner (decided
+    // 2026-12-20). Entry lists are compared with the parent as written:
+    // enforceMinimumLevelsOnRules() changes only code_quality.
+    floorCustomRules(parent, child);
+    floorTrustPolicy(base.trust_policy, child.trust_policy);
+    if (!floorContracts(parent.contracts, child.contracts, error)) return false;
+    floorSequences(parent.behavioral_sequences, child.behavioral_sequences);
+    floorPrerequisites(parent.prerequisites, child.prerequisites);
+    floorTelemetry(parent.telemetry_output, child.telemetry_output);
+    floorAudit(parent, child);
+
     reconcileCapabilityMirrors(child);
     return true;
 }
@@ -10071,6 +10428,7 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
     if (chain_paths) chain_paths->push_back(path);
 
     // Recursively resolve base's extends (if it has one)
+    const TrustPolicyConfig own_trust = base_rules.trust_policy;
     if (!base_rules.extends_path.empty()) {
         auto base_dir = std::filesystem::path(path).parent_path().string();
         auto resolved = resolveExtendsPath(base_rules.extends_path, base_dir);
@@ -10083,6 +10441,15 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
         // Recursively resolve grandparent — pass base_rules as the child
         if (!loadWithExtends(resolved, depth + 1, max_depth, visited, base_rules, run_dir,
                              chain_texts, chain_paths)) {
+            return false;
+        }
+        // X31: this file judged again by the trust policy merged over its own
+        // parents (the owner's decision of 2026-12-20: each file by its
+        // ancestors), which the check above could not see.
+        if (trustPolicyDiffers(base_rules.trust_policy, own_trust) &&
+            !verifyFileSignature(path, base_rules.trust_policy)) {
+            fmt::print(stderr, "[governance] extends base signature verification failed: {}\n", path);
+            g_governance_hard_block = true;
             return false;
         }
     }
@@ -10210,6 +10577,7 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
         // own bytes never moved still ran a different effective config.
         std::set<std::string> chain_files;
         chain_files.insert(std::filesystem::weakly_canonical(path).string());
+        const TrustPolicyConfig own_trust = new_rules->trust_policy;
         if (!new_rules->extends_path.empty()) {
             auto config_dir = std::filesystem::path(path).parent_path().string();
             auto resolved = resolveExtendsPath(new_rules->extends_path, config_dir);
@@ -10227,6 +10595,15 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
                 return false;
             }
             chain_files = visited;   // every file that took part
+            // X31: the check above judged this file's signature by its OWN
+            // trust block, so a parent's max_signature_age_days never applied.
+            // Judged again by the policy merged over every parent (the owner's
+            // decision of 2026-12-20: each file by its ancestors).
+            if (trustPolicyDiffers(new_rules->trust_policy, own_trust) &&
+                !verifyFileSignature(path, new_rules->trust_policy)) {
+                g_governance_hard_block = true;
+                return false;
+            }
         }
         installed_chain_texts_ = std::move(chain_texts);
         installed_chain_paths_ = std::move(chain_paths);

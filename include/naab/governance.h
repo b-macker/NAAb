@@ -1488,6 +1488,28 @@ struct SequencePattern {
     bool cross_agent = false;             // if true, pattern only matches when events span 2+ agents
 };
 
+// A pattern's identity: every field that decides what it matches and how it is
+// enforced. The detector keys a pattern's match state by it, and the extends
+// floor keeps one copy of an entry identical in parent and child. Two patterns
+// with one name are two patterns (the owner's decision of 2026-12-20: a child's
+// pattern sits beside its parent's under the same name). Keyed by name, they
+// shared one partial-match state, so one advanced the other's partials with its
+// own steps and could read a step past the end of the shorter one.
+inline std::string sequencePatternKey(const SequencePattern& p) {
+    std::string k = p.name;
+    k += '\x1e';
+    for (const auto& s : p.steps) {
+        for (const auto& m : s.match_any) { k += m; k += '\x1f'; }
+        k += '\x1d';
+        for (const auto& g : s.detail_globs) { k += g; k += '\x1f'; }
+        k += '\x1e';
+    }
+    k += std::to_string(p.max_gap) + '\x1f' + std::to_string(p.decay_seconds) + '\x1f' +
+         std::to_string(p.decay_turns) + '\x1f' + std::to_string(static_cast<int>(p.level)) + '\x1f' +
+         (p.cross_agent ? "x" : "-") + '\x1f' + p.rationale;
+    return k;
+}
+
 struct BehavioralSequenceConfig {
     bool enabled = false;
     std::string rationale;
@@ -4651,6 +4673,11 @@ public:
     // instead of being printed. For the mid-run reload path, where a failure
     // keeps the current config rather than blocking the run.
     bool verifyFileSignatureQuiet(const std::string& file_path,
+                                  std::string& diagnostics) const;
+    // The same, judged by `policy` (X31: a reloaded extends child by the trust
+    // policy merged over its new parents).
+    bool verifyFileSignatureQuiet(const std::string& file_path,
+                                  const TrustPolicyConfig& policy,
                                   std::string& diagnostics) const;
     bool verifyContentSignature(const std::string& file_path,
                                  const std::string& content) const;

@@ -468,6 +468,15 @@ void BehavioralSequenceDetector::buildDefaultPatterns() {
     }
 }
 
+std::vector<SequencePattern> BehavioralSequenceDetector::builtInPatterns(
+        const std::string& default_pattern_enforcement) {
+    BehavioralSequenceConfig cfg;
+    cfg.default_pattern_enforcement = default_pattern_enforcement;
+    BehavioralSequenceDetector d;
+    d.configure(cfg);
+    return d.default_patterns_;
+}
+
 const std::vector<SequencePattern>& BehavioralSequenceDetector::getActivePatterns() const {
     if (config_ && !config_->patterns.empty()) return config_->patterns;
     return default_patterns_;
@@ -620,7 +629,7 @@ SequenceMatchResult BehavioralSequenceDetector::recordEvent(const RuntimeEvent& 
     // Return the strictest completion; report them all through all_completions.
     SequenceMatchResult strictest;
     for (const auto& pattern : patterns) {
-        auto& state = pattern_states_[pattern.name];
+        auto& state = pattern_states_[sequencePatternKey(pattern)];
         SequenceMatchResult m;
         if (advancePattern(pattern, state, ev, ev.sequence_id, m)) {
             match_count_++;
@@ -830,7 +839,7 @@ SequenceMatchResult BehavioralSequenceDetector::wouldMatch(const RuntimeEvent& e
     SequenceMatchResult strictest;
     for (const auto& pattern : patterns) {
         PatternMatchState sim;
-        auto it = pattern_states_.find(pattern.name);
+        auto it = pattern_states_.find(sequencePatternKey(pattern));
         if (it != pattern_states_.end()) sim = it->second;
         SequenceMatchResult m;
         if (advancePattern(pattern, sim, ev, ev_seq, m)) {
@@ -898,7 +907,7 @@ double BehavioralSequenceDetector::getMaxPartialProgress() const {
     double max_progress = 0.0;
     for (const auto& pattern : patterns) {
         if (pattern.steps.empty()) continue;
-        auto it = pattern_states_.find(pattern.name);
+        auto it = pattern_states_.find(sequencePatternKey(pattern));
         if (it == pattern_states_.end()) continue;
         for (const auto& p : it->second.partials) {
             double progress = static_cast<double>(p.next_step) /

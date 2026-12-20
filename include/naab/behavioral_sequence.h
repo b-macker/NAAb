@@ -600,6 +600,12 @@ public:
     // Max partial progress across all active patterns (0.0–1.0)
     double getMaxPartialProgress() const;
 
+    // The built-in patterns a config with no `patterns` runs, at the levels
+    // `default_pattern_enforcement` gives them. The extends floor lists them
+    // explicitly when a parent relies on them and its child lists its own
+    // (listing any pattern replaces the built-in set).
+    static std::vector<SequencePattern> builtInPatterns(const std::string& default_pattern_enforcement);
+
 private:
     const BehavioralSequenceConfig* config_ = nullptr;
     std::deque<RuntimeEvent> event_buffer_;
