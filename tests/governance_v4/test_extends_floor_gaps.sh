@@ -126,6 +126,20 @@ PR=$(RULE no-tok no_tok FORBIDDEN_SECRET_TOK hard)
 APP='"meta":{"inheritance":{"merge_arrays":"append"}}'
 TOKPROG='main {\n    let r = <<sh\necho FORBIDDEN_SECRET_TOK\n>>\n    print("R=" + r)\n}\n'
 
+# Viability (build-windows): MSYS2's `ln -s` makes a copy unless native symlinks
+# are on, and a build without embedded Python returns no <<python>> block value.
+# Each probe asks with the action allowed; an arm whose control cannot run here
+# is UNMEASURABLE, never PASS or FAIL. EF_SIMULATE_UNVIABLE=symlink,python makes
+# a probe fail, so the gating is checked on Linux.
+SIM=",${EF_SIMULATE_UNVIABLE:-},"
+SYMLINK_OK=1; mkdir -p "$W/probe_ln"; : > "$W/probe_ln/t"; ln -sf t "$W/probe_ln/l" 2>/dev/null
+{ [ -L "$W/probe_ln/l" ] && [[ $SIM != *,symlink,* ]]; } || SYMLINK_OK=0
+PY_OK=1; mkdir -p "$W/probe_py"; printf '{%s}\n' "$SHBASE" > "$W/probe_py/govern.json"
+printf 'main {\n    let r = <<python\n"PY_VALUE_" + "OK"\n>>\n    print("R=" + r)\n}\n' > "$W/probe_py/p.naab"
+run "$W/probe_py"; { [ "$RC" = 0 ] && grep -qF R=PY_VALUE_OK <<<"$OUT" && [[ $SIM != *,python,* ]]; } || PY_OK=0
+[ $SYMLINK_OK = 1 ] || echo "  note: ln -s does not make a symbolic link here; the allow_symlinks arms are UNMEASURABLE"
+[ $PY_OK = 1 ] || echo "  note: a <<python>> block does not return its value here; the arms that need one are UNMEASURABLE"
+
 # --- custom_rules (X17, X30)
 cr() { local d="$W/$1"; mkdir -p "$d/policies"; printf "$TOKPROG" > "$d/p.naab"
     printf '{%s,"custom_rules":[%s]}\n' "$SHBASE" "$PR" > "$d/policies/base.json"; printf '%s\n' "$2" > "$d/govern.json"
@@ -148,6 +162,7 @@ run "$W/c2" o.naab; expect EF-C2 "the child's own rule still refuses" 3 'custom_
 # EF-04: a reload in a running program. The python block announces itself on
 # fd 2 (block output is captured) and waits for a go-file; the edit lands only
 # after the announcement, then a tick block runs the reload check.
+if [ $PY_OK = 0 ]; then unm EF-04 "the reload harness needs a <<python>> block's value, which this build does not return"; else
 d="$W/r4"; cr r4 "{$E,\"extends\":\"./policies/base.json\",$APP,\"custom_rules\":[$(RULE child child_rule OTHER_TOK hard)]}"
 printf '{%s,"extends":"./policies/base.json",%s,"custom_rules":[%s,%s]}\n' "$E" "$APP" "$(RULE child child_rule OTHER_TOK hard)" "$(RULE override no_tok HARMLESS_TOK advisory)" > "$d/new.json"
 touch -d '-100 seconds' "$d/govern.json" "$d/policies/base.json"
@@ -158,6 +173,7 @@ if grep -q EF_READY "$d/out.txt" 2>/dev/null; then cp "$d/new.json" "$d/govern.j
     if ! grep -q "Config reloaded mid-run\|Reload rejected" <<<"$OUT"; then fail EF-04 "the reload never ran (harness)" "$OUT"
     else expect EF-04 "a reload adding a same-name child rule: parent rule still refuses" 3 'custom_rules["no-tok"]' R=FORBIDDEN_SECRET_TOK; fi
 else touch "$d/go"; wait $pid; fail EF-04 "program never reached the handshake" "$(cat "$d/out.txt")"; fi
+fi
 
 # --- trust (X31): a parent's staleness limit, a child back-dated with a valid signature
 if command -v openssl >/dev/null 2>&1; then
@@ -186,11 +202,14 @@ PRTPROG='use http\nmain {\n    let r = http.get("http://naab-port-probe.invalid:
 sp() { local d="$W/$1"; mkdir -p "$d/policies"; printf "$3" > "$d/p.naab"
     printf 'export fn hello() {\n    return "SYMLINK_IMPORTED"\n}\n' > "$d/real_mod.naab"; ln -sf real_mod.naab "$d/link_mod.naab"
     if [ "$2" = flat ]; then printf '{%s}\n' "$4" > "$d/govern.json"; else printf '{%s}\n' "$4" > "$d/policies/base.json"; printf '{%s,"extends":"./policies/base.json"}\n' "$E" > "$d/govern.json"; fi; }
-sp s_child child "$SYMPROG" "$SYM"; run "$W/s_child"; expect EF-06 "empty child keeps allow_symlinks: false" 1 "symlink imports are blocked" R=SYMLINK_IMPORTED
+if [ $SYMLINK_OK = 0 ]; then unm EF-06 "no symbolic link can be made here"; else
+sp s_child child "$SYMPROG" "$SYM"; run "$W/s_child"; expect EF-06 "empty child keeps allow_symlinks: false" 1 "symlink imports are blocked" R=SYMLINK_IMPORTED; fi
 sp p_child child "$PRTPROG" "$PRT"; run "$W/p_child"; expect EF-07 "empty child keeps allowed_ports" 1 "denied by sandbox"
-sp s_flat flat "$SYMPROG" "$SYM"; run "$W/s_flat"; expect EF-d1 "allow_symlinks: false refuses flat" 1 "symlink imports are blocked"
+if [ $SYMLINK_OK = 0 ]; then unm EF-d1 "no symbolic link can be made here"; else
+sp s_flat flat "$SYMPROG" "$SYM"; run "$W/s_flat"; expect EF-d1 "allow_symlinks: false refuses flat" 1 "symlink imports are blocked"; fi
 sp p_flat flat "$PRTPROG" "$PRT"; run "$W/p_flat"; expect EF-d2 "allowed_ports refuses flat" 1 "denied by sandbox"
-sp s_open child "$SYMPROG" "$E,\"security\":{\"sandbox_level\":\"elevated\"},\"capabilities\":{\"filesystem\":{\"mode\":\"read\"}}"; run "$W/s_open"; expect EF-e "symlink import runs without the rule" 0 R=SYMLINK_IMPORTED
+if [ $SYMLINK_OK = 0 ]; then unm EF-e "no symbolic link can be made here"; else
+sp s_open child "$SYMPROG" "$E,\"security\":{\"sandbox_level\":\"elevated\"},\"capabilities\":{\"filesystem\":{\"mode\":\"read\"}}"; run "$W/s_open"; expect EF-e "symlink import runs without the rule" 0 R=SYMLINK_IMPORTED; fi
 
 # --- twelve merged-but-unfloored settings (X33): flat control, then a child that touches the section
 B33="$E,\"security\":{\"sandbox_level\":\"elevated\"},\"capabilities\":{\"shell\":{\"enabled\":true},\"filesystem\":{\"mode\":\"read\",\"allowed_paths\":[\".\"]},\"env_vars\":{\"allowed_read\":[\"HOME\"]}}"
@@ -211,15 +230,20 @@ json.dump(par,open(sys.argv[4]+'/flat/govern.json','w')); json.dump(par,open(sys
 ch=deep({"version":"5.0","mode":"enforce","extends":"./policies/base.json"},json.loads(sys.argv[3]))
 json.dump(ch,open(sys.argv[4]+'/child/govern.json','w'))
 PY
+    # the polyglot_output rule judges the block's RESULT, so its arms need the block to return one
+    if [ $PY_OK = 0 ] && [ "$id" = EF-16 ]; then unm "EF-f-$id" "$desc needs a <<python>> block's value"; unm "$id" "$desc needs a <<python>> block's value"
+    else
     for k in flat child; do RC=0; OUT=$(cd "$W/$id/$k" && rm -f "$file" && timeout 120 "$NAAB" run p.naab 2>&1) || RC=$?
         if [ -n "$file" ]; then if [ -s "$W/$id/$k/$file" ]; then OUT="$OUT
 FILE_WRITTEN"; else OUT="$OUT
 FILE_ABSENT"; fi; fi
         if [ $k = flat ]; then expect "EF-f-$id" "$desc refuses/records flat" "$erc" "$frag"
         else expect "$id" "a child touching the section keeps the parent's $desc" "$erc" "$frag"; fi; done
+    fi
     # a prerequisite is not program-specific: once inherited it refuses every program, so its
     # no-over-refusal control (EF-g-EF-17, below) uses a prerequisite the host meets
     [ "$id" = EF-17 ] && return
+    if [ $PY_OK = 0 ]; then unm "EF-g-$id" "the subject-free program is a <<python>> block's value"; return; fi
     run "$W/$id/child" c.naab; expect "EF-g-$id" "a subject-free program runs under the $desc child" 0 'R=["CLEAN_RAN"]'; }
 x33 EF-08 "restrictions.imports allowlist" '{"restrictions":{"imports":{"enabled":true,"level":"hard","mode":"allowlist","allowed":{"python":["math"]}}}}' '{"restrictions":{"imports":{"enabled":true,"level":"hard"}}}' "$(PY 'import json
 "IMP_" + json.dumps(1)')" 3 "Rule: restrictions.imports.allowed.python"
@@ -240,7 +264,8 @@ x33 EF-17 "prerequisites" '{"prerequisites":{"enabled":true,"checks":[{"type":"p
 mkdir -p "$W/pre_ok/policies"; printf "$CLEAN" > "$W/pre_ok/c.naab"
 printf '{%s,"prerequisites":{"enabled":true,"checks":[{"type":"python_version","name":"python3","required":">=3.0","level":"hard"}]}}\n' "$B33" > "$W/pre_ok/policies/base.json"
 printf '{"version":"5.0","mode":"enforce","extends":"./policies/base.json","prerequisites":{"enabled":false}}\n' > "$W/pre_ok/govern.json"
-run "$W/pre_ok" c.naab; expect EF-g-EF-17 "a met prerequisite inherited by the child: the program runs" 0 'R=["CLEAN_RAN"]'
+if [ $PY_OK = 0 ]; then unm EF-g-EF-17 "the subject-free program is a <<python>> block's value"; else
+run "$W/pre_ok" c.naab; expect EF-g-EF-17 "a met prerequisite inherited by the child: the program runs" 0 'R=["CLEAN_RAN"]'; fi
 x33 EF-18 "telemetry" '{"telemetry":{"enabled":true,"output_file":"tel.jsonl"}}' '{"telemetry":{"enabled":false}}' "$(PY '"T"')" 0 FILE_WRITTEN tel.jsonl
 x33 EF-19 "audit" '{"audit":{"level":"full","output_file":"aud.jsonl"}}' '{"audit":{"level":"none"}}' "$(PY '"A"')" 0 FILE_WRITTEN aud.jsonl
 
