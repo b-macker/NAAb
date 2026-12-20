@@ -7436,6 +7436,22 @@ bool GovernanceEngine::verifyFileSignatureQuiet(
     return ok;
 }
 
+bool GovernanceEngine::verifyFileSignatureQuiet(const std::string& file_path,
+                                                const TrustPolicyConfig& policy,
+                                                std::string& diagnostics) const {
+    std::string* prev = t_sig_diag_sink;
+    t_sig_diag_sink = &diagnostics;
+    bool ok = false;
+    try {
+        ok = verifyFileSignature(file_path, policy);
+    } catch (...) {
+        t_sig_diag_sink = prev;
+        throw;
+    }
+    t_sig_diag_sink = prev;
+    return ok;
+}
+
 bool GovernanceEngine::verifyFileSignature(const std::string& file_path,
                                            const TrustPolicyConfig& policy) const {
     const TrustPolicyConfig* prev = t_verify_trust_policy;

@@ -2708,6 +2708,21 @@ else
     echo "  test_extends_function_capabilities.sh: not found, skipping"
 fi
 
+# A parent's security settings reach an `extends` child: custom_rules, trust,
+# allow_symlinks/allowed_ports and twelve merged-but-unfloored settings
+# (playbook X17, X30-X33). RED on 6088ccf1 until the floor covers them.
+EXT_FLOOR_GAPS_SCRIPT="tests/governance_v4/test_extends_floor_gaps.sh"
+if [ -f "$EXT_FLOOR_GAPS_SCRIPT" ]; then
+    if run_shell_test "$EXT_FLOOR_GAPS_SCRIPT" 2>&1; then
+        echo "  test_extends_floor_gaps.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_extends_floor_gaps.sh")
+    fi
+else
+    echo "  test_extends_floor_gaps.sh: not found, skipping"
+fi
+
 # per_language banned_keywords / banned_globals / banned_namespaces refuse a
 # block naming a listed name; banned_commands sees `cmd;` and `sh -c "cmd"`
 # (X14 / A325, A326).
