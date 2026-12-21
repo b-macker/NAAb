@@ -387,13 +387,58 @@ def cmd_conform(a):
         # Interpolation: code the language EVALUATES inside a string literal
         # must be visible to the code checks, while the rest of the same string
         # stays a string (the control).
+        # Every spelling of the prefix the language accepts (string_prefixes),
+        # in each case: the probe used the table's own prefix only, so an
+        # rf-string's interpolation was stripped with the string unseen (X16).
+        def spellings(pre):
+            out = []
+            if pre and pre.isalpha():
+                for s in [pre] + [p for p in d.get("string_prefixes", []) if pre in p and p != pre]:
+                    for v in (s, s.upper(), s[:1].upper() + s[1:], s[:1] + s[1:].upper()):
+                        if v not in out:
+                            out.append(v)
+            else:
+                out.append(pre)
+            return out
+        triple = d.get("triple_quoted_escapes", False)
         for it in d.get("interpolations", []):
             q, pre, op, cl = it["quote"], it["prefix"], it["open"], it["close"]
-            form = "%s%s..%s..%s%s" % (pre, q, op, cl, q)
-            probes.append((name, "keyword inside interpolation %s" % form,
-                           "x = %s%sa %sFORBIDDEN_KEYWORD%s b%s\n" % (pre, q, op, cl, q), True))
-            probes.append((name, "keyword in the string around %s" % form,
+            for sp in spellings(pre):
+                quotes = [q] + ([q * 3] if triple and q in "\"'" else [])
+                for qq in quotes:
+                    form = "%s%s..%s..%s%s" % (sp, qq, op, cl, qq)
+                    probes.append((name, "keyword inside interpolation %s" % form,
+                                   "x = %s%sa %sFORBIDDEN_KEYWORD%s b%s\n" % (sp, qq, op, cl, qq), True))
+                    probes.append((name, "keyword in the string around %s" % form,
+                                   "x = %s%sFORBIDDEN_KEYWORD%s\n" % (sp, qq, qq), False))
+        # A string form whose language has no escapes ends at its quote even
+        # after a backslash; the stripper ran on past it and hid the code that
+        # followed (shell 'C:\', Go `C:\`, C# @"C:\"). The control: the same
+        # form still holds its own text.
+        for r in d.get("raw_strings", []):
+            q, pre, unless = r["quote"], r["prefix"], r["unless_prefix"]
+            probes.append((name, "code after %s%sC:\\%s (no escapes)" % (pre, q, q),
+                           "x = %s%sC:\\%s\nFORBIDDEN_KEYWORD\n" % (pre, q, q), True))
+            probes.append((name, "keyword inside %s%s..%s (no escapes)" % (pre, q, q),
                            "x = %s%sFORBIDDEN_KEYWORD%s\n" % (pre, q, q), False))
+            if unless:
+                # The exception escapes: the backslash keeps the string open.
+                probes.append((name, "keyword after an escaped quote in %s%s..%s" % (unless, q, q),
+                               "x = %s%sC:\\%s FORBIDDEN_KEYWORD%s\n" % (unless, q, q, q), False))
+        # Where an r-string keeps the quote escape (Python: r"a\"b" is a\"b),
+        # \" does not end it.
+        if d.get("raw_prefix_keeps_quote_escape"):
+            for sp in [p for p in d.get("string_prefixes", []) if "r" in p]:
+                probes.append((name, "code after %s\"a\\\"b\" (the quote escape holds)" % sp,
+                               "x = %s\"a\\\"b\"; FORBIDDEN_KEYWORD\n" % sp, True))
+                probes.append((name, "keyword after \\\" inside %s\"...\"" % sp,
+                               "x = %s\"a\\\" FORBIDDEN_KEYWORD\"\n" % sp, False))
+        # Where a backslash stops a triple-quoted string's quote, """x\"""" does
+        # not end at the escaped quote.
+        if triple:
+            for tq in ('"""', "'''"):
+                probes.append((name, "code after %sx\\%s%s" % (tq, tq[0], tq),
+                               "x = %sx\\%s%s\nFORBIDDEN_KEYWORD\n" % (tq, tq[0], tq), True))
         if d.get("backtick_runs_command"):
             # `...` runs a command here: its content is code, not a string.
             probes.append((name, "keyword inside command backticks",

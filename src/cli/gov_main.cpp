@@ -735,7 +735,16 @@ static int cmdLanguages() {
                        {"syntax_checks", d.syntax_checks},
                        {"runtime_variants", d.runtime_variants},
                        {"interpolations", interps},
-                       {"backtick_runs_command", d.backtick_runs_command}});
+                       {"backtick_runs_command", d.backtick_runs_command},
+                       {"raw_strings", [&] {
+                           json r = json::array();
+                           for (const auto& s : d.raw_strings)
+                               r.push_back({{"quote", s.quote}, {"prefix", s.prefix},
+                                            {"unless_prefix", s.unless_prefix}});
+                           return r; }()},
+                       {"string_prefixes", d.string_prefixes},
+                       {"raw_prefix_keeps_quote_escape", d.raw_prefix_keeps_quote_escape},
+                       {"triple_quoted_escapes", d.triple_quoted_escapes}});
     }
     std::cout << out.dump(1) << "\n";
     return 0;

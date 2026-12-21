@@ -38,7 +38,11 @@
 #   CRY-01   each named CryptoAPI constant is flagged (12)
 #   CRY-02   not flagged: CALG_SHA_256, CALG_SHA_512, CALG_AES_256,
 #            CALG_RSA_SIGN, longer identifiers that hold a constant's name at
-#            their start, middle or end, a constant inside a string literal
+#            their start, middle or end
+#   CRY-07   a constant inside a string literal IS flagged: the crypto check
+#            reads the block with its strings kept as well as stripped (A331,
+#            the owner's decision of 2026-12-20, which reverses A148's "in code
+#            and not in strings"; this row was CRY-02's until then)
 #   CRY-03   a config listing weak_hashes ["md5"]: CALG_MD5 flagged, CALG_SHA1
 #            and CALG_MD2 not
 #   CRY-04   a config listing weak_ciphers ["rc4"]: CALG_RC4 flagged, CALG_DES
@@ -61,6 +65,7 @@
 #   no boundary after a constant                   -> CRY-02
 #   no boundary before a constant                  -> CRY-02 (survived the first
 #       draft: the only longer identifier also had a suffix; MY_CALG_MD5 added)
+#   crypto reads the stripped text only (A331)     -> CRY-07
 #
 # Red first (observed, master 9b616789): SEC-01, SEC-03, CRY-01, CRY-03 and
 # CRY-04 fail; the controls and SEC-02, CRY-02 pass.
@@ -196,6 +201,7 @@ if ! printf 'import hashlib\nh = hashlib.md5(b"x")\nprint(h)\n' | flagged cry py
     fail CRY-03 "the checker is not judging" ""
     fail CRY-04 "the checker is not judging" ""
     fail CRY-06 "the checker is not judging" ""
+    fail CRY-07 "the checker is not judging" ""
 else
     pass CRY-00 "control: hashlib.md5 is flagged"
     missed=""
@@ -209,9 +215,11 @@ else
     for c in CALG_SHA_256 CALG_SHA_512 CALG_AES_256 CALG_RSA_SIGN MY_CALG_MD5_SLOT MY_CALG_MD5 CALG_MD5X; do
         use_c "$c" | flagged cry cpp "$CRY_RULE" && wrong="$wrong $c"
     done
-    printf 'const char *name(void) { return "CALG_MD5"; }\n' | flagged cry cpp "$CRY_RULE" && wrong="$wrong [in a string]"
-    if [ -z "$wrong" ]; then pass CRY-02 "strong constants, longer identifiers and a constant inside a string are not flagged (8)"
+    if [ -z "$wrong" ]; then pass CRY-02 "strong constants and longer identifiers are not flagged (7)"
     else fail CRY-02 "flagged though it names no weak algorithm:$wrong" ""; fi
+    if printf 'const char *name(void) { return "CALG_MD5"; }\n' | flagged cry cpp "$CRY_RULE"; then
+        pass CRY-07 "a constant inside a string is flagged (A331: the check reads the strings too)"
+    else fail CRY-07 "a constant inside a string is not flagged" ""; fi
 
     r=""
     use_c CALG_MD5 | flagged hash cpp "$CRY_RULE" || r="$r CALG_MD5-not-flagged"

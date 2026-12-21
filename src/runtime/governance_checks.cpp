@@ -221,101 +221,99 @@ static std::string stripStringLiterals(const std::string& code,
         // combinations rb, br, rf, fr) before quote detection. Without this, the
         // prefix character is left in the output, allowing f"malicious_code()" to
         // leak the 'f' into the stripped result and fool pattern matchers.
+        //
+        // Both forms fall through to the quote handling below, which records
+        // the string's prefix (stringPrefixBefore reads "rf") and so emits an
+        // f-string's interpolation, one-line or triple-quoted. The two-letter
+        // form used to open the string itself without recording its prefix,
+        // and skip a triple-quoted string without looking for an
+        // interpolation, so rf"{os.system(...)}" hid the call from every check
+        // reading the stripped text (X16, test_stripped_text_bypasses.sh A).
+        bool prefix_r = false;  // an r in the prefix consumed here (GOV-3)
         if (!in_single && !in_double && !in_backtick) {
             char lc = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (lc == 'f' || lc == 'b' || lc == 'r' || lc == 'u') {
-                // Check for two-letter prefix (rb, br, rf, fr) followed by quote
+                bool consumed = false;
+                // Two-letter prefix (rb, br, rf, fr) followed by a quote
                 if (i + 2 < code.size()) {
                     char lc2 = static_cast<char>(std::tolower(static_cast<unsigned char>(code[i+1])));
                     char q2 = code[i+2];
                     std::string two = {lc, lc2};
                     if ((two == "rb" || two == "br" || two == "rf" || two == "fr") &&
                         (q2 == '"' || q2 == '\'')) {
-                        bool is_raw = (lc == 'r' || lc2 == 'r');
+                        prefix_r = (lc == 'r' || lc2 == 'r');
                         result += "  ";  // replace two-char prefix with spaces
                         i += 2;
-                        c = q2; // fall through to quote handling below
-                        // Re-run the quote handling with c = q2
-                        if (c == '"' && !in_single && !in_backtick && !in_double
-                            && i+2 < code.size() && code[i+1] == '"' && code[i+2] == '"') {
-                            i += 3;
-                            while (i+2 < code.size()) {
-                                if (code[i] == '"' && code[i+1] == '"' && code[i+2] == '"') { i += 2; break; }
-                                i++;
-                            }
-                            continue;
-                        }
-                        if (c == '\'' && !in_double && !in_backtick && !in_single
-                            && i+2 < code.size() && code[i+1] == '\'' && code[i+2] == '\'') {
-                            i += 3;
-                            while (i+2 < code.size()) {
-                                if (code[i] == '\'' && code[i+1] == '\'' && code[i+2] == '\'') { i += 2; break; }
-                                i++;
-                            }
-                            continue;
-                        }
-                        if (c == '"')  { in_double  = true; in_raw = is_raw; continue; }
-                        if (c == '\'') { in_single  = true; in_raw = is_raw; continue; }
-                        continue;
+                        c = code[i];
+                        consumed = true;
                     }
                 }
-                // Check for single-letter prefix followed by quote
-                if (i + 1 < code.size() && (code[i+1] == '"' || code[i+1] == '\'')) {
-                    if (lc == 'r') in_raw = true;
+                // Single-letter prefix followed by a quote
+                if (!consumed && i + 1 < code.size() && (code[i+1] == '"' || code[i+1] == '\'')) {
+                    prefix_r = (lc == 'r');
                     result += ' ';  // replace prefix with space
                     i++;
                     c = code[i];
-                    // fall through to standard quote handling
                 }
             }
         }
+        // Does the string opening here take no escapes? The language table says
+        // (isRawString: shell '...', Go `...`, C# @"..."), and an r prefix makes
+        // a string raw (GOV-3) except where the language keeps the quote escape
+        // in r-strings (Python: r"a\"b" is a\"b). A language the table does not
+        // describe keeps GOV-3's rule. Escapes as each language defines them:
+        // a backslash that ended no string here ran on into the code after it
+        // (test_stripped_text_bypasses.sh B, C).
+        auto opensRaw = [&](char quote, const std::string& prefix) {
+            if (naab::lang::isRawString(lang_desc, quote, prefix)) return true;
+            return prefix_r && !(lang_desc && lang_desc->raw_prefix_keeps_quote_escape);
+        };
 
-        // EVA-6: Triple-double-quote: """...""" (Python docstrings)
-        if (c == '"' && !in_single && !in_backtick && !in_double
-            && i+2 < code.size() && code[i+1] == '"' && code[i+2] == '"') {
+        // EVA-6: triple-quoted strings, """...""" and '''...''' (Python
+        // docstrings). Where the language says a backslash stops a quote from
+        // closing them (triple_quoted_escapes), it is skipped with the
+        // character after it: the scan ignored escapes, so """x\"""" closed at
+        // the escaped quote and the quote left over opened a string that hid
+        // the code after it.
+        if ((c == '"' || c == '\'') && !in_single && !in_backtick && !in_double
+            && i+2 < code.size() && code[i+1] == c && code[i+2] == c) {
+            const char tq = c;
             const std::string tq_prefix = stringPrefixBefore(code, i);
-            i += 3;  // skip opening """
+            const bool tq_escapes = lang_desc && lang_desc->triple_quoted_escapes;
+            i += 3;  // skip the opening quotes
             while (i+2 < code.size()) {
-                if (code[i] == '"' && code[i+1] == '"' && code[i+2] == '"') {
+                if (tq_escapes && code[i] == '\\') { i += 2; continue; }
+                if (code[i] == tq && code[i+1] == tq && code[i+2] == tq) {
                     i += 2;  // will be incremented by loop
                     break;
                 }
-                const size_t last = emitInterpolationAt(code, i, '"', tq_prefix, lang_desc, result);
-                if (last != std::string::npos) { i = last + 1; continue; }
-                i++;
-            }
-            continue;
-        }
-        // EVA-6: Triple-single-quote: '''...'''
-        if (c == '\'' && !in_double && !in_backtick && !in_single
-            && i+2 < code.size() && code[i+1] == '\'' && code[i+2] == '\'') {
-            const std::string tq_prefix = stringPrefixBefore(code, i);
-            i += 3;
-            while (i+2 < code.size()) {
-                if (code[i] == '\'' && code[i+1] == '\'' && code[i+2] == '\'') {
-                    i += 2;
-                    break;
-                }
-                const size_t last = emitInterpolationAt(code, i, '\'', tq_prefix, lang_desc, result);
+                const size_t last = emitInterpolationAt(code, i, tq, tq_prefix, lang_desc, result);
                 if (last != std::string::npos) { i = last + 1; continue; }
                 i++;
             }
             continue;
         }
 
+        // The raw flag is set where a one-line string opens and cleared where
+        // it closes. It used to be set by the prefix branch above and cleared
+        // only by a one-line string's close, so r"""...""" left it set for the
+        // strings after it (test_stripped_text_bypasses.sh B-01).
         if (c == '"' && !in_single && !in_backtick) {
             in_double = !in_double;
-            if (in_double) str_prefix = stringPrefixBefore(code, i); else in_raw = false;
+            if (in_double) { str_prefix = stringPrefixBefore(code, i); in_raw = opensRaw('"', str_prefix); }
+            else in_raw = false;
             continue;
         }
         if (c == '\'' && !in_double && !in_backtick) {
             in_single = !in_single;
-            if (in_single) str_prefix = stringPrefixBefore(code, i); else in_raw = false;
+            if (in_single) { str_prefix = stringPrefixBefore(code, i); in_raw = opensRaw('\'', str_prefix); }
+            else in_raw = false;
             continue;
         }
         if (c == '`' && !in_double && !in_single && !backtick_is_code) {
             in_backtick = !in_backtick;
-            if (in_backtick) str_prefix.clear();
+            if (in_backtick) { str_prefix.clear(); in_raw = opensRaw('`', ""); }
+            else in_raw = false;
             continue;
         }
         if (!in_single && !in_double && !in_backtick) {
@@ -1448,17 +1446,22 @@ static const std::vector<std::string> DEFAULT_DEBUG_PATTERNS = {
 };
 
 std::string GovernanceEngine::checkDebugArtifacts(const std::string& language,
-                                                   const std::string& code, int line) {
+                                                   const std::string& code, int line,
+                                                   const std::string* unstripped) {
     auto& cfg = rules().code_quality.no_debug_artifacts;
     if (!cfg.enabled) return "";
     clearTrace();
 
     const auto pats = withCustomPatterns(cfg.patterns.empty() ? DEFAULT_DEBUG_PATTERNS : cfg.patterns, cfg.custom_patterns);
+    // The stripped text, then the text with its strings kept (X34).
+    std::vector<const std::string*> texts{&code};
+    if (unstripped) texts.push_back(unstripped);
+    for (const std::string* text : texts)
     for (const auto& pat : pats) {
         try {
             naab::rx::regex re(pat, naab::rx::regex::icase);
             naab::rx::smatch match;
-            if (naab::rx::regex_search(code, match, re)) {
+            if (naab::rx::regex_search(*text, match, re)) {
                 std::string found = match[0].str();
                 // Check allowlist
                 bool allowed = false;
@@ -1491,12 +1494,15 @@ static const std::vector<std::string> DEFAULT_DESER_PATTERNS = {
     "unserialize\\(", "ObjectInputStream", "BinaryFormatter\\.Deserialize",
 };
 
-std::string GovernanceEngine::checkUnsafeDeserialization(const std::string& code, int line) {
+std::string GovernanceEngine::checkUnsafeDeserialization(const std::string& code, int line,
+                                                          const std::string* unstripped) {
     auto& cfg = rules().code_quality.no_unsafe_deserialization;
     if (!cfg.enabled) return "";
     clearTrace();
     const auto pats = withCustomPatterns(cfg.patterns.empty() ? DEFAULT_DESER_PATTERNS : cfg.patterns, cfg.custom_patterns);
     std::string found = searchPatterns(code, pats);
+    // pickle.loads inside exec("...") is in the strings-kept text only (X34).
+    if (found.empty() && unstripped) found = searchPatterns(*unstripped, pats);
     if (!found.empty()) {
         return enforce("code_quality.no_unsafe_deserialization", cfg.level,
             formatError(cfg.level, fmt::format("Unsafe deserialization: \"{}\"", found),
@@ -1624,10 +1630,18 @@ std::string GovernanceEngine::checkHardcodedIps(const std::string& code, int lin
 }
 
 // --- Encoding ---
-std::string GovernanceEngine::checkEncoding(const std::string& code, int line) {
+std::string GovernanceEngine::checkEncoding(const std::string& code, int line,
+                                             const std::string* unstripped) {
     auto& cfg = rules().code_quality.encoding;
     if (!cfg.enabled) return "";
     clearTrace();
+    // A bidi override hidden in a string literal is the trojan-source case
+    // itself, and the stripped text has no strings: read the text with its
+    // strings kept too (X34). Normalization keeps both characters.
+    std::vector<const std::string*> texts{&code};
+    if (unstripped) texts.push_back(unstripped);
+    for (const std::string* text_ptr : texts) {
+    const std::string& code = *text_ptr;
 
     if (cfg.block_null_bytes && code.find('\0') != std::string::npos) {
         return enforce("code_quality.encoding", cfg.level,
@@ -1665,6 +1679,7 @@ std::string GovernanceEngine::checkEncoding(const std::string& code, int line) {
             }
         }
     }
+    }  // each text
     recordPass("code_quality.encoding", cfg.level);
     return "";
 }
@@ -6126,7 +6141,8 @@ std::string GovernanceEngine::checkSemanticIssues(
 }
 
 // --- Security: Shell Injection ---
-std::string GovernanceEngine::checkShellInjection(const std::string& code, int line) {
+std::string GovernanceEngine::checkShellInjection(const std::string& code, int line,
+                                                   const std::string* unstripped) {
     auto& cfg = rules().restrictions.shell_injection;
     if (!cfg.enabled) return "";
     clearTrace();
@@ -6156,6 +6172,8 @@ std::string GovernanceEngine::checkShellInjection(const std::string& code, int l
     };
     auto& pats = cfg.patterns.empty() ? default_patterns : cfg.patterns;
     std::string found = searchPatterns(code, pats);
+    // A pattern inside bash -c "..." is in the strings-kept text only (X34).
+    if (found.empty() && unstripped) found = searchPatterns(*unstripped, pats);
     if (!found.empty()) {
         return enforce("restrictions.shell_injection", cfg.level,
             formatError(cfg.level, fmt::format("Shell injection pattern: \"{}\"", found),
@@ -6263,6 +6281,9 @@ std::string GovernanceEngine::checkCodeInjection(const std::string& language,
     }
     // API names are case-sensitive on stripped code (Function !== function, os.system !== OS.SYSTEM)
     std::string found = searchPatterns(code, pats, false);
+    // ... and on the text with its strings kept: `import os` inside
+    // exec("...") is there only (X34, A326's rule).
+    if (found.empty()) found = searchPatterns(normalized_code, pats, false);
     // SQL patterns are case-insensitive on normalized code — they match string contents
     // (e.g., f"SELECT {var}", "SELECT " + var) which are removed by stripStringLiterals
     if (found.empty()) found = searchPatterns(normalized_code, pats_ci, true);
@@ -6605,8 +6626,11 @@ std::string GovernanceEngine::checkCryptoWeakness(const std::string& code,
     if (cfg.block_weak_encryption)
         for (const auto& c : kWeakCipherConstants)
             if (listed(cfg.weak_ciphers, c)) pats.push_back(std::string("\\bCALG_") + c.suffix + "\\b");
-    // Weak hash/cipher patterns search stripped code (avoid false positives from strings)
+    // Weak hash/cipher patterns search stripped code, then the text with its
+    // strings kept: hashlib.new("md5") names its algorithm in a string (X34,
+    // A326's rule; a string that only mentions md5 is refused too).
     std::string found = searchPatterns(code, pats);
+    if (found.empty()) found = searchPatterns(normalized_code, pats);
     // Hardcoded key pattern needs normalized code — quotes are stripped out
     if (found.empty() && cfg.block_hardcoded_keys) {
         std::vector<std::string> key_pats = {"(?:encryption|signing|crypto)_key\\s*=\\s*['\"][^'\"]+['\"]"};
@@ -7901,17 +7925,17 @@ std::string runBlockCheck(GovernanceEngine& e, BlockCheck c, const BlockViews& v
         // modifier is inside the regex string), so the normalized text too.
         return e.checkDangerousCall(v.lang, v.normalized, line);
     case BlockCheck::Deserialization:
-        return e.checkUnsafeDeserialization(v.stripped, line);
+        return e.checkUnsafeDeserialization(v.stripped, line, &v.normalized);
     case BlockCheck::PathTraversal:
         return e.checkPathTraversal(v.stripped, line);  // FIX 16: not string paths
     case BlockCheck::Encoding:
-        return e.checkEncoding(v.stripped, line);
+        return e.checkEncoding(v.stripped, line, &v.normalized);
     case BlockCheck::Oversimplification:
         return e.checkOversimplification(v.comment_scan, line);
     case BlockCheck::IncompleteLogic:
         return e.checkIncompleteLogic(v.comment_scan, line);
     case BlockCheck::ShellInjection:
-        return e.checkShellInjection(v.stripped, line);
+        return e.checkShellInjection(v.stripped, line, &v.normalized);
     case BlockCheck::CodeInjection:
         return e.checkCodeInjection(v.lang, v.stripped, v.normalized, line);
     case BlockCheck::PrivilegeEscalation:
@@ -8026,9 +8050,16 @@ std::string GovernanceEngine::checkPolyglotBlockScan(
         err = checkShellAllowed();
         if (!err.empty()) return err;
 
-        // naab-29 C-05: Enforce blocked_commands against shell code
+        // naab-29 C-05: Enforce blocked_commands against shell code. Read in the
+        // block with its strings kept as well as stripped (A326's rule, the
+        // owner's decision of 2026-12-20 for this key): a command a quoted
+        // string runs -- `bash -c "..."`, `sh -c '...'`, `eval "..."` -- is in
+        // the former only, and reading the stripped text alone let it run
+        // (X24, test_stripped_text_bypasses.sh D). Still the substring test
+        // process.run's check uses (checkShellCommandAllowed()).
         for (const auto& blocked : rules().capabilities.shell.blocked_commands) {
-            if (stripped.find(blocked) != std::string::npos) {
+            if (stripped.find(blocked) != std::string::npos ||
+                views.normalized.find(blocked) != std::string::npos) {
                 err = enforce("capabilities.shell.blocked_commands", EnforcementLevel::HARD,
                     formatError(EnforcementLevel::HARD,
                         fmt::format("Blocked shell command detected: '{}'", blocked),
@@ -8070,7 +8101,7 @@ std::string GovernanceEngine::checkPolyglotBlockScan(
     if (!err.empty()) return err;
     err = checkDeadCode(stripped, line);
     if (!err.empty()) return err;
-    err = checkDebugArtifacts(lang, stripped, line);
+    err = checkDebugArtifacts(lang, stripped, line, &normalized);
     if (!err.empty()) return err;
     err = runBlockCheck(*this, BlockCheck::Deserialization, views, line);
     if (!err.empty()) return err;

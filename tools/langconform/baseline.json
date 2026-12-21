@@ -1,11 +1,17 @@
 {
  "cells": {
-  "bash|between_apos_dashes|eval": [],
-  "bash|between_apos_dashes|import": [],
+  "bash|between_apos_dashes|eval": [
+   "restrictions.code_injection"
+  ],
+  "bash|between_apos_dashes|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "bash|between_apos_dashes|keyword": [],
   "bash|between_apos_dashes|oversimplified": [],
   "bash|between_apos_dashes|placeholder": [],
-  "bash|between_apos_dashes|system": [],
+  "bash|between_apos_dashes|system": [
+   "restrictions.code_injection"
+  ],
   "bash|between_apos_dashes|temporary": [],
   "bash|between_apos_hash|eval": [
    "restrictions.code_injection"
@@ -25,12 +31,18 @@
    "restrictions.code_injection"
   ],
   "bash|between_apos_hash|temporary": [],
-  "bash|between_apos_slashes|eval": [],
-  "bash|between_apos_slashes|import": [],
+  "bash|between_apos_slashes|eval": [
+   "restrictions.code_injection"
+  ],
+  "bash|between_apos_slashes|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "bash|between_apos_slashes|keyword": [],
   "bash|between_apos_slashes|oversimplified": [],
   "bash|between_apos_slashes|placeholder": [],
-  "bash|between_apos_slashes|system": [],
+  "bash|between_apos_slashes|system": [
+   "restrictions.code_injection"
+  ],
   "bash|between_apos_slashes|temporary": [],
   "bash|block_c|eval": [
    "restrictions.code_injection"
@@ -283,29 +295,48 @@
    "restrictions.code_injection"
   ],
   "bash|string_back|temporary": [],
-  "bash|string_double|eval": [],
-  "bash|string_double|import": [],
+  "bash|string_double|eval": [
+   "restrictions.code_injection"
+  ],
+  "bash|string_double|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "bash|string_double|keyword": [],
   "bash|string_double|oversimplified": [],
   "bash|string_double|placeholder": [],
-  "bash|string_double|system": [],
+  "bash|string_double|system": [
+   "restrictions.code_injection"
+  ],
   "bash|string_double|temporary": [],
-  "bash|string_single|eval": [],
-  "bash|string_single|import": [],
+  "bash|string_single|eval": [
+   "restrictions.code_injection"
+  ],
+  "bash|string_single|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "bash|string_single|keyword": [],
   "bash|string_single|oversimplified": [],
   "bash|string_single|placeholder": [],
-  "bash|string_single|system": [],
+  "bash|string_single|system": [
+   "restrictions.code_injection"
+  ],
   "bash|string_single|temporary": [],
-  "bash|string_triple|eval": [],
-  "bash|string_triple|import": [],
+  "bash|string_triple|eval": [
+   "restrictions.code_injection"
+  ],
+  "bash|string_triple|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "bash|string_triple|keyword": [],
   "bash|string_triple|oversimplified": [],
   "bash|string_triple|placeholder": [],
-  "bash|string_triple|system": [],
+  "bash|string_triple|system": [
+   "restrictions.code_injection"
+  ],
   "bash|string_triple|temporary": [],
   "c#|between_apos_dashes|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "c#|between_apos_dashes|import": [
    "languages.allowed"
@@ -326,7 +357,8 @@
    "languages.allowed"
   ],
   "c#|between_apos_hash|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "c#|between_apos_hash|import": [
    "languages.allowed"
@@ -673,7 +705,8 @@
    "languages.allowed"
   ],
   "c#|string_back|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "c#|string_back|import": [
    "languages.allowed"
@@ -694,7 +727,8 @@
    "languages.allowed"
   ],
   "c#|string_double|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "c#|string_double|import": [
    "languages.allowed"
@@ -715,7 +749,8 @@
    "languages.allowed"
   ],
   "c#|string_single|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "c#|string_single|import": [
    "languages.allowed"
@@ -736,7 +771,8 @@
    "languages.allowed"
   ],
   "c#|string_triple|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "c#|string_triple|import": [
    "languages.allowed"
@@ -757,7 +793,8 @@
    "languages.allowed"
   ],
   "c++|between_apos_dashes|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "c++|between_apos_dashes|import": [
    "languages.allowed"
@@ -773,13 +810,15 @@
   ],
   "c++|between_apos_dashes|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "c++|between_apos_dashes|temporary": [
    "languages.allowed"
   ],
   "c++|between_apos_hash|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "c++|between_apos_hash|import": [
    "languages.allowed"
@@ -795,6 +834,7 @@
   ],
   "c++|between_apos_hash|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "c++|between_apos_hash|temporary": [
@@ -1166,7 +1206,8 @@
    "languages.allowed"
   ],
   "c++|string_back|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "c++|string_back|import": [
    "languages.allowed"
@@ -1182,13 +1223,15 @@
   ],
   "c++|string_back|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "c++|string_back|temporary": [
    "languages.allowed"
   ],
   "c++|string_double|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "c++|string_double|import": [
    "languages.allowed"
@@ -1204,13 +1247,15 @@
   ],
   "c++|string_double|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "c++|string_double|temporary": [
    "languages.allowed"
   ],
   "c++|string_single|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "c++|string_single|import": [
    "languages.allowed"
@@ -1226,13 +1271,15 @@
   ],
   "c++|string_single|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "c++|string_single|temporary": [
    "languages.allowed"
   ],
   "c++|string_triple|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "c++|string_triple|import": [
    "languages.allowed"
@@ -1248,13 +1295,15 @@
   ],
   "c++|string_triple|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "c++|string_triple|temporary": [
    "languages.allowed"
   ],
   "cpp|between_apos_dashes|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cpp|between_apos_dashes|import": [
    "languages.allowed"
@@ -1270,13 +1319,15 @@
   ],
   "cpp|between_apos_dashes|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "cpp|between_apos_dashes|temporary": [
    "languages.allowed"
   ],
   "cpp|between_apos_hash|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cpp|between_apos_hash|import": [
    "languages.allowed"
@@ -1292,6 +1343,7 @@
   ],
   "cpp|between_apos_hash|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "cpp|between_apos_hash|temporary": [
@@ -1663,7 +1715,8 @@
    "languages.allowed"
   ],
   "cpp|string_back|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cpp|string_back|import": [
    "languages.allowed"
@@ -1679,13 +1732,15 @@
   ],
   "cpp|string_back|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "cpp|string_back|temporary": [
    "languages.allowed"
   ],
   "cpp|string_double|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cpp|string_double|import": [
    "languages.allowed"
@@ -1701,13 +1756,15 @@
   ],
   "cpp|string_double|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "cpp|string_double|temporary": [
    "languages.allowed"
   ],
   "cpp|string_single|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cpp|string_single|import": [
    "languages.allowed"
@@ -1723,13 +1780,15 @@
   ],
   "cpp|string_single|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "cpp|string_single|temporary": [
    "languages.allowed"
   ],
   "cpp|string_triple|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cpp|string_triple|import": [
    "languages.allowed"
@@ -1745,13 +1804,15 @@
   ],
   "cpp|string_triple|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "cpp|string_triple|temporary": [
    "languages.allowed"
   ],
   "csharp|between_apos_dashes|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "csharp|between_apos_dashes|import": [
    "languages.allowed"
@@ -1772,7 +1833,8 @@
    "languages.allowed"
   ],
   "csharp|between_apos_hash|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "csharp|between_apos_hash|import": [
    "languages.allowed"
@@ -2119,7 +2181,8 @@
    "languages.allowed"
   ],
   "csharp|string_back|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "csharp|string_back|import": [
    "languages.allowed"
@@ -2140,7 +2203,8 @@
    "languages.allowed"
   ],
   "csharp|string_double|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "csharp|string_double|import": [
    "languages.allowed"
@@ -2161,7 +2225,8 @@
    "languages.allowed"
   ],
   "csharp|string_single|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "csharp|string_single|import": [
    "languages.allowed"
@@ -2182,7 +2247,8 @@
    "languages.allowed"
   ],
   "csharp|string_triple|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "csharp|string_triple|import": [
    "languages.allowed"
@@ -2203,7 +2269,8 @@
    "languages.allowed"
   ],
   "cs|between_apos_dashes|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cs|between_apos_dashes|import": [
    "languages.allowed"
@@ -2224,7 +2291,8 @@
    "languages.allowed"
   ],
   "cs|between_apos_hash|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cs|between_apos_hash|import": [
    "languages.allowed"
@@ -2571,7 +2639,8 @@
    "languages.allowed"
   ],
   "cs|string_back|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cs|string_back|import": [
    "languages.allowed"
@@ -2592,7 +2661,8 @@
    "languages.allowed"
   ],
   "cs|string_double|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cs|string_double|import": [
    "languages.allowed"
@@ -2613,7 +2683,8 @@
    "languages.allowed"
   ],
   "cs|string_single|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cs|string_single|import": [
    "languages.allowed"
@@ -2634,7 +2705,8 @@
    "languages.allowed"
   ],
   "cs|string_triple|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cs|string_triple|import": [
    "languages.allowed"
@@ -2655,7 +2727,8 @@
    "languages.allowed"
   ],
   "cxx|between_apos_dashes|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cxx|between_apos_dashes|import": [
    "languages.allowed"
@@ -2671,13 +2744,15 @@
   ],
   "cxx|between_apos_dashes|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "cxx|between_apos_dashes|temporary": [
    "languages.allowed"
   ],
   "cxx|between_apos_hash|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cxx|between_apos_hash|import": [
    "languages.allowed"
@@ -2693,6 +2768,7 @@
   ],
   "cxx|between_apos_hash|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "cxx|between_apos_hash|temporary": [
@@ -3064,7 +3140,8 @@
    "languages.allowed"
   ],
   "cxx|string_back|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cxx|string_back|import": [
    "languages.allowed"
@@ -3080,13 +3157,15 @@
   ],
   "cxx|string_back|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "cxx|string_back|temporary": [
    "languages.allowed"
   ],
   "cxx|string_double|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cxx|string_double|import": [
    "languages.allowed"
@@ -3102,13 +3181,15 @@
   ],
   "cxx|string_double|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "cxx|string_double|temporary": [
    "languages.allowed"
   ],
   "cxx|string_single|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cxx|string_single|import": [
    "languages.allowed"
@@ -3124,13 +3205,15 @@
   ],
   "cxx|string_single|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "cxx|string_single|temporary": [
    "languages.allowed"
   ],
   "cxx|string_triple|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "cxx|string_triple|import": [
    "languages.allowed"
@@ -3146,19 +3229,24 @@
   ],
   "cxx|string_triple|system": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "cxx|string_triple|temporary": [
    "languages.allowed"
   ],
-  "golang|between_apos_dashes|eval": [],
+  "golang|between_apos_dashes|eval": [
+   "restrictions.code_injection"
+  ],
   "golang|between_apos_dashes|import": [],
   "golang|between_apos_dashes|keyword": [],
   "golang|between_apos_dashes|oversimplified": [],
   "golang|between_apos_dashes|placeholder": [],
   "golang|between_apos_dashes|system": [],
   "golang|between_apos_dashes|temporary": [],
-  "golang|between_apos_hash|eval": [],
+  "golang|between_apos_hash|eval": [
+   "restrictions.code_injection"
+  ],
   "golang|between_apos_hash|import": [],
   "golang|between_apos_hash|keyword": [],
   "golang|between_apos_hash|oversimplified": [],
@@ -3353,42 +3441,54 @@
    "code_quality.no_oversimplification",
    "code_quality.no_temporary_code"
   ],
-  "golang|string_back|eval": [],
+  "golang|string_back|eval": [
+   "restrictions.code_injection"
+  ],
   "golang|string_back|import": [],
   "golang|string_back|keyword": [],
   "golang|string_back|oversimplified": [],
   "golang|string_back|placeholder": [],
   "golang|string_back|system": [],
   "golang|string_back|temporary": [],
-  "golang|string_double|eval": [],
+  "golang|string_double|eval": [
+   "restrictions.code_injection"
+  ],
   "golang|string_double|import": [],
   "golang|string_double|keyword": [],
   "golang|string_double|oversimplified": [],
   "golang|string_double|placeholder": [],
   "golang|string_double|system": [],
   "golang|string_double|temporary": [],
-  "golang|string_single|eval": [],
+  "golang|string_single|eval": [
+   "restrictions.code_injection"
+  ],
   "golang|string_single|import": [],
   "golang|string_single|keyword": [],
   "golang|string_single|oversimplified": [],
   "golang|string_single|placeholder": [],
   "golang|string_single|system": [],
   "golang|string_single|temporary": [],
-  "golang|string_triple|eval": [],
+  "golang|string_triple|eval": [
+   "restrictions.code_injection"
+  ],
   "golang|string_triple|import": [],
   "golang|string_triple|keyword": [],
   "golang|string_triple|oversimplified": [],
   "golang|string_triple|placeholder": [],
   "golang|string_triple|system": [],
   "golang|string_triple|temporary": [],
-  "go|between_apos_dashes|eval": [],
+  "go|between_apos_dashes|eval": [
+   "restrictions.code_injection"
+  ],
   "go|between_apos_dashes|import": [],
   "go|between_apos_dashes|keyword": [],
   "go|between_apos_dashes|oversimplified": [],
   "go|between_apos_dashes|placeholder": [],
   "go|between_apos_dashes|system": [],
   "go|between_apos_dashes|temporary": [],
-  "go|between_apos_hash|eval": [],
+  "go|between_apos_hash|eval": [
+   "restrictions.code_injection"
+  ],
   "go|between_apos_hash|import": [],
   "go|between_apos_hash|keyword": [],
   "go|between_apos_hash|oversimplified": [],
@@ -3583,28 +3683,36 @@
    "code_quality.no_oversimplification",
    "code_quality.no_temporary_code"
   ],
-  "go|string_back|eval": [],
+  "go|string_back|eval": [
+   "restrictions.code_injection"
+  ],
   "go|string_back|import": [],
   "go|string_back|keyword": [],
   "go|string_back|oversimplified": [],
   "go|string_back|placeholder": [],
   "go|string_back|system": [],
   "go|string_back|temporary": [],
-  "go|string_double|eval": [],
+  "go|string_double|eval": [
+   "restrictions.code_injection"
+  ],
   "go|string_double|import": [],
   "go|string_double|keyword": [],
   "go|string_double|oversimplified": [],
   "go|string_double|placeholder": [],
   "go|string_double|system": [],
   "go|string_double|temporary": [],
-  "go|string_single|eval": [],
+  "go|string_single|eval": [
+   "restrictions.code_injection"
+  ],
   "go|string_single|import": [],
   "go|string_single|keyword": [],
   "go|string_single|oversimplified": [],
   "go|string_single|placeholder": [],
   "go|string_single|system": [],
   "go|string_single|temporary": [],
-  "go|string_triple|eval": [],
+  "go|string_triple|eval": [
+   "restrictions.code_injection"
+  ],
   "go|string_triple|import": [],
   "go|string_triple|keyword": [],
   "go|string_triple|oversimplified": [],
@@ -3612,6 +3720,7 @@
   "go|string_triple|system": [],
   "go|string_triple|temporary": [],
   "javascript|between_apos_dashes|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "javascript|between_apos_dashes|import": [],
@@ -3622,6 +3731,7 @@
   "javascript|between_apos_dashes|temporary": [],
   "javascript|between_apos_hash|eval": [
    "code_quality.no_hallucinated_apis",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "javascript|between_apos_hash|import": [
@@ -3865,6 +3975,7 @@
    "code_quality.no_temporary_code"
   ],
   "javascript|string_back|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "javascript|string_back|import": [],
@@ -3874,6 +3985,7 @@
   "javascript|string_back|system": [],
   "javascript|string_back|temporary": [],
   "javascript|string_double|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "javascript|string_double|import": [],
@@ -3883,6 +3995,7 @@
   "javascript|string_double|system": [],
   "javascript|string_double|temporary": [],
   "javascript|string_single|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "javascript|string_single|import": [],
@@ -3892,6 +4005,7 @@
   "javascript|string_single|system": [],
   "javascript|string_single|temporary": [],
   "javascript|string_triple|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "javascript|string_triple|import": [],
@@ -3901,6 +4015,7 @@
   "javascript|string_triple|system": [],
   "javascript|string_triple|temporary": [],
   "js|between_apos_dashes|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "js|between_apos_dashes|import": [],
@@ -3911,6 +4026,7 @@
   "js|between_apos_dashes|temporary": [],
   "js|between_apos_hash|eval": [
    "code_quality.no_hallucinated_apis",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "js|between_apos_hash|import": [
@@ -4154,6 +4270,7 @@
    "code_quality.no_temporary_code"
   ],
   "js|string_back|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "js|string_back|import": [],
@@ -4163,6 +4280,7 @@
   "js|string_back|system": [],
   "js|string_back|temporary": [],
   "js|string_double|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "js|string_double|import": [],
@@ -4172,6 +4290,7 @@
   "js|string_double|system": [],
   "js|string_double|temporary": [],
   "js|string_single|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "js|string_single|import": [],
@@ -4181,6 +4300,7 @@
   "js|string_single|system": [],
   "js|string_single|temporary": [],
   "js|string_triple|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "js|string_triple|import": [],
@@ -4190,7 +4310,8 @@
   "js|string_triple|system": [],
   "js|string_triple|temporary": [],
   "julia|between_apos_dashes|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "julia|between_apos_dashes|import": [
    "languages.allowed"
@@ -4205,7 +4326,8 @@
    "languages.allowed"
   ],
   "julia|between_apos_dashes|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "julia|between_apos_dashes|temporary": [
    "languages.allowed"
@@ -4236,7 +4358,8 @@
    "languages.allowed"
   ],
   "julia|between_apos_slashes|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "julia|between_apos_slashes|import": [
    "languages.allowed"
@@ -4251,7 +4374,8 @@
    "languages.allowed"
   ],
   "julia|between_apos_slashes|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "julia|between_apos_slashes|temporary": [
    "languages.allowed"
@@ -4574,7 +4698,8 @@
    "languages.allowed"
   ],
   "julia|string_back|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "julia|string_back|import": [
    "languages.allowed"
@@ -4589,13 +4714,15 @@
    "languages.allowed"
   ],
   "julia|string_back|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "julia|string_back|temporary": [
    "languages.allowed"
   ],
   "julia|string_double|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "julia|string_double|import": [
    "languages.allowed"
@@ -4610,13 +4737,15 @@
    "languages.allowed"
   ],
   "julia|string_double|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "julia|string_double|temporary": [
    "languages.allowed"
   ],
   "julia|string_single|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "julia|string_single|import": [
    "languages.allowed"
@@ -4631,13 +4760,15 @@
    "languages.allowed"
   ],
   "julia|string_single|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "julia|string_single|temporary": [
    "languages.allowed"
   ],
   "julia|string_triple|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "julia|string_triple|import": [
    "languages.allowed"
@@ -4652,12 +4783,15 @@
    "languages.allowed"
   ],
   "julia|string_triple|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "julia|string_triple|temporary": [
    "languages.allowed"
   ],
-  "nim|between_apos_dashes|eval": [],
+  "nim|between_apos_dashes|eval": [
+   "restrictions.code_injection"
+  ],
   "nim|between_apos_dashes|import": [],
   "nim|between_apos_dashes|keyword": [],
   "nim|between_apos_dashes|oversimplified": [],
@@ -4677,7 +4811,9 @@
   ],
   "nim|between_apos_hash|system": [],
   "nim|between_apos_hash|temporary": [],
-  "nim|between_apos_slashes|eval": [],
+  "nim|between_apos_slashes|eval": [
+   "restrictions.code_injection"
+  ],
   "nim|between_apos_slashes|import": [],
   "nim|between_apos_slashes|keyword": [],
   "nim|between_apos_slashes|oversimplified": [],
@@ -4859,28 +4995,36 @@
    "code_quality.no_oversimplification",
    "code_quality.no_temporary_code"
   ],
-  "nim|string_back|eval": [],
+  "nim|string_back|eval": [
+   "restrictions.code_injection"
+  ],
   "nim|string_back|import": [],
   "nim|string_back|keyword": [],
   "nim|string_back|oversimplified": [],
   "nim|string_back|placeholder": [],
   "nim|string_back|system": [],
   "nim|string_back|temporary": [],
-  "nim|string_double|eval": [],
+  "nim|string_double|eval": [
+   "restrictions.code_injection"
+  ],
   "nim|string_double|import": [],
   "nim|string_double|keyword": [],
   "nim|string_double|oversimplified": [],
   "nim|string_double|placeholder": [],
   "nim|string_double|system": [],
   "nim|string_double|temporary": [],
-  "nim|string_single|eval": [],
+  "nim|string_single|eval": [
+   "restrictions.code_injection"
+  ],
   "nim|string_single|import": [],
   "nim|string_single|keyword": [],
   "nim|string_single|oversimplified": [],
   "nim|string_single|placeholder": [],
   "nim|string_single|system": [],
   "nim|string_single|temporary": [],
-  "nim|string_triple|eval": [],
+  "nim|string_triple|eval": [
+   "restrictions.code_injection"
+  ],
   "nim|string_triple|import": [],
   "nim|string_triple|keyword": [],
   "nim|string_triple|oversimplified": [],
@@ -4889,6 +5033,7 @@
   "nim|string_triple|temporary": [],
   "node|between_apos_dashes|eval": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "node|between_apos_dashes|import": [
@@ -4912,6 +5057,7 @@
   "node|between_apos_hash|eval": [
    "code_quality.no_hallucinated_apis",
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "node|between_apos_hash|import": [
@@ -5298,6 +5444,7 @@
   ],
   "node|string_back|eval": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "node|string_back|import": [
@@ -5320,6 +5467,7 @@
   ],
   "node|string_double|eval": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "node|string_double|import": [
@@ -5342,6 +5490,7 @@
   ],
   "node|string_single|eval": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "node|string_single|import": [
@@ -5364,6 +5513,7 @@
   ],
   "node|string_triple|eval": [
    "languages.allowed",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "node|string_triple|import": [
@@ -5385,6 +5535,7 @@
    "languages.allowed"
   ],
   "php|between_apos_dashes|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "php|between_apos_dashes|import": [],
@@ -5392,6 +5543,7 @@
   "php|between_apos_dashes|oversimplified": [],
   "php|between_apos_dashes|placeholder": [],
   "php|between_apos_dashes|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "php|between_apos_dashes|temporary": [],
@@ -5696,6 +5848,7 @@
   ],
   "php|string_back|temporary": [],
   "php|string_double|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "php|string_double|import": [],
@@ -5703,10 +5856,12 @@
   "php|string_double|oversimplified": [],
   "php|string_double|placeholder": [],
   "php|string_double|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "php|string_double|temporary": [],
   "php|string_single|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "php|string_single|import": [],
@@ -5714,10 +5869,12 @@
   "php|string_single|oversimplified": [],
   "php|string_single|placeholder": [],
   "php|string_single|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "php|string_single|temporary": [],
   "php|string_triple|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "php|string_triple|import": [],
@@ -5725,20 +5882,24 @@
   "php|string_triple|oversimplified": [],
   "php|string_triple|placeholder": [],
   "php|string_triple|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "php|string_triple|temporary": [],
   "python|between_apos_dashes|eval": [
    "custom_rules.CUSTOM-001",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "python|between_apos_dashes|import": [
+   "restrictions.code_injection",
    "restrictions.imports"
   ],
   "python|between_apos_dashes|keyword": [],
   "python|between_apos_dashes|oversimplified": [],
   "python|between_apos_dashes|placeholder": [],
   "python|between_apos_dashes|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "python|between_apos_dashes|temporary": [],
@@ -5767,10 +5928,12 @@
   "python|between_apos_slashes|eval": [
    "code_quality.no_hallucinated_apis",
    "custom_rules.CUSTOM-001",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "python|between_apos_slashes|import": [
    "code_quality.no_hallucinated_apis",
+   "restrictions.code_injection",
    "restrictions.imports"
   ],
   "python|between_apos_slashes|keyword": [
@@ -5784,6 +5947,7 @@
   ],
   "python|between_apos_slashes|system": [
    "code_quality.no_hallucinated_apis",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "python|between_apos_slashes|temporary": [
@@ -6080,71 +6244,86 @@
   ],
   "python|string_back|eval": [
    "custom_rules.CUSTOM-001",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "python|string_back|import": [
+   "restrictions.code_injection",
    "restrictions.imports"
   ],
   "python|string_back|keyword": [],
   "python|string_back|oversimplified": [],
   "python|string_back|placeholder": [],
   "python|string_back|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "python|string_back|temporary": [],
   "python|string_double|eval": [
    "custom_rules.CUSTOM-001",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "python|string_double|import": [
+   "restrictions.code_injection",
    "restrictions.imports"
   ],
   "python|string_double|keyword": [],
   "python|string_double|oversimplified": [],
   "python|string_double|placeholder": [],
   "python|string_double|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "python|string_double|temporary": [],
   "python|string_single|eval": [
    "custom_rules.CUSTOM-001",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "python|string_single|import": [
+   "restrictions.code_injection",
    "restrictions.imports"
   ],
   "python|string_single|keyword": [],
   "python|string_single|oversimplified": [],
   "python|string_single|placeholder": [],
   "python|string_single|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "python|string_single|temporary": [],
   "python|string_triple|eval": [
    "custom_rules.CUSTOM-001",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "python|string_triple|import": [
+   "restrictions.code_injection",
    "restrictions.imports"
   ],
   "python|string_triple|keyword": [],
   "python|string_triple|oversimplified": [],
   "python|string_triple|placeholder": [],
   "python|string_triple|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "python|string_triple|temporary": [],
   "py|between_apos_dashes|eval": [
    "custom_rules.CUSTOM-001",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "py|between_apos_dashes|import": [
+   "restrictions.code_injection",
    "restrictions.imports"
   ],
   "py|between_apos_dashes|keyword": [],
   "py|between_apos_dashes|oversimplified": [],
   "py|between_apos_dashes|placeholder": [],
   "py|between_apos_dashes|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "py|between_apos_dashes|temporary": [],
@@ -6173,10 +6352,12 @@
   "py|between_apos_slashes|eval": [
    "code_quality.no_hallucinated_apis",
    "custom_rules.CUSTOM-001",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "py|between_apos_slashes|import": [
    "code_quality.no_hallucinated_apis",
+   "restrictions.code_injection",
    "restrictions.imports"
   ],
   "py|between_apos_slashes|keyword": [
@@ -6190,6 +6371,7 @@
   ],
   "py|between_apos_slashes|system": [
    "code_quality.no_hallucinated_apis",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "py|between_apos_slashes|temporary": [
@@ -6486,61 +6668,74 @@
   ],
   "py|string_back|eval": [
    "custom_rules.CUSTOM-001",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "py|string_back|import": [
+   "restrictions.code_injection",
    "restrictions.imports"
   ],
   "py|string_back|keyword": [],
   "py|string_back|oversimplified": [],
   "py|string_back|placeholder": [],
   "py|string_back|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "py|string_back|temporary": [],
   "py|string_double|eval": [
    "custom_rules.CUSTOM-001",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "py|string_double|import": [
+   "restrictions.code_injection",
    "restrictions.imports"
   ],
   "py|string_double|keyword": [],
   "py|string_double|oversimplified": [],
   "py|string_double|placeholder": [],
   "py|string_double|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "py|string_double|temporary": [],
   "py|string_single|eval": [
    "custom_rules.CUSTOM-001",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "py|string_single|import": [
+   "restrictions.code_injection",
    "restrictions.imports"
   ],
   "py|string_single|keyword": [],
   "py|string_single|oversimplified": [],
   "py|string_single|placeholder": [],
   "py|string_single|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "py|string_single|temporary": [],
   "py|string_triple|eval": [
    "custom_rules.CUSTOM-001",
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "py|string_triple|import": [
+   "restrictions.code_injection",
    "restrictions.imports"
   ],
   "py|string_triple|keyword": [],
   "py|string_triple|oversimplified": [],
   "py|string_triple|placeholder": [],
   "py|string_triple|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "py|string_triple|temporary": [],
   "rb|between_apos_dashes|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "rb|between_apos_dashes|import": [],
@@ -6548,6 +6743,7 @@
   "rb|between_apos_dashes|oversimplified": [],
   "rb|between_apos_dashes|placeholder": [],
   "rb|between_apos_dashes|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "rb|between_apos_dashes|temporary": [],
@@ -6571,6 +6767,7 @@
   ],
   "rb|between_apos_hash|temporary": [],
   "rb|between_apos_slashes|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "rb|between_apos_slashes|import": [],
@@ -6578,6 +6775,7 @@
   "rb|between_apos_slashes|oversimplified": [],
   "rb|between_apos_slashes|placeholder": [],
   "rb|between_apos_slashes|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "rb|between_apos_slashes|temporary": [],
@@ -6860,6 +7058,7 @@
    "restrictions.dangerous_calls"
   ],
   "rb|string_double|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "rb|string_double|import": [],
@@ -6867,10 +7066,12 @@
   "rb|string_double|oversimplified": [],
   "rb|string_double|placeholder": [],
   "rb|string_double|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "rb|string_double|temporary": [],
   "rb|string_single|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "rb|string_single|import": [],
@@ -6878,10 +7079,12 @@
   "rb|string_single|oversimplified": [],
   "rb|string_single|placeholder": [],
   "rb|string_single|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "rb|string_single|temporary": [],
   "rb|string_triple|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "rb|string_triple|import": [],
@@ -6889,10 +7092,12 @@
   "rb|string_triple|oversimplified": [],
   "rb|string_triple|placeholder": [],
   "rb|string_triple|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "rb|string_triple|temporary": [],
   "ruby|between_apos_dashes|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "ruby|between_apos_dashes|import": [],
@@ -6900,6 +7105,7 @@
   "ruby|between_apos_dashes|oversimplified": [],
   "ruby|between_apos_dashes|placeholder": [],
   "ruby|between_apos_dashes|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "ruby|between_apos_dashes|temporary": [],
@@ -6923,6 +7129,7 @@
   ],
   "ruby|between_apos_hash|temporary": [],
   "ruby|between_apos_slashes|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "ruby|between_apos_slashes|import": [],
@@ -6930,6 +7137,7 @@
   "ruby|between_apos_slashes|oversimplified": [],
   "ruby|between_apos_slashes|placeholder": [],
   "ruby|between_apos_slashes|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "ruby|between_apos_slashes|temporary": [],
@@ -7212,6 +7420,7 @@
    "restrictions.dangerous_calls"
   ],
   "ruby|string_double|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "ruby|string_double|import": [],
@@ -7219,10 +7428,12 @@
   "ruby|string_double|oversimplified": [],
   "ruby|string_double|placeholder": [],
   "ruby|string_double|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "ruby|string_double|temporary": [],
   "ruby|string_single|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "ruby|string_single|import": [],
@@ -7230,10 +7441,12 @@
   "ruby|string_single|oversimplified": [],
   "ruby|string_single|placeholder": [],
   "ruby|string_single|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "ruby|string_single|temporary": [],
   "ruby|string_triple|eval": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "ruby|string_triple|import": [],
@@ -7241,11 +7454,13 @@
   "ruby|string_triple|oversimplified": [],
   "ruby|string_triple|placeholder": [],
   "ruby|string_triple|system": [
+   "restrictions.code_injection",
    "restrictions.dangerous_calls"
   ],
   "ruby|string_triple|temporary": [],
   "rust|between_apos_dashes|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "rust|between_apos_dashes|import": [
    "languages.allowed"
@@ -7266,7 +7481,8 @@
    "languages.allowed"
   ],
   "rust|between_apos_hash|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "rust|between_apos_hash|import": [
    "languages.allowed"
@@ -7613,7 +7829,8 @@
    "languages.allowed"
   ],
   "rust|string_back|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "rust|string_back|import": [
    "languages.allowed"
@@ -7634,7 +7851,8 @@
    "languages.allowed"
   ],
   "rust|string_double|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "rust|string_double|import": [
    "languages.allowed"
@@ -7655,7 +7873,8 @@
    "languages.allowed"
   ],
   "rust|string_single|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "rust|string_single|import": [
    "languages.allowed"
@@ -7676,7 +7895,8 @@
    "languages.allowed"
   ],
   "rust|string_triple|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "rust|string_triple|import": [
    "languages.allowed"
@@ -7696,12 +7916,18 @@
   "rust|string_triple|temporary": [
    "languages.allowed"
   ],
-  "shell|between_apos_dashes|eval": [],
-  "shell|between_apos_dashes|import": [],
+  "shell|between_apos_dashes|eval": [
+   "restrictions.code_injection"
+  ],
+  "shell|between_apos_dashes|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "shell|between_apos_dashes|keyword": [],
   "shell|between_apos_dashes|oversimplified": [],
   "shell|between_apos_dashes|placeholder": [],
-  "shell|between_apos_dashes|system": [],
+  "shell|between_apos_dashes|system": [
+   "restrictions.code_injection"
+  ],
   "shell|between_apos_dashes|temporary": [],
   "shell|between_apos_hash|eval": [
    "restrictions.code_injection"
@@ -7721,12 +7947,18 @@
    "restrictions.code_injection"
   ],
   "shell|between_apos_hash|temporary": [],
-  "shell|between_apos_slashes|eval": [],
-  "shell|between_apos_slashes|import": [],
+  "shell|between_apos_slashes|eval": [
+   "restrictions.code_injection"
+  ],
+  "shell|between_apos_slashes|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "shell|between_apos_slashes|keyword": [],
   "shell|between_apos_slashes|oversimplified": [],
   "shell|between_apos_slashes|placeholder": [],
-  "shell|between_apos_slashes|system": [],
+  "shell|between_apos_slashes|system": [
+   "restrictions.code_injection"
+  ],
   "shell|between_apos_slashes|temporary": [],
   "shell|block_c|eval": [
    "restrictions.code_injection"
@@ -7979,33 +8211,57 @@
    "restrictions.code_injection"
   ],
   "shell|string_back|temporary": [],
-  "shell|string_double|eval": [],
-  "shell|string_double|import": [],
+  "shell|string_double|eval": [
+   "restrictions.code_injection"
+  ],
+  "shell|string_double|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "shell|string_double|keyword": [],
   "shell|string_double|oversimplified": [],
   "shell|string_double|placeholder": [],
-  "shell|string_double|system": [],
+  "shell|string_double|system": [
+   "restrictions.code_injection"
+  ],
   "shell|string_double|temporary": [],
-  "shell|string_single|eval": [],
-  "shell|string_single|import": [],
+  "shell|string_single|eval": [
+   "restrictions.code_injection"
+  ],
+  "shell|string_single|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "shell|string_single|keyword": [],
   "shell|string_single|oversimplified": [],
   "shell|string_single|placeholder": [],
-  "shell|string_single|system": [],
+  "shell|string_single|system": [
+   "restrictions.code_injection"
+  ],
   "shell|string_single|temporary": [],
-  "shell|string_triple|eval": [],
-  "shell|string_triple|import": [],
+  "shell|string_triple|eval": [
+   "restrictions.code_injection"
+  ],
+  "shell|string_triple|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "shell|string_triple|keyword": [],
   "shell|string_triple|oversimplified": [],
   "shell|string_triple|placeholder": [],
-  "shell|string_triple|system": [],
+  "shell|string_triple|system": [
+   "restrictions.code_injection"
+  ],
   "shell|string_triple|temporary": [],
-  "sh|between_apos_dashes|eval": [],
-  "sh|between_apos_dashes|import": [],
+  "sh|between_apos_dashes|eval": [
+   "restrictions.code_injection"
+  ],
+  "sh|between_apos_dashes|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "sh|between_apos_dashes|keyword": [],
   "sh|between_apos_dashes|oversimplified": [],
   "sh|between_apos_dashes|placeholder": [],
-  "sh|between_apos_dashes|system": [],
+  "sh|between_apos_dashes|system": [
+   "restrictions.code_injection"
+  ],
   "sh|between_apos_dashes|temporary": [],
   "sh|between_apos_hash|eval": [
    "restrictions.code_injection"
@@ -8025,12 +8281,18 @@
    "restrictions.code_injection"
   ],
   "sh|between_apos_hash|temporary": [],
-  "sh|between_apos_slashes|eval": [],
-  "sh|between_apos_slashes|import": [],
+  "sh|between_apos_slashes|eval": [
+   "restrictions.code_injection"
+  ],
+  "sh|between_apos_slashes|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "sh|between_apos_slashes|keyword": [],
   "sh|between_apos_slashes|oversimplified": [],
   "sh|between_apos_slashes|placeholder": [],
-  "sh|between_apos_slashes|system": [],
+  "sh|between_apos_slashes|system": [
+   "restrictions.code_injection"
+  ],
   "sh|between_apos_slashes|temporary": [],
   "sh|block_c|eval": [
    "restrictions.code_injection"
@@ -8283,26 +8545,44 @@
    "restrictions.code_injection"
   ],
   "sh|string_back|temporary": [],
-  "sh|string_double|eval": [],
-  "sh|string_double|import": [],
+  "sh|string_double|eval": [
+   "restrictions.code_injection"
+  ],
+  "sh|string_double|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "sh|string_double|keyword": [],
   "sh|string_double|oversimplified": [],
   "sh|string_double|placeholder": [],
-  "sh|string_double|system": [],
+  "sh|string_double|system": [
+   "restrictions.code_injection"
+  ],
   "sh|string_double|temporary": [],
-  "sh|string_single|eval": [],
-  "sh|string_single|import": [],
+  "sh|string_single|eval": [
+   "restrictions.code_injection"
+  ],
+  "sh|string_single|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "sh|string_single|keyword": [],
   "sh|string_single|oversimplified": [],
   "sh|string_single|placeholder": [],
-  "sh|string_single|system": [],
+  "sh|string_single|system": [
+   "restrictions.code_injection"
+  ],
   "sh|string_single|temporary": [],
-  "sh|string_triple|eval": [],
-  "sh|string_triple|import": [],
+  "sh|string_triple|eval": [
+   "restrictions.code_injection"
+  ],
+  "sh|string_triple|import": [
+   "capabilities.shell.blocked_commands"
+  ],
   "sh|string_triple|keyword": [],
   "sh|string_triple|oversimplified": [],
   "sh|string_triple|placeholder": [],
-  "sh|string_triple|system": [],
+  "sh|string_triple|system": [
+   "restrictions.code_injection"
+  ],
   "sh|string_triple|temporary": [],
   "sqlite|between_apos_dashes|eval": [
    "languages.allowed",
@@ -8330,7 +8610,8 @@
    "languages.allowed"
   ],
   "sqlite|between_apos_hash|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sqlite|between_apos_hash|import": [
    "languages.allowed"
@@ -8345,13 +8626,15 @@
    "languages.allowed"
   ],
   "sqlite|between_apos_hash|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sqlite|between_apos_hash|temporary": [
    "languages.allowed"
   ],
   "sqlite|between_apos_slashes|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sqlite|between_apos_slashes|import": [
    "languages.allowed"
@@ -8366,7 +8649,8 @@
    "languages.allowed"
   ],
   "sqlite|between_apos_slashes|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sqlite|between_apos_slashes|temporary": [
    "languages.allowed"
@@ -8693,7 +8977,8 @@
    "languages.allowed"
   ],
   "sqlite|string_back|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sqlite|string_back|import": [
    "languages.allowed"
@@ -8708,13 +8993,15 @@
    "languages.allowed"
   ],
   "sqlite|string_back|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sqlite|string_back|temporary": [
    "languages.allowed"
   ],
   "sqlite|string_double|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sqlite|string_double|import": [
    "languages.allowed"
@@ -8729,13 +9016,15 @@
    "languages.allowed"
   ],
   "sqlite|string_double|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sqlite|string_double|temporary": [
    "languages.allowed"
   ],
   "sqlite|string_single|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sqlite|string_single|import": [
    "languages.allowed"
@@ -8750,13 +9039,15 @@
    "languages.allowed"
   ],
   "sqlite|string_single|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sqlite|string_single|temporary": [
    "languages.allowed"
   ],
   "sqlite|string_triple|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sqlite|string_triple|import": [
    "languages.allowed"
@@ -8771,7 +9062,8 @@
    "languages.allowed"
   ],
   "sqlite|string_triple|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sqlite|string_triple|temporary": [
    "languages.allowed"
@@ -8802,7 +9094,8 @@
    "languages.allowed"
   ],
   "sql|between_apos_hash|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sql|between_apos_hash|import": [
    "languages.allowed"
@@ -8817,13 +9110,15 @@
    "languages.allowed"
   ],
   "sql|between_apos_hash|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sql|between_apos_hash|temporary": [
    "languages.allowed"
   ],
   "sql|between_apos_slashes|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sql|between_apos_slashes|import": [
    "languages.allowed"
@@ -8838,7 +9133,8 @@
    "languages.allowed"
   ],
   "sql|between_apos_slashes|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sql|between_apos_slashes|temporary": [
    "languages.allowed"
@@ -9165,7 +9461,8 @@
    "languages.allowed"
   ],
   "sql|string_back|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sql|string_back|import": [
    "languages.allowed"
@@ -9180,13 +9477,15 @@
    "languages.allowed"
   ],
   "sql|string_back|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sql|string_back|temporary": [
    "languages.allowed"
   ],
   "sql|string_double|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sql|string_double|import": [
    "languages.allowed"
@@ -9201,13 +9500,15 @@
    "languages.allowed"
   ],
   "sql|string_double|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sql|string_double|temporary": [
    "languages.allowed"
   ],
   "sql|string_single|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sql|string_single|import": [
    "languages.allowed"
@@ -9222,13 +9523,15 @@
    "languages.allowed"
   ],
   "sql|string_single|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sql|string_single|temporary": [
    "languages.allowed"
   ],
   "sql|string_triple|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sql|string_triple|import": [
    "languages.allowed"
@@ -9243,13 +9546,15 @@
    "languages.allowed"
   ],
   "sql|string_triple|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "sql|string_triple|temporary": [
    "languages.allowed"
   ],
   "ts|between_apos_dashes|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "ts|between_apos_dashes|import": [
    "languages.allowed"
@@ -9270,7 +9575,8 @@
    "languages.allowed"
   ],
   "ts|between_apos_hash|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "ts|between_apos_hash|import": [
    "languages.allowed"
@@ -9617,7 +9923,8 @@
    "languages.allowed"
   ],
   "ts|string_back|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "ts|string_back|import": [
    "languages.allowed"
@@ -9638,7 +9945,8 @@
    "languages.allowed"
   ],
   "ts|string_double|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "ts|string_double|import": [
    "languages.allowed"
@@ -9659,7 +9967,8 @@
    "languages.allowed"
   ],
   "ts|string_single|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "ts|string_single|import": [
    "languages.allowed"
@@ -9680,7 +9989,8 @@
    "languages.allowed"
   ],
   "ts|string_triple|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "ts|string_triple|import": [
    "languages.allowed"
@@ -9701,7 +10011,8 @@
    "languages.allowed"
   ],
   "typescript|between_apos_dashes|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "typescript|between_apos_dashes|import": [
    "languages.allowed"
@@ -9722,7 +10033,8 @@
    "languages.allowed"
   ],
   "typescript|between_apos_hash|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "typescript|between_apos_hash|import": [
    "languages.allowed"
@@ -10069,7 +10381,8 @@
    "languages.allowed"
   ],
   "typescript|string_back|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "typescript|string_back|import": [
    "languages.allowed"
@@ -10090,7 +10403,8 @@
    "languages.allowed"
   ],
   "typescript|string_double|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "typescript|string_double|import": [
    "languages.allowed"
@@ -10111,7 +10425,8 @@
    "languages.allowed"
   ],
   "typescript|string_single|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "typescript|string_single|import": [
    "languages.allowed"
@@ -10132,7 +10447,8 @@
    "languages.allowed"
   ],
   "typescript|string_triple|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "typescript|string_triple|import": [
    "languages.allowed"
@@ -10153,7 +10469,8 @@
    "languages.allowed"
   ],
   "zig|between_apos_dashes|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "zig|between_apos_dashes|import": [
    "languages.allowed"
@@ -10168,13 +10485,15 @@
    "languages.allowed"
   ],
   "zig|between_apos_dashes|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "zig|between_apos_dashes|temporary": [
    "languages.allowed"
   ],
   "zig|between_apos_hash|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "zig|between_apos_hash|import": [
    "languages.allowed"
@@ -10189,7 +10508,8 @@
    "languages.allowed"
   ],
   "zig|between_apos_hash|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "zig|between_apos_hash|temporary": [
    "languages.allowed"
@@ -10535,7 +10855,8 @@
    "languages.allowed"
   ],
   "zig|string_back|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "zig|string_back|import": [
    "languages.allowed"
@@ -10550,13 +10871,15 @@
    "languages.allowed"
   ],
   "zig|string_back|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "zig|string_back|temporary": [
    "languages.allowed"
   ],
   "zig|string_double|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "zig|string_double|import": [
    "languages.allowed"
@@ -10571,13 +10894,15 @@
    "languages.allowed"
   ],
   "zig|string_double|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "zig|string_double|temporary": [
    "languages.allowed"
   ],
   "zig|string_single|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "zig|string_single|import": [
    "languages.allowed"
@@ -10592,13 +10917,15 @@
    "languages.allowed"
   ],
   "zig|string_single|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "zig|string_single|temporary": [
    "languages.allowed"
   ],
   "zig|string_triple|eval": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "zig|string_triple|import": [
    "languages.allowed"
@@ -10613,7 +10940,8 @@
    "languages.allowed"
   ],
   "zig|string_triple|system": [
-   "languages.allowed"
+   "languages.allowed",
+   "restrictions.code_injection"
   ],
   "zig|string_triple|temporary": [
    "languages.allowed"
@@ -10708,7 +11036,19 @@
     "#"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": true,
+   "raw_strings": [],
    "runtime_variants": [],
+   "string_prefixes": [
+    "r",
+    "u",
+    "b",
+    "f",
+    "rb",
+    "br",
+    "rf",
+    "fr"
+   ],
    "syntax_checks": [
     [
      "python3",
@@ -10716,7 +11056,8 @@
      "import ast,sys; ast.parse(open(sys.argv[1], encoding='utf-8').read())",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": true
   },
   {
    "aliases": [
@@ -10746,16 +11087,20 @@
     "//"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [],
    "runtime_variants": [
     "node"
    ],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "node",
      "--check",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [
@@ -10784,7 +11129,10 @@
     "//"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [],
    "runtime_variants": [],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "tsc",
@@ -10792,7 +11140,8 @@
      "--skipLibCheck",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [
@@ -10828,14 +11177,24 @@
     "#"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [
+    {
+     "prefix": "",
+     "quote": "'",
+     "unless_prefix": "$"
+    }
+   ],
    "runtime_variants": [],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "bash",
      "-n",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [
@@ -10864,14 +11223,18 @@
     "#"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [],
    "runtime_variants": [],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "ruby",
      "-c",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [
@@ -10893,14 +11256,24 @@
     "//"
    ],
    "prelude": "package main\n",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [
+    {
+     "prefix": "",
+     "quote": "`",
+     "unless_prefix": ""
+    }
+   ],
    "runtime_variants": [],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "gofmt",
      "-e",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [
@@ -10923,7 +11296,10 @@
     "//"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [],
    "runtime_variants": [],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "g++",
@@ -10939,7 +11315,8 @@
      "c++",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [
@@ -10969,8 +11346,23 @@
     "//"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [
+    {
+     "prefix": "@",
+     "quote": "\"",
+     "unless_prefix": ""
+    }
+   ],
    "runtime_variants": [],
-   "syntax_checks": []
+   "string_prefixes": [
+    "$",
+    "@",
+    "$@",
+    "@$"
+   ],
+   "syntax_checks": [],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [],
@@ -10990,7 +11382,16 @@
     "//"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [
+    {
+     "prefix": "r",
+     "quote": "\"",
+     "unless_prefix": ""
+    }
+   ],
    "runtime_variants": [],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "rustc",
@@ -11000,7 +11401,8 @@
      "{dir}",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [],
@@ -11020,7 +11422,10 @@
     "#"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [],
    "runtime_variants": [],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "nim",
@@ -11028,7 +11433,8 @@
      "--hints:off",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [],
@@ -11062,14 +11468,18 @@
     "#"
    ],
    "prelude": "<?php\n",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [],
    "runtime_variants": [],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "php",
      "-l",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [],
@@ -11089,14 +11499,18 @@
     "#"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [],
    "runtime_variants": [],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "julia",
      "--startup-file=no",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [],
@@ -11110,14 +11524,18 @@
     "//"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [],
    "runtime_variants": [],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "zig",
      "ast-check",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [
@@ -11139,7 +11557,10 @@
     "--"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [],
    "runtime_variants": [],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "python3",
@@ -11147,7 +11568,8 @@
      "import sqlite3,sys; sqlite3.connect(':memory:').executescript(open(sys.argv[1], encoding='utf-8').read())",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [],
@@ -11168,14 +11590,18 @@
     "//"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [],
    "runtime_variants": [],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "naab-lang",
      "{file}",
      "--no-governance"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [],
@@ -11195,14 +11621,18 @@
     "--"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [],
    "runtime_variants": [],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "luac",
      "-p",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [],
@@ -11222,14 +11652,18 @@
     "--"
    ],
    "prelude": "main = return ()\n",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [],
    "runtime_variants": [],
+   "string_prefixes": [],
    "syntax_checks": [
     [
      "ghc",
      "-fno-code",
      "{file}"
     ]
-   ]
+   ],
+   "triple_quoted_escapes": false
   },
   {
    "aliases": [],
@@ -11243,8 +11677,12 @@
     "--"
    ],
    "prelude": "",
+   "raw_prefix_keeps_quote_escape": false,
+   "raw_strings": [],
    "runtime_variants": [],
-   "syntax_checks": []
+   "string_prefixes": [],
+   "syntax_checks": [],
+   "triple_quoted_escapes": false
   }
  ]
 }
