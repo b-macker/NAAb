@@ -114,6 +114,7 @@
 "api\x1f""rate_limit",
 "api\x1f""timeout",
 "api\x1f""tls_cert",
+"api\x1f""tls_client_ca",
 "api\x1f""tls_key",
 "approval",
 "approval\x1f""approver_keys",

@@ -8055,11 +8055,14 @@ std::string GovernanceEngine::checkPolyglotBlockScan(
         // owner's decision of 2026-12-20 for this key): a command a quoted
         // string runs -- `bash -c "..."`, `sh -c '...'`, `eval "..."` -- is in
         // the former only, and reading the stripped text alone let it run
-        // (X24, test_stripped_text_bypasses.sh D). Still the substring test
-        // process.run's check uses (checkShellCommandAllowed()).
+        // (X24, test_stripped_text_bypasses.sh D). The same whole-command test
+        // process.run's check uses (checkShellCommandAllowed(); A331).
         for (const auto& blocked : rules().capabilities.shell.blocked_commands) {
-            if (stripped.find(blocked) != std::string::npos ||
-                views.normalized.find(blocked) != std::string::npos) {
+            // An empty entry refuses every shell block here, as the substring
+            // test did; process.run skips it (and the ratchet keeps both).
+            if (blocked.empty() ||
+                naab::governance::blockedCommandMatches(stripped, blocked) ||
+                naab::governance::blockedCommandMatches(views.normalized, blocked)) {
                 err = enforce("capabilities.shell.blocked_commands", EnforcementLevel::HARD,
                     formatError(EnforcementLevel::HARD,
                         fmt::format("Blocked shell command detected: '{}'", blocked),

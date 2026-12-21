@@ -436,6 +436,23 @@ jobs:
           type build\naab-lang.deps.txt
           findstr /I /C:"libstdc++" /C:"libgcc" /C:"libwinpthread" build\naab-lang.deps.txt && (echo naab-lang.exe imports the GCC runtime & exit /b 1)
           findstr /I /C:"MSVCP140" build\naab-lang.deps.txt || (echo naab-lang.exe does not import the MSVC runtime & exit /b 1)
+          rem The release zip, as release.yml makes it (A279), and its control:
+          rem the binaries alone. Here, because dumpbin needs vcvars64.bat.
+          pwsh -NoProfile -ExecutionPolicy Bypass -File .github\scripts\package_windows.ps1 -BuildDir build -Zip build\naab-windows-x86_64.zip || exit /b 1
+          pwsh -NoProfile -ExecutionPolicy Bypass -File .github\scripts\package_windows.ps1 -BuildDir build -Zip build\control-binaries-only.zip -BinariesOnly || exit /b 1
+
+      # The release zip starts on a machine without vcpkg (A279, the owner's
+      # decision of 2026-12-21): unpacked in a fresh directory, PATH cut to the
+      # Windows directories. The control first: the binaries alone must stop
+      # with STATUS_DLL_NOT_FOUND there, or the check proves nothing. The
+      # runner has the Visual C++ Redistributable, so the runtime the zip's
+      # README names is not tested here.
+      - name: The release zip runs without vcpkg
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          ./.github/scripts/check_windows_zip.ps1 -Zip build/control-binaries-only.zip -ExpectFail
+          ./.github/scripts/check_windows_zip.ps1 -Zip build/naab-windows-x86_64.zip
 
       # naab-lang api serves HTTPS on every build (decision 28); this job builds
       # the way the Windows release does, so a build that lost OpenSSL is red here.

@@ -3130,6 +3130,7 @@ struct GovernanceRules {
         bool mcp_guidance = true;
         std::string tls_cert_path;           // PEM cert for HTTPS
         std::string tls_key_path;            // PEM key for HTTPS
+        std::string tls_client_ca_path;      // PEM CAs a client certificate must chain to (A248(a))
     };
     ApiConfig api;
 
@@ -3156,7 +3157,6 @@ struct GovernanceRules {
     EnforcementLevel no_secrets_level = EnforcementLevel::HARD;
     bool no_hardcoded_results = false;
     EnforcementLevel no_hardcoded_results_level = EnforcementLevel::ADVISORY;
-    std::string audit_level = "none";
     bool tamper_evidence = false;
 
     // --- Agent governance ---
@@ -3586,7 +3586,6 @@ public:
     int getMemoryLimitMB() const;
     bool requiresErrorHandling() const;
     bool requiresMainBlock() const;
-    std::string getAuditLevel() const;
     bool isTamperEvidenceEnabled() const;
 
     // --- Codegen accessors ---

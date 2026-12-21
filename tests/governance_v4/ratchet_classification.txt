@@ -300,6 +300,7 @@ api.rate_limit                                   startup -- traced: read when `n
 api.timeout                                      startup -- traced: read when `naab-lang api` / `naab-lang mcp` starts (main.cpp setApiKeys, mcp loadPolicy); a running program's reload is not read by the server
 api.tls_cert                                     startup -- traced: read when `naab-lang api` / `naab-lang mcp` starts (main.cpp setApiKeys, mcp loadPolicy); a running program's reload is not read by the server
 api.tls_key                                      startup -- traced: read when `naab-lang api` / `naab-lang mcp` starts (main.cpp setApiKeys, mcp loadPolicy); a running program's reload is not read by the server
+api.tls_client_ca                                startup -- traced: read when `naab-lang api` starts (main.cpp, A248(a)); a running program's reload is not read by the server
 
 # approval
 approval.approver_keys                           order subset -- traced: each key may approve; adding one lets another key approve

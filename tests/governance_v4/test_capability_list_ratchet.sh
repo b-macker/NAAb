@@ -82,7 +82,8 @@
 #   ES-04  scrub blocklist [V] -> allowlist []  (V still withheld)
 #   ES-05  blocked_subprocess_vars [V] -> blocked_subprocess_prefixes [V's prefix]
 #   FP-04  redundant blocked_paths entry under a blocked directory removed
-#   SC-02  blocked_commands entry replaced by a substring of itself
+#   SC-02  blocked_commands entry replaced by its own leading command (a
+#          substring of itself until A331's whole-command match, 2026-12-21)
 #   T-01   tightening: blocked_read entry added -> accepted AND enforced
 #   T-02   tightening: languages.blocked entry added -> accepted AND enforced
 #   TS-06  taint sink replaced by a prefix covering it (still a sink)
@@ -106,6 +107,9 @@
 #          this arm was a control that replace let the child read vault/
 #   XC-04  CONTROL: the child's own blocked_paths entry applies beside the
 #          parent's -- a child may still tighten
+#   XE-06 and XC-02 read the env refusal by its rule line. Until 2026-12-21
+#   they expected `denied by sandbox`, which A183 (2026-11-21) replaced with
+#   a governance refusal, so both skipped as UNMEASURABLE on every run (A329)
 # ============================================================
 set -uo pipefail
 
@@ -356,9 +360,9 @@ reload_run SC01 "$(caps '"shell": { "blocked_commands": ["naab_lr_cmd_marker"] }
     "$(caps '"shell": { "blocked_commands": [] }')" "$P_CMD"
 refused SC-01 "blocked_commands entry removed" "blocked_commands" "RAN-42" "Blocked shell command"
 
-reload_run SC02 "$(caps '"shell": { "blocked_commands": ["naab_lr_cmd_marker"] }')" \
-    "$(caps '"shell": { "blocked_commands": ["lr_cmd_mark"] }')" "$P_CMD"
-accepted SC-02 "an entry replaced by a substring of itself blocks more" "Blocked shell command"
+reload_run SC02 "$(caps '"shell": { "blocked_commands": ["naab_lr_cmd_marker -x"] }')" \
+    "$(caps '"shell": { "blocked_commands": ["naab_lr_cmd_marker"] }')" "$P_CMD"
+accepted SC-02 "an entry replaced by its own leading command blocks more" "Blocked shell command"
 
 # ---- languages --------------------------------------------------------------
 # The reload trigger is itself a <<sql>> block, so for these arms the trigger
@@ -563,7 +567,7 @@ inherited XE-04 "filesystem.blocked_paths inherited" "$VAULT" "File path blocked
 ext_run XE05 "$(caps '"filesystem": { "allowed_paths": ["./data"] }')" "" "$P_VAULT"
 inherited XE-05 "filesystem.allowed_paths inherited" "$VAULT" "not in allowed paths"
 ext_run XE06 "$(caps '"env_vars": { "read": false }')" "" "$P_READ"
-inherited XE-06 "env_vars.read: false inherited" "$NAAB_LR_SECRET" "denied by sandbox"
+inherited XE-06 "env_vars.read: false inherited" "$NAAB_LR_SECRET" "Rule: capabilities.env_vars.read"
 ext_run XE07 "$(caps '"env_vars": { "write": false }')" "" "$P_WRITE"
 inherited XE-07 "env_vars.write: false inherited" "WROTE_$TOK" "Writing environment variables is disabled"
 ext_run XE08 "$(caps '"network": { "https_only": true }')" "" "$P_HTTP"
@@ -576,7 +580,7 @@ inherited XC-01 "control: blocked_read (merged before this change) is inherited"
 
 ext_run XC02 "$(caps '"env_vars": { "read": false }')" "$(caps '"env_vars": { "read": true }')" "$P_READ"
 inherited XC-02 "a child's explicit read:true does not switch the parent's read:false back on (A98)" \
-    "$NAAB_LR_SECRET" "denied by sandbox"
+    "$NAAB_LR_SECRET" "Rule: capabilities.env_vars.read"
 
 ext_run XC03 "$(caps '"filesystem": { "blocked_paths": ["vault/"] }')" \
     "$(caps '"filesystem": { "blocked_paths": ["data/"] }')" "$P_VAULT"

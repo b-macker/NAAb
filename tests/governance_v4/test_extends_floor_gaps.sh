@@ -70,6 +70,14 @@
 #   EF-g   CONTROL  under every X33 child, a program free of the subject runs
 #          (EF-g-EF-17: a prerequisite the host meets, since a prerequisite
 #          refuses every program, not one subject)
+#   EF-20..EF-24  added 2026-12-21 (A327, the owner's decision): the five
+#          parts of #436's fix no arm caught -- a contract entry's own level
+#          (F6a-entrylevel), a parent's built-in sequence patterns under a child
+#          that lists its own (F6b-builtins), telemetry tamper evidence
+#          (F7a-tamper), the parent's audit file under a child whose trail is
+#          off (F7b-file), audit tamper evidence (F7b-tamper); each with its
+#          EF-f flat control and EF-g subject-free control. F7b-legacy (the
+#          flat audit_level copy) was read by nothing and is removed.
 #
 # Passable: a throwaway scratch fix (applyExtendsFloor() floors the settings
 # above; loadFromFile() re-checks the signature age against the merged trust
@@ -85,6 +93,8 @@
 #   F6 contracts, BSD, prerequisites         EF-13 EF-14 EF-17
 #   F7 telemetry, audit                      EF-18 EF-19
 #   F8 signature age not re-checked          EF-05
+#   F6a-entrylevel / F6b-builtins            EF-20 / EF-21   (added 2026-12-21)
+#   F7a-tamper / F7b-file / F7b-tamper       EF-22 / EF-23 / EF-24
 # Red first (observed 2026-12-20 on 6088ccf1): the 20 EF-0x/EF-1x arms fail;
 # the 32 controls pass. Dead and mimic stubs: exit 1.
 #
@@ -217,7 +227,8 @@ PY() { printf 'main {\n    let r = <<python\n%s\n>>\n    print("R=" + r)\n}\n' "
 JS() { printf 'main {\n    let r = <<javascript\n%s\n>>\n    print("R=" + r)\n}\n' "$1"; }
 CLEAN=$(PY "'[\"CLEAN_RAN\"]'")   # a JSON string, so an inherited polyglot_output "json" admits it
 # x33 ID DESC PARENT_FRAGMENT CHILD_FRAGMENT PROGRAM RC FRAGMENT [FILE]
-x33() { local id=$1 desc=$2 pf=$3 cf=$4 prog=$5 erc=$6 frag=$7 file=${8:-}
+# [HASHED]: also report whether every line of FILE carries the chain (FILE_HASHED)
+x33() { local id=$1 desc=$2 pf=$3 cf=$4 prog=$5 erc=$6 frag=$7 file=${8:-} hashed=${9:-}
     for k in flat child; do mkdir -p "$W/$id/$k/policies"; printf "$prog" > "$W/$id/$k/p.naab"; printf "$CLEAN" > "$W/$id/$k/c.naab"; done
     python3 - "$B33" "$pf" "$cf" "$W/$id" <<'PY' || { fail "$id" "fixture broken"; return; }
 import json,sys
@@ -237,6 +248,11 @@ PY
         if [ -n "$file" ]; then if [ -s "$W/$id/$k/$file" ]; then OUT="$OUT
 FILE_WRITTEN"; else OUT="$OUT
 FILE_ABSENT"; fi; fi
+        # every line chained: with tamper evidence off a check line carries no
+        # prev_hash, while a run's own anchors may (so "any line" decides nothing)
+        if [ -n "$hashed" ]; then if [ -s "$W/$id/$k/$file" ] && ! grep -qvE '"prev_hash"|^$' "$W/$id/$k/$file"; then OUT="$OUT
+FILE_HASHED"; else OUT="$OUT
+FILE_UNHASHED"; fi; fi
         if [ $k = flat ]; then expect "EF-f-$id" "$desc refuses/records flat" "$erc" "$frag"
         else expect "$id" "a child touching the section keeps the parent's $desc" "$erc" "$frag"; fi; done
     fi
@@ -268,6 +284,16 @@ if [ $PY_OK = 0 ]; then unm EF-g-EF-17 "the subject-free program is a <<python>>
 run "$W/pre_ok" c.naab; expect EF-g-EF-17 "a met prerequisite inherited by the child: the program runs" 0 'R=["CLEAN_RAN"]'; fi
 x33 EF-18 "telemetry" '{"telemetry":{"enabled":true,"output_file":"tel.jsonl"}}' '{"telemetry":{"enabled":false}}' "$(PY '"T"')" 0 FILE_WRITTEN tel.jsonl
 x33 EF-19 "audit" '{"audit":{"level":"full","output_file":"aud.jsonl"}}' '{"audit":{"level":"none"}}' "$(PY '"A"')" 0 FILE_WRITTEN aud.jsonl
+# EF-20..EF-24 (2026-12-21): the parts of #436's fix no arm caught. EF-22's and
+# EF-24's children switch tamper evidence off themselves: a child that says
+# nothing has the chain anyway (the loader switches telemetry's on when an output
+# file is set and the switch is not written; the merge copies the audit trail's),
+# so the floor is never reached.
+x33 EF-20 "contract entry level" '{"contracts":{"level":"advisory","functions":{"compute":{"level":"hard","ensures":["result > 0"]}}}}' '{"contracts":{"functions":{"compute":{"level":"advisory"}}}}' 'fn compute() {\n    return -5\n}\nmain {\n    print("R=VAL" + compute())\n}\n' 3 "Rule: contracts"
+x33 EF-21 "built-in sequence patterns" '{"capabilities":{"filesystem":{"allowed_paths":[".","/proc/"]}},"behavioral_sequences":{"enabled":true}}' '{"behavioral_sequences":{"enabled":true,"patterns":[{"name":"rd_env","sequence":["file.read","env.get"],"level":"hard"}]}}' 'use file\nuse process\nmain {\n    let a = file.read("/proc/self/status")\n    let r = process.run("echo", ["BSD_RAN"])\n    print("R=" + r["stdout"])\n}\n' 3 "Rule: behavioral_sequences.sandbox_probe_escape"
+x33 EF-22 "telemetry tamper evidence" '{"telemetry":{"enabled":true,"output_file":"tel.jsonl","tamper_evidence":{"enabled":true}}}' '{"telemetry":{"enabled":true,"output_file":"tel.jsonl","tamper_evidence":{"enabled":false}}}' "$(PY '"T"')" 0 FILE_HASHED tel.jsonl hashed
+x33 EF-23 "audit file (the child's trail off)" '{"audit":{"level":"full","output_file":"aud.jsonl"}}' '{"audit":{"level":"none","output_file":"own.jsonl"}}' "$(PY '"A"')" 0 FILE_WRITTEN aud.jsonl
+x33 EF-24 "audit tamper evidence" '{"audit":{"level":"full","output_file":"aud.jsonl","tamper_evidence":{"enabled":true}}}' '{"audit":{"level":"full","output_file":"aud.jsonl","tamper_evidence":{"enabled":false}}}' "$(PY '"A"')" 0 FILE_HASHED aud.jsonl hashed
 
 echo "== test_extends_floor_gaps: $PASS passed, $FAIL failed, $UNM unmeasurable"
 [ "$FAIL" -eq 0 ] || exit 1

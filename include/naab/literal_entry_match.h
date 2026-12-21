@@ -64,7 +64,7 @@ inline std::string reservedWordFor(const std::string& language) {
 
 namespace literal_entry_detail {
 inline bool matchesImpl(const std::string& code, const std::string& entry,
-                        const std::string& language, bool bound_end);
+                        const std::string& language, bool bound_end, bool icase = true);
 }  // namespace literal_entry_detail
 
 inline bool literalEntryMatches(const std::string& code, const std::string& entry,
@@ -91,7 +91,7 @@ inline bool literalNameMatches(const std::string& code, const std::string& entry
 
 namespace literal_entry_detail {
 inline bool matchesImpl(const std::string& code, const std::string& entry,
-                        const std::string& language, bool bound_end) {
+                        const std::string& language, bool bound_end, bool icase) {
     std::string escaped;
     for (char c : entry) {
         if (std::string("\\^$.|?*+()[]{}").find(c) != std::string::npos) escaped += '\\';
@@ -109,7 +109,8 @@ inline bool matchesImpl(const std::string& code, const std::string& entry,
     const bool name_like = !entry.empty() && literal_entry_detail::isNameChar(entry[0]);
     const std::string pattern = name_like ? "(?:^|[^A-Za-z0-9_])(" + escaped + ")"
                                           : "(" + escaped + ")";
-    naab::rx::regex re(pattern, naab::rx::regex::icase);
+    naab::rx::regex re = icase ? naab::rx::regex(pattern, naab::rx::regex::icase)
+                               : naab::rx::regex(pattern);
     const std::string keyword = literal_entry_detail::reservedWordFor(language);
     if (keyword.empty() || literal_entry_detail::leadingWord(entry) == keyword)
         return naab::rx::regex_search(code, re);
@@ -120,6 +121,27 @@ inline bool matchesImpl(const std::string& code, const std::string& entry,
     return false;
 }
 }  // namespace literal_entry_detail
+
+// capabilities.shell.blocked_commands, in a shell block and in process.run's
+// command line (A331, the owner's decision of 2026-12-21): a whole command, not
+// a fragment. The entry is bounded at both ends as literalNameMatches() bounds
+// a name -- no letter, digit or `_` right before a name-like start or right
+// after a name-like end -- and an entry with a space ends at whitespace, a shell
+// or quoting delimiter or the end (A326). It was a plain substring (F17), so
+// "su" refused `pipeline_results`, `survived` and `supported` (observed,
+// corpus_diff 2026-12-20). Embedded words are no longer refused, related
+// commands included: "kill" does not refuse `pkill` or `killall`, "sh" does not
+// refuse `bash`, "rm" does not refuse `rmdir`, "nc" does not refuse `ncat` --
+// list each. A `.` or `-` ends the name, so "mkfs" still refuses `mkfs.ext4` and
+// "curl" `curl.exe`. Case is kept, as the substring test kept it: command names
+// are case-sensitive where these lists mostly run.
+// An empty entry matches nothing here; the shell block check refuses every
+// block for one, as its substring test did (checkPolyglotBlock()).
+inline bool blockedCommandMatches(const std::string& code, const std::string& entry) {
+    if (entry.empty()) return false;
+    return literal_entry_detail::matchesImpl(code, entry, "shell", /*bound_end=*/true,
+                                             /*icase=*/false);
+}
 
 }  // namespace governance
 }  // namespace naab

@@ -88,6 +88,27 @@ bool setupTlsContext(SSL_CTX& ctx, const TlsFiles& tls, std::string& why) {
               tls.cert_path + lastOpensslError();
         return false;
     }
+    // api.tls_client_ca (A248(a)): every client must present a certificate a CA
+    // in this file signed; a handshake without one, or with one another CA
+    // signed, is refused before any request is read. The CA list is also sent
+    // to the client, so it can pick its certificate.
+    if (!tls.client_ca_path.empty()) {
+        STACK_OF(X509_NAME)* names = SSL_load_client_CA_file(tls.client_ca_path.c_str());
+        if (!names || sk_X509_NAME_num(names) == 0) {
+            if (names) sk_X509_NAME_pop_free(names, X509_NAME_free);
+            why = "the client CA file " + tls.client_ca_path +
+                  " could not be read as PEM certificates" + lastOpensslError();
+            return false;
+        }
+        if (SSL_CTX_load_verify_locations(&ctx, tls.client_ca_path.c_str(), nullptr) != 1) {
+            sk_X509_NAME_pop_free(names, X509_NAME_free);
+            why = "the client CA file " + tls.client_ca_path +
+                  " could not be loaded to verify clients" + lastOpensslError();
+            return false;
+        }
+        SSL_CTX_set_client_CA_list(&ctx, names);   // takes ownership
+        SSL_CTX_set_verify(&ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
+    }
     return true;
 }
 
@@ -95,7 +116,12 @@ bool setupTlsContext(SSL_CTX& ctx, const TlsFiles& tls, std::string& why) {
 #endif
 
 std::string checkTlsFiles(const TlsFiles& tls) {
-    if (!tls.requested()) return "";
+    if (!tls.requested()) {
+        if (!tls.client_ca_path.empty())
+            return "api.tls_client_ca is set but api.tls_cert and api.tls_key are not: client "
+                   "certificates need HTTPS, and the server does not serve without them";
+        return "";
+    }
     if (tls.cert_path.empty())
         return "api.tls_key is set but api.tls_cert is not: HTTPS needs both, and the server "
                "does not fall back to plain HTTP";
@@ -103,9 +129,12 @@ std::string checkTlsFiles(const TlsFiles& tls) {
         return "api.tls_cert is set but api.tls_key is not: HTTPS needs both, and the server "
                "does not fall back to plain HTTP";
     std::error_code ec;
-    for (const auto* p : {&tls.cert_path, &tls.key_path}) {
+    for (const auto* p : {&tls.cert_path, &tls.key_path, &tls.client_ca_path}) {
+        if (p == &tls.client_ca_path && p->empty()) continue;
         if (!std::filesystem::is_regular_file(*p, ec))
-            return "the file " + *p + " (" + (p == &tls.cert_path ? "api.tls_cert" : "api.tls_key") +
+            return "the file " + *p + " (" +
+                   (p == &tls.cert_path ? "api.tls_cert" : p == &tls.key_path ? "api.tls_key"
+                                                                               : "api.tls_client_ca") +
                    ") does not exist or is not a regular file";
     }
 #ifdef NAAB_API_TLS

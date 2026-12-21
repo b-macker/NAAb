@@ -108,7 +108,11 @@ jobs:
       # The same build as ci.yml's MSVC Build Check, which mirrors it: Visual
       # Studio found by vswhere (the VS 2022 path this named is gone from the
       # runner image, and the build fell back to C:\mingw64's GCC), cl named to
-      # CMake, every line stopping the step, the binary's runtime checked.
+      # CMake, every line stopping the step, the binary's runtime checked. The
+      # same CMake flags too (A279), so the zip CI checks is the zip released:
+      # without Python found, the binary imports no pythonXY.dll the zip lacks
+      # (no pybind11 here, so no embedded Python either way); hardening flags
+      # apply to GCC and Clang only.
       - name: Build
         shell: cmd
         run: |
@@ -119,17 +123,25 @@ jobs:
           where cl || exit /b 1
           cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja ^
             -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
-            -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake || exit /b 1
+            -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake ^
+            -DENABLE_HARDENING=OFF ^
+            -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE || exit /b 1
           ninja -C build naab-lang naab-gov -j%NUMBER_OF_PROCESSORS% || exit /b 1
           dumpbin /dependents build\naab-lang.exe > build\naab-lang.deps.txt || exit /b 1
           type build\naab-lang.deps.txt
           findstr /I /C:"libstdc++" /C:"libgcc" /C:"libwinpthread" build\naab-lang.deps.txt && (echo naab-lang.exe imports the GCC runtime & exit /b 1)
           findstr /I /C:"MSVCP140" build\naab-lang.deps.txt || (echo naab-lang.exe does not import the MSVC runtime & exit /b 1)
-      - name: Package
+          rem The binaries and the DLLs they import (A279): the zip held the two
+          rem binaries alone and could not start without vcpkg.
+          pwsh -NoProfile -ExecutionPolicy Bypass -File .github\scripts\package_windows.ps1 -BuildDir build -Zip build\naab-windows-x86_64.zip || exit /b 1
+          pwsh -NoProfile -ExecutionPolicy Bypass -File .github\scripts\package_windows.ps1 -BuildDir build -Zip build\control-binaries-only.zip -BinariesOnly || exit /b 1
+      - name: Check and hash the zip
         shell: pwsh
+        timeout-minutes: 5
         run: |
+          ./.github/scripts/check_windows_zip.ps1 -Zip build/control-binaries-only.zip -ExpectFail
+          ./.github/scripts/check_windows_zip.ps1 -Zip build/naab-windows-x86_64.zip
           cd build
-          Compress-Archive -Path naab-lang.exe,naab-gov.exe -DestinationPath naab-windows-x86_64.zip
           Get-FileHash naab-windows-x86_64.zip -Algorithm SHA256 | Format-List | Out-File naab-windows-x86_64.zip.sha256
       - uses: actions/upload-artifact@v4
         with:

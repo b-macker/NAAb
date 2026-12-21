@@ -810,7 +810,9 @@ check "T15b: beta blocked (child's own)" "1" "$([ $EXIT_B -ne 0 ] && echo 1 || e
 # blindness alone -- on master the same child already refused a bare
 # `echo wget_ok` (exit 3). Flipped to A98's rule by the owner's decision of
 # 2026-12-20, the probe written as code; T16c is the control that the child
-# runs a program naming neither command.
+# runs a program naming neither command. The probe runs wget itself since
+# 2026-12-21 (the owner's decision): `echo wget_ok` names it only inside a
+# longer word, which A331's whole-command match no longer refuses.
 # ============================================================
 echo ""
 echo "--- T16: merge_arrays=replace (default) ---"
@@ -846,7 +848,7 @@ sign_gov "$T16CHILD"
 cat > "$T16CHILD/test_wget.naab" << 'EOF'
 main {
     let r = <<sh
-echo wget_ok
+wget -q -O /dev/null http://127.0.0.1:9/ 2>&1; echo wget_ran
 >>
     print(r)
 }
