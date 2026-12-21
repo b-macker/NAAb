@@ -106,7 +106,48 @@ struct LanguageDescriptor {
     // True where `...` RUNS A COMMAND (shell, ruby, php) rather than quoting
     // text: its content is code to every check, never a string literal.
     bool backtick_runs_command = false;
+
+    // --- String escapes: where a backslash is TEXT, not an escape ----------
+    // The stripper removes string literals before the code checks read a
+    // block, so where it ends a string decides what those checks see. It
+    // honoured `\` as an escape in every string, so a string ending in a
+    // backslash in a form whose language has no escapes -- shell 'C:\', Go
+    // `C:\`, C# @"C:\" -- ran on and hid the code after it (observed
+    // 2026-12-20, test_stripped_text_bypasses.sh C arms). Each entry: a
+    // string delimited by `quote` whose prefix (the letters, `$` or `@`
+    // before the quote, lower-cased) contains `prefix` ("" = any) and does
+    // not contain `unless_prefix` ("" = no exception) takes no escapes.
+    // langconform's LC-05 probes every entry, so the table is the claim.
+    struct RawString {
+        std::string quote;
+        std::string prefix;
+        std::string unless_prefix;
+    };
+    std::vector<RawString> raw_strings;
+    // Every spelling of a string prefix the language accepts (lower case;
+    // the language reads any case). LC-05 probes each interpolation's prefix
+    // in every listed spelling that contains it (rf, fr, ...) -- before
+    // that it probed the interpolation's own prefix only, and an rf-string's
+    // interpolation was stripped with the string unnoticed (X16).
+    std::vector<std::string> string_prefixes;
+    // True where a backslash stops a quote from closing a string even when the
+    // string carries an `r` prefix (Python: r"a\"b" is the string a\"b). The
+    // stripper otherwise treats an r-prefixed string as raw in every language
+    // (GOV-3, d0ea007a), which is right for Rust's r"C:\" and closed a Python
+    // r-string at its \" -- hiding the code after it (observed 2026-12-20).
+    bool raw_prefix_keeps_quote_escape = false;
+    // True where """...""" and '''...''' are strings in which a backslash
+    // stops a quote from closing them, raw or not (Python). The stripper's
+    // triple-quote scan ignored escapes, so """x\"""" closed early and hid the
+    // code after it; a language that does not set this keeps the escape-free
+    // scan (C# raw strings and Nim's triple-quoted strings take no escapes).
+    bool triple_quoted_escapes = false;
 };
+
+// Does a string delimited by `quote`, carrying `prefix` (lower-cased), take
+// no backslash escapes in language `d`? The one place that answers it, read
+// by the stripper (governance_checks.cpp) and printed by `naab-gov languages`.
+bool isRawString(const LanguageDescriptor* d, char quote, const std::string& prefix);
 
 // Does the line comment `lc` actually BEGIN at code[i]? Checks the marker AND
 // its context flags (token boundary, not-after-?, not-if-followed-by). The one

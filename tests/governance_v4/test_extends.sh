@@ -801,7 +801,16 @@ check "T15a: alpha blocked (appended from base)" "1" "$([ $EXIT_A -ne 0 ] && ech
 check "T15b: beta blocked (child's own)" "1" "$([ $EXIT_B -ne 0 ] && echo 1 || echo 0)"
 
 # ============================================================
-# T16: merge_arrays=replace (default) — child replaces parent
+# T16: merge_arrays=replace (default) — the child's list replaces the parent's,
+# but the A98 extends floor (2026-11-09) unions blocked lists under every
+# strategy, so the parent's blocked command still holds in the child.
+# T16a asserted "wget NOT blocked (parent's list dropped)" from 2026-06-06
+# (e7a72300), before A98. Its probe wrote wget inside a quoted string, which
+# blocked_commands could not see until A331 (2026-12-20), so it passed on that
+# blindness alone -- on master the same child already refused a bare
+# `echo wget_ok` (exit 3). Flipped to A98's rule by the owner's decision of
+# 2026-12-20, the probe written as code; T16c is the control that the child
+# runs a program naming neither command.
 # ============================================================
 echo ""
 echo "--- T16: merge_arrays=replace (default) ---"
@@ -833,11 +842,11 @@ cat > "$T16CHILD/govern.json" << 'EOF'
 EOF
 sign_gov "$T16CHILD"
 
-# wget should NOT be blocked (parent's list replaced by child's)
+# wget IS blocked: the parent's entry is kept by the A98 floor
 cat > "$T16CHILD/test_wget.naab" << 'EOF'
 main {
     let r = <<sh
-echo "wget_ok"
+echo wget_ok
 >>
     print(r)
 }
@@ -856,9 +865,20 @@ EOF
 
 OUTPUT_W=$(cd "$T16CHILD" && timeout 15s "$NAAB" run test_wget.naab 2>&1); EXIT_W=$?
 OUTPUT_C=$(cd "$T16CHILD" && timeout 15s "$NAAB" run test_curl.naab 2>&1); EXIT_C=$?
+cat > "$T16CHILD/test_plain.naab" << 'EOF'
+main {
+    let r = <<sh
+echo plain_ok
+>>
+    print(r)
+}
+EOF
+OUTPUT_P=$(cd "$T16CHILD" && timeout 15s "$NAAB" run test_plain.naab 2>&1); EXIT_P=$?
 
-check "T16a: wget NOT blocked (replace mode, parent's list dropped)" "0" "$EXIT_W"
+check "T16a: wget blocked in the child (A98 floor keeps the parent's blocked command under replace)" "3" "$EXIT_W"
+check "T16a2: the refusal names capabilities.shell.blocked_commands" "1" "$(grep -q 'capabilities.shell.blocked_commands' <<<"$OUTPUT_W" && echo 1 || echo 0)"
 check "T16b: curl blocked (child's own list)" "1" "$([ $EXIT_C -ne 0 ] && echo 1 || echo 0)"
+check "T16c: control -- the child runs a block naming neither command" "0:1" "$EXIT_P:$(grep -q '^plain_ok' <<<"$OUTPUT_P" && echo 1 || echo 0)"
 
 # ============================================================
 # T17: merge_arrays=append with duplicate dedup

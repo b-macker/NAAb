@@ -27,7 +27,44 @@ const char* const kPySqlite =
     "import sqlite3,sys; sqlite3.connect(':memory:').executescript("
     "open(sys.argv[1], encoding='utf-8').read())";
 
+std::vector<LanguageDescriptor> buildRows();
+
+// String escape rules (language_descriptors.h, RawString): set after the
+// positional rows so each row keeps its columns. Only what each language's own
+// definition says; a language not listed keeps the stripper's historical rule
+// (a backslash escapes in every string, a triple-quoted string has no escapes).
+void addStringRules(std::vector<LanguageDescriptor>& t) {
+    for (auto& d : t) {
+        if (d.canonical == "python") {
+            // No raw string here in the stripper's sense: in r"..." the
+            // backslash stays in the string but still stops a quote from
+            // closing it (r"a\"b" is a\"b), so where the string ENDS is the
+            // same as without the r.
+            d.raw_prefix_keeps_quote_escape = true;
+            d.string_prefixes = {"r", "u", "b", "f", "rb", "br", "rf", "fr"};
+            d.triple_quoted_escapes = true;
+        } else if (d.canonical == "rust") {
+            d.raw_strings = {{"\"", "r", ""}};  // r"..." (r#"..."# is not modelled)
+        } else if (d.canonical == "shell") {
+            // '...' takes no escapes; $'...' (ANSI-C quoting) does.
+            d.raw_strings = {{"'", "", "$"}};
+        } else if (d.canonical == "go") {
+            d.raw_strings = {{"`", "", ""}};    // raw string literal
+        } else if (d.canonical == "csharp") {
+            // @"..." verbatim, and $@"..." / @$"..." verbatim interpolated.
+            d.raw_strings = {{"\"", "@", ""}};
+            d.string_prefixes = {"$", "@", "$@", "@$"};
+        }
+    }
+}
+
 std::vector<LanguageDescriptor> buildTable() {
+    std::vector<LanguageDescriptor> t = buildRows();
+    addStringRules(t);
+    return t;
+}
+
+std::vector<LanguageDescriptor> buildRows() {
     // Every executor registered in src/cli/main.cpp (registerExecutor) must
     // resolve here, under its canonical name or an alias.
     return {
@@ -119,6 +156,17 @@ std::string runtimeLanguage(const std::string& name) {
     for (const auto& v : d->runtime_variants)
         if (v == l) return l;
     return d->canonical;
+}
+
+bool isRawString(const LanguageDescriptor* d, char quote, const std::string& prefix) {
+    if (!d) return false;
+    for (const auto& r : d->raw_strings) {
+        if (r.quote.size() != 1 || r.quote[0] != quote) continue;
+        if (!r.prefix.empty() && prefix.find(r.prefix) == std::string::npos) continue;
+        if (!r.unless_prefix.empty() && prefix.find(r.unless_prefix) != std::string::npos) continue;
+        return true;
+    }
+    return false;
 }
 
 bool lineCommentBegins(const std::string& code, size_t i, const LineComment& lc) {

@@ -2723,6 +2723,22 @@ else
     echo "  test_extends_floor_gaps.sh: not found, skipping"
 fi
 
+# Code a polyglot check reads with its strings removed: interpolations in
+# rf/fr strings, the stripper's escape rules (raw flag, no-escape strings,
+# triple-quote escapes), blocked_commands and six checks reading strings too
+# (playbook group 2: X16, X24, X34). RED on 663680d5 until the fix.
+STRIPPED_TEXT_SCRIPT="tests/governance_v4/test_stripped_text_bypasses.sh"
+if [ -f "$STRIPPED_TEXT_SCRIPT" ]; then
+    if run_shell_test "$STRIPPED_TEXT_SCRIPT" 2>&1; then
+        echo "  test_stripped_text_bypasses.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_stripped_text_bypasses.sh")
+    fi
+else
+    echo "  test_stripped_text_bypasses.sh: not found, skipping"
+fi
+
 # per_language banned_keywords / banned_globals / banned_namespaces refuse a
 # block naming a listed name; banned_commands sees `cmd;` and `sh -c "cmd"`
 # (X14 / A325, A326).

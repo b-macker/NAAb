@@ -4254,14 +4254,21 @@ public:
     std::string checkMockData(const std::string& code, int line = 0);
     std::string checkApologeticLanguage(const std::string& code, int line = 0);
     std::string checkDeadCode(const std::string& code, int line = 0);
+    // `unstripped`, when given, is the block with its strings kept: these
+    // checks read it as well as `code` (A326's rule, the owner's decision of
+    // 2026-12-20 -- a pattern inside a string the code runs, exec("...") or
+    // bash -c "...", is in that text only; X34).
     std::string checkDebugArtifacts(const std::string& language,
-                                     const std::string& code, int line = 0);
-    std::string checkUnsafeDeserialization(const std::string& code, int line = 0);
+                                     const std::string& code, int line = 0,
+                                     const std::string* unstripped = nullptr);
+    std::string checkUnsafeDeserialization(const std::string& code, int line = 0,
+                                           const std::string* unstripped = nullptr);
     std::string checkSqlInjection(const std::string& code, int line = 0);
     std::string checkPathTraversal(const std::string& code, int line = 0);
     std::string checkHardcodedUrls(const std::string& code, int line = 0);
     std::string checkHardcodedIps(const std::string& code, int line = 0);
-    std::string checkEncoding(const std::string& code, int line = 0);
+    std::string checkEncoding(const std::string& code, int line = 0,
+                              const std::string* unstripped = nullptr);
     std::string checkComplexity(const std::string& code, int line = 0);
 
     // LLM anti-drift checks
@@ -4288,7 +4295,8 @@ public:
                                      const std::string& code, int line = 0);
 
     // Security checks
-    std::string checkShellInjection(const std::string& code, int line = 0);
+    std::string checkShellInjection(const std::string& code, int line = 0,
+                                    const std::string* unstripped = nullptr);
     std::string checkCodeInjection(const std::string& language,
                                     const std::string& code,
                                     const std::string& normalized_code,
