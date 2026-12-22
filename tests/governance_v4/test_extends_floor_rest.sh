@@ -42,8 +42,9 @@ isolate_trust_store
 W=$(mktemp -d "${TMPDIR:-/tmp}/naab_efr_XXXXXX")
 trap 'rm -rf "$W"' EXIT
 
-PASS=0; FAIL=0
+PASS=0; FAIL=0; UNM=0
 pass() { PASS=$((PASS+1)); echo "  PASS [$1] $2"; }
+unm()  { UNM=$((UNM+1)); echo "  UNMEASURABLE [$1] $2"; }
 fail() { FAIL=$((FAIL+1)); echo "  FAIL [$1] $2"; [ -n "${3:-}" ] && printf '%s\n' "$3" | grep -v "OS confinement" | tail -6 | sed 's/^/       -> /'; }
 
 [ -x "$NAAB" ] || { echo "UNMEASURABLE: not built: $NAAB"; exit 1; }
@@ -113,6 +114,16 @@ mk() { local d="$W/$1"; mkdir -p "$d/policies" "$W/$1_alone" "$W/$1_parent"
     for x in "$d" "$W/$1_alone" "$W/$1_parent"; do printf "$4" > "$x/p.naab"; done; }
 # $E leaves "languages" open: each extra closes it
 
+# Can a <<sh>> block run here at all? Asked with shell granted and nothing
+# restricted, so only the executor can fail: build-windows registers none. The
+# controls that need a block to RUN (ER-01c, ER-01s, ER-02c) read UNMEASURABLE
+# then, never PASS or FAIL; the refusal arms are judged before anything runs and
+# still assert their rule. ER_SIMULATE_UNVIABLE=shell checks that branch here.
+SH_OK=1; mkdir -p "$W/probe_sh"; printf '{%s}}\n' "$E" > "$W/probe_sh/govern.json"
+printf 'main {\n    let r = <<sh\necho SH_VIABLE_OK\n>>\n    print("R=" + r)\n}\n' > "$W/probe_sh/p.naab"
+run "$W/probe_sh"; { [ "$RC" = 0 ] && grep -qF R=SH_VIABLE_OK <<<"$OUT" && [[ ",${ER_SIMULATE_UNVIABLE:-}," != *,shell,* ]]; } || SH_OK=0
+[ $SH_OK = 0 ] && echo "  (no <<sh>> block runs here: rc=$RC; the controls that need one are UNMEASURABLE)"
+
 NOSETE='main {\n    let r = <<sh\necho ER_RAN_MARK\n>>\n    print("R=" + r)\n}\n'
 SETE='main {\n    let r = <<sh\nset -e\necho ER_RAN_MARK\n>>\n    print("R=" + r)\n}\n'
 # require_set_e sits inside "languages", which $E leaves open
@@ -124,12 +135,14 @@ else fail ER-01 "the child ran a block without set -e (rc=$RC)" "$OUT"; fi
 run "$W/er01_parent"
 if [ "$RC" = 3 ] && grep -qF "require_set_e" <<<"$OUT"; then pass ER-01p "the parent alone refuses it"
 else fail ER-01p "the parent alone did not refuse (rc=$RC)" "$OUT"; fi
+if [ $SH_OK = 0 ]; then unm ER-01c "needs a <<sh>> block to run"; unm ER-01s "needs a <<sh>> block to run"; else
 run "$W/er01_alone"
 if [ "$RC" = 0 ] && grep -qF "R=ER_RAN_MARK" <<<"$OUT"; then pass ER-01c "the child's own config runs it"
 else fail ER-01c "the child's own config did not run it (rc=$RC)" "$OUT"; fi
 printf "$SETE" > "$W/er01/p.naab"; run "$W/er01"
 if [ "$RC" = 0 ] && grep -qF "R=ER_RAN_MARK" <<<"$OUT"; then pass ER-01s "under the child, a block with set -e runs"
 else fail ER-01s "a block with set -e did not run under the child (rc=$RC)" "$OUT"; fi
+fi
 
 DBG='main {\n    let r = <<sh\necho ZZPARENTDBG\n>>\n    print("R=" + r)\n}\n'
 CDBG='main {\n    let r = <<sh\necho ZZCHILDDBG\n>>\n    print("R=" + r)\n}\n'
@@ -138,13 +151,15 @@ mk er02 '},"code_quality":{"no_debug_artifacts":{"level":"hard","patterns":["ZZP
 run "$W/er02"
 if [ "$RC" = 3 ] && grep -qF "no_debug_artifacts" <<<"$OUT" && ! grep -qF "R=ZZPARENTDBG" <<<"$OUT"; then pass ER-02 "the parent's pattern refuses the child's block"
 else fail ER-02 "the child ran a block the parent's pattern matches (rc=$RC)" "$OUT"; fi
+if [ $SH_OK = 0 ]; then unm ER-02c "needs a <<sh>> block to run"; else
 run "$W/er02_alone"
 if [ "$RC" = 0 ] && grep -qF "R=ZZPARENTDBG" <<<"$OUT"; then pass ER-02c "the child's own config runs it"
 else fail ER-02c "the child's own config did not run it (rc=$RC)" "$OUT"; fi
+fi
 printf "$CDBG" > "$W/er02/p.naab"; run "$W/er02"
 if [ "$RC" = 3 ] && grep -qF "no_debug_artifacts" <<<"$OUT"; then pass ER-02s "the child's own pattern still refuses"
 else fail ER-02s "the child's own pattern no longer refuses (rc=$RC)" "$OUT"; fi
 
 echo
-echo "Results: $PASS passed, $FAIL failed"
+echo "Results: $PASS passed, $FAIL failed, $UNM unmeasurable"
 [ "$FAIL" = 0 ]

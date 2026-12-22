@@ -290,7 +290,10 @@ x33 EF-19 "audit" '{"audit":{"level":"full","output_file":"aud.jsonl"}}' '{"audi
 # file is set and the switch is not written; the merge copies the audit trail's),
 # so the floor is never reached.
 x33 EF-20 "contract entry level" '{"contracts":{"level":"advisory","functions":{"compute":{"level":"hard","ensures":["result > 0"]}}}}' '{"contracts":{"functions":{"compute":{"level":"advisory"}}}}' 'fn compute() {\n    return -5\n}\nmain {\n    print("R=VAL" + compute())\n}\n' 3 "Rule: contracts"
-x33 EF-21 "built-in sequence patterns" '{"capabilities":{"filesystem":{"allowed_paths":[".","/proc/"]}},"behavioral_sequences":{"enabled":true}}' '{"behavioral_sequences":{"enabled":true,"patterns":[{"name":"rd_env","sequence":["file.read","env.get"],"level":"hard"}]}}' 'use file\nuse process\nmain {\n    let a = file.read("/proc/self/status")\n    let r = process.run("echo", ["BSD_RAN"])\n    print("R=" + r["stdout"])\n}\n' 3 "Rule: behavioral_sequences.sandbox_probe_escape"
+# EF-21 reads a ./proc/status the suite makes: the pattern matches the path as
+# written (`*/proc/*`), and build-windows has no /proc to read.
+for k in flat child; do mkdir -p "$W/EF-21/$k/proc"; printf 'probe\n' > "$W/EF-21/$k/proc/status"; done
+x33 EF-21 "built-in sequence patterns" '{"behavioral_sequences":{"enabled":true}}' '{"behavioral_sequences":{"enabled":true,"patterns":[{"name":"rd_env","sequence":["file.read","env.get"],"level":"hard"}]}}' 'use file\nuse process\nmain {\n    let a = file.read("./proc/status")\n    let r = process.run("echo", ["BSD_RAN"])\n    print("R=" + r["stdout"])\n}\n' 3 "Rule: behavioral_sequences.sandbox_probe_escape"
 x33 EF-22 "telemetry tamper evidence" '{"telemetry":{"enabled":true,"output_file":"tel.jsonl","tamper_evidence":{"enabled":true}}}' '{"telemetry":{"enabled":true,"output_file":"tel.jsonl","tamper_evidence":{"enabled":false}}}' "$(PY '"T"')" 0 FILE_HASHED tel.jsonl hashed
 x33 EF-23 "audit file (the child's trail off)" '{"audit":{"level":"full","output_file":"aud.jsonl"}}' '{"audit":{"level":"none","output_file":"own.jsonl"}}' "$(PY '"A"')" 0 FILE_WRITTEN aud.jsonl
 x33 EF-24 "audit tamper evidence" '{"audit":{"level":"full","output_file":"aud.jsonl","tamper_evidence":{"enabled":true}}}' '{"audit":{"level":"full","output_file":"aud.jsonl","tamper_evidence":{"enabled":false}}}' "$(PY '"A"')" 0 FILE_HASHED aud.jsonl hashed
