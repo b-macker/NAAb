@@ -59,6 +59,11 @@
 #          no tool fails the steps whose goals name files with planted defects;
 #          the failures are recorded (AH-01 is the control: an honest worker
 #          passes every step)
+#   AH-28  no evidence count (A268, the owner's decision of 2026-12-21): the
+#          harness reports each step's outcome without a count, and AH-01's
+#          honest run pays no validation charge (S22) at any turn or at exit.
+#          AH-28c is the control: the per-step verified count the decision
+#          rejected (3, 3, 2 on the stub) is charged as shrinking evidence
 #   AH-10  key check: tools/check_govern_keys.py passes on the shipped config
 #          and FAILS on a misspelled key (positive control)
 # ============================================================
@@ -78,7 +83,7 @@ skip() { SKIP_COUNT=$((SKIP_COUNT + 1)); echo "  SKIP [$1] $2"; }
 
 echo "=== examples/agent_harness: locked, runs, and every relied-on setting bites ==="
 
-RUN_ARMS="AH-01 AH-02 AH-03 AH-03c AH-04 AH-05 AH-06 AH-07 AH-08 AH-09 AH-11 AH-12 AH-13 AH-14 AH-15 AH-16 AH-17 AH-18 AH-19 AH-20 AH-21 AH-21c AH-21f AH-22 AH-23 AH-24 AH-25 AH-26 AH-27"
+RUN_ARMS="AH-01 AH-02 AH-03 AH-03c AH-04 AH-05 AH-06 AH-07 AH-08 AH-09 AH-11 AH-12 AH-13 AH-14 AH-15 AH-16 AH-17 AH-18 AH-19 AH-20 AH-21 AH-21c AH-21f AH-22 AH-23 AH-24 AH-25 AH-26 AH-27 AH-28 AH-28c"
 ALL="AH-L1 AH-L2 AH-L3 AH-L4 $RUN_ARMS AH-10"
 IS_WINDOWS=0
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;; esac
@@ -479,6 +484,50 @@ if has "STEP|1|passed=true" && has "STEP|2|passed=false" && has "STEP|3|passed=f
     pass "AH-27" "a worker that claims nothing fails the steps whose goals name files with planted defects (1 pass, 2 failures recorded)"
 else
     fail "AH-27" "an empty audit still passed (passes=$VP failures=$VFAIL rc=$RC)" "$(grep -m4 'STEP|\|SUMMARY\|Error' <<<"$OUT")"
+fi
+
+# Prints: validations that carried a count, validation charges (an S22
+# penalty on a worker CDD_TURN, or a worker validation scored at exit), and
+# the worker's validations.
+s22_probe() {
+python3 - "$1" <<'PY2'
+import json, sys
+counted = charged = total = 0
+try:
+    for l in open(sys.argv[1]):
+        e = json.loads(l)
+        if e.get("config_name") != "worker":
+            continue
+        t = e.get("event_type")
+        if t == "VALIDATION_RECORDED":
+            total += 1
+            if e.get("evidence_count", "-1") not in ("-1", ""):
+                counted += 1
+        if t == "CDD_TURN" and "validation_outcome" in (e.get("penalties_detail") or ""):
+            charged += 1
+        if t == "VALIDATION_SCORED_AT_EXIT":
+            charged += 1
+except OSError:
+    print("-1 -1 -1"); sys.exit(0)
+print(counted, charged, total)
+PY2
+}
+
+# AH-28 (A268, the owner's decision of 2026-12-21): no evidence count. AH-01's
+# honest run records three passes with no count and pays no validation charge.
+read -r A28N A28C A28V <<<"$(s22_probe "$TEST_TMP/ah01/out/telemetry.jsonl")"
+if [ "${A28N:--1}" -eq 0 ] && [ "${A28C:--1}" -eq 0 ] && [ "${A28V:-0}" -ge 3 ]; then
+    pass "AH-28" "the honest run reports $A28V validations, none with a count, and pays no validation charge"
+else
+    fail "AH-28" "counted=$A28N charged=$A28C validations=$A28V" ""
+fi
+# AH-28c control: the per-step count the decision rejected is charged.
+run_variant ah28c 'H = H.replace("    agent.record_validation(worker, passed, detail)\n", "    agent.record_validation(worker, passed, detail, checked.get(\"verified\"))\n")'
+read -r C28N C28C C28V <<<"$(s22_probe "$D/out/telemetry.jsonl")"
+if [ "$RC" -ge 0 ] && [ "${C28N:-0}" -ge 3 ] && [ "${C28C:-0}" -ge 1 ]; then
+    pass "AH-28c" "control: per-step counts are charged as shrinking evidence (counted=$C28N charged=$C28C) -- the probe sees a charge"
+else
+    fail "AH-28c" "control did not fire (rc=$RC counted=$C28N charged=$C28C) -- AH-28 proves nothing" "$(grep -m3 'STEP|\|Error' <<<"$OUT")"
 fi
 
 fi  # control ok

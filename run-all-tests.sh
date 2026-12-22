@@ -2723,6 +2723,20 @@ else
     echo "  test_extends_floor_gaps.sh: not found, skipping"
 fi
 
+# The rest of the extends floor (A327, 2026-12-21): CDD, the breaker, agents,
+# require_set_e, pattern lists and the webhook, tied to the declared orders.
+EXT_FLOOR_REST_SCRIPT="tests/governance_v4/test_extends_floor_rest.sh"
+if [ -f "$EXT_FLOOR_REST_SCRIPT" ]; then
+    if run_shell_test "$EXT_FLOOR_REST_SCRIPT" 2>&1; then
+        echo "  test_extends_floor_rest.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_extends_floor_rest.sh")
+    fi
+else
+    echo "  test_extends_floor_rest.sh: not found, skipping"
+fi
+
 # Code a polyglot check reads with its strings removed: interpolations in
 # rf/fr strings, the stripper's escape rules (raw flag, no-escape strings,
 # triple-quote escapes), blocked_commands and six checks reading strings too

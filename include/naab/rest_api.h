@@ -13,11 +13,14 @@ namespace api {
 /**
  * The certificate chain and private key `naab-lang api` serves HTTPS with:
  * govern.json's api.tls_cert and api.tls_key, resolved against the project.
- * Both empty means plain HTTP.
+ * Both empty means plain HTTP. client_ca_path is api.tls_client_ca (A248(a),
+ * the owner's decision of 2026-12-21): when set, every client must present a
+ * certificate signed by a CA in that PEM file, or the handshake is refused.
  */
 struct TlsFiles {
     std::string cert_path;
     std::string key_path;
+    std::string client_ca_path;
     bool requested() const { return !cert_path.empty() || !key_path.empty(); }
 };
 
@@ -28,8 +31,10 @@ bool tlsSupported();
  * Whether the server can serve HTTPS with these files: "" when it can, or when
  * neither is set; otherwise why not -- one set without the other, a file that
  * is missing or is not a PEM certificate or key, an encrypted key (nothing
- * prompts for a passphrase), a key that does not match the certificate, or a
- * build without TLS. The server never falls back to plain HTTP.
+ * prompts for a passphrase), a key that does not match the certificate, a
+ * client CA set without HTTPS or one that holds no PEM certificate, or a build
+ * without TLS. The server never falls back to plain HTTP, and never to serving
+ * clients without a certificate.
  */
 std::string checkTlsFiles(const TlsFiles& tls);
 

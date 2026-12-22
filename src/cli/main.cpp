@@ -4797,6 +4797,8 @@ int main(int argc, char** argv) {
                     api_tls.cert_path = api_gov.resolvePolicyPath(rules.api.tls_cert_path);
                 if (!rules.api.tls_key_path.empty())
                     api_tls.key_path = api_gov.resolvePolicyPath(rules.api.tls_key_path);
+                if (!rules.api.tls_client_ca_path.empty())
+                    api_tls.client_ca_path = api_gov.resolvePolicyPath(rules.api.tls_client_ca_path);
                 if (!rules.api.key.empty() && api_key.empty()) api_key = rules.api.key;
                 if (rules.api.timeout != 10 && api_timeout == 10) api_timeout = static_cast<unsigned int>(rules.api.timeout);
                 if (rules.api.rate_limit > 0 && api_rate_limit == 0) api_rate_limit = static_cast<unsigned int>(rules.api.rate_limit);
@@ -4860,6 +4862,8 @@ int main(int argc, char** argv) {
                 "  Help:\n"
                 "  - Set api.tls_cert to a PEM certificate chain and api.tls_key to its\n"
                 "    unencrypted PEM private key, or neither for plain HTTP.\n"
+                "  - api.tls_client_ca, when set, must name a PEM file of CA certificates\n"
+                "    and needs both of them.\n"
                 "  - The server was not started.\n",
                 tls_err.c_str());
             fflush(nullptr);
@@ -4933,7 +4937,10 @@ int main(int argc, char** argv) {
             fmt::print("╚════════════════════════════════════════════════════╝\n");
             fmt::print("\n");
             if (server.usesTls()) {
-                fmt::print("Serving HTTPS on port {}\n\n", port);
+                fmt::print("Serving HTTPS on port {}\n", port);
+                if (!api_tls.client_ca_path.empty())
+                    fmt::print("  Client certificates required: signed by a CA in {}\n", api_tls.client_ca_path);
+                fmt::print("\n");
             } else {
                 fmt::print("Serving plain HTTP on port {}: requests and API keys travel unencrypted.\n"
                            "  For HTTPS, set api.tls_cert and api.tls_key in govern.json.\n\n", port);

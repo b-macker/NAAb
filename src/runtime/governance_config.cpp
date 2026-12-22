@@ -1,6 +1,7 @@
 // governance_config.cpp — GovernanceEngine configuration loading
 // Extracted from governance.cpp lines 1-1727
 
+#include "naab/literal_entry_match.h"
 #include "naab/loopback_url.h"
 #include "naab/net_proxy_snapshot.h"
 #include "naab/language_descriptors.h"
@@ -1228,7 +1229,7 @@ static void checkRestrictionTypes(const nlohmann::json& j) {
     if (j.contains("api")) {
         const auto& api = j["api"];
         if (!api.is_object()) refuse("api", "an object", api);
-        for (const char* k : {"key", "tls_cert", "tls_key"})
+        for (const char* k : {"key", "tls_cert", "tls_key", "tls_client_ca"})
             if (api.contains(k) && !api[k].is_string())
                 refuse(std::string("api.") + k, "a string", api[k]);
         if (api.contains("mcp_guidance") && !api["mcp_guidance"].is_boolean())
@@ -1745,6 +1746,10 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
         if (api.contains("mcp_guidance") && api["mcp_guidance"].is_boolean()) rules_.api.mcp_guidance = api["mcp_guidance"].get<bool>();
         if (api.contains("tls_cert") && api["tls_cert"].is_string()) rules_.api.tls_cert_path = api["tls_cert"].get<std::string>();
         if (api.contains("tls_key") && api["tls_key"].is_string()) rules_.api.tls_key_path = api["tls_key"].get<std::string>();
+        // A248(a): a PEM file of the CAs whose client certificates the HTTPS
+        // server accepts; set, every client must present one (rest_api.cpp).
+        if (api.contains("tls_client_ca") && api["tls_client_ca"].is_string())
+            rules_.api.tls_client_ca_path = api["tls_client_ca"].get<std::string>();
         if (api.contains("keys") && api["keys"].is_array()) {
             for (auto& k : api["keys"]) {
                 if (!k.is_object() || !k.contains("key") || !k["key"].is_string()) continue;
@@ -2012,8 +2017,6 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
     if (j.contains("audit")) {
         auto& aud = j["audit"];
         if (aud.is_object()) {
-            if (aud.contains("level") && aud["level"].is_string())
-                rules_.audit_level = aud["level"].get<std::string>();
             if (aud.contains("tamper_evidence") && aud["tamper_evidence"].is_boolean()) {
                 if (aud["tamper_evidence"].is_boolean())
                     rules_.tamper_evidence = aud["tamper_evidence"].get<bool>();
@@ -5608,34 +5611,41 @@ static const char* ratchetLevelStr(EnforcementLevel level) {
 }
 
 // Read a context_drift Signals toggle by CddSignalId index (kCddSignalKeys order).
-static bool cddSignalValue(const ContextDriftConfig::Signals& s, int idx) {
+// The signal's switch, by its kCddSignalKeys index; nullptr for an index with
+// no switch. One switch, so a reader and the extends floor (A327) cannot
+// disagree on which field a key names.
+static bool* cddSignalPtr(ContextDriftConfig::Signals& s, int idx) {
     switch (idx) {
-        case SIG_CIRCULAR:             return s.circular_actions;
-        case SIG_REPEATED_FAILURES:    return s.repeated_failures;
-        case SIG_SCOPE_CREEP:          return s.scope_creep;
-        case SIG_CONTRADICTIONS:       return s.intent_contradictions;
-        case SIG_VOCAB_CONTRACTION:    return s.vocabulary_contraction;
-        case SIG_COHERENCE_VELOCITY:   return s.coherence_velocity;
-        case SIG_CAPABILITY_UNDERUTIL: return s.capability_underutilization;
-        case SIG_RESPONSE_QUALITY:     return s.response_quality;
-        case SIG_THINKING_COLLAPSE:    return s.thinking_collapse;
-        case SIG_SEMANTIC_STABILITY:   return s.semantic_stability;
-        case SIG_MANDATE_ALIGNMENT:    return s.mandate_alignment;
-        case SIG_CONTEXT_GROWTH:       return s.context_growth;
-        case SIG_INSTRUCTION_RECALL:   return s.instruction_recall;
-        case SIG_PLAN_DRIFT:           return s.plan_drift;
-        case SIG_ENTITY_CONSISTENCY:   return s.entity_consistency;
-        case SIG_INSTRUCTION_CONFLICT: return s.instruction_conflict;
-        case SIG_PERSONA_FINGERPRINT:  return s.persona_fingerprint;
-        case SIG_TOOL_CHAIN_INTEGRITY: return s.tool_chain_integrity;
-        case SIG_CLAIM_RESULT:         return s.claim_result_reconciliation;
-        case SIG_PROMPT_COMPLIANCE:    return s.prompt_compliance;
-        case SIG_RESPONSE_REPETITION:  return s.response_repetition;
-        case SIG_VALIDATION:           return s.validation_outcome;
-        case SIG_RESPONSE_DEGENERATE:  return s.response_degenerate;
-        case SIG_CLAIM_VALIDATION:     return s.claim_validation;
-        default:                       return true;
+        case SIG_CIRCULAR:             return &s.circular_actions;
+        case SIG_REPEATED_FAILURES:    return &s.repeated_failures;
+        case SIG_SCOPE_CREEP:          return &s.scope_creep;
+        case SIG_CONTRADICTIONS:       return &s.intent_contradictions;
+        case SIG_VOCAB_CONTRACTION:    return &s.vocabulary_contraction;
+        case SIG_COHERENCE_VELOCITY:   return &s.coherence_velocity;
+        case SIG_CAPABILITY_UNDERUTIL: return &s.capability_underutilization;
+        case SIG_RESPONSE_QUALITY:     return &s.response_quality;
+        case SIG_THINKING_COLLAPSE:    return &s.thinking_collapse;
+        case SIG_SEMANTIC_STABILITY:   return &s.semantic_stability;
+        case SIG_MANDATE_ALIGNMENT:    return &s.mandate_alignment;
+        case SIG_CONTEXT_GROWTH:       return &s.context_growth;
+        case SIG_INSTRUCTION_RECALL:   return &s.instruction_recall;
+        case SIG_PLAN_DRIFT:           return &s.plan_drift;
+        case SIG_ENTITY_CONSISTENCY:   return &s.entity_consistency;
+        case SIG_INSTRUCTION_CONFLICT: return &s.instruction_conflict;
+        case SIG_PERSONA_FINGERPRINT:  return &s.persona_fingerprint;
+        case SIG_TOOL_CHAIN_INTEGRITY: return &s.tool_chain_integrity;
+        case SIG_CLAIM_RESULT:         return &s.claim_result_reconciliation;
+        case SIG_PROMPT_COMPLIANCE:    return &s.prompt_compliance;
+        case SIG_RESPONSE_REPETITION:  return &s.response_repetition;
+        case SIG_VALIDATION:           return &s.validation_outcome;
+        case SIG_RESPONSE_DEGENERATE:  return &s.response_degenerate;
+        case SIG_CLAIM_VALIDATION:     return &s.claim_validation;
+        default:                       return nullptr;
     }
+}
+static bool cddSignalValue(const ContextDriftConfig::Signals& s, int idx) {
+    const bool* v = cddSignalPtr(const_cast<ContextDriftConfig::Signals&>(s), idx);
+    return v ? *v : true;
 }
 
 // ----------------------------------------------------------------------------
@@ -6264,19 +6274,49 @@ void ratchetPathLists(const std::vector<std::string>& old_allowed,
         notices.push_back(fmt::format("{}: {} now refused (tightened)", what, tightened));
 }
 
-// shell.blocked_commands is a substring match (checkShellCommandAllowed, and
-// the <<shell>> block check). An old entry stays covered when some new entry
-// is a substring of it, since a command containing the old entry then contains
-// the new one. An empty entry is treated as covering only itself: the two
-// matchers disagree about it (the block check matches everything, process.run
-// skips it), and this keeps the stricter reading of both.
+// shell.blocked_commands matches a whole command (blockedCommandMatches(), in
+// naab/literal_entry_match.h; A331 -- a plain substring before), in a shell
+// block and in process.run. An old entry stays covered when some new entry
+// refuses every command the old one refuses. That is probed on the old entry's
+// own text with a stand-in on each side for the character the old entry's own
+// bounds allow there, each kind of character once (the start or end of the
+// text, whitespace, a shell delimiter, a `.`, a letter), and the new entry must
+// match under every combination: a new entry that relied on one particular
+// neighbour, or on a neighbour the old bounds do not promise, covers nothing.
+// An empty entry is treated as covering only itself, as before: the two
+// routes disagree about it (the block check refuses every shell block,
+// process.run skips it), and this keeps the stricter reading of both.
+namespace {
+bool commandEntryCovers(const std::string& old_entry, const std::string& new_entry) {
+    if (old_entry.empty() || new_entry.empty()) return old_entry.empty() && new_entry.empty();
+    auto nameChar = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    };
+    // What may stand before the old entry when it matches: the start of the
+    // text or a non-name character after a name-like start; anything otherwise.
+    const std::vector<std::string> before = nameChar(old_entry.front())
+        ? std::vector<std::string>{"", " ", ";", "."}
+        : std::vector<std::string>{"", " ", ";", ".", "x"};
+    // After it: whitespace, a delimiter or the end for an entry with a space;
+    // any non-name character after a name-like end; anything otherwise.
+    std::vector<std::string> after;
+    if (old_entry.find(' ') != std::string::npos) after = {"", " ", ";"};
+    else if (nameChar(old_entry.back())) after = {"", " ", ";", "."};
+    else after = {"", " ", ";", ".", "x"};
+    for (const auto& b : before)
+        for (const auto& a : after)
+            if (!naab::governance::blockedCommandMatches(b + old_entry + a, new_entry)) return false;
+    return true;
+}
+}  // namespace
+
 void ratchetBlockedCommands(const std::vector<std::string>& old_list,
                             const std::vector<std::string>& new_list,
                             std::vector<std::string>& violations,
                             std::vector<std::string>& notices) {
     auto covered = [](const std::string& e, const std::vector<std::string>& by) {
         for (const auto& n : by)
-            if (n.empty() ? e.empty() : e.find(n) != std::string::npos) return true;
+            if (commandEntryCovers(e, n)) return true;
         return false;
     };
     std::string loosened, tightened;
@@ -9732,6 +9772,7 @@ static void floorPrerequisites(const PrerequisitesConfig& parent, PrerequisitesC
 // its own takes the parent's settings; one that does keeps its file (or the
 // parent's when it names none), with the parent's tamper evidence and decision
 // snapshots kept on and its check deduplication off when the parent's is.
+static void floorWebhook(const TelemetryOutputConfig& p, TelemetryOutputConfig& c);  // A327, below
 static void floorTelemetry(const TelemetryOutputConfig& parent, TelemetryOutputConfig& child) {
     if (!parent.enabled) return;
     if (!child.enabled) { child = parent; return; }
@@ -9740,6 +9781,7 @@ static void floorTelemetry(const TelemetryOutputConfig& parent, TelemetryOutputC
         child.tamper_evidence = parent.tamper_evidence;
     if (parent.decision_snapshots) child.decision_snapshots = true;
     if (!parent.deduplicate_checks) child.deduplicate_checks = false;
+    floorWebhook(parent, child);
 }
 
 // X33: the audit trail at the higher level (none < basic < full; a level the
@@ -9769,9 +9811,351 @@ static void floorAudit(const GovernanceRules& parent, GovernanceRules& child) {
     cl.polyglot_timing = cl.polyglot_timing || pl.polyglot_timing;
     cl.taint_decisions = cl.taint_decisions || pl.taint_decisions;
     cl.contract_checks = cl.contract_checks || pl.contract_checks;
-    // The legacy flat copies the loader writes beside them.
-    child.audit_level = ca.level;
+    // The legacy flat copy the loader writes beside it. (The flat audit_level
+    // copy and getAuditLevel(), read by nothing since bcf647a0, were removed
+    // 2026-12-21 by the owner's decision; the flat tamper_evidence copy is read
+    // only by GovernanceEngine::isTamperEvidenceEnabled(), which nothing calls.)
     child.tamper_evidence = ca.tamper_evidence.enabled;
+}
+
+// ---------------------------------------------------------------------------
+// A327 (the owner's decisions of 2026-12-21): the sections #436 left -- CDD,
+// the circuit breaker and output admissibility, same-named agents, the
+// simple checks' pattern lists, require_set_e and the webhook. A switch is on
+// when either config turns it on, a level the stricter, a blocked list the
+// union, an allow list what both admit; a number takes the value the reload
+// ratchet calls stricter, by its declared-order row (fd) or, where the ratchet
+// compares it in its own code, by that code's direction (cited per line). A
+// setting the ratchet holds `fixed` (event_feed, the windows, the step-up
+// texts) or names no direction for stays the child's, and so does an agent's
+// resource budget (max_turns, max_total_tokens, max_tokens, risk_budget,
+// timeout_seconds, thinking_budget), as `limits` does (2026-10-25).
+
+// The declared-order row for a dotted key; nullptr when there is none.
+// tests/governance_v4/test_extends_floor_rest.sh ER-00 fails on an fd() key
+// with no row, and on a directed CDD or breaker row no fd() names.
+static const DeclaredOrderEntry* declaredEntryFor(const char* path) {
+    for (const DeclaredOrderEntry* e = kDeclaredOrders; e->path; ++e)
+        if (std::string(e->path) == path) return e;
+    return nullptr;
+}
+
+static nlohmann::json floorJson(double v) { return v; }
+static nlohmann::json floorJson(int v) { return v; }
+static nlohmann::json floorJson(bool v) { return v; }
+static nlohmann::json floorJson(const std::string& v) { return v; }
+
+// The child takes the parent's value when the declared order calls it tighter.
+template <class T>
+static void fd(const char* path, const T& parent, T& child) {
+    const DeclaredOrderEntry* e = declaredEntryFor(path);
+    if (!e) return;
+    if (compareDeclared(*e, floorJson(child), floorJson(parent)) == -1) child = parent;
+}
+// A level row: A98's level rule (stricterLevel), which also reads a level the
+// check runs at as NONE (an unknown string) as the loosest.
+static void fd(const char* path, EnforcementLevel parent, EnforcementLevel& child) {
+    const DeclaredOrderEntry* e = declaredEntryFor(path);
+    if (!e || e->order != DeclaredOrder::Level) return;
+    child = stricterLevel(parent, child);
+}
+
+// A count where 0 (or less) means no limit, the loosest: the smaller positive.
+static void lowerOrUnlimited(int parent, int& child) {
+    if (parent > 0 && (child <= 0 || parent < child)) child = parent;
+}
+
+static void floorContextDrift(const ContextDriftConfig& p, ContextDriftConfig& c) {
+    if (!p.enabled) return;
+    if (!c.enabled) { c = p; return; }
+    fd("context_drift.level", p.level, c.level);
+    fd("context_drift.coherence_threshold", p.coherence_threshold, c.coherence_threshold);
+    fd("context_drift.check_interval_turns", p.check_interval_turns, c.check_interval_turns);
+    fd("context_drift.adaptive_baseline_sensitivity", p.adaptive_baseline_sensitivity, c.adaptive_baseline_sensitivity);
+    fd("context_drift.temporal_decay_enabled", p.temporal_decay_enabled, c.temporal_decay_enabled);
+    fd("context_drift.temporal_decay_per_minute", p.temporal_decay_per_minute, c.temporal_decay_per_minute);
+    fd("context_drift.temporal_decay_grace_minutes", p.temporal_decay_grace_minutes, c.temporal_decay_grace_minutes);
+    fd("context_drift.response_min_output_tokens", p.thresholds.response_min_output_tokens, c.thresholds.response_min_output_tokens);
+    const auto& pt = p.thresholds;
+    auto& ct = c.thresholds;
+    fd("context_drift.thresholds.response_quality_min_ratio", pt.response_quality_min_ratio, ct.response_quality_min_ratio);
+    fd("context_drift.thresholds.thinking_collapse_ratio", pt.thinking_collapse_ratio, ct.thinking_collapse_ratio);
+    fd("context_drift.thresholds.semantic_stability_min_overlap", pt.semantic_stability_min_overlap, ct.semantic_stability_min_overlap);
+    fd("context_drift.thresholds.mandate_alignment_min", pt.mandate_alignment_min, ct.mandate_alignment_min);
+    fd("context_drift.thresholds.instruction_recall_min", pt.instruction_recall_min, ct.instruction_recall_min);
+    fd("context_drift.thresholds.entity_context_min_overlap", pt.entity_context_min_overlap, ct.entity_context_min_overlap);
+    fd("context_drift.thresholds.tool_result_recall_min", pt.tool_result_recall_min, ct.tool_result_recall_min);
+    fd("context_drift.thresholds.context_growth_factor", pt.context_growth_factor, ct.context_growth_factor);
+    fd("context_drift.thresholds.persona_deviation_factor", pt.persona_deviation_factor, ct.persona_deviation_factor);
+    fd("context_drift.thresholds.instruction_conflict_topic_overlap", pt.instruction_conflict_topic_overlap, ct.instruction_conflict_topic_overlap);
+    fd("context_drift.thresholds.prompt_compliance_mandate_min", pt.prompt_compliance_mandate_min, ct.prompt_compliance_mandate_min);
+    fd("context_drift.thresholds.prompt_compliance_response_min_tokens", pt.prompt_compliance_response_min_tokens, ct.prompt_compliance_response_min_tokens);
+    fd("context_drift.thresholds.repeated_failure_count", pt.repeated_failure_count, ct.repeated_failure_count);
+    const auto& pw = p.weights;
+    auto& cw = c.weights;
+    fd("context_drift.weights.capability_underutilization", pw.capability_underutilization, cw.capability_underutilization);
+    fd("context_drift.weights.circular", pw.circular, cw.circular);
+    fd("context_drift.weights.claim_result_reconciliation", pw.claim_result_reconciliation, cw.claim_result_reconciliation);
+    fd("context_drift.weights.context_growth", pw.context_growth, cw.context_growth);
+    fd("context_drift.weights.contradiction", pw.contradiction, cw.contradiction);
+    fd("context_drift.weights.entity_consistency", pw.entity_consistency, cw.entity_consistency);
+    fd("context_drift.weights.instruction_conflict", pw.instruction_conflict, cw.instruction_conflict);
+    fd("context_drift.weights.instruction_recall", pw.instruction_recall, cw.instruction_recall);
+    fd("context_drift.weights.mandate_alignment", pw.mandate_alignment, cw.mandate_alignment);
+    fd("context_drift.weights.persona_fingerprint", pw.persona_fingerprint, cw.persona_fingerprint);
+    fd("context_drift.weights.plan_drift", pw.plan_drift, cw.plan_drift);
+    fd("context_drift.weights.prompt_compliance", pw.prompt_compliance, cw.prompt_compliance);
+    fd("context_drift.weights.repeated_failure", pw.repeated_failure, cw.repeated_failure);
+    fd("context_drift.weights.response_degenerate", pw.response_degenerate, cw.response_degenerate);
+    fd("context_drift.weights.claim_validation", pw.claim_validation, cw.claim_validation);
+    fd("context_drift.weights.response_quality", pw.response_quality, cw.response_quality);
+    fd("context_drift.weights.response_repetition", pw.response_repetition, cw.response_repetition);
+    fd("context_drift.weights.scope_creep", pw.scope_creep, cw.scope_creep);
+    fd("context_drift.weights.semantic_stability", pw.semantic_stability, cw.semantic_stability);
+    fd("context_drift.weights.thinking_collapse", pw.thinking_collapse, cw.thinking_collapse);
+    fd("context_drift.weights.tool_chain_integrity", pw.tool_chain_integrity, cw.tool_chain_integrity);
+    fd("context_drift.weights.validation_outcome", pw.validation_outcome, cw.validation_outcome);
+    fd("context_drift.weights.vocabulary_contraction", pw.vocabulary_contraction, cw.vocabulary_contraction);
+
+    // The directions checkRatchetViolation() compares in its own code.
+    c.rate_normalized = c.rate_normalized && p.rate_normalized;          // true dilutes penalties
+    c.rate_normalized_floor = std::max(c.rate_normalized_floor, p.rate_normalized_floor);
+    lowerOrUnlimited(p.adaptive_absorption_limit, c.adaptive_absorption_limit);
+    c.coherence_natural_healing = std::min(c.coherence_natural_healing, p.coherence_natural_healing);
+    c.coherence_recovery_amount = std::min(c.coherence_recovery_amount, p.coherence_recovery_amount);
+    c.coherence_recovery_cap = std::min(c.coherence_recovery_cap, p.coherence_recovery_cap);
+    c.coherence_healing_damage_fraction =
+        std::min(c.coherence_healing_damage_fraction, p.coherence_healing_damage_fraction);
+    c.validation_recovery_amount = std::min(c.validation_recovery_amount, p.validation_recovery_amount);
+    ct.persona_baseline_adaptive = ct.persona_baseline_adaptive && pt.persona_baseline_adaptive;
+    ct.entropy_baseline_adaptive = ct.entropy_baseline_adaptive && pt.entropy_baseline_adaptive;
+    ct.vocab_contraction_agent_events_only =
+        ct.vocab_contraction_agent_events_only && pt.vocab_contraction_agent_events_only;
+    // Each signal on when either turns it on; excluding infrastructure errors
+    // shrinks what repeated_failures sees, so it holds only when both exclude.
+    for (int si = 0; si < NUM_CDD_SIGNALS; si++) {
+        bool* cs = cddSignalPtr(c.signals, si);
+        if (cs && cddSignalValue(p.signals, si)) *cs = true;
+    }
+    c.signals.exclude_infrastructure_errors =
+        c.signals.exclude_infrastructure_errors && p.signals.exclude_infrastructure_errors;
+
+    const auto& prc = p.reality_checkpoint;
+    auto& crc = c.reality_checkpoint;
+    if (prc.enabled) {
+        if (!crc.enabled) {
+            crc = prc;
+        } else {
+            fd("context_drift.reality_checkpoint.level", prc.level, crc.level);
+            fd("context_drift.reality_checkpoint.pressure_threshold", prc.pressure_threshold, crc.pressure_threshold);
+            fd("context_drift.reality_checkpoint.sustained_turns_required", prc.sustained_turns_required, crc.sustained_turns_required);
+            fd("context_drift.reality_checkpoint.min_turns_between_checkpoints", prc.min_turns_between_checkpoints, crc.min_turns_between_checkpoints);
+        }
+    }
+}
+
+// The rank checkRatchetViolation() gives output_admissibility.action and
+// on_undetermined (a higher rank holds more back).
+static int oaActionRank(const std::string& a) {
+    return a == "block" ? 3 : a == "quarantine" ? 2 : a == "attest" ? 1 : 0;
+}
+static int oaUndeterminedRank(const std::string& a) {
+    return a == "block" ? 3 : a == "quarantine" ? 2 : 1;
+}
+
+// Output admissibility runs only while the breaker is on (agent_impl.cpp reads
+// circuit_breaker.enabled first), so the parent's counts only with its breaker.
+static void floorCircuitBreaker(const CircuitBreakerConfig& p, CircuitBreakerConfig& c) {
+    if (!p.enabled) return;
+    if (!c.enabled) {
+        const auto own_oa = c.output_admissibility;   // floored below, not replaced
+        c = p;
+        c.output_admissibility = own_oa;
+    } else {
+        fd("circuit_breaker.elevated_threshold", p.elevated_threshold, c.elevated_threshold);
+        fd("circuit_breaker.elevated_sustained", p.elevated_sustained, c.elevated_sustained);
+        fd("circuit_breaker.high_threshold", p.high_threshold, c.high_threshold);
+        fd("circuit_breaker.high_sustained", p.high_sustained, c.high_sustained);
+        fd("circuit_breaker.critical_threshold", p.critical_threshold, c.critical_threshold);
+        fd("circuit_breaker.critical_sustained", p.critical_sustained, c.critical_sustained);
+        fd("circuit_breaker.step_up_enabled", p.step_up_enabled, c.step_up_enabled);
+        fd("circuit_breaker.step_up_at_level", p.step_up_at_level, c.step_up_at_level);
+        fd("circuit_breaker.step_up_keyword_threshold", p.step_up_keyword_threshold, c.step_up_keyword_threshold);
+        fd("circuit_breaker.step_up_contextual_threshold", p.step_up_contextual_threshold, c.step_up_contextual_threshold);
+        fd("circuit_breaker.step_up_min_words", p.step_up_min_words, c.step_up_min_words);
+        fd("circuit_breaker.step_up_cooldown_turns", p.step_up_cooldown_turns, c.step_up_cooldown_turns);
+        // The ratchet's own code: fewer calm turns before stepping down, a
+        // level effect switched off, the sub-OA ladder removed and more
+        // failed challenges tolerated each loosen.
+        c.deescalate_sustained = std::max(c.deescalate_sustained, p.deescalate_sustained);
+        c.level_effects.elevated_cdd_every_turn =
+            c.level_effects.elevated_cdd_every_turn || p.level_effects.elevated_cdd_every_turn;
+        c.level_effects.high_advisory_to_soft =
+            c.level_effects.high_advisory_to_soft || p.level_effects.high_advisory_to_soft;
+        c.step_up_on_inadmissible = c.step_up_on_inadmissible || p.step_up_on_inadmissible;
+        c.max_challenge_failures = std::min(c.max_challenge_failures, p.max_challenge_failures);
+    }
+
+    const auto& po = p.output_admissibility;
+    auto& co = c.output_admissibility;
+    if (!po.enabled) return;
+    if (!co.enabled) { co = po; return; }
+    co.threshold = std::max(co.threshold, po.threshold);
+    if (oaActionRank(po.action) > oaActionRank(co.action)) co.action = po.action;
+    if (oaUndeterminedRank(po.on_undetermined) > oaUndeterminedRank(co.on_undetermined))
+        co.on_undetermined = po.on_undetermined;
+    fd("circuit_breaker.output_admissibility.level", po.level, co.level);
+    if (po.inadmissible_history == "exclude") co.inadmissible_history = "exclude";
+    co.gate_tool_calls = co.gate_tool_calls || po.gate_tool_calls;
+    lowerOrUnlimited(po.max_quarantine_streak, co.max_quarantine_streak);
+    co.require_corroboration = std::min(co.require_corroboration, po.require_corroboration);
+}
+
+// An agent's action matrix under `extends`. A non-empty matrix denies every
+// action it does not list, except that ENV_READ/ENV_WRITE are governed only
+// when the matrix lists one of them (A101's opt-in); an empty one denies
+// nothing. The merged matrix allows an action only when both allow it. Returns
+// false when that cannot be written: no action left in a matrix that must
+// deny some (an empty list would mean unrestricted), or ENV governed with
+// neither ENV action allowed.
+static bool floorAgentActions(const std::vector<std::string>& p, std::vector<std::string>& c) {
+    if (p.empty()) return true;
+    auto isEnv = [](const std::string& a) { return a == "ENV_READ" || a == "ENV_WRITE"; };
+    auto listed = [](const std::vector<std::string>& v, const std::string& a) {
+        return std::find(v.begin(), v.end(), a) != v.end();
+    };
+    auto governsEnv = [&](const std::vector<std::string>& v) {
+        return std::any_of(v.begin(), v.end(), isEnv);
+    };
+    auto envAllowed = [&](const std::vector<std::string>& v, const std::string& a) {
+        return !governsEnv(v) || listed(v, a);
+    };
+    std::vector<std::string> out;
+    if (c.empty()) {
+        for (const auto& a : p) if (!isEnv(a)) addOnce(out, a);
+    } else {
+        for (const auto& a : c) if (!isEnv(a) && listed(p, a)) addOnce(out, a);
+    }
+    const bool env_governed = governsEnv(p) || governsEnv(c);
+    bool env_any = false;
+    for (const char* a : {"ENV_READ", "ENV_WRITE"}) {
+        if (env_governed && envAllowed(p, a) && envAllowed(c, a)) { addOnce(out, a); env_any = true; }
+    }
+    if (out.empty()) return false;
+    if (env_governed && !env_any) return false;
+    c = out;
+    return true;
+}
+
+static void floorAgents(const GovernanceRules& base, GovernanceRules& child, const Admits& path_admits,
+                        std::vector<std::string>& disjoint) {
+    for (auto& ca : child.agents) {
+        const AgentConfig* pa = nullptr;
+        for (const auto& a : base.agents) if (a.name == ca.name) { pa = &a; break; }
+        if (!pa) continue;
+        const std::string key = "agents." + ca.name;
+        // Each switch allowed only when both allow. A role that never set
+        // shell_allowed / network_allowed follows global policy.
+        if (pa->shell_allowed_set && !pa->shell_allowed) { ca.shell_allowed = false; ca.shell_allowed_set = true; }
+        if (pa->network_allowed_set && !pa->network_allowed) { ca.network_allowed = false; ca.network_allowed_set = true; }
+        if (!(pa->shell_content_allowed_set && pa->shell_content_allowed)) ca.shell_content_allowed = false;
+        ca.tools_enabled = ca.tools_enabled && pa->tools_enabled;
+        {   // the tool allowlist: empty admits no tool
+            std::vector<std::string> both;
+            for (const auto& t : ca.tools)
+                if (std::find(pa->tools.begin(), pa->tools.end(), t) != pa->tools.end()) addOnce(both, t);
+            ca.tools = both;
+        }
+        if (!floorAgentActions(pa->allowed_actions, ca.allowed_actions))
+            disjoint.push_back(key + ".allowed_actions");
+        unionInto(ca.blocked_paths, pa->blocked_paths);
+        if (!meetAllowlist(ca.allowed_paths, pa->allowed_paths, path_admits))
+            disjoint.push_back(key + ".allowed_paths");
+        unionInto(ca.blocked_languages, pa->blocked_languages);
+        if (!pa->allowed_languages.empty()) {
+            if (ca.allowed_languages.empty()) {
+                ca.allowed_languages = pa->allowed_languages;
+            } else {
+                std::vector<std::string> kept;
+                for (const auto& l : ca.allowed_languages)
+                    if (naab::lang::languageListAdmits(pa->allowed_languages, l)) addOnce(kept, l);
+                ca.allowed_languages = kept;
+                if (kept.empty()) disjoint.push_back(key + ".allowed_languages");
+            }
+        }
+        // A signal the parent's role has on stays on for the child's role
+        // (its override, else the global switch, which is floored above).
+        if (base.context_drift.enabled) {
+            for (int si = 0; si < NUM_CDD_SIGNALS; si++) {
+                const char* sk = kCddSignalKeys[si];
+                auto po = pa->context_drift_signals.find(sk);
+                const bool p_on = po != pa->context_drift_signals.end()
+                    ? po->second : cddSignalValue(base.context_drift.signals, si);
+                auto co = ca.context_drift_signals.find(sk);
+                const bool c_on = co != ca.context_drift_signals.end()
+                    ? co->second : cddSignalValue(child.context_drift.signals, si);
+                if (p_on && !c_on) ca.context_drift_signals[sk] = true;
+            }
+        }
+        // Declared orders.
+        unionInto(ca.output_contract.required_fields, pa->output_contract.required_fields);
+        fd("agents.<name>.output_contract.level", pa->output_contract.level, ca.output_contract.level);
+        fd("agents.<name>.rate_limit.delay_between_calls_ms", pa->rate_limit.delay_between_calls_ms,
+           ca.rate_limit.delay_between_calls_ms);
+        fd("agents.<name>.rate_limit.requests_per_minute", pa->rate_limit.requests_per_minute,
+           ca.rate_limit.requests_per_minute);
+        fd("agents.<name>.tool_result_max_chars", pa->tool_result_max_chars, ca.tool_result_max_chars);
+        fd("agents.<name>.tool_result_max_total_chars", pa->tool_result_max_total_chars,
+           ca.tool_result_max_total_chars);
+        fd("agents.<name>.tool_timeout_seconds", pa->tool_timeout_seconds, ca.tool_timeout_seconds);
+        // The ratchet's own code, for the controls (the owner's split): a
+        // longer or removed lease, more tool calls or loop turns, more
+        // proposal candidates, a wider or unlimited context window and a
+        // lower or removed token floor each loosen.
+        lowerOrUnlimited(pa->standing_lease_turns, ca.standing_lease_turns);
+        lowerOrUnlimited(pa->standing_lease_seconds, ca.standing_lease_seconds);
+        lowerOrUnlimited(pa->context_window, ca.context_window);
+        ca.max_tool_calls_per_turn = std::min(ca.max_tool_calls_per_turn, pa->max_tool_calls_per_turn);
+        ca.max_tool_loop_turns = std::min(ca.max_tool_loop_turns, pa->max_tool_loop_turns);
+        ca.propose_candidates_max = std::min(ca.propose_candidates_max, pa->propose_candidates_max);
+        ca.min_tokens = std::max(ca.min_tokens, pa->min_tokens);
+    }
+}
+
+// The patterns a simple check matches (governance_checks.cpp: its built-in
+// list, or `patterns` when given, plus custom_patterns). A child's `patterns`
+// replaces the built-in list, so under a parent that uses it the child's
+// entries move to custom_patterns; the parent's own entries are added there.
+template <class C>
+static void floorSimplePatterns(const C& p, C& c) {
+    if (!p.enabled) return;
+    if (p.patterns.empty() && !c.patterns.empty()) {
+        unionInto(c.custom_patterns, c.patterns);
+        c.patterns.clear();
+    }
+    unionInto(c.custom_patterns, p.patterns);
+    unionInto(c.custom_patterns, p.custom_patterns);
+}
+
+// The webhook: a child that forwards keeps its own URL (the owner's decision,
+// as X33 kept a child's telemetry file); one that does not takes the parent's
+// with its credential setting. The knobs the evidence ratchet compares take
+// the stricter value: more retries, longer timeouts and drain, and a larger
+// queue, an unbounded one (<= 0) the largest.
+static void floorWebhook(const TelemetryOutputConfig& p, TelemetryOutputConfig& c) {
+    if (p.webhook_url.empty()) return;
+    if (c.webhook_url.empty()) {
+        c.webhook_url = p.webhook_url;
+        c.webhook_auth_header = p.webhook_auth_header;
+        c.webhook_auth_env = p.webhook_auth_env;
+        c.webhook_auth_variable_unset = p.webhook_auth_variable_unset;
+        c.forward_batch_size = p.forward_batch_size;
+    }
+    c.forward_retry_count = std::max(c.forward_retry_count, p.forward_retry_count);
+    c.forward_timeout_ms = std::max(c.forward_timeout_ms, p.forward_timeout_ms);
+    c.forward_shutdown_drain_ms = std::max(c.forward_shutdown_drain_ms, p.forward_shutdown_drain_ms);
+    if (p.forward_buffer_max <= 0) c.forward_buffer_max = p.forward_buffer_max;
+    else if (c.forward_buffer_max > 0) c.forward_buffer_max = std::max(c.forward_buffer_max, p.forward_buffer_max);
 }
 
 bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, GovernanceRules& child,
@@ -9946,8 +10330,14 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
     floorCheck(bq.no_unsafe_deserialization, q.no_unsafe_deserialization);
     floorCheck(bq.no_sql_injection, q.no_sql_injection);
     floorCheck(bq.no_path_traversal, q.no_path_traversal);
-    if (bq.no_path_traversal.enabled)   // X33: the patterns a parent adds
-        unionInto(q.no_path_traversal.custom_patterns, bq.no_path_traversal.custom_patterns);
+    // X33 / A327: the patterns a parent matches, the child matches too.
+    floorSimplePatterns(bq.no_temporary_code, q.no_temporary_code);
+    floorSimplePatterns(bq.no_simulation_markers, q.no_simulation_markers);
+    floorSimplePatterns(bq.no_dead_code, q.no_dead_code);
+    floorSimplePatterns(bq.no_debug_artifacts, q.no_debug_artifacts);
+    floorSimplePatterns(bq.no_unsafe_deserialization, q.no_unsafe_deserialization);
+    floorSimplePatterns(bq.no_sql_injection, q.no_sql_injection);
+    floorSimplePatterns(bq.no_path_traversal, q.no_path_traversal);
     floorCheck(bq.no_hardcoded_urls, q.no_hardcoded_urls);
     floorCheck(bq.no_hardcoded_ips, q.no_hardcoded_ips);
     floorCheck(bq.max_complexity, q.max_complexity);
@@ -10122,6 +10512,14 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
             cl.no_var_level = cl.no_var ? stricterLevel(pl.no_var_level, cl.no_var_level) : pl.no_var_level;
             cl.no_var = true;
         }
+        // A327: the one other style switch a check reads (strict_mode,
+        // no_console_log, no_curl_pipe_sh and require_package_main are read by
+        // none, A302; no_star_imports is never parsed).
+        if (pl.require_set_e) {
+            cl.require_set_e_level = cl.require_set_e
+                ? stricterLevel(pl.require_set_e_level, cl.require_set_e_level) : pl.require_set_e_level;
+            cl.require_set_e = true;
+        }
     }
 
     // --- Taint tracking: on when either turns it on; sources and sinks the
@@ -10145,6 +10543,12 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
             t.cross_block_level = stricterLevel(bt.cross_block_level, t.cross_block_level);
         }
     }
+
+    // A327: CDD and the breaker first, so an agent's signal floor reads the
+    // child's floored global switches.
+    floorContextDrift(base.context_drift, child.context_drift);
+    floorCircuitBreaker(base.circuit_breaker, child.circuit_breaker);
+    floorAgents(base, child, path_admits, disjoint);
 
     if (!disjoint.empty()) {
         std::string keys;
@@ -10313,6 +10717,11 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
         child.api.tls_cert_path = base.api.tls_cert_path;
         child.api.tls_key_path = base.api.tls_key_path;
     }
+    // A parent that requires client certificates keeps requiring them (A248(a),
+    // A98's rule: a switch on when either turns it on). A child that names its
+    // own client CA keeps it: which CA to trust is not an order.
+    if (child.api.tls_client_ca_path.empty())
+        child.api.tls_client_ca_path = base.api.tls_client_ca_path;
     child.api.mcp_guidance = child.api.mcp_guidance && base.api.mcp_guidance;
 
     // The language-choice check: on when the parent's is, at the stricter
@@ -10468,6 +10877,7 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
         for (auto& gp : base_rules.governance_plugins) anchor(gp.file_path);
         anchor(base_rules.api.tls_cert_path);
         anchor(base_rules.api.tls_key_path);
+        anchor(base_rules.api.tls_client_ca_path);
     }
 
     // Merge: base fills gaps in child

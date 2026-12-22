@@ -73,6 +73,12 @@
 #   a caller stops passing the strings-kept text
 #     (encoding, deserialization, shell injection,
 #     debug artifacts)                                   -> E-01 / E-02, E-07, R-03 / E-04 / E-03
+# Word bounds (A331, observed 2026-12-21, each built alone and the suite run):
+#   the shell block back to a plain substring test       -> W-01, W-06, W-07
+#   process.run's check back to a substring              -> W-P1
+#   the reload ratchet judging a replacement by substring -> W-R1
+#   no end bound on an entry                              -> W-01, W-R1, W-P1
+#   an empty entry skipped at the shell block             -> W-08
 # A table mutant shrinks LC-05's own probe set (it is generated from the table),
 # so LC-05 passes under it: T-01 is the arm that pins the table.
 #
@@ -184,6 +190,38 @@ gc D-02 shell "$SHC" "sh -c 'rm -rf / --no-preserve-root'\n";  refused  D-02 "a 
 gc D-01c shell "$SHC" 'echo rm -rf / ; echo ok\n';             refused  D-01c "the bare command is refused (control, holds on master)" $BC
 gc D-01s shell "$SHC" 'echo ok\n';                             admitted D-01s "a block without the command runs" $BC
 
+# --- W: A331, blocked_commands matches a whole command (the owner's decision of
+# 2026-12-21). It was a plain substring (F17), so "su" refused every word holding
+# it. Embedded words are no longer refused, related commands included (W-06,
+# the decided cost, pinned); a `.` ends the name (W-05); an empty entry still
+# refuses every shell block (W-08, kept as the substring test had it).
+bcfg() { printf '{%s,"capabilities":{"shell":{"enabled":true,"blocked_commands":[%s]}}}' "$E" "$1"; }
+gc W-01 shell "$(bcfg '"su"')" 'echo pipeline_results survived supported {sum}\n';  admitted W-01 '"su" no longer refuses words holding it (pipeline_results, survived, supported, {sum)' $BC
+gc W-02c shell "$(bcfg '"su"')" 'su root -c id\n';           refused  W-02c '"su" refuses su as a command (control, holds on master)' $BC
+gc W-03 shell "$(bcfg '"su"')" 'bash -c "su"\n';             refused  W-03 '"su" refuses su quoted in bash -c "su"' $BC
+gc W-04 shell "$(bcfg '"su"')" '/bin/su -\n';                refused  W-04 '"su" refuses /bin/su' $BC
+gc W-05 shell "$(bcfg '"mkfs"')" 'mkfs.ext4 /dev/null\n';    refused  W-05 '"mkfs" still refuses mkfs.ext4 (a . ends the name)' $BC
+gc W-06 shell "$(bcfg '"kill"')" 'pkill -f naab_none\n';     admitted W-06 '"kill" no longer refuses pkill (the decided cost, pinned: list each command)' $BC
+gc W-07 shell "$(bcfg '"rm -rf /"')" 'rm -rf /tmp/naab_none\n'; admitted W-07 '"rm -rf /" no longer refuses rm -rf /tmp/... (A326 rule for an entry with a space)' $BC
+gc W-07c shell "$(bcfg '"rm -rf /"')" 'rm -rf / ; echo x\n';  refused  W-07c '"rm -rf /" refuses rm -rf / (control, holds on master)' $BC
+gc W-08 shell "$(bcfg '""')" 'echo ok\n';                     refused  W-08 'an empty entry still refuses every shell block (kept)' $BC
+# Reload ratchet: the coverage test follows the matcher. "kill" -> "ki" was a
+# tightening under the substring rule (ki is in kill) and refuses nothing now.
+rat() { local d="$W/$1"; mkdir -p "$d/old"; printf '%s\n' "$(bcfg "$2")" > "$d/old/govern.json"; printf '%s\n' "$(bcfg "$3")" > "$d/new.json"
+    RC=0; OUT=$("$GOV" ratchet "$d/old/govern.json" "$d/new.json" --ratchet-only 2>&1) || RC=$?; }
+rat wr1 '"kill"' '"ki"'
+if [ "$RC" = 1 ] && grep -qF "blocked_commands" <<<"$OUT"; then pass W-R1 'ratchet: "kill" replaced by "ki" is refused (ki no longer refuses kill)'
+else fail W-R1 "ratchet: kill -> ki (rc=$RC, want 1 and blocked_commands)" "$OUT"; fi
+rat wr2 '"rm -rf"' '"rm"'
+if [ "$RC" = 0 ]; then pass W-R2c 'ratchet: "rm -rf" replaced by "rm" is accepted (rm still refuses rm -rf; control, holds on master)'
+else fail W-R2c "ratchet: rm -rf -> rm (rc=$RC, want 0)" "$OUT"; fi
+rat wr3 '"su"' '"sudo"'
+if [ "$RC" = 1 ] && grep -qF "blocked_commands" <<<"$OUT"; then pass W-R3c 'ratchet: "su" replaced by "sudo" is refused (control, holds on master)'
+else fail W-R3c "ratchet: su -> sudo (rc=$RC, want 1)" "$OUT"; fi
+rat wr4 '"curl"' '"curl", "wget"'
+if [ "$RC" = 0 ]; then pass W-R4c 'ratchet: adding an entry is accepted (control)'
+else fail W-R4c "ratchet: adding wget (rc=$RC, want 0)" "$OUT"; fi
+
 # --- E: X34, six checks read the strings too (A326's rule) -------------------
 ENC="{$E,\"code_quality\":{\"encoding\":{\"level\":\"hard\",\"block_unicode_bidi\":true}}}"
 gc E-01 python "$ENC" 's = "user\xe2\x80\xaenimda"\n';           refused  E-01 "encoding: a bidi override inside a string is refused" code_quality.encoding
@@ -238,6 +276,15 @@ else fail R-03 "run: deserialization inside exec (rc=$RC, want 3)" "$OUT"; fi
 rp r03c "$DES" 'main {\n    let r = <<python\nimport pickle\nb = pickle.dumps(7)\nv = pickle.loads(b)\nstr(v)\n>>\n    print("R=" + r)\n}\n'
 if [ "$RC" = 3 ] && grep -qF "code_quality.no_unsafe_deserialization" <<<"$OUT"; then pass R-03c "run: pickle.loads as code is refused (control, holds on master)"
 else fail R-03c "run: deserialization as code (rc=$RC, want 3)" "$OUT"; fi
+
+# process.run's command line is judged by the same matcher (A331).
+PRC=$(printf '{%s,"security":{"sandbox_level":"elevated"},"capabilities":{"shell":{"enabled":true,"blocked_commands":["su"]}}}' "$E")
+rp wp1 "$PRC" 'use process\nmain {\n    let r = process.run("echo", ["survived"])\n    print("R=" + r.get("stdout"))\n}\n'
+if [ "$RC" = 0 ] && grep -q "^R=survived" <<<"$OUT"; then pass W-P1 'process.run: "su" no longer refuses echo survived'
+else fail W-P1 "process.run: echo survived (rc=$RC, want 0 and R=survived)" "$OUT"; fi
+rp wp2c "$PRC" 'use process\nmain {\n    let r = process.run("su", ["-c", "id"])\n    print("R=ran")\n}\n'
+if [ "$RC" = 3 ] && grep -qF "$BC" <<<"$OUT" && ! grep -q "^R=ran" <<<"$OUT"; then pass W-P2c 'process.run: "su" refuses su before it runs (control, holds on master)'
+else fail W-P2c "process.run: su (rc=$RC, want 3 and $BC)" "$OUT"; fi
 
 echo "== test_stripped_text_bypasses: $PASS passed, $FAIL failed, $UNM unmeasurable"
 [ "$FAIL" -eq 0 ] || exit 1

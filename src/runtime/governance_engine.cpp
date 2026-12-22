@@ -215,7 +215,6 @@ static thread_local bool t_preexec_consumed = false;
     int GovernanceEngine::getMemoryLimitMB() const { return rules().memory_limit_mb; }
     bool GovernanceEngine::requiresErrorHandling() const { return rules().require_error_handling; }
     bool GovernanceEngine::requiresMainBlock() const { return rules().require_main_block; }
-    std::string GovernanceEngine::getAuditLevel() const { return rules().audit_level; }
     bool GovernanceEngine::isTamperEvidenceEnabled() const { return rules().tamper_evidence; }
     bool GovernanceEngine::getCodegenEnabled() const { return rules().codegen.enabled; }
     const CodegenConfig& GovernanceEngine::getCodegenConfig() const { return rules().codegen; }
@@ -1167,6 +1166,12 @@ void GovernanceEngine::addGovernanceProtectedPaths(GovernanceRules& target_rules
     // (CONTRA-013).
     if (!target_rules.api.tls_key_path.empty()) {
         addProtectedPath(resolvePolicyPath(target_rules.api.tls_key_path));
+    }
+    // The client CA file (api.tls_client_ca, A248(a)) decides which clients the
+    // server trusts at its next start, so a program may not write it either.
+    // Protected whole, as the key is: reading a public CA file is no loss.
+    if (!target_rules.api.tls_client_ca_path.empty()) {
+        addProtectedPath(resolvePolicyPath(target_rules.api.tls_client_ca_path));
     }
     // Block trust store directory
     // paths::home() resolves USERPROFILE on Windows, where HOME is normally
@@ -3286,7 +3291,8 @@ std::string GovernanceEngine::checkFilesystemImports(
 // nothing about the governance list. Measured: `<<shell>> whoami` blocked
 // while process.run("whoami", []) ran, same config, same command.
 //
-// Matching is deliberately the SAME substring test the polyglot path uses.
+// Matching is deliberately the SAME test the polyglot path uses,
+// blockedCommandMatches() (a whole command since A331; a substring before).
 // Two different matchers for one config key would be its own defect: an
 // operator would have to know which door a command came through to predict
 // the verdict.
@@ -3388,7 +3394,7 @@ std::string GovernanceEngine::checkShellCommandAllowed(const std::string& comman
     if (!isActive()) return "";
     for (const auto& blocked : rules().capabilities.shell.blocked_commands) {
         if (blocked.empty()) continue;   // an empty entry must match nothing
-        if (command_line.find(blocked) != std::string::npos) {
+        if (naab::governance::blockedCommandMatches(command_line, blocked)) {
             return enforce("capabilities.shell.blocked_commands", EnforcementLevel::HARD,
                 formatError(EnforcementLevel::HARD,
                     fmt::format("Blocked shell command detected: '{}'", blocked),
