@@ -367,11 +367,24 @@ std::vector<std::string> buildChildEnvironment(
     const bool restrict_path = c && c->restrict_path;
     const bool replace_path = restrict_path && !c->interpreter_dir.empty();
     std::vector<std::string> out;
+    // A350: Mono's crash handler forks a helper for gdb and ends with
+    // kill(helper, SIGKILL), unchecked: kill(-1, SIGKILL), every process the
+    // user owns, wherever the fork fails -- which RLIMIT_NPROC 0 and a memory
+    // limit both cause. This is the handler's own switch for not forking. Set
+    // for every child under such a limit: which one runs Mono is not known here.
+    const bool limited = c && (c->block_fork || c->max_memory_bytes > 0);
+    std::string mono_debug = "no-gdb-backtrace";
     for (char** e = environ; *e != nullptr; ++e) {
         std::string_view entry(*e);
         auto eq = entry.find('=');
         if (eq == std::string_view::npos) { out.emplace_back(entry); continue; }
         std::string key(entry.substr(0, eq));
+        if (limited && key == "MONO_DEBUG" && !shouldScrubEnvVar(policy, key)) {
+            const std::string own(entry.substr(eq + 1));
+            if (own.find(mono_debug) != std::string::npos) mono_debug = own;
+            else if (!own.empty()) mono_debug = own + "," + mono_debug;
+            continue;
+        }
         if (shouldScrubEnvVar(policy, key)) {
             if (isReadBlockedEnvVar(policy, key)) noteWithheldEnvVar(key);
             continue;
@@ -382,6 +395,7 @@ std::vector<std::string> buildChildEnvironment(
         if (c && c->strip_network_env && kProxyVars.count(key)) continue;  // L5
         out.emplace_back(entry);
     }
+    if (limited) out.push_back("MONO_DEBUG=" + mono_debug);
     // L1: PATH restriction -- the interpreter's own directory only.
     if (replace_path) out.push_back("PATH=" + c->interpreter_dir);
     // L6: no inherited LD_LIBRARY_PATH (loader hijack); Termux needs its own.

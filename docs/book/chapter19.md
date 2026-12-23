@@ -1,61 +1,37 @@
-# Chapter 19: Cryptography and Security Modules
-
-Securing data is a fundamental requirement for modern applications. NAAb provides a `crypto` module that offers essential cryptographic primitives, allowing you to hash data, generate secure random numbers, and perform basic encryption.
-
-## 19.1 Hashing with the `crypto` Module
-
-Hashing functions transform data into a fixed-size string of characters, which is typically a digest that represents the data. The `crypto` module supports common algorithms like MD5, SHA-1, SHA-256, and SHA-512.
-
-```naab
-use crypto
-
-main {
-    let data = "secret_password"
-
-    // SHA-256 Hash
-    let hash = crypto.sha256(data)
-    print("SHA-256:", hash)
-
-    // SHA-512 Hash
-    let hash512 = crypto.sha512(data)
-    print("SHA-512:", hash512)
-    
-    // MD5 (Legacy, not recommended for security)
-    print("MD5:", crypto.md5(data))
-}
-```
-
-## 19.2 Secure Randomness
-
-For generating cryptographic keys, tokens, or salts, you should use a cryptographically secure random number generator (CSPRNG), not the standard math random functions.
+# Chapter 19: Hashing and Random Values
 
 ```naab
 main {
-    // Generate random bytes (hex encoded)
-    let random_hex = crypto.random_bytes(16)
-    print("Random Token:", random_hex)
+    let digest = crypto.sha256("hello")
+    print(digest.length())                          // Output: 64
+    print(crypto.compare_digest(digest, crypto.sha256("hello")))    // Output: true
+
+    let encoded = crypto.base64_encode("hello")
+    print(encoded, crypto.base64_decode(encoded))   // Output: aGVsbG8= hello
+
+    print(crypto.random_bytes(16).length())         // Output: 16
+    print(crypto.random_int(1, 6) <= 6)             // Output: true
 }
 ```
 
-## 19.3 Encryption
+*   `sha256` and `sha512` are the ones to use. `md5` and `sha1` exist for checking old checksums, and governance reports them.
+*   `compare_digest` takes the same time whether or not the values match. Use it to compare secrets.
+*   `random_bytes`, `random_string`, `random_int` and `generate_token` use the system's secure random source.
 
-For encryption and decryption, use a polyglot block with a mature library. The crypto module currently focuses on hashing and randomness:
+The module has no encryption, no HMAC and no password hashing. Use a library in another language for those:
 
 ```naab
 main {
-    let plaintext = "Sensitive Data"
-    let key = "my_secret_key_32bytes_long_12345"
-
-    let encrypted = <<python[plaintext, key]
-from cryptography.fernet import Fernet
-import base64, hashlib
-key_bytes = base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest())
-f = Fernet(key_bytes)
-f.encrypt(plaintext.encode()).decode()
->>
-
-    print("Encrypted:", encrypted)
+    let key = "shared key"
+    let message = "pay 10"
+    let signature = <<python[key, message]
+import hashlib, hmac
+hmac.new(key.encode(), message.encode(), hashlib.sha256).hexdigest()
+    >>
+    print(signature.length())                       // Output: 64
 }
 ```
 
-**Security Note:** Always manage encryption keys securely. Avoid hardcoding keys in your source code. Use environment variables (see Chapter 9) or a dedicated secrets management solution.
+Keep keys out of the source. Read them with `env.get()`, and let `govern.json` say who may read which variable.
+
+**Next Chapter:** [Chapter 20](chapter20.md) covers AI agents.

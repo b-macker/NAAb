@@ -252,6 +252,7 @@ SELECT name, year FROM langs WHERE year > :min_year ORDER BY year;
 
 There are 25 modules. A misspelled function gets a "Did you mean?" suggestion.
 
+<!-- example: needs a network connection -->
 ```naab
 main {
     // JSON

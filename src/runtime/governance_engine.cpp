@@ -1131,7 +1131,8 @@ static bool recordedPathMatches(const std::vector<std::string>& paths,
     return false;
 }
 
-void GovernanceEngine::addGovernanceProtectedPaths(GovernanceRules& target_rules) {
+void GovernanceEngine::addGovernanceProtectedPaths(GovernanceRules& target_rules,
+                                                   const std::vector<std::string>* incoming_chain) {
     auto& fs_cfg = target_rules.capabilities.filesystem;
     auto addProtectedPath = [&](const std::string& path) {
         if (path.empty()) return;
@@ -1151,6 +1152,32 @@ void GovernanceEngine::addGovernanceProtectedPaths(GovernanceRules& target_rules
     if (!govern_json_dir_.empty()) {
         addProtectedPath(govern_json_dir_ + "/govern.json");
         addProtectedPath(govern_json_dir_ + "/govern.json.sig");
+    }
+    // Each `extends` parent holds rules of this run as govern.json does, and a
+    // program that could write one loosened the next run (A343). What a link
+    // leads to is found once, when its chain is installed, and kept: found
+    // again at each load, a link the operator points at a stricter parent left
+    // its old target "now accessible", and the tightening was refused.
+    const auto parentFiles = [](const std::vector<std::string>& chain) {
+        std::vector<std::string> files;
+        for (size_t i = 1; i < chain.size(); ++i) {   // [0] is the file itself
+            for (const char* suffix : {"", ".sig"}) {
+                std::error_code ec;
+                const auto canon = std::filesystem::weakly_canonical(chain[i] + suffix, ec);
+                files.push_back(ec ? chain[i] + suffix : canon.string());
+            }
+        }
+        return files;
+    };
+    for (const auto& f : parentFiles(installed_chain_paths_)) {
+        if (std::find(parent_files_seen_.begin(), parent_files_seen_.end(), f) ==
+            parent_files_seen_.end()) {
+            parent_files_seen_.push_back(f);
+        }
+    }
+    for (const auto& f : parent_files_seen_) addProtectedPath(f);
+    if (incoming_chain) {
+        for (const auto& f : parentFiles(*incoming_chain)) addProtectedPath(f);
     }
     // The key that signs execution attestations. An attestation is evidence
     // only if the program it attests cannot read the key that signs it; until
@@ -1178,13 +1205,21 @@ void GovernanceEngine::addGovernanceProtectedPaths(GovernanceRules& target_rules
     // paths::home() resolves USERPROFILE on Windows, where HOME is normally
     // unset -- the old guard silently skipped protecting the trusted-key store
     // there rather than protecting the wrong path.
-    {
-        const std::string home = naab::paths::home();
-        addProtectedPath(home + "/.naab/trusted-keys");
+    // Found once, at the first load, and kept for the run (A339): a reload runs
+    // after the program, and a program that had set HOME moved this entry, so
+    // the old store read as "now accessible" and the operator's tightening was
+    // refused as a loosening.
+    if (trust_store_paths_.empty()) {
+        trust_store_paths_.push_back(naab::paths::home() + "/.naab/trusted-keys");
         // Protected whether or not it exists: a program running as root could
         // otherwise create the one store every later run would trust (A332).
-        addProtectedPath(naab::security::TrustStore::systemStorePath());
+        trust_store_paths_.push_back(naab::security::TrustStore::systemStorePath());
+        // The store the keys are really read from, when NAAB_TRUST_STORE_DIR
+        // names another: a program that could write there added a key of its
+        // own, and the next run trusted a config that key had signed (A339).
+        trust_store_paths_.push_back(naab::security::TrustStore::getStorePath());
     }
+    for (const auto& p : trust_store_paths_) addProtectedPath(p);
     // The credential an https guidance source sends (its auth_env variable) is
     // withheld from the program like a blocked_read entry -- from env.get, the
     // listing calls, child processes and embedded Python's os.environ, the

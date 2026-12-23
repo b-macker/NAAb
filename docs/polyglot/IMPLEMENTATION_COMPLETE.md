@@ -1,5 +1,7 @@
 # Polyglot Optimization System - Implementation Complete ✅
 
+> **Historical note.** This page records the work as it stood when it was written, in early 2026. It is kept for the record and is not maintained. Commands, scores and speed figures in it may be wrong today. For what NAAb does now, see [The Language-Choice Check](optimization_guide.md).
+
 ## Executive Summary
 
 **Project:** Comprehensive Polyglot Optimization System for NAAb Language

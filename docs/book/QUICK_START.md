@@ -18,8 +18,9 @@ main {
 ```
 
 ❌ **Wrong:**
+<!-- example: error -->
 ```naab
-fn main() {  // ERROR: Parser expects a function name, not 'main'
+fn main() {  // ERROR: NAAb uses 'main {}' as the entry point
     io.write("Hello, NAAb!\n")
 }
 ```
@@ -49,29 +50,22 @@ let first = numbers[0]  // Access by index
 numbers[1] = 10
 ```
 
-**Dictionaries - Keys MUST be quoted strings:**
+**Dictionaries:**
 ```naab
-// ✅ Correct: Quoted keys
 let person = {
     "name": "Alice",
     "age": 30,
-    "active": true
+    active: true        // an unquoted key is the string "active"
 }
 
-// Access with bracket notation
-let name = person["name"]
-
-// ❌ Wrong: Unquoted keys
-let broken = {
-    name: "Alice",  // ERROR!
-    age: 30
-}
-
-// ❌ Wrong: Dot notation on dicts
-let name = person.name  // ERROR! Dot notation doesn't work on dictionaries
+let name = person["name"]                   // bracket notation
+let age = person.age                        // or a dot, for a key you know is there
+let city = person.get("city", "unknown")    // a default for a key that may be missing
 ```
 
-**Structs - Use dot notation for field access:**
+Reading a key that is not there is an error, in either notation. Use `.get()` when it may be missing.
+
+**Structs:**
 ```naab
 struct Person {
     name: string
@@ -84,7 +78,6 @@ main {
         age: 30
     }
 
-    // ✅ Correct: Dot notation for struct fields
     io.write(alice.name, "\n")
     alice.age = 31  // Modify field
 }
@@ -94,10 +87,10 @@ main {
 
 | Feature | Struct | Dictionary |
 |---------|--------|------------|
-| **Keys** | Identifiers (unquoted) | Strings (quoted) |
-| **Access** | `obj.field` | `dict["key"]` |
-| **Type safety** | Compile-time checked | Runtime types |
-| **When to use** | Known structure | Dynamic/JSON data |
+| **Fields** | Fixed by the declaration | Any string key |
+| **Access** | `obj.field` | `dict["key"]`, `dict.key`, `dict.get("key", default)` |
+| **Types** | Each field's declared type is checked when it is built | Any value |
+| **When to use** | Known structure | Dynamic or JSON data |
 
 ---
 
@@ -137,56 +130,53 @@ export fn square(x: int) -> int {
 
 ### Standard Library Modules
 
-Built-in modules are available via `use` statements (just like custom modules):
+The common modules (`array`, `crypto`, `dict`, `env`, `file`, `http`, `io`, `json`, `math`, `string`, `time`) are always there. A `use` line gives one a shorter name. The others need one:
 
 ```naab
-use io
 use string as str
-use json
-use time
-use math
+use regex
+use path
 
 main {
-    // ✅ Use after importing
-    io.write("Hello\n")
+    io.write("Hello\n")                    // no `use` needed
 
     let upper = str.upper("hello")
-    let now = time.now()
-    let data = json.parse("{\"key\": \"value\"}")
-    let result = math.sqrt(16)
+    let data = json.parse('{"key": "value"}')
+    let words = regex.find_all("one two", "[a-z]+")
+    let file_name = path.basename("reports/june.csv")
+    io.write(upper, " ", data["key"], " ", words, " ", file_name, "\n")
 }
 ```
 
-**Available Standard Library Modules:**
-- `io` - Input/output (`write`, `read`, `write_error`)
+**Some of the 25 modules** (the [API reference](../API_REFERENCE.md) has all of them):
+- `io` - Input/output (`write`, `read_line`, `write_error`)
 - `string` - String operations (`upper`, `lower`, `split`, `join`)
 - `array` - Array operations (`push`, `pop`, `map_fn`, `filter_fn`)
-- `json` - JSON parsing (`parse`, `stringify`)
-- `time` - Time operations (`now`, `sleep`, `format`)
+- `json` - JSON (`parse`, `stringify`)
+- `time` - Time (`now`, `sleep`, `format_timestamp`)
 - `math` - Math functions (`sqrt`, `pow`, `abs`, `floor`, `ceil`)
-- `fs` - File system (`read`, `write`, `exists`, `delete`)
+- `file` - Files (`read`, `write`, `exists`, `delete`)
 - `env` - Environment variables (`get`, `set_var`)
 - `http` - HTTP requests (`get`, `post`)
 
 ### Custom Modules
 
-Use the `use module_name as alias` syntax:
+Another file is a module. `use` takes its name, `import` takes named functions from its path:
 
+<!-- example: needs utils/helpers.naab -->
 ```naab
-// In main.naab
+// In main.naab, beside calculator.naab and utils/helpers.naab
 use calculator as calc
-use utils/helpers as helpers
+use utils.helpers as helpers
+import {square} from "./calculator.naab"
 
 main {
-    let result = calc.double(21)
-    io.write("Result: ", result, "\n")
+    io.write("Result: ", calc.double(21), "\n")
+    io.write("Square: ", square(5), "\n")
 }
 ```
 
-**Important:**
-- Both custom modules and stdlib modules use `use module_name` or `use module_name as alias`
-- There is no `import {item1, item2}` syntax - use aliases for namespacing
-- Stdlib modules (io, string, json, etc.) are built-in but still need `use` statements
+Only what a module marks `export` can be used from outside it. A module that exports nothing keeps everything public.
 
 ---
 
@@ -194,14 +184,18 @@ main {
 
 Execute code from other languages inline!
 
+The value of the last expression is the value of the block. The closing `>>` goes on a line of its own.
+
 ### Simple Expression
 ```naab
 main {
-    // Python
-    let result = <<python 42 + 8 >>
+    let result = <<python
+42 + 8
+    >>
 
-    // JavaScript
-    let upper = <<javascript "hello".toUpperCase() >>
+    let upper = <<javascript
+"hello".toUpperCase()
+    >>
 
     io.write("Result: ", result, "\n")
     io.write("Upper: ", upper, "\n")
@@ -221,7 +215,7 @@ main {
 count * factor
     >>
 
-    io.write("Result: ", result, "\n")  // Output: 25.0
+    print(result)                   // Output: 25
 }
 ```
 
@@ -231,9 +225,8 @@ main {
     let data = [1, 2, 3, 4, 5]
 
     let result = <<python[data]
-import numpy as np
-arr = np.array(data)
-arr.mean() * 2
+import statistics
+statistics.mean(data) * 2
     >>
 
     io.write("Mean doubled: ", result, "\n")
@@ -242,18 +235,17 @@ arr.mean() * 2
 
 ### Polyglot Blocks in Functions
 
-**YES, this works!** You can use polyglot blocks inside functions and exported functions:
+Polyglot blocks work inside functions and exported functions too:
 
 ```naab
 // In stats.naab
 export fn calculate_stats(numbers: list<int>) -> dict<string, float> {
     let result = <<python[numbers]
-import numpy as np
-arr = np.array(numbers)
+import statistics
 {
-    "mean": float(arr.mean()),
-    "std": float(arr.std()),
-    "sum": float(arr.sum())
+    "mean": statistics.mean(numbers),
+    "std": statistics.pstdev(numbers),
+    "sum": float(sum(numbers))
 }
     >>
     return result
@@ -261,14 +253,11 @@ arr = np.array(numbers)
 ```
 
 ### Supported Languages
-- `python` - Python 3 (most features)
-- `javascript` - JavaScript via QuickJS
-- `bash` / `sh` - Shell commands
-- `cpp` - C++ (inline compilation)
-- `rust` - Rust (inline compilation)
-- `go` - Go (inline compilation)
-- `ruby` - Ruby
-- `csharp` / `cs` - C#
+- In NAAb's own process: `python`, `javascript` (QuickJS), `sql` (an in-memory SQLite)
+- Run by their own interpreter: `shell` / `sh`, `ruby`, `php`, `typescript`, `julia`, `node`
+- Compiled, then run: `cpp`, `rust`, `go`, `csharp`, `nim`, `zig`
+
+A language outside the first group must be installed on the machine. Most also need `"security": {"sandbox_level": "elevated"}` in `govern.json`. A project that disables the shell can run the first group only.
 
 ---
 
@@ -330,24 +319,20 @@ main {
 ❌ **Wrong:** `fn main() { ... }`
 ✅ **Right:** `main { ... }`
 
-### 2. Unquoted Dictionary Keys
-❌ **Wrong:** `{name: "Alice"}`
-✅ **Right:** `{"name": "Alice"}`
+### 2. A Polyglot Block on One Line
+❌ **Wrong:** `<<python 42 + 8 >>`
+✅ **Right:** the code and the closing `>>` on their own lines
 
-### 3. Dot Notation on Dictionaries
-❌ **Wrong:** `dict.key`
-✅ **Right:** `dict["key"]`
+### 3. Reading a Key That May Be Missing
+❌ **Wrong:** `d["maybe"]` (an error when the key is absent)
+✅ **Right:** `d.get("maybe", default)`
 
-### 4. Forgetting to Import Standard Library
-❌ **Wrong:** Using `io.write()` without importing
-✅ **Right:** Add `use io` at the top of your file
+### 4. `let` or `const` Outside `main` and Functions
+❌ **Wrong:** `let x = 1` at the top of a file
+✅ **Right:** `export let x = 1` in a module, or inside `main {}` or a function
 
-### 5. Thinking Polyglot Blocks Don't Work in Functions
-✅ **They work perfectly!** Polyglot blocks can be used:
-- In `main {}`
-- In local functions `fn calculate() { ... }`
-- In exported functions `export fn process() { ... }`
-- In external module files
+### 5. Forgetting `use` for a Module That Needs It
+`regex`, `path`, `process`, `csv`, `log`, `uuid`, `validate`, `collections`, `agent`, `codegen`, `orchestra` and `governance` need a `use` line.
 
 ---
 
@@ -356,14 +341,12 @@ main {
 ```naab
 // calculator.naab
 export fn advanced_calc(numbers: list<float>) -> dict<string, float> {
-    // Polyglot block in exported function - fully supported!
     let stats = <<python[numbers]
-import numpy as np
-arr = np.array(numbers)
+import statistics
 {
-    "mean": float(arr.mean()),
-    "median": float(np.median(arr)),
-    "std": float(arr.std())
+    "mean": statistics.mean(numbers),
+    "median": statistics.median(numbers),
+    "std": statistics.pstdev(numbers)
 }
     >>
     return stats
@@ -375,7 +358,7 @@ arr = np.array(numbers)
 use calculator as calc
 
 main {
-    // Dictionary with quoted keys
+    // Settings
     let config = {
         "threshold": 10.5,
         "enabled": true
@@ -387,7 +370,7 @@ main {
     // Call exported function with polyglot block
     let stats = calc.advanced_calc(data)
 
-    // Access dict values with bracket notation
+    // Read values by key
     io.write("Mean: ", stats["mean"], "\n")
     io.write("Median: ", stats["median"], "\n")
     io.write("Std Dev: ", stats["std"], "\n")
@@ -401,7 +384,8 @@ main {
 
 **Run it:**
 ```bash
-./build/naab-lang run main.naab
+naab-lang init                      # once per project: writes govern.json
+naab-lang main.naab
 ```
 
 ---
@@ -409,17 +393,12 @@ main {
 ## Next Steps
 
 1. **Read the Book:** [Chapter 1: Introduction](chapter01.md)
-2. **Try Examples:** `docs/book/verification/` has runnable examples
-3. **Explore Projects:** See `docs/book/verification/ch0_full_projects/` for real applications
+2. **Take the tour:** [the language tour](../language-tour.md), every program on it checked in CI
+3. **Try larger programs:** [`examples/`](../../examples/) and `docs/book/verification/ch0_full_projects/`
 
 ---
 
 ## Getting Help
 
-- **Documentation:** See `docs/book/` for comprehensive guide
-- **Issues:** Check `docs/book/verification/ISSUES.md` for known issues
-- **Examples:** All code examples in the book are verified and runnable
-
----
-
-**Happy coding with NAAb!** 🚀
+- **Documentation:** this book, and the [API reference](../API_REFERENCE.md)
+- **Problems:** <https://github.com/b-macker/NAAb/issues>

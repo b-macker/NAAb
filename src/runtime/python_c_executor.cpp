@@ -390,55 +390,94 @@ static std::string trimRight(const std::string& s) {
 }
 
 /**
- * Helper: split code into "all lines except last expression" and "last expression"
- * Returns true if code was successfully split, false if it's a single expression
+ * Helper: the pending Python exception as "Type: message"; clears it (GIL held)
+ */
+static std::string takePythonError() {
+    PyObject *ptype, *pvalue, *ptraceback;
+    PyErr_Fetch(&ptype, &pvalue, &ptraceback);
+    PyErr_NormalizeException(&ptype, &pvalue, &ptraceback);
+    const auto text = [](PyObject* o) -> std::string {
+        const char* c = o ? PyUnicode_AsUTF8(o) : nullptr;
+        return c ? c : "";
+    };
+    PyObject* name = ptype ? PyObject_GetAttrString(ptype, "__name__") : nullptr;
+    PyObject* message = pvalue ? PyObject_Str(pvalue) : nullptr;
+    std::string out = "Unknown Python error";
+    if (name && message) out = text(name) + ": " + text(message);
+    else if (message) out = text(message);
+    Py_XDECREF(name);
+    Py_XDECREF(message);
+    Py_XDECREF(ptype);
+    Py_XDECREF(pvalue);
+    Py_XDECREF(ptraceback);
+    PyErr_Clear();   // __str__ or __name__ may have raised in turn
+    return out;
+}
+
+/**
+ * Helper: does the block end in an expression, and where is it?
+ *
+ * CPython's parser answers, before anything runs (GIL held). The split used to
+ * take the last LINE, tried it as an expression and ran code again when that
+ * or a statement failed: a value written over several lines was lost (null),
+ * and a block that raised ran its statements twice (A346). Text the parser
+ * refuses is left whole, for the run to report.
  */
 static bool splitStatementsAndLastExpr(const std::string& code,
                                         std::string& statements_out,
                                         std::string& last_expr_out) {
-    // Split code into lines
-    std::vector<std::string> lines;
-    std::istringstream stream(code);
-    std::string line;
-    while (std::getline(stream, line)) {
-        lines.push_back(line);
+    PyCompilerFlags flags = _PyCompilerFlags_INIT;
+    flags.cf_flags = PyCF_ONLY_AST;
+    PyObject* tree = Py_CompileStringExFlags(code.c_str(), "<string>", Py_file_input, &flags, -1);
+    PyObject* body = tree ? PyObject_GetAttrString(tree, "body") : nullptr;
+    PyObject* last = nullptr;   // borrowed
+    if (body && PyList_Check(body) && PyList_GET_SIZE(body) > 0) {
+        last = PyList_GET_ITEM(body, PyList_GET_SIZE(body) - 1);
     }
-
-    // Remove trailing empty lines
-    while (!lines.empty() && trimRight(lines.back()).empty()) {
-        lines.pop_back();
+    const auto number = [&](const char* field) -> long {
+        PyObject* v = PyObject_GetAttrString(last, field);
+        const long n = v ? PyLong_AsLong(v) : -1;
+        Py_XDECREF(v);
+        return n;
+    };
+    // A line and a UTF-8 column, as the parser counts them, as an offset.
+    const auto offset = [&](long line, long column) -> size_t {
+        size_t at = 0;
+        for (long l = 1; l < line && at < code.size(); ++at) {
+            if (code[at] == '\n' || (code[at] == '\r' && (at + 1 >= code.size() || code[at + 1] != '\n'))) ++l;
+        }
+        return at + static_cast<size_t>(column);
+    };
+    bool found = false;
+    PyObject* kind = last ? PyObject_GetAttrString(reinterpret_cast<PyObject*>(Py_TYPE(last)), "__name__")
+                          : nullptr;
+    if (kind && PyUnicode_CompareWithASCIIString(kind, "Expr") == 0) {
+        const long line = number("lineno"), column = number("col_offset");
+        const long end_line = number("end_lineno"), end_column = number("end_col_offset");
+        if (line > 0 && column >= 0 && end_line >= line && end_column >= 0) {
+            const size_t begin = offset(line, column), end = offset(end_line, end_column);
+            if (begin < end && end <= code.size()) {
+                statements_out = code.substr(0, begin);
+                last_expr_out = code.substr(begin, end - begin);
+                found = true;
+            }
+        }
     }
-
-    if (lines.empty()) return false;
-    if (lines.size() == 1) return false;  // Single line = single expression
-
-    // Last non-empty line is the expression to return
-    last_expr_out = trimRight(lines.back());
-
-    // If the last line has leading whitespace, it's inside a block (for/if/while/etc.)
-    // and can't be executed standalone — don't split
-    if (!last_expr_out.empty() && (last_expr_out[0] == ' ' || last_expr_out[0] == '\t')) {
-        return false;
-    }
-
-    // Everything before is statements to exec
-    statements_out.clear();
-    for (size_t i = 0; i + 1 < lines.size(); i++) {
-        statements_out += lines[i] + "\n";
-    }
-
-    return true;
+    Py_XDECREF(kind);
+    Py_XDECREF(body);
+    Py_XDECREF(tree);
+    PyErr_Clear();
+    return found;
 }
 
 /**
  * Execute Python expression and return result
  *
  * Handles both single expressions (e.g., "10 + 20") and multi-line code
- * (e.g., "x = 10\ny = 20\nx + y") by:
- * 1. First trying Py_eval_input (single expression mode)
- * 2. If SyntaxError, splitting into statements + last expression:
- *    - Execute all statements with Py_file_input (exec mode)
- *    - Evaluate last line with Py_eval_input (eval mode) to get return value
+ * (e.g., "x = 10\ny = 20\nx + y"): the statements run in exec mode, then the
+ * last expression in eval mode, for the value. A block that ends in a
+ * statement runs whole and has no value. Each part runs once, whatever it
+ * raises.
  *
  * Uses python_c_gil_acquire/release for safe GIL management.
  * On worker threads: uses pre-created PyThreadState + PyEval_RestoreThread
@@ -609,13 +648,11 @@ interpreter::NaabVal PythonCExecutor::executeWithReturnHere(const std::string& c
     // reveal() calls the Python API, so it must run WITH the GIL held -- and
     // every exit below releases the GIL explicitly (python_c_gil_release)
     // before it returns or throws, so a destructor would run too late. reveal()
-    // is therefore called explicitly on every exit: captureAndRestoreStdout()
-    // (the success returns, before the environ restore reads the dict),
-    // restoreStdoutOnly() (every error throw) and the pyObjectToValue catch.
-    // The destructor deliberately does NOT touch Python: a path that missed
-    // reveal() leaks one reference rather than calling the API without the GIL
-    // (undefined behaviour, a crash on worker threads). Error paths re-insert
-    // the dict without restoring environ, exactly as they behaved before.
+    // is therefore called explicitly on every exit, by restoreScrubbedEnv():
+    // from captureAndRestoreStdout() on success, restoreAfterError() on every
+    // error. The destructor deliberately does NOT touch Python: a path that
+    // missed reveal() leaks one reference rather than calling the API without
+    // the GIL (undefined behaviour, a crash on worker threads).
     // gc.get_objects() can still reach the dict object; that deeper
     // introspection route is noted in docs/open-investigations.md A32.
     struct SavedEnvHider {
@@ -727,20 +764,23 @@ interpreter::NaabVal PythonCExecutor::executeWithReturnHere(const std::string& c
         return captured;
     };
 
-    auto captureAndRestoreStdout = [&globals, &saved_env_hider, env_scrub_applied,
-                                    &restoreCapturedStdout]() -> std::string {
-        // V-SC-006-ext: Restore scrubbed env vars
-        if (env_scrub_applied) {
-            // A32: put _naab_saved_env back in the namespace so the restore
-            // below can read it; it was hidden from user code during execution.
-            saved_env_hider.reveal();
-            PyRun_SimpleString(
-                "_naab_os = _naab_original_import('os') if '_naab_original_import' in dir() else __import__('os')\n"
-                "_naab_os.environ.update(_naab_saved_env)\n"
-                "del _naab_saved_env, _naab_os\n"
-            );
-        }
-        (void)globals;
+    // V-SC-006-ext: put the scrubbed environment back (GIL held), whether the
+    // block returned or raised: one that raised used to take the withheld
+    // variables from the whole program for the rest of the run (A347).
+    auto restoreScrubbedEnv = [&saved_env_hider, env_scrub_applied]() {
+        // A32: put _naab_saved_env back in the namespace so the restore
+        // below can read it; it was hidden from user code during execution.
+        saved_env_hider.reveal();
+        if (!env_scrub_applied) return;
+        PyRun_SimpleString(
+            "_naab_os = _naab_original_import('os') if '_naab_original_import' in dir() else __import__('os')\n"
+            "_naab_os.environ.update(_naab_saved_env)\n"
+            "del _naab_saved_env, _naab_os\n"
+        );
+    };
+
+    auto captureAndRestoreStdout = [&restoreScrubbedEnv, &restoreCapturedStdout]() -> std::string {
+        restoreScrubbedEnv();
         std::string captured = restoreCapturedStdout();
         // Trim trailing newline
         while (!captured.empty() && (captured.back() == '\n' || captured.back() == '\r')) {
@@ -749,251 +789,38 @@ interpreter::NaabVal PythonCExecutor::executeWithReturnHere(const std::string& c
         return captured;
     };
 
-    // Helper lambda: restore stdout on error (no capture needed)
-    auto restoreStdoutOnly = [&saved_env_hider, &restoreCapturedStdout]() {
-        // A32: every error throw calls this before releasing the GIL, so put
-        // the hidden save dict back here, while the GIL is still held.
-        saved_env_hider.reveal();
+    // Helper lambda: the same on error, before the GIL is released; what the
+    // block printed is dropped.
+    auto restoreAfterError = [&restoreScrubbedEnv, &restoreCapturedStdout]() {
+        restoreScrubbedEnv();
         // A273: this used to look for the old stdout on the sys MODULE, where
         // nothing put it, so after a block raised, sys.stdout stayed the
         // block's StringIO (traced).
         (void)restoreCapturedStdout();
     };
 
-    // Step 1: Try evaluating as a single expression (Py_eval_input)
-    PyObject* py_result = PyRun_String(code.c_str(), Py_eval_input, globals, globals);
+    const auto run = [&](const std::string& text, int mode) -> PyObject* {
+        PyObject* result = PyRun_String(text.c_str(), mode, globals, globals);
+        if (result) return result;
+        const std::string error = takePythonError();
+        restoreAfterError();
+        python_c_gil_release(gil_handle);
+        throw std::runtime_error("Python execution error: " + error);
+    };
 
-    if (!py_result) {
-        // Check if it's a SyntaxError (meaning multi-line code, not a real error)
-        PyObject *ptype, *pvalue, *ptraceback;
-        PyErr_Fetch(&ptype, &pvalue, &ptraceback);
-
-        bool is_syntax_error = ptype && PyErr_GivenExceptionMatches(ptype, PyExc_SyntaxError);
-
-        Py_XDECREF(ptype);
-        Py_XDECREF(pvalue);
-        Py_XDECREF(ptraceback);
-
-        if (!is_syntax_error) {
-            // Not a SyntaxError - re-raise as runtime error
-            // Re-evaluate to get the error message cleanly
-            py_result = PyRun_String(code.c_str(), Py_eval_input, globals, globals);
-            if (!py_result) {
-                PyErr_Fetch(&ptype, &pvalue, &ptraceback);
-                std::string error_msg = "Unknown Python error";
-                if (ptype && pvalue) {
-                    PyObject* type_name = PyObject_GetAttrString(ptype, "__name__");
-                    PyObject* str_exc = PyObject_Str(pvalue);
-                    if (type_name && str_exc) {
-                        error_msg = std::string(PyUnicode_AsUTF8(type_name)) + ": " + PyUnicode_AsUTF8(str_exc);
-                    } else if (str_exc) {
-                        const char* err = PyUnicode_AsUTF8(str_exc);
-                        if (err) error_msg = err;
-                    }
-                    Py_XDECREF(type_name);
-                    Py_XDECREF(str_exc);
-                } else if (pvalue) {
-                    PyObject* str_exc = PyObject_Str(pvalue);
-                    if (str_exc) {
-                        const char* err = PyUnicode_AsUTF8(str_exc);
-                        if (err) error_msg = err;
-                        Py_DECREF(str_exc);
-                    }
-                }
-                Py_XDECREF(ptype);
-                Py_XDECREF(pvalue);
-                Py_XDECREF(ptraceback);
-                restoreStdoutOnly();
-                python_c_gil_release(gil_handle);
-                throw std::runtime_error("Python execution error: " + error_msg);
-            }
-        } else {
-            // SyntaxError from eval = multi-line code
-            // Step 2: Split into statements + last expression
-            std::string statements, last_expr;
-            if (splitStatementsAndLastExpr(code, statements, last_expr)) {
-                // Execute all statements (assignments, imports, etc.)
-                PyObject* exec_result = PyRun_String(statements.c_str(), Py_file_input, globals, globals);
-                if (!exec_result) {
-                    // The naive split may have broken a multi-line expression
-                    // (e.g., print(json.dumps({\n...\n})) split at the closing line).
-                    // Check if it's a SyntaxError — if so, fall back to executing
-                    // the ENTIRE code as Py_file_input instead of split exec+eval.
-                    PyErr_Fetch(&ptype, &pvalue, &ptraceback);
-                    bool split_syntax_error = ptype && PyErr_GivenExceptionMatches(ptype, PyExc_SyntaxError);
-                    Py_XDECREF(ptype);
-                    Py_XDECREF(pvalue);
-                    Py_XDECREF(ptraceback);
-
-                    if (split_syntax_error) {
-                        // Naive split broke the code — execute entire code as file
-                        exec_result = PyRun_String(code.c_str(), Py_file_input, globals, globals);
-                        if (!exec_result) {
-                            PyErr_Fetch(&ptype, &pvalue, &ptraceback);
-                            std::string error_msg = "Unknown Python error";
-                            if (ptype && pvalue) {
-                                PyObject* type_name = PyObject_GetAttrString(ptype, "__name__");
-                                PyObject* str_exc = PyObject_Str(pvalue);
-                                if (type_name && str_exc) {
-                                    error_msg = std::string(PyUnicode_AsUTF8(type_name)) + ": " + PyUnicode_AsUTF8(str_exc);
-                                } else if (str_exc) {
-                                    const char* err = PyUnicode_AsUTF8(str_exc);
-                                    if (err) error_msg = err;
-                                }
-                                Py_XDECREF(type_name);
-                                Py_XDECREF(str_exc);
-                            } else if (pvalue) {
-                                PyObject* str_exc = PyObject_Str(pvalue);
-                                if (str_exc) {
-                                    const char* err = PyUnicode_AsUTF8(str_exc);
-                                    if (err) error_msg = err;
-                                    Py_DECREF(str_exc);
-                                }
-                            }
-                            Py_XDECREF(ptype);
-                            Py_XDECREF(pvalue);
-                            Py_XDECREF(ptraceback);
-                            restoreStdoutOnly();
-                            python_c_gil_release(gil_handle);
-                            throw std::runtime_error("Python execution error: " + error_msg);
-                        }
-                        Py_DECREF(exec_result);
-
-                        // Whole-code exec succeeded — return captured stdout
-                        std::string captured = captureAndRestoreStdout();
-                        python_c_gil_release(gil_handle);
-                        if (!captured.empty()) {
-                            return interpreter::NaabVal::makeString(captured);
-                        }
-                        return interpreter::NaabVal::makeNull();
-                    }
-
-                    // Not a SyntaxError — real error in the statements
-                    // Re-run to get clean error message
-                    exec_result = PyRun_String(statements.c_str(), Py_file_input, globals, globals);
-                    if (!exec_result) {
-                        PyErr_Fetch(&ptype, &pvalue, &ptraceback);
-                        std::string error_msg = "Unknown Python error";
-                        if (ptype && pvalue) {
-                            PyObject* type_name = PyObject_GetAttrString(ptype, "__name__");
-                            PyObject* str_exc = PyObject_Str(pvalue);
-                            if (type_name && str_exc) {
-                                error_msg = std::string(PyUnicode_AsUTF8(type_name)) + ": " + PyUnicode_AsUTF8(str_exc);
-                            } else if (str_exc) {
-                                const char* err = PyUnicode_AsUTF8(str_exc);
-                                if (err) error_msg = err;
-                            }
-                            Py_XDECREF(type_name);
-                            Py_XDECREF(str_exc);
-                        } else if (pvalue) {
-                            PyObject* str_exc = PyObject_Str(pvalue);
-                            if (str_exc) {
-                                const char* err = PyUnicode_AsUTF8(str_exc);
-                                if (err) error_msg = err;
-                                Py_DECREF(str_exc);
-                            }
-                        }
-                        Py_XDECREF(ptype);
-                        Py_XDECREF(pvalue);
-                        Py_XDECREF(ptraceback);
-                        restoreStdoutOnly();
-                        python_c_gil_release(gil_handle);
-                        throw std::runtime_error("Python execution error: " + error_msg);
-                    }
-                }
-                Py_DECREF(exec_result);
-
-                // Evaluate last expression to get return value
-                py_result = PyRun_String(last_expr.c_str(), Py_eval_input, globals, globals);
-                if (!py_result) {
-                    // Last line might also be a statement (not an expression)
-                    // Try executing it and return None
-                    PyErr_Clear();
-                    exec_result = PyRun_String(last_expr.c_str(), Py_file_input, globals, globals);
-                    if (!exec_result) {
-                        PyErr_Fetch(&ptype, &pvalue, &ptraceback);
-                        std::string error_msg = "Unknown Python error";
-                        if (ptype && pvalue) {
-                            PyObject* type_name = PyObject_GetAttrString(ptype, "__name__");
-                            PyObject* str_exc = PyObject_Str(pvalue);
-                            if (type_name && str_exc) {
-                                error_msg = std::string(PyUnicode_AsUTF8(type_name)) + ": " + PyUnicode_AsUTF8(str_exc);
-                            } else if (str_exc) {
-                                const char* err = PyUnicode_AsUTF8(str_exc);
-                                if (err) error_msg = err;
-                            }
-                            Py_XDECREF(type_name);
-                            Py_XDECREF(str_exc);
-                        } else if (pvalue) {
-                            PyObject* str_exc = PyObject_Str(pvalue);
-                            if (str_exc) {
-                                const char* err = PyUnicode_AsUTF8(str_exc);
-                                if (err) error_msg = err;
-                                Py_DECREF(str_exc);
-                            }
-                        }
-                        Py_XDECREF(ptype);
-                        Py_XDECREF(pvalue);
-                        Py_XDECREF(ptraceback);
-                        restoreStdoutOnly();
-                        python_c_gil_release(gil_handle);
-                        throw std::runtime_error("Python execution error: " + error_msg);
-                    }
-                    Py_DECREF(exec_result);
-
-                    // Return captured stdout as value
-                    std::string captured = captureAndRestoreStdout();
-                    python_c_gil_release(gil_handle);
-                    if (!captured.empty()) {
-                        return interpreter::NaabVal::makeString(captured);
-                    }
-                    return interpreter::NaabVal::makeNull();
-                }
-            } else {
-                // Can't split (last line is indented or single statement)
-                // Execute entire code as file input
-                PyObject* exec_result = PyRun_String(code.c_str(), Py_file_input, globals, globals);
-                if (!exec_result) {
-                    PyErr_Fetch(&ptype, &pvalue, &ptraceback);
-                    std::string error_msg = "Unknown Python error";
-                    if (ptype && pvalue) {
-                        PyObject* type_name = PyObject_GetAttrString(ptype, "__name__");
-                        PyObject* str_exc = PyObject_Str(pvalue);
-                        if (type_name && str_exc) {
-                            error_msg = std::string(PyUnicode_AsUTF8(type_name)) + ": " + PyUnicode_AsUTF8(str_exc);
-                        } else if (str_exc) {
-                            const char* err = PyUnicode_AsUTF8(str_exc);
-                            if (err) error_msg = err;
-                        }
-                        Py_XDECREF(type_name);
-                        Py_XDECREF(str_exc);
-                    } else if (pvalue) {
-                        PyObject* str_exc = PyObject_Str(pvalue);
-                        if (str_exc) {
-                            const char* err = PyUnicode_AsUTF8(str_exc);
-                            if (err) error_msg = err;
-                            Py_DECREF(str_exc);
-                        }
-                    }
-                    Py_XDECREF(ptype);
-                    Py_XDECREF(pvalue);
-                    Py_XDECREF(ptraceback);
-                    restoreStdoutOnly();
-                    python_c_gil_release(gil_handle);
-                    throw std::runtime_error("Python execution error: " + error_msg);
-                }
-                Py_DECREF(exec_result);
-
-                // Return captured stdout as value
-                std::string captured = captureAndRestoreStdout();
-                python_c_gil_release(gil_handle);
-                if (!captured.empty()) {
-                    return interpreter::NaabVal::makeString(captured);
-                }
-                return interpreter::NaabVal::makeNull();
-            }
+    std::string statements, last_expr;
+    if (!splitStatementsAndLastExpr(code, statements, last_expr)) {
+        Py_DECREF(run(code, Py_file_input));
+        // No value: what the block printed stands in for one
+        std::string captured = captureAndRestoreStdout();
+        python_c_gil_release(gil_handle);
+        if (!captured.empty()) {
+            return interpreter::NaabVal::makeString(captured);
         }
+        return interpreter::NaabVal::makeNull();
     }
+    if (!trimRight(statements).empty()) Py_DECREF(run(statements, Py_file_input));
+    PyObject* py_result = run(last_expr, Py_eval_input);
 
     // Convert PyObject to NAAb Value (still holding GIL).
     // F42: pyObjectToValue can throw (depth limit, non-string dict key) and the
@@ -1008,7 +835,7 @@ interpreter::NaabVal PythonCExecutor::executeWithReturnHere(const std::string& c
         value = pyObjectToValue(py_result);
     } catch (...) {
         Py_DECREF(py_result);
-        saved_env_hider.reveal();  // A32: GIL still held here
+        restoreAfterError();
         python_c_gil_release(gil_handle);
         throw;
     }

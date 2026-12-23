@@ -175,10 +175,12 @@ void addUnique(std::vector<std::string>& v, std::set<std::string>& seen, const s
     if (seen.insert(s).second) v.push_back(s);
 }
 
-// The govern.json and .sig self-protection names for `dir`, as absolute
-// entries addGovernanceProtectedPaths() adds; they are probed by their
-// relative names instead, so each side judges its own file.
-bool isSelfProtectedEntry(const std::string& entry, const std::vector<fs::path>& dirs) {
+// The govern.json, `extends` parents and .sig names each side protects from
+// the program, as the absolute entries addGovernanceProtectedPaths() adds; they
+// are probed by their names relative to each side's directory instead, so each
+// side judges its own file.
+bool isSelfProtectedEntry(const std::string& entry, const std::vector<fs::path>& dirs,
+                          const std::vector<const GovernanceEngine*>& engines) {
     fs::path p(entry);
     if (!p.is_absolute()) return false;
     std::error_code ec;
@@ -187,6 +189,15 @@ bool isSelfProtectedEntry(const std::string& entry, const std::vector<fs::path>&
         for (const char* name : {"govern.json", "govern.json.sig"}) {
             std::error_code ec2;
             if (fs::weakly_canonical(d / name, ec2) == canon && !ec && !ec2) return true;
+        }
+    }
+    for (const auto* e : engines) {
+        const auto& chain = e->configChainFiles();
+        for (size_t i = 1; i < chain.size(); ++i) {   // [0] is the file compared
+            for (const char* suffix : {"", ".sig"}) {
+                std::error_code ec2;
+                if (fs::weakly_canonical(chain[i] + suffix, ec2) == canon && !ec && !ec2) return true;
+            }
         }
     }
     return false;
@@ -209,7 +220,7 @@ naab::governance::ProbeAlphabet alphabetFrom(const std::vector<const GovernanceE
         const auto& fsc = r.capabilities.filesystem;
         for (const auto* list : {&fsc.blocked_paths, &fsc.allowed_paths}) {
             for (const auto& entry : *list) {
-                if (isSelfProtectedEntry(entry, dirs)) continue;
+                if (isSelfProtectedEntry(entry, dirs, engines)) continue;
                 std::string base = entry;
                 while (base.size() > 1 && (base.back() == '/' || base.back() == '\\')) base.pop_back();
                 addUnique(a.paths, path_seen, base);
@@ -242,6 +253,14 @@ naab::governance::ProbeAlphabet alphabetFrom(const std::vector<const GovernanceE
         if (!env_seen.count(essential)) a.child_env_names.push_back(essential);
     for (const char* p : {"govern.json", "govern.json.sig", kUnlistedPath, kUnlistedAbsPath})
         addUnique(a.paths, path_seen, p);
+    for (size_t i = 0; i < engines.size() && i < dirs.size(); ++i) {
+        const auto& chain = engines[i]->configChainFiles();
+        for (size_t k = 1; k < chain.size(); ++k) {
+            std::error_code ec;
+            const auto rel = fs::relative(chain[k], dirs[i], ec);
+            if (!ec && !rel.empty()) addUnique(a.paths, path_seen, rel.generic_string());
+        }
+    }
     // A write path is already probed for writes when it is also an entry.
     std::vector<std::string> writes;
     for (const auto& w : a.write_paths)

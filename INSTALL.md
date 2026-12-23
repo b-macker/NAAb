@@ -20,18 +20,20 @@ sudo mv naab-lang naab-gov /usr/local/bin/
 naab-lang --version
 ```
 
+On Windows, unpack the whole zip into one folder and add that folder to `PATH`: the programs need the DLLs beside them. Each file has a `.sha256` beside it on the release page.
+
 ## Build from Source
 
 ### Prerequisites
 
-- C++17 compiler (GCC 9+, Clang 10+, MSVC 2019+)
+- C++17 compiler (GCC 9+, Clang 10+, or Visual Studio)
 - CMake 3.16+
 - SQLite3 development libraries
 - OpenSSL development libraries
 - libcurl development libraries
-- Python3 development libraries + `pybind11` (optional, for polyglot — without
-  pybind11 the embedded Python executor is not built and `<<python>>`
-  expression blocks evaluate to null via the subprocess fallback)
+- Python 3 development libraries and `pybind11` (optional; without pybind11,
+  `<<python>>` blocks run in a separate `python3` process, a block's value is
+  null, and a project that disables the shell cannot run them)
 
 ### Linux (Ubuntu/Debian)
 
@@ -89,6 +91,9 @@ cp build/naab-lang build/naab-gov $PREFIX/bin/
 ## Verify Installation
 
 ```bash
-naab-lang --version    # Should print version info
-naab-gov --version     # Should print version info
+naab-lang --version    # the version, e.g. "naab-lang 2.0.3"
+naab-lang version      # the version, the build, and the languages this machine can run
+naab-gov --version
 ```
+
+Then `naab-lang init` in a project directory writes the `govern.json` a program needs.

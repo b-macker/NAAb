@@ -8355,6 +8355,18 @@ std::vector<std::string> GovernanceEngine::validateSchema(const std::string& jso
     return warnings;
 }
 
+std::vector<std::string> GovernanceEngine::unknownKeyWarnings() const {
+    std::vector<std::string> all = validateSchema(getLoadedPath());
+    // installed_chain_paths_ is the child, then each parent, nearest first.
+    for (size_t i = 1; i < installed_chain_paths_.size(); ++i) {
+        const std::string name =
+            std::filesystem::path(installed_chain_paths_[i]).filename().string();
+        for (const auto& w : validateSchema(installed_chain_paths_[i]))
+            all.push_back(w + " (in the extends parent " + name + ")");
+    }
+    return all;
+}
+
 // The loader's own schema (include/naab/config_known_keys.h).
 const KnownConfigSchema& knownConfigSchema() {
     static const std::vector<std::string> KNOWN_PATHS = {

@@ -1,68 +1,40 @@
-# Security Model & Threat Assumptions
+# Security Model
 
-## What Governance Is
+What NAAb protects against, what it does not, and where each layer applies. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
-NAAb's governance engine is a **policy engine** — it catches honest mistakes, AI hallucinations, and coding anti-patterns before they execute. It is designed for a threat model where the adversary is:
+## Who it is for
 
-- An AI model generating wrong idioms across languages (86+ cross-language patterns)
-- A developer copy-pasting code with stubs, incomplete logic, or debug artifacts
-- Accidental data flow from untrusted sources (env vars, polyglot output) to sensitive sinks (shell, env)
+The usual author of a NAAb program is an AI model, and the usual reader is the person who wrote `govern.json`. NAAb assumes the program may be wrong, careless, or steered by something it read. It does not assume the operator is hostile: whoever can edit `govern.json`, hold its signing key or control the machine decides the rules.
 
-## What Governance Catches
+## Layers
 
-| Category | Examples |
-|----------|----------|
-| **AI hallucinations** | `.push()` in Python, `print()` in JS, `json.stringify()` instead of `json.dumps()` |
-| **Stubs & oversimplification** | `def validate(): return True`, `pass`-only bodies, identity functions |
-| **Incomplete logic** | `except: pass`, bare raises, `"something went wrong"` messages |
-| **Code quality** | TODO/FIXME, debug artifacts, hardcoded secrets (entropy-based), mock data |
-| **Taint tracking** | `env.get()` reaching `shell()` without sanitization |
-| **PII exposure** | SSN patterns, credit card numbers, API keys in string literals |
+| Layer | When | What it holds |
+|---|---|---|
+| **Code checks** | Before a block or function runs | Made-up APIs, stubs, injection, hardcoded secrets, banned functions and imports, contracts |
+| **Capability gates** | At each file, network, shell, environment and agent call | The project's policy, narrowed by an agent's role, a function's scope, a signed manifest or a lease |
+| **Sandbox** | At the same calls | The level in `security.sandbox_level`: `restricted`, `standard` (the default under `enforce`), `elevated`, `unrestricted` |
+| **OS confinement** | Every process a program starts, and embedded Python | Landlock, on Linux under `enforce`: the file rules, and TCP from ABI 4 |
+| **Tracking** | Over the whole run | Taint from source to sink, dangerous sequences, agent drift |
+| **Evidence** | During and after the run | A hash-chained record of decisions, an audit trail, signed refusals |
 
-## What Governance Does NOT Protect Against
+## Levels
 
-- **Malicious actors intentionally bypassing checks.** Governance rules are static analysis on polyglot blocks. A determined human can restructure code to avoid pattern detection.
-- **Supply chain attacks.** Governance does not verify the integrity of imported modules, polyglot executors, or system packages.
-- **Runtime exploits.** Buffer overflows, use-after-free, or memory corruption in polyglot executor subprocesses are outside governance's scope.
-- **Memory safety in executors.** Each polyglot executor runs as a subprocess. NAAb does not sandbox the OS-level behavior of Python, Go, Rust, etc.
-- **Privilege escalation.** `govern.json` controls what NAAb *attempts* to run, not what the OS *allows*. If the process has root, polyglot code has root.
+| Level | What a broken rule does |
+|---|---|
+| **HARD** | Blocks. No flag and no `try`/`catch` gets past it; exit code 3 |
+| **SOFT** | Blocks, unless the run passes `--governance-override`; exit code 3 |
+| **ADVISORY** | Warns and continues |
+| **DETECT** | Blocks, but `try`/`catch` can catch it; meant for test configurations |
 
-## Taint Tracking Caveat
+## The program and its own rules
 
-Taint tracking is **name-based**, not formal information flow analysis. It tracks named variables from sources (`env.get`, `polyglot_output`) through expressions to sinks (`shell`, `env.set_var`). Limitations:
+`govern.json`, its signature, the files it inherits from and the trusted keys are protected: the program can neither read nor change them. A change to `govern.json` during a run is accepted only if it tightens the rules. Signed with Ed25519, any edit by someone without the key stops the next run.
 
-- A determined actor can launder data through intermediate variables or restructured expressions
-- Taint uses **prefix matching** for sanitizers — `"validate_"` matches `validate_input` but not `revalidate_input`
-- Multi-level async taint propagates one level (parent to child snapshot), not through grandchild chains
-- Module imports skip body scanning for performance; runtime enforcement still applies
+## What it does not protect against
 
-## Polyglot Executor Model
+- **Code that hides what it does.** The code checks read text, and a determined author can build text at run time. The capability gates, the sandbox and OS confinement do not depend on reading it.
+- **Separate processes outside Linux.** Shell, Node, Ruby, PHP and the compiled languages run as separate processes. Where Landlock is missing (macOS, Windows, an older kernel, audit mode) path and host rules do not reach them. `capabilities.shell.enabled: false` refuses them on every platform.
+- **Flows taint tracking cannot see.** It follows values through NAAb code, and marks what a block returns as untrusted. It does not look inside a block.
+- **The machine itself.** Memory errors in an executor, a hostile kernel, another user with root.
 
-Each polyglot executor (Python, JavaScript, Go, Rust, etc.) runs as an **OS subprocess**. There is no capability restriction beyond:
-
-1. What `govern.json` declares (language allowlists, banned functions, timeouts)
-2. What the operating system enforces (user permissions, seccomp, containers)
-
-`govern.json` is a policy layer, not a sandbox. If you need OS-level isolation, use containers, seccomp profiles, or similar mechanisms around the NAAb process.
-
-## The `--governance-override` Flag
-
-The `--governance-override` CLI flag bypasses **soft** rules only. **Hard** rules cannot be overridden by any flag. This is by design — soft rules exist for cases where a human developer has reviewed the code and accepts the risk.
-
-## Three Policy Levels
-
-| Level | Behavior | Override |
-|-------|----------|----------|
-| **HARD** | Block execution | Cannot be overridden |
-| **SOFT** | Block execution | `--governance-override` bypasses |
-| **ADVISORY** | Warn and continue | Always runs, logged in audit trail |
-
-## Reporting Vulnerabilities
-
-If you discover a security vulnerability in NAAb (the language runtime, not a governance policy gap):
-
-1. **Do not open a public issue**
-2. Use [GitHub Security Advisories](https://github.com/b-macker/NAAb/security/advisories) to report privately
-3. Or email the maintainer directly (see GitHub profile)
-
-We follow responsible disclosure and will acknowledge reports promptly.
+Details and measurements: [GOVERNANCE-LIMITS.md](GOVERNANCE-LIMITS.md) and the [protection map](protection-map.md). Settings and examples: the [security guide](SECURITY_GUIDE.md).

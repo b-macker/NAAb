@@ -13,7 +13,10 @@ NAAb is a programming language with a governance engine built into its runtime. 
 $ GEMINI_API_KEY=placeholder ./build/naab-lang examples/quickstart/agent_task.naab
 Error: Governance error: Behavioral sequence 'credential_exfiltration' blocked before execution: 'agent.send' would complete a dangerous 3-step pattern [HARD-MANDATORY]
 
+  At: line 20
   Rule: behavioral_sequences.credential_exfiltration
+
+  Why: Reading credentials then encoding and sending matches exfiltration.
 
   Help:
   - This action would complete a known dangerous sequence.
@@ -47,6 +50,7 @@ GEMINI_API_KEY=placeholder ./build/naab-lang examples/quickstart/agent_task.naab
 
 The program, `examples/quickstart/agent_task.naab`:
 
+<!-- example: needs the govern.json shown below -->
 ```naab
 // A program that does what a compromised or confused agent might: read a
 // secret, encode it, send it to a model. govern.json beside this file
@@ -248,7 +252,7 @@ Your own regex rules:
 }
 ```
 
-With `project_context.enabled`, NAAb also takes rules from files the project already has, without overriding `govern.json`: LLM instruction files (`CLAUDE.md`, `.cursorrules`, `.github/copilot-instructions.md`), linter configs (`.editorconfig`, `.eslintrc`, `.prettierrc`) and manifests (`package.json`, `Cargo.toml`, `go.mod`, `pyproject.toml`).
+With `project_context.enabled`, NAAb also takes rules from files the project already has. They can add to `govern.json`, never loosen it: LLM instruction files (`CLAUDE.md`, `AGENTS.md`, `gemini.md`, `.cursorrules`, `.github/copilot-instructions.md`), linter configs (`.editorconfig`, `.eslintrc`, `.prettierrc`) and manifests (`package.json`, `Cargo.toml`, `go.mod`, `pyproject.toml`).
 
 ### CI
 
@@ -371,7 +375,7 @@ const data = "Stats: mean=30, stdev=15.81";
 }
 ```
 
-A language runs only if `govern.json` allows it and its compiler or interpreter is installed (the standard `init` profile allows Python and Shell; a shell block also needs `security.sandbox_level: "elevated"`). More, including SQL blocks and persistent runtimes: the [language tour](docs/language-tour.md#polyglot-blocks).
+A language runs only if `govern.json` allows it and its compiler or interpreter is installed (`init` allows Python and Shell unless `--languages` names others; a shell block also needs `security.sandbox_level: "elevated"`). More, including SQL blocks and persistent runtimes: the [language tour](docs/language-tour.md#polyglot-blocks).
 
 ### Tooling
 
@@ -424,21 +428,21 @@ main {
 }
 ```
 
-Every feature, with examples that run in CI: the [language tour](docs/language-tour.md).
+Every feature, with examples that run in CI: the [language tour](docs/language-tour.md). For a course from the beginning, read [the book](docs/book/chapter01.md); for every module and function, the [API reference](docs/API_REFERENCE.md).
 
 ---
 
 ## NAAb Ecosystem
 
-Three tools built with NAAb — code governance, performance optimization, and data security:
+Three tools built with NAAb:
 
-| Project | Purpose | Key Features |
-|---------|---------|--------------|
-| **[NAAb BOLO](https://github.com/b-macker/naab-bolo)** | Code governance & validation | 50+ checks, SARIF reports, AI drift detection |
-| **[NAAb Pivot](https://github.com/b-macker/naab-pivot)** | Code evolution & optimization | 3-60x speedups, proven correctness, 8 languages |
-| **[NAAb Passage](https://github.com/b-macker/naab-passage)** | Data gateway & PII protection | Zero leakage, sovereign architecture, HIPAA/GDPR |
+| Project | Purpose |
+|---------|---------|
+| **[NAAb BOLO](https://github.com/b-macker/naab-bolo)** | Code governance and validation |
+| **[NAAb Pivot](https://github.com/b-macker/naab-pivot)** | Rewriting slow code in a faster language |
+| **[NAAb Passage](https://github.com/b-macker/naab-passage)** | A data gateway that looks for personal data |
 
-Each project's own README has its commands and details.
+Each project's own README has its commands, its claims and what they rest on. They are released separately from NAAb.
 
 ---
 

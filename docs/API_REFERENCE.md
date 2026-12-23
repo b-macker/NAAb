@@ -1,17 +1,19 @@
-# NAAb Standard Library API Reference
+# Standard Library Reference
 
-21 modules
+25 modules. 13 of them are always available: `array`, `bolo`, `crypto`, `debug`, `dict`, `env`, `file`, `http`, `io`, `json`, `math`, `string` and `time`. The other 12 need `use NAME` first.
+
+Most functions on strings, lists and dictionaries can also be called on the value: `text.upper()` is `string.upper(text)`.
 
 ---
 
 ## Quick Reference
 
-| Module | Key Functions | Sandbox-Restricted |
+| Module | Key functions | Restricted by the sandbox |
 |--------|--------------|-------------------|
-| `io` | println, print, read, write, error | No |
+| `io` | println, print, read_line, write, write_error | Files only |
 | `json` | parse, stringify, pretty, is_valid | No |
 | `http` | get, post, put, delete, head, patch | Yes — blocked under `restricted` and `standard` |
-| `collections` | set_create, set_add, set_contains, set_remove | No |
+| `collections` | Set, set_add, set_contains, set_remove | No |
 | `string` | upper, lower, split, join, replace, contains | No |
 | `array` | push, pop, map_fn, filter_fn, reduce_fn, sort | No |
 | `math` | abs, sqrt, pow, floor, ceil, round, random | No |
@@ -24,11 +26,15 @@
 | `debug` | inspect, type, log, assert, trace, stack | No |
 | `bolo` | scan, check_count, violations, summary | No |
 | `path` | join, dirname, basename, extension, resolve | No |
-| `dict` | keys, values, has_key | No |
+| `dict` | keys, values, get_or, merge, entries | No |
 | `log` | info, warn, error, debug, set_level, set_format | No |
 | `uuid` | v4, v5, is_valid, nil | No |
 | `validate` | email, url, ip, int_range, not_empty, length | No |
-| `agent` | create, send, run, batch, fan_out, pipeline, messages, usage | Yes — requires API key env var |
+| `agent` | create, send, batch, propose, run_shape, register_tool | Needs an `agents` section in `govern.json` and a key |
+| `codegen` | run, run_with_args, run_strict | Needs `codegen.enabled` in `govern.json` |
+| `orchestra` | consensus_vote, enforce_convergence, select_admissible | No |
+| `governance` | health, guidance, scorer, finding, evaluate | No |
+| `process` | run, exit, kill, getpid | Yes — needs `elevated` and the shell enabled |
 
 ---
 
@@ -41,16 +47,20 @@
 | `println` | `...args` | null | Print args joined by space, with newline |
 | `print` | `...args` | null | Print args joined by space, no newline |
 | `write` | `msg: string` | null | Write to stdout (pipe mode: stderr) |
-| `error` | `msg: string` | null | Write to stderr |
-| `read` | _(none)_ | string | Read a line from stdin |
+| `write_error` | `msg: string` | null | Write to stderr |
+| `read_line`, `input` | `prompt?: string` | string | Read a line from stdin |
 | `output` | `msg: string` | null | Write to stdout regardless of pipe mode |
+| `log` | `...args` | null | Print a line, like `println` |
+| `read_file`, `write_file` | `path: string` (`, text: string`) | string / null | Whole-file read and write, as in `file` |
+| `exists`, `list_dir` | `path: string` | bool / list | As in `file` |
 
 **Example:**
 ```naab
 main {
     io.println("Hello,", "World")    // "Hello, World\n"
     io.print("no newline")
-    let line = io.read()             // reads from stdin
+    io.write("\n")
+    let line = io.read_line()        // null at the end of input
 }
 ```
 
@@ -99,16 +109,17 @@ Requires `--sandbox-level elevated` or `unrestricted`.
 | `head` | `url: string` | dict | HTTP HEAD (no body in response) |
 | `patch` | `url: string, body: string` | dict | HTTP PATCH with body |
 
-Response dict fields: `status` (int), `body` (string), `headers` (dict).
+Response fields: `status` (int), `ok` (true from 200 to 299), `body` (string), `headers` (dict). A body is text: turn a dictionary into JSON with `json.stringify()` first.
 
 **Example:**
+<!-- example: needs a network connection -->
 ```naab
-use http
 main {
     let resp = http.get("https://api.example.com/data")
-    if resp["status"] == 200 {
+    if resp["ok"] {
         let data = json.parse(resp["body"])
     }
+    http.post("https://api.example.com/items", json.stringify({"name": "tea"}))
 }
 ```
 
@@ -118,24 +129,24 @@ main {
 
 **Import:** `use collections`
 
-Provides set data structure (unordered, no duplicates).
+Sets: lists without duplicates. The functions give back a new set and leave the old one as it was.
 
 | Function | Arguments | Returns | Description |
 |----------|-----------|---------|-------------|
-| `set_create` | _(none)_ | set | Create an empty set |
-| `set_add` | `s: set, val: any` | null | Add value to set (mutates in place) |
+| `Set` | _(none)_ | set | Create an empty set |
+| `set_add` | `s: set, val: any` | set | The set with the value added |
 | `set_contains` | `s: set, val: any` | bool | Check membership |
-| `set_remove` | `s: set, val: any` | null | Remove value from set |
+| `set_remove` | `s: set, val: any` | set | The set without the value |
 | `set_size` | `s: set` | int | Number of elements |
 
 **Example:**
 ```naab
 use collections
 main {
-    let s = collections.set_create()
-    collections.set_add(s, "apple")
-    collections.set_add(s, "banana")
-    collections.set_add(s, "apple")   // duplicate ignored
+    let s = collections.Set()
+    s = collections.set_add(s, "apple")
+    s = collections.set_add(s, "banana")
+    s = collections.set_add(s, "apple")   // duplicate ignored
     io.println(collections.set_size(s))          // 2
     io.println(collections.set_contains(s, "apple"))  // true
 }
@@ -161,6 +172,7 @@ main {
 | `ends_with` | `s: string, suffix: string` | bool | Check suffix |
 | `index_of` | `s: string, sub: string` | int | First index of substring (-1 if not found) |
 | `substring` | `s: string, start: int, end: int` | string | Extract [start, end) |
+| `slice` | `s: string, start: int, end?: int` | string | Like `substring`; a negative position counts from the end |
 | `char_at` | `s: string, i: int` | string | Single character at index |
 | `repeat` | `s: string, n: int` | string | Repeat string n times |
 | `reverse` | `s: string` | string | Reverse characters |
@@ -208,6 +220,8 @@ Dot-notation works for most functions: `arr.push(x)`, `arr.length()`.
 | `slice` | `arr: list, start: int, end: int` | list | Sub-array [start, end) |
 | `reverse` | `arr: list` | null | Reverse in place |
 | `sort` | `arr: list` | null | Sort in place (ascending) |
+| `sorted` | `arr: list, compare?: function` | list | A sorted copy; the list itself stays as it was |
+| `slice_arr` | `arr: list, start: int, end: int` | list | Items from `start` up to `end` |
 | `find` | `arr: list, fn: function` | any | First element where fn(x) is true |
 | `map_fn` | `arr: list, fn: function` | list | Apply fn to each element, return new list |
 | `filter_fn` | `arr: list, fn: function` | list | Keep elements where fn(x) is true |
@@ -233,8 +247,8 @@ main {
 
 | Function | Arguments | Returns | Description |
 |----------|-----------|---------|-------------|
-| `PI` / `pi` | _(none)_ | float | π ≈ 3.14159265... |
-| `E` / `e` | _(none)_ | float | e ≈ 2.71828... |
+| `PI`, `pi` | _(none)_ | float | π ≈ 3.14159265... |
+| `E`, `e` | _(none)_ | float | e ≈ 2.71828... |
 | `abs` | `x: number` | number | Absolute value |
 | `sqrt` | `x: float` | float | Square root |
 | `pow` | `base: float, exp: float` | float | base^exp |
@@ -246,18 +260,17 @@ main {
 | `sin` | `x: float` | float | Sine (radians) |
 | `cos` | `x: float` | float | Cosine (radians) |
 | `tan` | `x: float` | float | Tangent (radians) |
-| `log` | `x: float` | float | Natural logarithm |
-| `log2` | `x: float` | float | Base-2 logarithm |
-| `log10` | `x: float` | float | Base-10 logarithm |
-| `random` | _(none)_ | float | Random float in [0.0, 1.0) |
+| `round_to` | `x: float, digits: int` | float | Round to that many decimals |
+| `random`, `rand` | _(none)_ | float | Random float in [0.0, 1.0) |
 
 **Example:**
 ```naab
 use math
 main {
-    io.println(math.PI)              // 3.141592653589793
-    io.println(math.sqrt(16.0))      // 4.0
-    io.println(math.pow(2.0, 10.0))  // 1024.0
+    io.println(math.PI)              // Output: 3.14159265358979
+    io.println(math.sqrt(16.0))      // Output: 4
+    io.println(math.pow(2.0, 10.0))  // Output: 1024
+    io.println(math.round_to(3.14159, 2))  // Output: 3.14
     let r = math.random()            // e.g. 0.7341...
 }
 ```
@@ -309,6 +322,7 @@ or `unrestricted` to access environment variables.
 | `get` | `name: string` | string | Get env var value (throws if missing) |
 | `has` | `name: string` | bool | Check if env var exists |
 | `set_var` | `name: string, val: string` | null | Set env var in process |
+| `set` | `name: string, value: string` | null | Same as `set_var` |
 | `delete_var` | `name: string` | null | Delete env var |
 | `get_all` | _(none)_ | dict | All env vars as dict |
 | `list` | _(none)_ | list | All env var names |
@@ -353,9 +367,10 @@ main {
 ```naab
 use csv
 main {
-    let rows = csv.read("data.csv")           // [["name","age"],["alice","30"]]
-    let records = csv.read_dict("data.csv")   // [{"name":"alice","age":"30"}]
-    csv.write("out.csv", rows)
+    csv.write("people.csv", [["name", "age"], ["alice", 30]])
+    let rows = csv.read("people.csv")
+    let records = csv.read_dict("people.csv")
+    print(rows[1], records[0]["name"])        // Output: [alice, 30] alice
 }
 ```
 
@@ -474,7 +489,7 @@ use file
 main {
     file.write("output.txt", "Hello\n")
     let content = file.read("output.txt")
-    let lines = file.read_lines("data.csv")
+    let lines = file.read_lines("output.txt")
     let entries = file.list_dir(".")
     io.println(file.basename("/home/user/script.naab"))  // "script.naab"
 }
@@ -490,6 +505,7 @@ main {
 |----------|-----------|---------|-------------|
 | `inspect` | `val: any` | string | Detailed string representation of any value |
 | `type` | `val: any` | string | Type name of value |
+| `is_tainted` | `name: string` | bool | Whether that variable is marked as untrusted data |
 | `log` | `label: string, val: any` | null | Print labeled value to stderr |
 | `assert` | `cond: bool, msg: string` | null | Throw if cond is false |
 | `trace` | `msg: string` | null | Print message with source location |
@@ -521,27 +537,32 @@ main {
 
 **Import:** `use bolo`
 
-The `bolo` module provides programmatic access to the governance/security scanner. It allows
-NAAb scripts to run code quality checks on source files.
+Runs NAAb's checks on code you hold as text. It has its own rules, separate from the project's `govern.json`, and it only reports.
 
 | Function | Arguments | Returns | Description |
 |----------|-----------|---------|-------------|
-| `scan` | `path: string` | list | Scan file for violations, return list of findings |
-| `load_profile` | `path: string` | null | Load a governance profile from file |
-| `load_config` | `path: string` | null | Load a bolo config file |
-| `check_count` | _(none)_ | int | Total checks run since last reset |
-| `profiles` | _(none)_ | list | List loaded profile names |
-| `reset` | _(none)_ | null | Reset scan state and counters |
-| `violations` | _(none)_ | list | All violations from last scan |
-| `summary` | _(none)_ | dict | Summary: `{total, violations, passed}` |
+| `scan` | `language: string, code: string` | list | What the checks found. Each entry has `rule`, `message`, `category`, `severity`, `level`, `line` and `passed`. |
+| `violations` | _(none)_ | list | Every check of the last scan, those that passed included |
+| `summary` | _(none)_ | string | The last scan as a table of text |
+| `reset` | _(none)_ | null | Forget the last scan |
+| `check_count` | _(none)_ | float | How many checks are switched on |
+| `profiles` | _(none)_ | list | The built-in sets of rules: `standard`, `ai-governance`, `security`, `llm`, `enterprise` |
+| `load_profile` | `name: string` | null | Use one of those sets |
+| `load_config` | `path: string` | null | Use the rules of a `govern.json` |
 
 **Example:**
 ```naab
 use bolo
+
 main {
-    let findings = bolo.scan("./src/main.naab")
-    let summary = bolo.summary()
-    io.println("Violations: " + summary["violations"])
+    bolo.load_profile("security")
+    let found = bolo.scan("python", "eval(user_input)")
+    for item in found {
+        print(item["rule"])
+    }
+    // Output: restrictions.dangerous_calls
+    // Output: restrictions.dangerous_calls
+    // Output: restrictions.code_injection
 }
 ```
 
@@ -589,6 +610,11 @@ Use `d.get(key)` instead of `d["key"]` to avoid throws on missing keys.
 | `keys` | `d: dict` | list | List of all keys |
 | `values` | `d: dict` | list | List of all values |
 | `has_key` | `d: dict, key: string` | bool | True if key exists |
+| `get` | `d: dict, key: string` | any | The value, or null |
+| `get_or` | `d: dict, key: string, default: any` | any | The value, or the default |
+| `merge` | `a: dict, b: dict` | dict | A new dict with both; `b` wins |
+| `entries` | `d: dict` | list | `[key, value]` pairs |
+| `size` | `d: dict` | int | Number of keys |
 
 **Example:**
 ```naab
@@ -635,7 +661,7 @@ main {
     log.info("Server started")
     log.warn("High memory usage")
     log.debug("This is suppressed")   // filtered by level
-    log.set_output("/var/log/app.log")
+    log.set_output("app.log")
     log.error("Connection failed")
 }
 ```
@@ -662,7 +688,7 @@ main {
     let id = uuid.v4()
     io.println(uuid.is_valid(id))        // true
     io.println(uuid.nil())               // "00000000-0000-0000-0000-000000000000"
-    let stable_id = uuid.v5("dns", "example.com")
+    let stable_id = uuid.v5("6ba7b810-9dad-11d1-80b4-00c04fd430c8", "example.com")   // the DNS namespace
 }
 ```
 
@@ -712,58 +738,122 @@ main {
 
 **Import:** `use agent`
 
-The agent module provides governed LLM conversations with multi-provider support (Anthropic Claude and Google Gemini).
-
-**Requirements:** Set `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` environment variable.
+Conversations with language models. Every agent is described in the `agents` section of `govern.json`: provider (`gemini` or `anthropic`), model, the environment variable that holds its key, limits and permissions. [Chapter 20](book/chapter20.md) explains how the parts fit together.
 
 | Function | Arguments | Returns | Description |
 |----------|-----------|---------|-------------|
-| `agent.create` | `name: string`, `config?: dict` | `dict` (handle) | Create an LLM-backed agent with optional configuration |
-| `agent.send` | `handle: dict`, `message: string` | `dict` | Send a message and receive a response (single turn) |
-| `agent.run` | `name: string`, `prompt: string` | `dict` | Create a handle of the named agent and send it one prompt (`agent.create` then `agent.send`) |
-| `agent.batch` | `handles: array`, `messages: array` | `array` | Send `messages[i]` to `handles[i]`, concurrently; one result per handle, in order |
-| `agent.fan_out` | `handles: array`, `message: string` | `array` | Send the same message to every handle, concurrently; one result per handle, in order |
-| `agent.pipeline` | `handles: array`, `initial_message: string` | `dict` | Send to each handle in turn, each stage's reply becoming the next stage's message; returns the last reply with `stage_traces` |
-| `agent.messages` | `handle: dict` | `array` | Get the conversation the agent has had: the history every request carries, kept by the engine (editing `h["messages"]` changes nothing sent; a handle whose list differs is refused) |
-| `agent.usage` | `handle: dict` | `dict` | Get token and turn usage statistics |
+| `create` | `name: string` | dict (handle) | A new conversation with the agent of that name |
+| `send` | `handle, message: string` | dict | Send a message, get the reply |
+| `run` | `name: string, prompt: string` | dict | `create` and `send` in one step |
+| `batch` | `handles: list, messages: list` | list | Send `messages[i]` to `handles[i]` at the same time; results in order |
+| `fan_out` | `handles: list, message: string` | list | Send one message to every handle at the same time |
+| `pipeline` | `handles: list, message: string` | dict | Each agent gets the reply of the one before; the last reply, with `stage_traces` |
+| `run_shape` | `name: string, inputs?: dict` | dict | Run a pipeline that `govern.json` describes in `shapes` |
+| `propose` | `handle, message: string, n?: int` | dict | Up to `n` candidate replies; none is kept yet |
+| `commit` | `handle, candidate: dict` | dict | Keep one candidate |
+| `register_tool` | `name: string, fn: function, schema: dict` | bool | Let agents call a NAAb function; `govern.json` must list the tool too |
+| `extract_code` | `reply: string, language: string` | string | The code inside a reply's code fences |
+| `record_validation` | `handle, passed: bool, detail?: string, count?: int` | dict | Tell the engine whether the agent's work passed a test |
+| `messages` | `handle` | list | The conversation so far, as the engine keeps it. Editing `handle["messages"]` changes nothing that is sent. |
+| `reset` | `handle` | dict (handle) | Start the conversation over; the turns and tokens used still count |
+| `usage` | `handle` | dict | Turns, tokens, retries, tool calls |
+| `environment` | `handle` | dict | Limits, what is left of them, and the agent's score |
+| `coherence` | `handle` | float | The agent's score, from 1.0 down to 0.0 |
+| `key_health` | `name: string` | dict | `available`, `active` and `dead` API keys |
+| `dispatch_status` | _(none)_ | dict | Calls, tokens and time used by the whole run |
+| `check` | `name: string` | dict | Whether the agent of that name is set up to run: `valid`, `error`, `provider`, `model` |
 
-### Configuration Options
+A reply is a dict. The fields used most are `content` (text), `usage` (`input_tokens`, `output_tokens`), `truncated`, and, when the engine held the reply, `admissibility`.
 
-Pass a config dict as the second argument to `agent.create`:
-
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `provider` | string | `"anthropic"` | LLM provider (`"anthropic"` or `"gemini"`) |
-| `model` | string | provider default | Model name (e.g., `"claude-sonnet-4-20250514"`, `"gemini-2.0-flash"`) |
-| `max_tokens` | int | 1024 | Maximum tokens per response |
-| `system_prompt` | string | `""` | System prompt for the agent |
-| `max_turns` | int | unlimited | Maximum conversation turns (governance enforcement) |
-| `max_total_tokens` | int | unlimited | Maximum total tokens across all turns |
-
-### Governance Integration
-
-- **Server-side tracking** — turn and token limits enforced server-side, immune to handle dict mutation
-- **Output filtering** — secrets (18 patterns) and PII (5 patterns) blocked in all LLM responses
-- **Tool-use blocking** — agents cannot invoke function calls (defense-in-depth)
-- **Per-agent roles** — use `agent_roles` in govern.json with `--agent-id` for path/language restrictions
-- **Governance notices** — BSD/CDD warnings surfaced in the response dict `governance_notices` field
-
-### Example
-
+**Example:**
+<!-- example: needs a model and its key -->
 ```naab
 use agent
 
 main {
-    let handle = agent.create("analyst", {
-        "provider": "anthropic",
-        "model": "claude-sonnet-4-20250514",
-        "max_tokens": 512,
-        "system_prompt": "You are a data analyst. Be concise."
-    })
-
-    let response = agent.send(handle, "What is the capital of France?")
-    print(response.get("content"))
-
-    let stats = agent.usage(handle)
-    print(f"Turns: {stats.get('turns')}, Tokens: {stats.get('total_tokens')}")
+    let analyst = agent.create("analyst")
+    let reply = agent.send(analyst, "Summarize: sales rose 4% in May.")
+    print(reply["content"])
+    print(agent.usage(analyst)["total_tokens"])
 }
+```
+
+---
+
+## Module: codegen
+
+**Import:** `use codegen`
+
+Runs code the program made or received while it was running. The code goes through the same checks as a block written in the file. Needs `"codegen": {"enabled": true}` in `govern.json`. Code a model wrote counts as untrusted, and needs `allow_tainted_code` as well.
+
+| Function | Arguments | Returns | Description |
+|----------|-----------|---------|-------------|
+| `run` | `language: string, code: string` | dict | Run the code |
+| `run_with_args` | `language: string, code: string, values: dict` | dict | The same, with variables set |
+| `run_strict` | `language: string, code: string, values: dict` | dict | The same, and an error when the code fails |
+| `supported_languages` | _(none)_ | list | Languages it can run |
+| `is_enabled` | _(none)_ | bool | Whether the project allows it |
+
+The result holds `output` (what the code printed, or its value when that is text), `exit_code`, `stderr`, `language` and `duration_ms`. To get a number or a list back, print it as JSON and parse `output`.
+
+---
+
+## Module: process
+
+**Import:** `use process`
+
+| Function | Arguments | Returns | Description |
+|----------|-----------|---------|-------------|
+| `run` | `command: string, args?: list` | dict | Run a program and wait: `stdout`, `stderr`, `exit_code` |
+| `exit` | `code: int` | — | End this program |
+| `kill` | `pid: int` | null | Stop another process |
+| `getpid` | _(none)_ | int | This process's id |
+
+`run` starts a program directly, without a shell. Code passed to an interpreter, as in `["-c", code]`, gets the same checks as a polyglot block.
+
+---
+
+## Module: orchestra
+
+**Import:** `use orchestra`
+
+Small helpers for work with several agents. None of them calls a model.
+
+| Function | Arguments | Returns | Description |
+|----------|-----------|---------|-------------|
+| `consensus_vote` | `{"votes": list}` | dict | Counts `APPROVED`, `REJECTED` and `REVIEW`; `verdict` is the majority |
+| `enforce_convergence` | `reply: string, spec: dict` | dict | Does the reply match `pattern` or hold `required_fields`? `valid`, and `error` when not |
+| `select_admissible` | `candidates, spec?: dict` | dict | The best candidate from `agent.propose` that the engine would accept |
+| `sequential_refinement` | `handles: list, prompt: string, rounds?: int` | dict | A plan the program can follow |
+
+**Example:**
+```naab
+use orchestra
+
+main {
+    let vote = orchestra.consensus_vote({"votes": ["APPROVED", "REJECTED", "APPROVED"]})
+    print(vote["verdict"], vote["approved"])        // Output: APPROVED 2
+
+    let checked = orchestra.enforce_convergence("{\"risk\": 3}", {"required_fields": ["risk", "reason"]})
+    print(checked["valid"])                         // Output: false
+}
+```
+
+---
+
+## Module: governance
+
+**Import:** `use governance`
+
+| Function | Arguments | Returns | Description |
+|----------|-----------|---------|-------------|
+| `health` | _(none)_ | dict | Is governance itself working? `verdict` is `healthy`, `degraded` or `impaired` |
+| `guidance` | `topic: string, source?: string, max?: int` | list | Sections of the project's guidance documents on a topic |
+| `scorer` | `name: string` | int | Start a score that `scorers` in `govern.json` describes |
+| `finding` | `scorer: int, rule: string, message: string, source?: string` | dict | Add a finding to it |
+| `findings` | `scorer: int` | list | What was added |
+| `score` | `scorer: int` | int | The total |
+| `evaluate` | `scorer: int` | dict | The total and the zone it falls in |
+| `parse_findings` | `reply: string` | list | Read `FINDING\|category\|description` lines from a reply |
+| `calibrate` | `rule: string, weight: number, reason: string` | dict | Raise a rule's weight; lowering one is refused |
+| `calibration` | _(none)_ | dict | The weights changed that way |

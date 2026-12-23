@@ -16,11 +16,28 @@ namespace runtime {
 // Initialize static temp file counter for thread-safe unique file names
 std::atomic<int> CSharpExecutor::temp_file_counter_(0);
 
+namespace {
+// Mono starts a thread before the program's first line. Where the sandbox gives
+// a block RLIMIT_NPROC 0, and the limit binds (every user but root), it can only
+// crash -- and its crash handler then killed every process the user owned (A350,
+// buildChildEnvironment() has the other half). So it is not started there.
+void refuseWhereMonoCannotStart() {
+    if (SubprocessContainment::fromCurrentSandbox("mono").block_fork && ::geteuid() != 0) {
+        throw std::runtime_error(
+            "Security: csharp execution denied by sandbox\n\n"
+            "  C# runs on Mono, which starts threads, and this sandbox level does not\n"
+            "  let a block start any.\n\n"
+            "  The project owner can adjust the sandbox level in the project configuration.\n");
+    }
+}
+}  // namespace
+
 CSharpExecutor::CSharpExecutor() {
     // CSharpExecutor initialized (silent)
 }
 
 bool CSharpExecutor::execute(const std::string& code) {
+    refuseWhereMonoCannotStart();
     // V-RCE-010: mkdtemp for exclusive, unpredictable temp directory, removed on every exit
     ScopedTempDir compile_dir(std::filesystem::temp_directory_path(), "naab_cs_");
     if (!compile_dir.valid()) {
@@ -94,6 +111,7 @@ bool CSharpExecutor::execute(const std::string& code) {
 // Phase 2.3: Execute and return stdout as value
 interpreter::NaabVal CSharpExecutor::executeWithReturn(
     const std::string& code) {
+    refuseWhereMonoCannotStart();
 
     // V-RCE-010: mkdtemp for exclusive, unpredictable temp directory, removed on every exit
     ScopedTempDir compile_dir(std::filesystem::temp_directory_path(), "naab_cs_");

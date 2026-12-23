@@ -27,6 +27,7 @@
 # array. A WARNED line is `PATH ASK`: the warning fires only when the value
 # asks for the effect --
 #   any       the key is present
+#   level     the key is present; any other type than a level name is refused
 #   true      the value is boolean true
 #   false     the value is boolean false (an allow_* switch asking for less)
 #   positive  the value is a number above 0 (a limit)
@@ -87,6 +88,9 @@ code_quality.no_apologetic_language.custom_patterns nonempty
 # and min_length are parsed into a struct nothing consults (grep, A227), and are
 # warned too (template_coverage_baseline.txt, WARNED).
 code_quality.no_secrets.entropy_check.enabled true
+# Parsed until A341 and read by no check: fail_on_regression alone decides
+# whether a baseline regression fails the run.
+governance_baseline.level level
 # A custom rule is matched against the whole block, so ^ is the block's start.
 custom_rules.[].multiline true
 # Per-language keys the language parser does not read; banned_imports,

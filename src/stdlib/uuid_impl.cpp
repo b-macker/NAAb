@@ -7,6 +7,7 @@
 #include "naab/interpreter.h"
 #include <fmt/core.h>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <random>
@@ -16,8 +17,11 @@
 #include <stdexcept>
 #include <unordered_set>
 
-#ifdef HAS_OPENSSL
-#include <openssl/sha.h>
+// As crypto_impl.cpp asks: no build defines HAS_OPENSSL, so v5 refused on every
+// one of them (A344).
+#if __has_include(<openssl/evp.h>)
+#    include <openssl/evp.h>
+#    define HAS_OPENSSL
 #endif
 
 namespace naab {
@@ -132,12 +136,14 @@ interpreter::NaabVal UuidModule::call(
         }
 
         // SHA-1 of namespace bytes + name
-        SHA_CTX ctx;
-        SHA1_Init(&ctx);
-        SHA1_Update(&ctx, ns_bytes, 16);
-        SHA1_Update(&ctx, name_str.data(), name_str.size());
-        uint8_t digest[20];
-        SHA1_Final(digest, &ctx);
+        std::string hashed(reinterpret_cast<const char*>(ns_bytes), 16);
+        hashed += name_str;
+        uint8_t digest[EVP_MAX_MD_SIZE];
+        unsigned int digest_len = 0;
+        if (EVP_Digest(hashed.data(), hashed.size(), digest, &digest_len, EVP_sha1(), nullptr) != 1 ||
+            digest_len < 16) {
+            throw std::runtime_error("uuid.v5(): SHA-1 is not available in this OpenSSL");
+        }
 
         // Copy first 16 bytes, set version=5, set variant
         uint8_t result[16];

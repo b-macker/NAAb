@@ -80,6 +80,7 @@
 #       test_nested_unknown_keys.sh: the .inc is stale)
 #   K14 init writes capabilities.time again                   -> NE-10
 #   K15 restrictions.crypto.block_hardcoded_ivs dropped from the table -> NE-06, NE-08
+#   K16 governance_baseline.level dropped from the table (A341) -> NE-06, NE-08
 #   K16 UNKNOWN_RE matching the top-level wording only (harness mutant; it was
 #       the first version of this suite) -> NE-09c
 #   K17 (A321, 2026-12-17) the capabilities.shell.allow_pipes entry dropped
@@ -466,7 +467,7 @@ last = "shell" if segs[-1] == "*" else segs[-1]
 cur[last] = json.loads(sys.argv[2])
 print(json.dumps(o))' "$1" "$2" "${3:-}"; }
 shown_of() { sed -e 's/\.\*\./.shell./g' -e 's/\.\[\]\./[0]./g' <<<"$1"; }
-ask_value()   { case "$1" in any) echo 1 ;; true) echo true ;; false) echo false ;; positive) echo 5 ;; nonempty) echo '["x"]' ;; esac; }
+ask_value()   { case "$1" in any) echo 1 ;; level) echo '"soft"' ;; true) echo true ;; false) echo false ;; positive) echo 5 ;; nonempty) echo '["x"]' ;; esac; }
 quiet_value() { case "$1" in true) echo false ;; false) echo true ;; positive) echo 0 ;; nonempty) echo '[]' ;; *) echo "" ;; esac; }
 not_read_names() { grep -o "\"[^\"]*\" $NR_RE" <<<"$OUT" | sed 's/^"\([^"]*\)".*/\1/' | sort -u; }
 

@@ -1,13 +1,10 @@
 # Security Policy
 
-**Last Updated:** 2026-04-14
-**Version:** 1.0
-
 ## Our Commitment
 
 The NAAb Language project takes security seriously. We are committed to maintaining the security and privacy of our users, and we actively work to identify and fix security vulnerabilities.
 
-Over 24 security hardening rounds (R1–R24), 60+ findings have been identified and fixed across the interpreter, VM, governance engine, package manager, LSP, REST API, and stdlib. Key areas include: taint propagation, shell injection prevention, resource limits, symlink/TOCTOU protection, and lockfile integrity (HMAC-SHA256).
+Every finding, fixed or open, is written up in [docs/open-investigations.md](docs/open-investigations.md) with how it was found and the test that holds it.
 
 ## Supported Versions
 
@@ -22,10 +19,9 @@ Over 24 security hardening rounds (R1–R24), 60+ findings have been identified 
 
 **DO NOT** open a public GitHub issue for security vulnerabilities.
 
-Instead, please report security vulnerabilities via:
+Report it privately, through a GitHub Security Advisory:
 
-1. **GitHub Security Advisory:** https://github.com/b-macker/NAAb/security/advisories/new (preferred)
-2. **GitHub Issues (private):** For less critical issues, use the Security tab on the repository
+**https://github.com/b-macker/NAAb/security/advisories/new**
 
 ### What to Include
 
@@ -61,98 +57,48 @@ We commit to the following response times:
 
 ## Security Measures
 
-### Current Protections
+What NAAb enforces on the programs it runs is described in [docs/SECURITY.md](docs/SECURITY.md) and, in detail, in the [security guide](docs/SECURITY_GUIDE.md). How NAAb itself is checked, on every pull request unless noted:
 
-NAAb has undergone a comprehensive 6-week security hardening sprint and implements:
-
-**Memory Safety:**
-- AddressSanitizer (ASan) - Detects memory errors
-- UndefinedBehaviorSanitizer (UBSan) - Detects undefined behavior
-- MemorySanitizer (MSan) - Detects uninitialized reads
-- RAII and smart pointers throughout
-
-**Input Validation:**
-- Size limits on all external inputs (10MB file limit)
-- Recursion depth limits (10,000 calls)
-- Path canonicalization and traversal prevention
-- FFI input validation at all boundaries
-
-**Overflow Protection:**
-- Arithmetic overflow detection (safe_math)
-- Array bounds checking
-- Integer overflow protection
-
-**Supply Chain Security:**
-- Dependency pinning with lockfiles
-- SBOM generation (SPDX, CycloneDX)
-- Artifact signing with cosign
-- Secret scanning with gitleaks
-
-**Testing:**
-- Continuous fuzzing (6 fuzzing targets)
-- 28+ comprehensive security tests
-- All tests run with sanitizers
-- Coverage-guided exploration
-
-**Error Handling:**
-- Error message sanitization
-- No information leakage
-- Production-safe error messages
-
-**Documentation:**
-- Comprehensive security documentation
-- Threat model analysis
-- Incident response playbook
-
-### Security Score
-
-- **Safety Audit:** 90% (A-) - Production ready
-- **Coverage:** 144/192 items implemented
-- **Blockers:** 0 critical, 0 high priority
-
-See [Chapter 13: Security](docs/book/chapter13.md) for detailed security documentation.
+- **Sanitizers:** the test programs run under AddressSanitizer and UndefinedBehaviorSanitizer; the concurrency suites run under ThreadSanitizer.
+- **Fuzzing:** a fixed set of generated programs, model replies and configurations on every pull request, and a longer grammar and libFuzzer run each night.
+- **Static analysis:** CodeQL.
+- **Supply chain:** dependencies pinned as submodules and checked against `DEPENDENCIES.lock`, a software bill of materials (SPDX and CycloneDX), secret scanning with Gitleaks, and vulnerability scanning with Grype.
+- **Releases:** checksums for every archive, and a cosign signature for the Linux x86_64 binary.
+- **Error messages:** a test scans every error text for bypass flags and other internals a refused program could use.
 
 ## Known Security Limitations
 
-### By Design
+NAAb is a policy engine inside a language runtime, not a replacement for an operating-system sandbox. The full list, with what each limit means in practice, is [docs/GOVERNANCE-LIMITS.md](docs/GOVERNANCE-LIMITS.md). The ones to know first:
 
-1. **Limited Concurrency:** NAAb has minimal built-in concurrency. Concurrent operations should be handled in polyglot blocks (Python threads, etc.)
+1. **Separate processes are confined on Linux only.** With `mode: enforce` and a kernel that has Landlock, shell, Node, PHP, Go and the other languages that run as separate processes are held to the same file rules as NAAb code. On macOS, Windows, an older kernel, or in audit mode they are not. `capabilities.shell.enabled: false` refuses them everywhere.
+2. **Text checks can be evaded.** A check that reads source code can be avoided by code that builds its text while running. The capability gates and the sandbox do not depend on reading source.
+3. **Whoever controls the environment controls the trusted keys**, unless a key is installed in the system store `/etc/naab/trusted-keys` (Linux and macOS).
+4. **Not formally verified.**
 
-2. **Cryptography:** NAAb does not implement custom cryptography. Use polyglot blocks for cryptographic operations.
-
-3. **Sandboxing:** NAAb provides path whitelisting but relies on OS-level sandboxing (containers, etc.) for full isolation.
-
-### Current Gaps (Non-Critical)
-
-1. **Hardware Security:** No hardware fault injection testing (specialized use case)
-2. **Formal Verification:** Not formally verified (research project scope)
-3. **SLSA Level 3:** Currently Level 2 (hermetic builds pending)
-
-See [Chapter 13: Security](docs/book/chapter13.md) for complete gap analysis.
+For code you do not trust, run NAAb in a container or a virtual machine as well.
 
 ## Security Best Practices
 
 ### For Users
 
-**Running NAAb Code:**
-1. **Sandboxing:** Run untrusted code in containers or VMs
-2. **File Access:** Use `--allowed-dirs` to restrict file access
-3. **Resource Limits:** Use OS resource limits (ulimit, cgroups)
-4. **Updates:** Keep NAAb updated with latest security patches
+**Running programs you did not write:**
+1. Run them in a container or virtual machine
+2. Start from `naab-lang init --governance-preset strict`, and allow only the languages, paths and hosts the program needs
+3. Set `capabilities.shell.enabled: false` unless the program needs another process
+4. Sign `govern.json` and keep the private key off the machine that runs the program
+5. Keep NAAb updated
 
-**Writing Secure NAAb Code:**
-1. **Input Validation:** Validate all user inputs
-2. **Error Handling:** Use try/catch for all external operations
-3. **Secrets:** Use environment variables, never hardcode
-4. **Polyglot Blocks:** Validate data before passing to polyglot
+**Writing NAAb programs:**
+1. Read secrets from the environment, never from the source
+2. Name untrusted sources and protected sinks in `taint_tracking`
+3. Validate data before it goes into a polyglot block
 
 ### For Contributors
 
 **Code Security:**
 1. **Follow Guidelines:** See [CONTRIBUTING.md](CONTRIBUTING.md)
-2. **Security Review:** All PRs undergo security review
-3. **Testing:** Add tests for security-sensitive code
-4. **Sanitizers:** Run tests with sanitizers enabled
+2. **Testing:** Add a test that fails without your fix
+3. **Error text:** Run `bash tests/security/test_error_msg_leaks.sh` after changing any error message
 
 **Reporting:**
 1. **Security Issues:** Use private reporting (see above)
@@ -181,20 +127,16 @@ Stay informed about security updates:
 # Check current version
 naab-lang --version
 
-# Update via package manager (example)
-# Debian/Ubuntu
-sudo apt update && sudo apt upgrade naab-lang
-
-# Homebrew
-brew update && brew upgrade naab-lang
-
-# Or download the latest release's signed Linux x86_64 binary
-wget https://github.com/b-macker/NAAb/releases/latest/download/naab-lang
+# Download the latest release
+wget https://github.com/b-macker/NAAb/releases/latest/download/naab-linux-x86_64.tar.gz
+wget https://github.com/b-macker/NAAb/releases/latest/download/naab-linux-x86_64.tar.gz.sha256
+sha256sum -c naab-linux-x86_64.tar.gz.sha256
 ```
 
-**Verify Signature:**
+**Verify the signature.** The bare Linux x86_64 binary is signed as well:
+
 ```bash
-# Download signature and certificate
+wget https://github.com/b-macker/NAAb/releases/latest/download/naab-lang
 wget https://github.com/b-macker/NAAb/releases/latest/download/naab-lang.sig
 wget https://github.com/b-macker/NAAb/releases/latest/download/naab-lang.pem
 
@@ -241,38 +183,13 @@ Public advisories include:
 - Credit to researcher
 - CVE identifier (if applicable)
 
-## Bug Bounty Program
+## Bug Bounty
 
-### Status
-
-**Coming Soon:** We plan to launch a bug bounty program after 1.0 release.
-
-**Scope:** Will cover:
-- Memory safety issues
-- Input validation bypasses
-- Sandbox escapes
-- Cryptography misuse
-- Information disclosure
-- Supply chain vulnerabilities
-
-**Rewards:** To be determined (likely $100-$5000 depending on severity)
-
-**Platform:** Likely HackerOne or BugCrowd
-
-### Current Policy
-
-While no formal bug bounty exists yet, we deeply appreciate security research and will:
-
-1. **Credit** researchers in release notes
-2. **Thank** researchers publicly (if desired)
-3. **Fast-track** critical fixes
-4. **Consider** rewards on case-by-case basis
+There is no bounty program. We credit researchers in the release notes, thank them publicly if they wish, and put critical fixes first.
 
 ## Security Hall of Fame
 
 We recognize security researchers who have helped improve NAAb's security:
-
-<!-- Will be populated as researchers report issues -->
 
 **Thank you to all researchers who help keep NAAb secure!**
 
@@ -307,15 +224,6 @@ If you find a vulnerability in one of our dependencies:
 2. Also notify us so we can track and update
 3. We'll credit you if we release a NAAb security update
 
-## Compliance
-
-NAAb aims to comply with:
-
-- **OWASP Top 10:** All items addressed
-- **CWE Top 25:** Most dangerous weaknesses mitigated
-- **SLSA Level 2:** Supply chain security (Level 3 in progress)
-- **NIST Secure Software Development Framework (SSDF)**
-
 ## Questions
 
 For security-related questions:
@@ -326,9 +234,11 @@ For security-related questions:
 
 ## Resources
 
-- **Security Documentation:** [Chapter 13: Security](docs/book/chapter13.md)
+- **Security model:** [docs/SECURITY.md](docs/SECURITY.md)
+- **Security guide:** [docs/SECURITY_GUIDE.md](docs/SECURITY_GUIDE.md)
+- **Limits:** [docs/GOVERNANCE-LIMITS.md](docs/GOVERNANCE-LIMITS.md)
 - **Language Reference:** [The NAAb Book](docs/book/)
-- **Contributing:** [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)
+- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ---
 

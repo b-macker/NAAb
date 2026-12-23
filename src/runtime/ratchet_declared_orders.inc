@@ -81,7 +81,6 @@
 {"baselines.auto_record", DeclaredOrder::Fixed, nullptr, nullptr},
 {"baselines.hash_keys", DeclaredOrder::Fixed, nullptr, nullptr},
 {"baselines.path", DeclaredOrder::Fixed, nullptr, nullptr},
-{"governance_baseline.level", DeclaredOrder::Level, nullptr, nullptr},
 {"governance_baseline.path", DeclaredOrder::Fixed, nullptr, nullptr},
 {"scoring.enabled", DeclaredOrder::True, nullptr, nullptr},
 {"scoring.default_weight", DeclaredOrder::Higher, nullptr, nullptr},

@@ -10,6 +10,10 @@
 #          SW-02b the rule itself: a parent loosened beside <new> is refused
 #   SW-03  lint prints the unknown-key warning a run prints (X3); SW-03c none
 #          for a clean config
+#   SW-04  a misspelled setting in an `extends` parent, and in that parent's own
+#          parent, is named with its file, by a run and by lint (A340); SW-04c
+#          controls: the child's own names no parent, and a clean chain draws
+#          nothing
 #   SW-05  --verify-telemetry-chain: an empty file and a chainless one exit 2
 #          (X5); SW-05c control: a real chain exits 0
 #   SW-05a naab-verify-audit on an empty trail: NOT VERIFIABLE, exit 3
@@ -36,7 +40,9 @@
 #   overridden settings not named; an unwritten one named  07 | 07e
 #   import paths judged; every string exempted             08-1 08-2 08-3 | 08b
 #   the unkeyed chain, and the variable, not mentioned     10 | 10b
+#   parents not checked; only the nearest; not named (2026-12-23)  04-run 04-lint
 # Red first (observed, master 447b4676): 13 arms fail; every control passes.
+# SW-04, added later: red on 3e6b4dfa.
 #
 # Usage: test_says_what_it_did.sh [naab-lang [naab-gov [naab-verify-audit]]]
 set -uo pipefail
@@ -93,6 +99,31 @@ else fail SW-03 "lint kept a misspelled setting to itself (a run warned: $RUNW)"
 OUT=$(cd "$W/x3c" && "$GOV" lint p.naab 2>&1)
 if ! has "is not a setting" && ! has "Unknown key"; then pass SW-03c "a clean config draws no warning"
 else fail SW-03c "a clean config drew a warning" "$OUT"; fi
+
+# --- A340: the parents of an extends chain ---
+KEYPAR='"capabilities.filesytem" is not a setting the engine reads'
+KEYGP='Unknown key "telemetri"'
+chain() { # DIR CHILD-EXTRA BASE-EXTRA GRAND-EXTRA
+    mkdir -p "$1"; cp "$W/p.naab" "$1/"
+    printf '{%s,"extends":"./base.json"%s}\n' "$E" "$2" > "$1/govern.json"
+    printf '{%s,"extends":"./grand.json"%s}\n' "$E" "$3" > "$1/base.json"
+    printf '{%s%s}\n' "$E" "$4" > "$1/grand.json"; }
+chain "$W/x4" "" ',"capabilities":{"filesytem":{"mode":"none"}}' ',"telemetri":{"enabled":true}'
+for who in run lint; do
+    if [ $who = run ]; then OUT=$(cd "$W/x4" && "$NAAB" p.naab 2>&1); else OUT=$(cd "$W/x4" && "$GOV" lint p.naab 2>&1); fi
+    if [ "$(grep -F -- "$KEYPAR" <<<"$OUT" | grep -cF "(in the extends parent base.json)")" = 1 ] &&
+       [ "$(grep -F -- "$KEYGP" <<<"$OUT" | grep -cF "(in the extends parent grand.json)")" = 1 ]; then
+        pass "SW-04-$who" "a misspelled setting in a parent and in a grandparent is named, each with its file ($who)"
+    else fail "SW-04-$who" "a misspelled setting in an extends parent was kept quiet ($who)" "$OUT"; fi
+done
+chain "$W/x4c" ',"capabilities":{"filesytem":{"mode":"none"}}' "" ""
+OUT=$(cd "$W/x4c" && "$NAAB" p.naab 2>&1); own=1
+{ has "$KEYPAR" && ! has "(in the extends parent"; } || own=0
+chain "$W/x4d" "" "" ""
+OUT2=$OUT; OUT=$(cd "$W/x4d" && "$NAAB" p.naab 2>&1)
+if [ $own = 1 ] && has "R=ran" && ! has "is not a setting" && ! has "Unknown key"; then pass SW-04c "the child's own is not put on a parent, and a clean chain draws nothing"
+else fail SW-04c "a warning named the wrong file, or a clean chain drew one (own=$own)" "$OUT2
+$OUT"; fi
 
 # --- X5, X10 ---
 mkdir -p "$W/t"; cp "$W/p.naab" "$W/t/"; : > "$W/t/empty.jsonl"; printf '{"event":"x"}\n' > "$W/t/plain.jsonl"

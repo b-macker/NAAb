@@ -1,88 +1,61 @@
-# NAAb Architecture
+# Architecture
 
-## Overview
+How the engine is put together, for people who want to change it. [CLAUDE.md](../CLAUDE.md) is the detailed reference.
 
-NAAb is a polyglot governance-aware scripting language with dual execution engines (bytecode VM and tree-walking interpreter), NaN-boxed values, and a comprehensive static analysis pipeline.
-
-## Pipeline
+## From Text to a Result
 
 ```
-Source → Lexer → Parser → AST → [Type Checker] → Compiler → VM
-                                                 ↘ Interpreter (tree-walk)
-                        ↘ Governance Engine (static analysis)
+source → lexer → parser → syntax tree → compiler → bytecode → virtual machine
+                                 │                                │
+                                 └── checks before the run        └── checks while it runs
+                                              both from govern.json
 ```
 
-## Core Components
+| Part | Where | Notes |
+|---|---|---|
+| Lexer | `src/lexer/` | String interpolation is split in one place, `include/naab/string_interpolation.h` |
+| Parser | `src/parser/` | Recursive descent; reports several errors at once |
+| Syntax tree | `include/naab/ast.h` | Visitor pattern; every node knows its line |
+| Compiler | `src/vm/compiler.cpp` | One pass; applies the checks on function bodies |
+| Virtual machine | `src/vm/vm.cpp` | Stack-based; the default engine |
+| Tree-walker | `src/interpreter/` | The older engine, `--tree-walk`; not used under an enforced `govern.json` |
+| Values | `include/naab/naab_val.h` | 8 bytes each; numbers, booleans and `null` need no allocation |
 
-### Lexer (`src/lexer/lexer.cpp`)
-- Hand-written scanner with keyword map
-- Supports string interpolation (`${expr}`, `f"{expr}"`)
-- Polyglot inline code blocks (`<<python ... >>`)
-- Block IDs (`BLOCK-CPP-12345`)
+The two engines must agree. `tests/differential/` runs the same programs on both and compares their output, and [known differences](engine-divergences.md) are written down.
 
-### Parser (`src/parser/parser.cpp`)
-- Recursive descent with Pratt-style expression parsing
-- Panic-mode error recovery (reports multiple errors)
-- ~3400 lines covering all NAAb syntax
+## Governance
 
-### AST (`include/naab/ast.h`)
-- ~50 node types (expressions, statements, declarations)
-- Visitor pattern for traversal
-- Source location tracking for error messages
+| Part | Where |
+|---|---|
+| Loading `govern.json`, inheritance, reloads | `src/runtime/governance_config.cpp` |
+| Decisions, signatures, agents' scores | `src/runtime/governance_engine.cpp` |
+| Checks on code | `src/runtime/governance_checks.cpp` |
+| Reports and telemetry | `src/runtime/governance_reports.cpp` |
+| Sandbox | `src/runtime/sandbox.cpp` |
+| Operating-system confinement (Linux Landlock) | `src/runtime/os_confinement.cpp`, `src/runtime/python_confinement.cpp` |
+| Signing keys | `src/runtime/trust_store.cpp`, `src/runtime/crypto_utils.cpp` |
 
-### Bytecode VM (`src/vm/vm.cpp`, `include/naab/vm.h`)
-- Stack-based with ~60 opcodes
-- NaN-boxed values (8 bytes each, inline int/double/bool/null)
-- Computed goto dispatch (GCC/Clang), switch fallback (MSVC)
-- ~8x faster than tree-walker
-- Default execution engine
+A refusal goes through `GovernanceEngine::enforce()`, which records it and applies its level. A check that raises an error of its own instead can be caught by the program, so new checks call `enforce()`.
 
-### Compiler (`src/vm/compiler.cpp`)
-- Single-pass AST → bytecode
-- Local variable resolution at compile time
-- Closure upvalue capture
-- Constant folding for arithmetic
+## Polyglot Blocks
 
-### Tree-Walking Interpreter (`src/interpreter/interpreter.cpp`)
-- Visitor pattern over AST nodes
-- `result_` (NaabVal) holds last evaluated value
-- Environment chain for scoping
-- Used for: BLOCK-* imports, debugging, fallback
+`src/runtime/language_registry.cpp` holds one executor per language, and is the one place that decides whether a language may run.
 
-### NaN-Boxing (`include/naab/naab_val.h`)
-- 8-byte `NaabVal` type using IEEE 754 NaN payload
-- Inline: int (32-bit), double, bool, null
-- Pointer: string, list, dict, function, generator
-- Zero `fromLegacy()`/`toLegacy()` calls outside naab_val.cpp
+- **Inside NAAb's process:** Python (CPython, when NAAb was built with `pybind11`), JavaScript (QuickJS) and SQL (SQLite, in memory).
+- **As separate programs:** shell, Node, Ruby, PHP, TypeScript, Go, Rust, C++, C#, Nim, Zig and Julia, through `src/runtime/subprocess_helpers.cpp`, which sets their environment, limits and confinement.
 
-### Governance Engine (`src/runtime/governance.cpp`)
-- 50+ static checks (secrets, placeholders, SQL injection, XSS, etc.)
-- 3-tier enforcement: HARD (block), SOFT (override), ADVISORY (warn)
-- Taint tracking through variable assignments and function calls
-- SARIF/JUnit/JSON report output
-- `govern.json` configuration with quality gates and environment overlays
+`include/naab/polyglot_literal.h` is the one place that writes a NAAb value into another language's source.
 
-### Module System (`src/runtime/module_resolver.cpp`)
-- `use module_name` — Rust-style imports
-- `import { x } from "file"` — ES6-style imports
-- `use BLOCK-CPP-12345 as Name` — block registry imports
-- Thread-safe module cache with `std::shared_mutex`
+## Standard Library
 
-### Stdlib (`src/stdlib/*_impl.cpp`)
-- 17 modules: array, string, math, file, json, time, env, net, crypto, log, uuid, validate, process, regex, collections, http, io
-- 150+ functions
-- 204 error messages with "Did you mean?" suggestions
+25 modules in `src/stdlib/`, one file each except `io` and `collections`, which are in `stdlib.cpp`. A module that touches files, the network, the environment or processes also needs an entry in the tables that gate it. `CLAUDE.md` lists them.
 
-### Polyglot Runtime (`src/runtime/`)
-- 12 executor adapters: Python, JavaScript, Rust, C++, C#, Go, Nim, Shell, Ruby, PHP, R, Lua
-- Subprocess-based execution with timeout and resource limits
-- Variable binding via `<<python[x, y] ... >>` syntax
-- Output tainted by default for governance
+## Other Programs
 
-## Key Design Decisions
-
-1. **VM is default** — tree-walker available via `--tree-walk`
-2. **Governance is always loaded** — `govern.json` discovered from script directory upward
-3. **Polyglot output is always tainted** — prevents trust laundering through external code
-4. **NaN-boxing everywhere** — single 8-byte value type, no allocation for primitives
-5. **fail-closed security** — lockfile signatures, env var blocking, shell injection prevention
+| Program | What it is |
+|---|---|
+| `naab-gov` | Works on `govern.json` without running your code |
+| `naab-lsp` | Language server for editors |
+| `naab-verify-audit` | Checks an audit trail |
+| `naab-lang api`, `naab-lang mcp` | HTTP and MCP servers; each request runs in a process of its own |
+| `libnaab`, `naab_governance`, `bindings/` | NAAb and its checks inside C, Python, Go, Rust, Java and C# programs |

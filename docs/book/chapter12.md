@@ -1,272 +1,105 @@
-# Chapter 12: Error Handling
+# Chapter 12: Errors
 
-Robust error handling is critical for building reliable applications. NAAb provides a comprehensive exception handling system similar to languages like Java and JavaScript, featuring `try`, `catch`, and `finally` blocks, along with stack trace support.
-
-## 12.1 The `try`, `catch`, `finally` Mechanism
-
-To handle potential errors gracefully, wrap risky code in a `try` block. If an error occurs, execution jumps to the `catch` block. The `finally` block, if present, executes regardless of whether an error occurred.
+## 12.1 `try`, `catch` and `finally`
 
 ```naab
-main {
-    print("Starting operation...")
-
+fn read_age(text) {
+    let age = 0
     try {
-        // Simulate a risky operation
-        let x = 10
-        let y = 0
-        
-        // This will throw a "Division by zero" error
-        if y == 0 {
-            throw "Division by zero error"
-        }
-        
-        print("Result:", x / y)
-
-    } catch (error) {
-        print("Caught an error:", error)
-        // You can inspect the error or perform recovery here
-
+        age = int(text)
+    } catch (e) {
+        print("not a number:", text)
     } finally {
-        print("Cleanup: Operation complete.")
+        print("checked", text)
     }
-    
-    print("Program continues...")
+    return age
+}
+
+main {
+    print(read_age("41"))
+    print(read_age("abc"))
 }
 ```
 
-**Output:**
+This prints:
+
 ```
-Starting operation...
-Caught an error: Division by zero error
-Cleanup: Operation complete.
-Program continues...
+checked 41
+41
+not a number: abc
+checked abc
+0
 ```
 
-## 12.2 Throwing Errors
+`finally` runs after the `try` or `catch` block has reached its end. Do not `return`, `break` or `continue` out of either block when the `finally` matters: on the default engine that skips it. So does an error raised inside `catch`.
 
-You can generate your own errors using the `throw` keyword. You can throw strings, or potentially other types depending on your error handling strategy.
+## 12.2 Raising Your Own
+
+`throw` takes any value. `catch` receives the same value:
 
 ```naab
-fn validate_age(age: int) {
-    if age < 0 {
-        throw "Invalid age: cannot be negative"
+fn withdraw(balance, amount) {
+    if amount > balance {
+        throw {"code": "too_much", "short_by": amount - balance}
     }
-    print("Age is valid:", age)
+    return balance - amount
 }
 
 main {
     try {
-        validate_age(-5)
+        withdraw(10, 25)
     } catch (e) {
-        print("Validation failed:", e)
+        print(e["code"], e["short_by"])     // Output: too_much 15
     }
 }
 ```
 
-## 12.3 Error Propagation
+An error nobody catches travels up through the callers and ends the program with exit code 1. The message names the file and line of each call on the way.
 
-If an exception is thrown inside a function and not caught, it propagates up the call stack to the caller. This continues until a matching `catch` block is found or the program terminates (printing the error and stack trace).
+## 12.3 What Cannot Be Caught
 
-```naab
-fn risky_function() {
-    throw "Something went wrong!"
-}
+A governance refusal at the **hard** level, or at **soft** without an override, ends the program with exit code 3. `catch` does not see it, because a program must not be able to work around its own rules. A refusal at the **detect** level can be caught.
 
-fn safe_wrapper() {
-    print("Calling risky function...")
-    risky_function()
-    print("This line will not be reached.")
-}
+| Exit code | Meaning |
+|---|---|
+| 0 | The program finished |
+| 1 | An error nobody caught, or a file that does not parse |
+| 2 | A quality gate in `govern.json` failed |
+| 3 | Governance refused something |
+| 4 | `govern.json` could not be loaded, or asks for something this machine cannot do |
 
-main {
-    try {
-        safe_wrapper()
-    } catch (e) {
-        print("Caught in main:", e)
-    }
-}
-```
+## 12.4 Reading an Error
 
-**Output:**
-```
-Calling risky function...
-Caught in main: Something went wrong!
-```
-
-## 12.4 Debugging Strategies
-
-When errors occur, NAAb provides stack traces to help you pinpoint the location. Additionally, NAAb includes an interactive debugger for step-through debugging and comprehensive error hints to help you understand and fix issues quickly.
-
-### 12.4.1 Enhanced Error Messages
-
-NAAb provides context-aware error messages with fix suggestions:
+An error names the file and line, and says what would have worked. A misspelled function gets a suggestion:
 
 ```
-Error: Expected '}' or ',' but got ':' at line 3, column 9
+Error: Unknown math function: sqr
 
-Hint: Dictionary keys must be quoted strings in NAAb.
-
-Did you mean:
-    let person = {
-        "name": "Alice",  // ✅ Quoted keys
-        "age": 30
-    }
-
-Instead of:
-    let person = {
-        name: "Alice",  // ❌ Unquoted keys
-        age: 30
-    }
-
-Note: Use structs for fixed schemas, dictionaries for dynamic data.
+  Did you mean: sqrt, sin, PI?
 ```
 
-Error messages include:
-*   **Source context**: Shows the problematic line with highlighting
-*   **Helpful hints**: Explains what went wrong and why
-*   **Fix examples**: Shows correct code alongside the error
-*   **Similar symbols**: Suggests similar variable/function names if you have a typo
+An error inside a polyglot block shows that language's own message.
 
-### 12.4.2 Interactive Debugger
-
-For complex debugging scenarios, use the interactive debugger:
+## 12.5 The Debugger
 
 ```bash
-naab-lang run --debug myprogram.naab
+naab-lang run --debug program.naab
 ```
 
-**Setting Breakpoints:**
+It stops at the first statement and waits for a command:
 
-Add breakpoints directly in your code:
+| Command | What it does |
+|---|---|
+| `s` | go to the next statement, into functions |
+| `n` | go to the next statement, over function calls |
+| `o` | run until the current function returns |
+| `c` | run until the next breakpoint |
+| `b FILE:LINE` | set a breakpoint; give the file's full path, as the debugger prints it |
+| `v` | show the current function's parameters |
+| `p NAME` | show one of them |
+| `bt` | show the calls that led here |
+| `q` | stop the program |
 
-```naab
-fn calculate_total(prices: list<int>) -> int {
-    let total = 0
-    for price in prices {
-        // breakpoint
-        total = total + price    // Debugger pauses here
-    }
-    return total
-}
-```
+A variable declared inside the function is not shown on the default engine. Print it instead.
 
-**Debugger Commands:**
-
-When execution pauses, you can:
-*   `c` or `continue` - Continue execution until next breakpoint
-*   `s` or `step` - Step to next line (enters functions)
-*   `n` or `next` - Step over function calls
-*   `v` or `vars` - Show all local variables
-*   `p <expr>` or `print <expr>` - Evaluate and print expression
-*   `w <expr>` or `watch <expr>` - Add watch expression
-*   `b <file>:<line>` - Set breakpoint at specific line
-*   `h` or `help` - Show all commands
-*   `q` or `quit` - Exit debugger
-
-**Example Debug Session:**
-
-```bash
-$ naab-lang run --debug fibonacci.naab
-
-Breakpoint hit at fibonacci.naab:14
-
-(debug) vars
-
---- Local Variables ---
-a = 0
-b = 1
-i = 2
-
-(debug) p a + b
-1
-
-(debug) watch temp
-Added watch: temp
-
-(debug) continue
-[Step 15] temp=1
-[Step 16] temp=2
-[Step 17] temp=3
-```
-
-### 12.4.3 Watch Expressions
-
-Monitor how variables change during execution:
-
-```bash
-naab-lang run --debug --watch="total,count" myprogram.naab
-```
-
-The debugger will automatically print these values at each step:
-
-```
-[Step 10] total=42, count=5
-[Step 11] total=47, count=6
-```
-
-### 12.4.4 Traditional Debugging Techniques
-
-Even without the debugger, several techniques remain useful:
-
-1.  **Read the Stack Trace**: Look for the filename and line number in the error message. NAAb's enhanced stack traces show:
-    *   Function name and location
-    *   Call hierarchy
-    *   Local variable values at each frame
-
-2.  **Use `print` Debugging**: Insert `print` statements to trace variable values and execution flow:
-    ```naab
-    fn processData(data: list<int>) {
-        print("DEBUG: data =", data)
-        print("DEBUG: length =", data.length)
-        // ... rest of function
-    }
-    ```
-
-3.  **Isolate Blocks**: If an error occurs in a polyglot block, try running that code snippet in its native environment (e.g., Python shell) to verify its logic.
-
-4.  **Use Try-Catch for Exploration**: Wrap suspicious code in try-catch to see exactly what error is thrown:
-    ```naab
-    try {
-        risky_operation()
-    } catch (e) {
-        print("Error details:", e)
-        // Examine error to understand what went wrong
-    }
-    ```
-
-### 12.4.5 Common Error Patterns
-
-NAAb's enhanced error system detects common mistakes:
-
-**Undefined Variable with Suggestions:**
-```
-RuntimeError: Undefined variable 'confg' at line 12, column 5
-
-Hint: Variable 'confg' is not defined. Did you mean one of these?
-    - config (defined at line 5)
-    - cfg (imported from 'settings')
-```
-
-**Type Mismatch:**
-```
-RuntimeError: Type mismatch at line 15
-
-Expected: int
-Actual: string
-
-Hint: Cannot add string to int. Consider:
-    - Convert string to int: parseInt(value)
-    - Convert int to string: toString(count)
-```
-
-**Null Access:**
-```
-RuntimeError: Cannot access property of null at line 20
-
-Hint: Always check for null before accessing properties:
-    if result != null {
-        use(result.value)  // ✅ Safe
-    }
-```
-
-For a complete guide to debugging NAAb programs, see [Chapter 16: Tooling](chapter16.md).
+**Next Chapter:** [Chapter 13](chapter13.md) covers what keeps a program within its limits.

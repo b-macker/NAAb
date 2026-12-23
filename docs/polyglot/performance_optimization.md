@@ -1,5 +1,7 @@
 # Pattern Detection Performance Optimization
 
+> **Historical note.** This page records the work as it stood when it was written, in early 2026. It is kept for the record and is not maintained. Commands, scores and speed figures in it may be wrong today. For what NAAb does now, see [The Language-Choice Check](optimization_guide.md).
+
 ## Overview
 
 The polyglot optimization system includes comprehensive performance optimizations to ensure pattern detection adds minimal overhead (<10ms per polyglot block). This document describes the 8 optimization techniques implemented in Phase 13.

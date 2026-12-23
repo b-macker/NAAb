@@ -1,95 +1,57 @@
-# Chapter 18: Networking and Data Formats
+# Chapter 18: HTTP, JSON and CSV
 
-Modern applications rarely exist in isolation. They need to communicate with web services, parse data formats, and exchange information. NAAb provides a set of modules to handle networking and data serialization efficiently.
+## 18.1 HTTP
 
-## 18.1 The `http` Module
-
-The `http` module provides a client for making HTTP requests. It supports standard methods like GET, POST, PUT, and DELETE.
-
+<!-- example: needs a network connection -->
 ```naab
-use http
-
 main {
-    // Basic GET request
-    let response = http.get("https://api.example.com/data")
-    
-    if response["ok"] {
-        print("Status:", response["status"])
-        print("Body:", response["body"])
-    } else {
-        print("Request failed:", response["status"])
-    }
+    let response = http.get("https://pypi.org/pypi/six/json")
+    if !response["ok"] { throw "status " + response["status"] }
 
-    // POST request with JSON data
-    let payload = {"name": "NAAb User", "role": "admin"}
-    let post_resp = http.post(
-        "https://api.example.com/users", 
-        payload, 
-        {"Content-Type": "application/json"}
-    )
-    
-    print("Post result:", post_resp["status"])
+    let package = json.parse(response["body"])
+    print(package["info"]["name"])
+
+    let order = json.stringify({"item": "tea", "count": 2})
+    let created = http.post("https://api.example.com/orders", order)
+    print(created["status"])
 }
 ```
 
-### 18.1.1 Response Structure
+`get`, `post`, `put`, `patch`, `delete` and `head` return a dictionary with `status`, `ok` (true for a status from 200 to 299), `body` (text) and `headers`. The body of a request is text, so turn a dictionary into JSON with `json.stringify()`. The last arguments, a dictionary of headers and a time limit in milliseconds, are optional.
 
-The `http` functions return a dictionary with the following structure:
-*   `status`: Integer HTTP status code (e.g., 200, 404).
-*   `body`: String containing the response body.
-*   `headers`: Dictionary of response headers.
-*   `ok`: Boolean, true if status is 2xx.
+A run without a `govern.json` needs `--allow-network`. With one, `capabilities.network` decides, and can list the hosts and ports a program may reach. Private and loopback addresses are always refused.
 
-## 18.2 The `json` Module
-
-JSON (JavaScript Object Notation) is the lingua franca of the web. The `json` module allows you to parse JSON strings into NAAb data structures (dicts and arrays) and serialize NAAb data back into JSON strings.
+## 18.2 JSON
 
 ```naab
-use json
-
 main {
-    // Parsing JSON
-    let json_str = "{\"name\": \"Alice\", \"scores\": [10, 20, 30]}"
-    let data = json.parse(json_str)
-    
-    print("Name:", data["name"])
-    print("First score:", data["scores"][0])
+    let data = json.parse("{\"name\": \"Ada\", \"scores\": [10, 20]}")
+    print(data["name"], data["scores"][1])          // Output: Ada 20
 
-    // Serializing to JSON
-    let my_data = {
-        "id": 123,
-        "active": true,
-        "tags": ["user", "new"]
-    }
-    let output_str = json.stringify(my_data)
-    print("Serialized:", output_str)
-    
-    // Pretty printing
-    let pretty_str = json.pretty(my_data)
-    print(pretty_str)
+    print(json.stringify({"id": 7, "tags": ["new"]}))  // Output: {"id":7,"tags":["new"]}
+    print(json.pretty({"id": 7}))
 }
 ```
 
-## 18.3 The `csv` Module
+`json.pretty()` writes one entry per line.
 
-For processing tabular data, the `csv` module provides functions to read and write CSV files.
+## 18.3 CSV
 
 ```naab
 use csv
 
 main {
-    // Parse a CSV string
-    let csv_content = "name,age,role\nAlice,30,Engineer\nBob,25,Designer"
-    let rows = csv.parse(csv_content)
+    let text = "name,age\nAda,36\nGrace,45"
 
-    // Result is a list of arrays (first row is headers)
-    print("Headers:", rows[0])
-    // Output: [name, age, role]
-    print("First data row:", rows[1])
-    // Output: [Alice, 30, Engineer]
-    
-    // Write data to CSV string
-    let new_csv = csv.stringify(rows)
-    print(new_csv)
+    let rows = csv.parse(text)
+    print(rows[0])                                  // Output: [name, age]
+    print(rows[1])                                  // Output: [Ada, 36]
+
+    let people = csv.parse_dict(text)
+    print(people[1]["name"])                        // Output: Grace
 }
 ```
+
+Every value is text. Use `int(value)` or `float(value)` for numbers. `csv.read(path)`, `csv.read_dict(path)` and `csv.write(path, rows)` work on files.
+
+**Next Chapter:** [Chapter 19](chapter19.md) covers hashing and random values.

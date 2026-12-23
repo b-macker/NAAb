@@ -12,7 +12,7 @@ fn add(a: int, b: int) -> int {
     return a + b
 }
 
-// Define a function that greets a name (return type inferred as string)
+// No return type: this function returns nothing
 fn greet(name: string) {
     print("Hello, " + name + "!")
 }
@@ -28,7 +28,8 @@ main {
 ### Parameters and Return Types
 
 *   **Parameters**: Each parameter consists of a name and an optional type annotation (e.g., `param_name: Type`). If the type is omitted, it defaults to `any` (dynamic typing).
-*   **Return Type**: The return type is specified after an arrow (`->`) following the parameter list (e.g., `-> int`). If the return type is omitted, it defaults to `void` (no explicit return value) or is inferred from the function body. A function that does not explicitly `return` a value implicitly returns `null`.
+*   **Return Type**: The type after the arrow (`-> int`). When it is given, the returned value is checked against it. Without it, a function may return anything; one that returns nothing gives `null`.
+*   **Default values**: `fn greet(name = "friend")` makes an argument optional.
 
 ## 4.2 Higher-Order Functions and Closures
 
@@ -56,12 +57,12 @@ fn make_adder(x: int) -> function {
 main {
     // Pass 'multiply_by_two' as an argument
     let result1 = apply_operation(5, multiply_by_two)
-    print("apply_operation(5, multiply_by_two) =", result1) // Output: 10
+    print(result1) // Output: 10
 
     // Using the closure
     let add_five = make_adder(5)
     let result2 = add_five(10)
-    print("add_five(10) =", result2) // Output: 15
+    print(result2) // Output: 15
 }
 ```
 **Function Types:** You can use the `function` keyword to denote a function type.
@@ -108,104 +109,19 @@ main {
     print("100 |> subtract(50) =", subtracted_result) // Expected: 50
 }
 ```
-**Pipeline Support:** The pipeline operator is fully supported in NAAb, allowing for clean chaining of operations across multiple lines.
+A long chain can be split across lines, with each `|>` at the start of its line.
 
-## 4.4 The Module System
+## 4.4 Modules
 
-As your NAAb projects grow, organizing code into reusable files and modules becomes essential. NAAb provides a simple, Rust-inspired module system using `use` and `export` keywords.
-
-### 4.4.1 Import Syntax and Module Resolution
-
-The `use` keyword is used to import modules, making their exported members available. Module names are derived from filenames (without extension) or can be standard library module names.
+A module is a file. It marks what other files may use with `export`:
 
 ```naab
-// Import a custom module (from math_utils.naab)
-use math_utils
-
-// Import a custom module from a subdirectory (e.g., 'utils/helpers.naab')
-// Note: Module resolution typically searches in the current working directory and stdlib paths.
-// The example 'utils/helpers' assumes 'utils' is in a search path.
-use utils/helpers as helpers
-
-// Import standard library modules (REQUIRED)
-use io
-use string as str // With alias
-
-main {
-    // Example using custom module
-    let sum = math_utils.add(5, 3)
-
-    // Example using aliased custom module
-    // let result = helpers.calculate() // (Assuming helpers exports calculate())
-
-    // Example using standard library modules
-    io.write("Hello from io!\n")
-    let upper = str.upper("hello")
-}
-```
-
-**Important Notes on Module Resolution:**
-- Modules (both custom and standard library) are searched for in the process's current working directory and standard library paths.
-- NAAb supports relative imports using dot notation (e.g., `use utils.helper`), which translates to `utils/helper.naab`.
-- Modules are resolved relative to the *source file's directory*.
-
-### 4.4.2 Standard Library Modules: `use` is REQUIRED
-
-Standard library modules are built-in C++ modules that provide core functionality (e.g., I/O, string manipulation, math). **Unlike some languages, they are NOT automatically available and MUST be explicitly imported using `use` statements.**
-
-```naab
-use io      // ✅ REQUIRED for console I/O
-use string  // ✅ REQUIRED for string functions
-use time    // ✅ REQUIRED for time functions
-
-main {
-    io.write("Hello from stdlib io!\n")
-    let upper = string.upper("hi")
-    let now = time.now()
-}
-```
-**Common Mistake:** Forgetting to import stdlib modules.
-
-❌ **Wrong:**
-```naab
-main {
-    io.write("Hello\n")  // ERROR: Undefined variable: io (without 'use io')
-}
-```
-
-✅ **Correct:**
-```naab
-use io
-
-main {
-    io.write("Hello\n")  // Works!
-}
-```
-
-Standard library modules include:
-- `io` - Input/output operations
-- `string` - String manipulation
-- `array` - Array operations
-- `json` - JSON parsing and serialization
-- `time` - Time operations
-- `math` - Mathematical functions
-- `fs` - File system operations
-- `env` - Environment variables
-- `http` - HTTP requests
-- `regex` - Regular expressions
-- `crypto` - Cryptography
-
-### 4.4.3 Exporting from a Module
-
-To make functions, variables, structs, or enums available to other files, you use the `export` keyword.
-
-```naab
-// In math_utils.naab
+// math_utils.naab
 export fn add(a: int, b: int) -> int {
     return a + b
 }
 
-export let PI: float = 3.14159 
+export let PI: float = 3.14159
 
 export struct Vector2 {
     x: int,
@@ -216,436 +132,151 @@ export enum Operation {
     Add,
     Subtract
 }
+
+fn helper() {
+    // not exported: only this file can call it
+}
 ```
-**Important:** Global `let` statements in the main program are not allowed (this is `ISS-021` - By Design). Top-level of a module file can contain `use`, `import`, `export`, `struct`, `enum`, `function`.
 
-### 4.4.4 Module Aliases: `use module as alias`
+A file that exports nothing keeps everything public. The top level of a file holds `use`, `import`, `export`, `struct`, `enum`, `interface` and `fn`, and one `main {}` in the file you run. Other statements go inside a function or `main`.
 
-Both custom modules and standard library modules support aliasing with the `as` keyword. This is useful for:
-- **Shortening long module names**
-- **Avoiding name conflicts**
-- **Improving code readability**
+### 4.4.1 Using a Module
 
+`use` takes the module's name, without `.naab`, and looks beside the file that contains the `use` line. Dots lead into subdirectories. The module goes by its last name, or by the one you give it with `as`:
+
+<!-- example: needs lib/text/format.naab -->
 ```naab
-use io
-use string as str        // Alias for convenience
-use json as j           // Short alias
-use my_long_module_name as mod
+use math_utils                      // math_utils.naab
+use lib.text.format as fmt          // lib/text/format.naab
 
 main {
-    io.write("Starting...\n")
+    print(math_utils.add(5, 3), math_utils.PI)
 
-    let text = "Hello World"
-    let upper = str.upper(text)     // Using alias
-    io.write("Upper: ", upper, "\n")
+    let v = new math_utils.Vector2 { x: 1, y: 2 }
+    print(v.x, math_utils.Operation.Add)
 
-    let data = {"key": "value"}
-    let json_str = j.stringify(data)  // Using short alias
-    io.write("JSON: ", json_str, "\n")
-
-    // Using custom module alias
-    // let result = mod.calculate() // Example assuming mod exports calculate()
+    print(fmt.title("hello"))
 }
 ```
 
-**Important Notes:**
-- Both `use module_name` and `use module_name as alias` work for stdlib and custom modules
-- Once aliased, use the alias consistently (e.g., `str.upper()` not `string.upper()`)
-- There is no `import {item1, item2}` syntax in NAAb - use aliases for namespacing
-
-### 4.4.6 Polyglot Blocks in Modules: Full Support
-
-**YES, polyglot blocks work in modules!** A common misconception is that polyglot blocks can only be used in `main {}`. This is **completely false**.
-
-Polyglot blocks can be used anywhere:
-- ✅ In `main {}`
-- ✅ In local functions
-- ✅ In exported functions
-- ✅ In external module files
-
-This enables powerful modular polyglot programming patterns.
-
-**Example: Module with Polyglot Functions**
-
-Create a file `stats.naab`:
+`import` takes the file's path instead, and can bring in single names:
 
 ```naab
-// stats.naab - Statistical analysis module with polyglot code
-export fn calculate_mean(numbers: list<float>) -> float {
-    // Python polyglot block inside exported function - FULLY SUPPORTED!
-    let mean = <<python[numbers]
-import numpy as np
-float(np.array(numbers).mean())
-    >>
-    return mean
-}
+import {add, PI as pi} from "./math_utils.naab"
+import * as m from "./math_utils.naab"
 
-export fn calculate_stats(data: list<float>) -> dict<string, float> {
-    // Multi-line polyglot block with complex logic
-    let stats = <<python[data]
-import numpy as np
-arr = np.array(data)
-{
-    "mean": float(arr.mean()),
-    "median": float(np.median(arr)),
-    "std": float(arr.std()),
-    "min": float(arr.min()),
-    "max": float(arr.max())
-}
-    >>
-    return stats
-}
-
-export fn process_with_js(text: string) -> string {
-    // JavaScript polyglot block in exported function
-    let processed = <<javascript[text]
-text.toUpperCase().split('').reverse().join('')
-    >>
-    return processed
+main {
+    print(add(5, 3), pi)
+    print(m.add(1, 1))
 }
 ```
 
-Now use it in `main.naab`:
+The path includes the extension. Two modules cannot import each other.
+
+### 4.4.2 Standard Library Modules
+
+NAAb has 25 modules built in. Eleven common ones are always there: `array`, `crypto`, `dict`, `env`, `file`, `http`, `io`, `json`, `math`, `string` and `time`. The others need a `use` line. An alias works for all of them:
+
+```naab
+use regex
+use string as str
+
+main {
+    io.write("no `use` needed for io\n")
+    print(regex.find_all("one two", "[a-z]+"))
+    print(str.upper("hello"))
+}
+```
+
+Leaving out a line that is needed is the most common mistake here:
+
+<!-- example: error -->
+```naab
+main {
+    print(regex.find_all("one two", "[a-z]+"))  // ERROR: Undefined variable 'regex'
+}
+```
+
+| Module | What it is for |
+|--------|---------|
+| `io`, `file`, `path`, `csv`, `json` | Console, files, paths and data formats |
+| `string`, `regex`, `validate` | Text |
+| `array`, `dict`, `collections` | Lists, dictionaries, sets |
+| `math`, `time`, `uuid`, `crypto` | Numbers, dates, identifiers, hashes |
+| `env`, `process`, `http`, `log` | The system around the program |
+| `agent`, `orchestra`, `codegen` | Language models and the code they write |
+| `governance`, `debug`, `bolo` | Looking at the run itself |
+
+Chapters [8](chapter08.md) and [9](chapter09.md) cover the most used ones, and the [API reference](../API_REFERENCE.md) lists every function.
+
+### 4.4.3 Polyglot Blocks in Modules
+
+A polyglot block works in any function, exported or not:
+
+```naab
+// stats.naab
+export fn summary(numbers: list) -> dict {
+    return <<python[numbers]
+import statistics
+{
+    "mean": statistics.mean(numbers),
+    "median": statistics.median(numbers),
+    "max": max(numbers)
+}
+    >>
+}
+
+export fn shout_backwards(text: string) -> string {
+    return <<javascript[text]
+text.toUpperCase().split('').reverse().join('')
+    >>
+}
+```
 
 ```naab
 // main.naab
-use io
-use json
 use stats
 
 main {
-    let numbers = [10.5, 20.3, 15.7, 18.9, 22.1]
-
-    // Call exported function with polyglot block
-    let mean = stats.calculate_mean(numbers)
-    io.write("Mean: ", mean, "\n")
-
-    // Call exported function with complex polyglot logic
-    let analysis = stats.calculate_stats(numbers)
-    io.write("Stats: ", json.stringify(analysis), "\n")
-
-    // Call exported JS polyglot function
-    let reversed = stats.process_with_js("Hello")
-    io.write("Reversed: ", reversed, "\n")
+    print(stats.summary([10.5, 20.3, 15.7]))
+    print(stats.shout_backwards("Hello"))       // Output: OLLEH
 }
 ```
 
-**Run it:**
-```bash
-./build/naab-lang run main.naab
-```
+## 4.5 A Complete Example
 
-**Output:**
-```
-Mean: 17.5
-Stats: {"mean":17.5,"median":18.9,"std":4.12,"min":10.5,"max":22.1}
-Reversed: OLLEH
-```
-
-**Key Points:**
-- Polyglot blocks work perfectly in exported functions
-- Variable binding `[numbers]` works in module functions
-- You can mix NAAb logic and polyglot code seamlessly
-- Modules can encapsulate polyglot complexity
-
-**Verification:** See `docs/book/verification/ch05_polyglot/polyglot_module.naab` and `import_polyglot_module.naab` for working examples.
-
-### 4.4.7 Module Import Patterns: Best Practices
-
-#### Pattern 1: Direct Import (No Alias)
-```naab
-use math_utils
-
-main {
-    let result = math_utils.add(5, 3)
-}
-```
-**Use when:** Module name is short and clear
-
-#### Pattern 2: Import with Alias
-```naab
-use string as str
-use json as j
-
-main {
-    let upper = str.upper("hello")
-    let data = j.parse("{\"key\": \"value\"}")
-}
-```
-**Use when:** You want shorter names or need to avoid conflicts
-
-#### Pattern 3: Multiple Module Imports
-```naab
-use io
-use json
-use string as str
-use time
-use my_custom_module as mod
-
-main {
-    // All modules available
-}
-```
-**Use when:** You need multiple modules (most programs)
-
-#### Pattern 4: Nested Module Structure
-```naab
-// Directory structure:
-// utils/
-//   ├── string_helpers.naab
-//   └── math_helpers.naab
-
-use utils/string_helpers as str_utils
-use utils/math_helpers as math_utils
-
-main {
-    let result = str_utils.capitalize("hello")
-}
-```
-**Use when:** Organizing large projects with subdirectories
-
-> **⚠️ Known Issue (ISS-035):** Module imports are currently resolved relative to the **process working directory**, not the location of the source file. Relative import syntax like `use ./module` is not supported. This can make nested project structures difficult to manage.
-
-### 4.4.8 Common Module System Mistakes
-
-#### Mistake 1: Forgetting to Import Stdlib
-❌ **Wrong:**
-```naab
-main {
-    io.write("Hello\n")  // ERROR: Undefined variable: io
-}
-```
-
-✅ **Correct:**
-```naab
-use io
-
-main {
-    io.write("Hello\n")
-}
-```
-
-#### Mistake 2: Using Full Name After Aliasing
-❌ **Wrong:**
-```naab
-use string as str
-
-main {
-    let upper = string.upper("hello")  // ERROR: string not defined
-}
-```
-
-✅ **Correct:**
-```naab
-use string as str
-
-main {
-    let upper = str.upper("hello")  // Use the alias!
-}
-```
-
-#### Mistake 3: Assuming `import {items}` Syntax Exists
-❌ **Wrong (this syntax doesn't exist):**
-```naab
-import {add, subtract} from "math_utils"  // ERROR: Not valid NAAb syntax
-```
-
-✅ **Correct:**
-```naab
-use math_utils
-
-main {
-    let sum = math_utils.add(5, 3)
-    let diff = math_utils.subtract(10, 5)
-}
-```
-
-#### Mistake 4: Thinking Polyglot Blocks Don't Work in Modules
-❌ **Wrong assumption:**
-> "Polyglot blocks only work in main {}, not in exported functions"
-
-✅ **Reality:**
-Polyglot blocks work everywhere! You can use them in:
-- Local functions
-- Exported functions
-- Functions in external modules
-- Nested function calls
-
-See Section 4.4.6 for complete examples.
-
----
-
-## 4.5 Putting It All Together: A Complete Module Example
-
-Let's build a complete example that demonstrates all the concepts from this chapter.
-
-**File: `text_processor.naab`**
 ```naab
 // text_processor.naab
-use string as str
-
-// Exported function with polyglot block
-export fn analyze_text(text: string) -> dict<string, any> {
-    let analysis = <<python[text]
+export fn analyze(text: string) -> dict {
+    return <<python[text]
 {
     "length": len(text),
     "words": len(text.split()),
-    "unique_chars": len(set(text)),
-    "uppercase": text.upper(),
-    "lowercase": text.lower()
+    "unique_chars": len(set(text))
 }
     >>
-    return analysis
 }
 
-// Regular exported function (no polyglot)
-export fn clean_text(text: string) -> string {
-    let trimmed = str.trim(text)
-    let lower = str.lower(trimmed)
-    return lower
+export fn clean(text: string) -> string {
+    return text.trim().lower()
 }
 ```
 
-**File: `main.naab`**
+**`main.naab`**
 ```naab
-// main.naab
-use io
-use json
 use text_processor as tp
-
-fn display_analysis(analysis: dict<string, any>) {
-    io.write("Length: ", analysis["length"], "\n")
-    io.write("Words: ", analysis["words"], "\n")
-    io.write("Unique chars: ", analysis["unique_chars"], "\n")
-}
 
 main {
     let text = "  Hello World from NAAb!  "
+    print("Cleaned:", tp.clean(text))
 
-    // Use module function with polyglot
-    let analysis = tp.analyze_text(text)
-    display_analysis(analysis)
-
-    // Use regular module function
-    let cleaned = tp.clean_text(text)
-    io.write("Cleaned: '", cleaned, "'\n")
-
-    // Pipeline with module functions
     let result = text
-        |> tp.clean_text
-        |> tp.analyze_text
-
-    io.write("Pipeline result: ", json.stringify(result), "\n")
+        |> tp.clean
+        |> tp.analyze
+    print(result["words"], "words,", result["length"], "characters")
 }
 ```
 
-This example demonstrates:
-- ✅ Module exports
-- ✅ Module imports with aliases
-- ✅ Polyglot blocks in exported functions
-- ✅ Standard library usage
-- ✅ Pipeline operator with modules
-- ✅ Higher-order functions
+It prints `Cleaned: hello world from naab!` and `4 words, 22 characters`.
 
-## 4.6 Relative Imports (Multi-File Projects)
-
-NAAb supports organizing code across multiple files using dot-notation imports. The module system converts dots to directory separators and appends `.naab`.
-
-### 4.6.1 Syntax
-
-```naab
-// Import from subdirectory: resolves to utils/helper.naab
-use utils.helper
-
-// Import from nested subdirectory: resolves to lib/math/calculator.naab
-use lib.math.calculator
-
-// Import with alias
-use lib.math.calculator as calc
-```
-
-Slash notation (`use utils/helper`) is **not supported** — always use dots.
-
-### 4.6.2 Exporting Functions
-
-Only functions marked with `export` are visible to importers:
-
-```naab
-// utils/helper.naab
-export fn greet(name) {
-    return "Hello, " + name
-}
-
-fn internal_helper() {
-    // This function is NOT accessible from other modules
-}
-```
-
-### 4.6.3 Example: Multi-File Project
-
-**File structure:**
-```
-myproject/
-├── main.naab
-└── utils/
-    └── helper.naab
-```
-
-**utils/helper.naab:**
-```naab
-export fn greet(name) {
-    return "Hello, " + name
-}
-```
-
-**main.naab:**
-```naab
-use utils.helper
-
-main {
-    print(helper.greet("World"))
-    // Output: Hello, World
-}
-```
-
-### 4.6.4 Module Resolution
-
-Modules are resolved relative to the current file's directory:
-
-| Import Statement | File Searched |
-|-----------------|---------------|
-| `use utils.helper` | `utils/helper.naab` |
-| `use lib.math.calc` | `lib/math/calc.naab` |
-| `use io` | Built-in stdlib module (no file search) |
-
-Standard library modules (`io`, `string`, `array`, `math`, `json`, `file`, `env`, `time`, `csv`, `regex`, `crypto`, `http`) are always resolved as built-ins, regardless of directory structure.
-
-### 4.6.5 Best Practices
-
-*   Use aliases for deeply nested imports: `use app.services.database.connection as db`
-*   Export only what's needed — unexported functions stay private
-*   Don't include the `.naab` extension in import paths
-*   Avoid circular dependencies (module A imports B which imports A)
-
-## 4.7 Standard Library Overview
-
-NAAb ships with 12 built-in modules, all accessible via `use`:
-
-| Module | Purpose | Key Functions |
-|--------|---------|--------------|
-| `io` | Input/output | `write()`, `read()`, `output()` |
-| `string` | String manipulation | `length()`, `split()`, `upper()`, `lower()`, `trim()`, `replace()` |
-| `array` | Array operations | `length()`, `push()`, `pop()`, `sort()`, `reverse()`, `slice()` |
-| `math` | Mathematics | `sqrt()`, `pow()`, `abs()`, `floor()`, `ceil()`, `random()` |
-| `json` | JSON parsing | `parse()`, `stringify()` |
-| `file` | File operations | `read()`, `write()`, `exists()`, `delete()` |
-| `env` | Environment variables | `get()`, `set()` |
-| `time` | Date/time | `now()`, `sleep()`, `format()` |
-| `csv` | CSV processing | `parse()`, `stringify()` |
-| `regex` | Regular expressions | `match()`, `replace()`, `split()` |
-| `crypto` | Cryptography | `hash()`, `hmac()` |
-| `http` | HTTP client | `get()`, `post()` |
-
-Each module is covered in detail in Chapter 8 (Text and Math) and Chapter 9 (I/O and Networking).
-
-**Next Chapter:** In [Chapter 5](chapter05.md), we'll dive deep into the polyglot block system, exploring how to execute code from Python, JavaScript, C++, Bash, and other languages directly within your NAAb programs.
+**Next Chapter:** In [Chapter 5](chapter05.md), we'll look at polyglot blocks: running Python, JavaScript, C++, shell and other languages inside a NAAb program.

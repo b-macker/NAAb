@@ -10,6 +10,7 @@
 #include "naab/lexer.h"
 #include "naab/parser.h"
 #include "naab/sandbox.h"
+#include "naab/trust_store.h"
 
 #include <fstream>
 #include <sstream>
@@ -61,6 +62,10 @@ Val Context::eval(const std::string& source, const std::string& filename) {
     if (!impl_->governance_enabled) {
         impl_->interp->disableGovernance();
     }
+
+    // The program runs in the host's process: where the trusted keys are is
+    // settled before it can change the environment that says so (A339).
+    security::TrustStore::pinStorePath();
 
     // Activate sandbox for the duration of this eval
     security::ScopedSandbox guard(impl_->sandbox_config);

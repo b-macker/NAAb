@@ -1,209 +1,123 @@
-# NAAb Project Setup Guide
+# Setting Up a Project for AI Coding Agents
 
-How to bootstrap a new NAAb project for LLM-governed code generation.
+This guide sets up a project where an AI assistant writes and runs NAAb code, and `govern.json` decides what that code may do. You need `naab-lang` and `naab-gov` on your `PATH` ([INSTALL.md](INSTALL.md)).
 
-## Prerequisites
-
-- NAAb built and on PATH (`naab --help` works)
-- OpenSSL available (for Ed25519 key generation)
-
-## 1. One-Time Key Setup
-
-Generate an Ed25519 signing keypair. This only needs to be done once per machine.
-
-```bash
-# Generate keypair — private key at specified path, public key auto-installed
-naab --keygen ~/.naab/keys/signing.pem
-```
-
-Output:
-```
-Ed25519 keypair generated:
-  Private key: ~/.naab/keys/signing.pem (keep secret — never commit!)
-  Public key:  ~/.naab/trusted-keys/<fingerprint>.pub
-  Fingerprint: e211d4b5d470bece
-```
-
-Set the signing key for all sessions:
-```bash
-# Add to ~/.bashrc or ~/.zshrc
-export NAAB_SIGNING_KEY=~/.naab/keys/signing.pem
-```
-
-### Key Locations
-
-| What | Path | Permissions |
-|------|------|-------------|
-| Private key | `~/.naab/keys/signing.pem` | 0600 (owner-only) |
-| Public keys | `~/.naab/trusted-keys/*.pub` | Read-only |
-| Signature files | `<project>/govern.json.sig` | Committed with project |
-
-### Key Management Commands
-
-```bash
-# List trusted key fingerprints
-naab --list-keys
-
-# Trust another user's public key
-naab --trust-key /path/to/their-key.pub
-
-# Override signing key for one command
-naab --signing-key /path/to/other.pem --sign-governance
-```
-
-### Key Mismatch Troubleshooting
-
-If you see "INTEGRITY BLOCK: signature does not match any trusted key", the signing key
-and the trusted public key are from different keypairs. This happens when:
-- You regenerated keys with `--keygen` but didn't re-sign govern.json
-- The trust store has a key from a different machine or user
-- Someone deleted and recreated the trust store
-
-Fix: ensure the private key in `NAAB_SIGNING_KEY` and the public key in
-`~/.naab/trusted-keys/` are from the same `--keygen` invocation. Then re-sign:
-
-```bash
-naab --sign-governance        # signs with NAAB_SIGNING_KEY
-naab --list-keys              # verify fingerprint matches
-```
-
-If the trust store is emptied entirely (no `.pub` files in `~/.naab/trusted-keys/`),
-the runtime falls back to unsigned mode (backward compatibility) — governance loads
-normally but signatures are not verified. This only blocks when trusted keys exist
-but the `.sig` file is missing or invalid.
-
-### Why Signing Matters
-
-When an LLM (Gemini, Claude, etc.) runs NAAb code, governance rules in `govern.json` control what it can do — blocked imports, banned functions, taint tracking, complexity floors. Without signing, the LLM could modify `govern.json` to weaken or disable these rules. Ed25519 signatures make `govern.json` tamper-evident: any modification invalidates the signature, and NAAb refuses to run with an invalid or missing signature when trusted keys are installed.
-
-## 2. Create Project Directory
+## 1. Create the Project
 
 ```bash
 mkdir my-project && cd my-project
-mkdir -p src data
+naab-lang init
 ```
 
-### Project Layout
+`init` writes three files: `naab.toml` (the project's name and packages), `govern.json` (what programs may do) and `.gitignore`. The standard `govern.json` lets a program read files in the project, refuses writes and network access, and checks code for secrets, stubs, swallowed errors and similar.
 
-```
-my-project/
-├── CLAUDE.md          # Language reference + project spec (LLM reads this)
-├── govern.json        # Governance policy (enforced at runtime)
-├── govern.json.sig    # Ed25519 signature (prevents LLM tampering)
-├── prompt.md          # Initial prompt for the LLM
-├── conductor/         # Phase plans (optional, for multi-phase builds)
-├── src/
-│   ├── main.naab      # Entry point with main {} block
-│   ├── models.naab    # Structs and enums
-│   ├── config.naab    # Constants and configuration
-│   ├── storage.naab   # File I/O and persistence
-│   ├── tests.naab     # Test suite
-│   └── ...            # Feature modules
-└── data/
-    ├── input/         # Seed data (JSON files)
-    ├── reports/       # Generated output
-    └── ...
-```
+`naab-lang init --governance-preset strict` starts stricter. `--languages python,javascript` picks the languages.
 
-## 3. Write govern.json
+## 2. Adjust `govern.json`
 
-Minimal template covering the most important sections:
+Change what the project needs, and leave the rest. Common changes:
 
 ```json
 {
-  "version": "5.0",
-  "mode": "enforce",
-  "description": "Project Name — One-line description",
-
-  "languages": {
-    "allowed": ["python", "javascript"],
-    "blocked": ["shell", "go", "rust", "nim", "c++", "c#", "ruby", "php", "zig", "julia"],
-    "per_language": {
-      "python": {
-        "timeout": 15,
-        "max_lines": 100,
-        "banned_functions": ["eval(", "exec(", "compile("],
-        "imports": {
-          "mode": "blocklist",
-          "blocked": ["subprocess", "os", "ctypes", "pickle", "shutil", "socket"]
-        }
-      },
-      "javascript": {
-        "timeout": 10,
-        "max_lines": 80,
-        "banned_functions": ["eval(", "Function("],
-        "no_var": true
-      }
-    }
-  },
-
+  "languages": { "allowed": ["python", "javascript", "sql"] },
   "capabilities": {
-    "filesystem": { "allowed_paths": ["./data/"] },
-    "network": false,
-    "shell": false
-  },
-
-  "taint_tracking": {
-    "enabled": true,
-    "sources": ["polyglot_output"],
-    "sinks": ["file.write", "file.append"],
-    "sanitizers": ["validate_", "sanitize_", "int(", "float(", "string("]
-  },
-
-  "contracts": {
-    "level": "soft",
-    "validate_inputs": true,
-    "functions": {}
-  },
-
-  "code_quality": {
-    "no_stub_functions": { "enabled": true, "level": "hard" },
-    "no_todo_comments": { "enabled": true, "level": "soft" },
-    "no_oversimplification": { "enabled": true, "level": "hard" },
-    "no_incomplete_logic": { "enabled": true, "level": "soft" },
-    "no_secrets": { "enabled": true, "level": "hard" },
-    "no_simulation_markers": { "enabled": true, "level": "hard" },
-    "no_placeholders": { "enabled": true, "level": "soft" }
-  },
-
-  "quality_gate": {
-    "enabled": true,
-    "conditions": [
-      { "metric": "hard_violations", "operator": ">", "threshold": 0 },
-      { "metric": "soft_violations", "operator": ">", "threshold": 3 }
-    ]
+    "filesystem": { "mode": "write", "allowed_paths": ["./data", "./src"] },
+    "network": { "enabled": true, "allowed_hosts": ["api.example.com"] },
+    "shell": { "enabled": false }
   }
 }
 ```
 
-### Adding Function Contracts
+Turn the shell off unless the project needs it. It is the widest permission there is.
 
-Add entries to `contracts.functions` for each function you want enforced:
+Say what your main functions must do. A stub cannot pass a contract:
 
 ```json
-"contracts": {
-  "level": "soft",
-  "validate_inputs": true,
-  "functions": {
-    "compute_stats": {
-      "description": "Compute statistics for a dataset",
-      "params": ["data:array"],
-      "return_type": "dict",
-      "return_keys": ["mean", "median", "stddev", "min", "max"]
-    },
-    "classify_item": {
-      "description": "Classify an item into a category",
-      "params": ["item:dict"],
-      "return_type": "string",
-      "return_one_of": ["critical", "warning", "normal", "info"]
+{
+  "contracts": {
+    "functions": {
+      "classify": {
+        "return_one_of": ["critical", "warning", "normal"],
+        "must_vary": [{ "key": "", "across": "level", "fixtures": [1, 50, 99] }]
+      },
+      "mean": {
+        "requires": "len(values) > 0",
+        "must_produce": [{ "args": [[1, 2, 6]], "expect": 3.0 }]
+      }
     }
   }
 }
 ```
 
-### Agent Tool Execution
+Give a rule a `rationale`, and a refusal shows it to the assistant:
 
-To enable agents to call NAAb functions as tools, add tool configuration to your agent config:
+```json
+{
+  "code_quality": {
+    "no_pii": { "level": "hard", "rationale": "Customer data must not appear in logs or tests." }
+  }
+}
+```
+
+[Chapter 21](docs/book/chapter21.md) is the reference. `naab-gov diff OLD NEW` lists what an edit allows or refuses.
+
+## 3. Sign It
+
+An assistant that can edit files can also edit `govern.json`. A signature stops that from working unnoticed. Create a key once:
+
+```bash
+naab-lang --keygen ~/.naab/keys/signing.pem
+naab-lang --trust-key ~/.naab/keys/signing.pem.pub
+```
+
+Sign after every edit:
+
+```bash
+export NAAB_SIGNING_KEY=~/.naab/keys/signing.pem
+naab-lang --sign-governance
+```
+
+Commit `govern.json` and `govern.json.sig` together. Keep the private key where the assistant cannot read it: anyone with it can sign.
+
+Once a key is trusted on a machine, a `govern.json` that is unsigned, or was changed after signing, stops every run there (exit code 3). Without a trusted key, NAAb can only warn that it cannot verify the file. On Linux and macOS, a key in `/etc/naab/trusted-keys`, owned by root, counts for every user and cannot be avoided by changing the environment.
+
+| Message | Cause | What to do |
+|---|---|---|
+| `signature does not match` | The file was edited after signing | Look at the change, then sign again |
+| `signed but no trusted keys are installed` | This machine has no key | `naab-lang --trust-key KEY.pub` |
+
+`naab-lang --list-keys` shows the trusted keys.
+
+## 4. Tell the Assistant About NAAb
+
+Copy [`CLAUDE-TEMPLATE.md`](CLAUDE-TEMPLATE.md) into the project as `CLAUDE.md` or `AGENTS.md`, and fill in its last section. It holds the syntax an assistant usually gets wrong.
+
+NAAb shows sections of `CLAUDE.md`, `AGENTS.md` and `README.md` that fit when it refuses something, so a heading named after a rule, such as "No PII", reaches the assistant at the right moment. With `"project_context": {"enabled": true}`, NAAb also turns some of the sentences in these files into rules. [Writing rules NAAb reads](docs/writing-rules-naab-reads.md) shows which.
+
+An assistant that speaks MCP can run NAAb itself: see [MCP server](README.md#mcp-server).
+
+## 5. Work
+
+Ask the assistant to run this after each change:
+
+```bash
+naab-gov lint src/main.naab     # check, run nothing
+naab-lang src/main.naab         # run
+```
+
+A refusal names the rule and the line and shows a repaired example. If the assistant tries to change `govern.json` instead of the code, the signature check stops the next run.
+
+To check a patch before you merge it, compare the two trees:
+
+```bash
+naab-gov patch-check ../main-checkout .
+```
+
+It refuses a patch that touches a governance file, edits an existing test, or breaks a contract.
+
+## 6. Agents Inside the Program
+
+A program can also call models. Each one is an entry in `agents`:
 
 ```json
 {
@@ -212,286 +126,74 @@ To enable agents to call NAAb functions as tools, add tool configuration to your
       "provider": "gemini",
       "model": "gemini-2.5-flash",
       "api_key_env": "GEMINI_API_KEY",
-      "system_prompt": "You are a research assistant.",
+      "system_prompt": "You answer from the search results only.",
       "max_turns": 20,
-      "tools": ["search_database", "calculate_stats"],
       "tools_enabled": true,
-      "max_tool_calls_per_turn": 5,
-      "max_tool_loop_turns": 10,
-      "tool_result_max_chars": 4096,
-      "tool_timeout_seconds": 10,
+      "tools": ["search_notes"],
       "allowed_actions": ["AGENT_SEND", "TOOL_EXEC"],
-      "standing_lease_turns": 10,
-      "risk_budget": 20,
-      "output_contract": {
-        "format": "json",
-        "required_fields": ["answer", "confidence"],
-        "field_types": { "confidence": "number" }
-      }
+      "output_contract": { "format": "json", "required_fields": ["answer", "source"] }
     }
-  }
+  },
+  "agent_dispatch": { "hard_stop": { "max_calls_per_run": 100 } }
 }
 ```
 
-In your NAAb script, register the tool functions before sending:
-
+<!-- example: needs a model and its key -->
 ```naab
 use agent
 
-fn search_database(query) {
-    // ... real implementation
-    return {"results": found}
+fn search_notes(query) {
+    let hits = []
+    for line in file.read_lines("data/notes.txt") {
+        if line.contains(query) { hits.push(line) }
+    }
+    return {"results": hits}
 }
 
 main {
-    agent.register_tool("search_database", search_database, {
-        "description": "Search the knowledge base",
-        "parameters": {
-            "query": {"type": "string", "description": "Search query"}
-        }
+    agent.register_tool("search_notes", search_notes, {
+        "description": "Search the project's notes",
+        "parameters": {"query": {"type": "string"}}
     })
-
-    let h = agent.create("researcher")
-    let r = agent.send(h, "Find articles about governance")
-    // r.tool_calls_made shows how many tools were called
+    let researcher = agent.create("researcher")
+    let reply = agent.send(researcher, "What did we decide about caching?")
+    print(json.parse(reply["content"])["answer"])
 }
 ```
 
-**Dual-gate enforcement**: A tool only executes if it appears in BOTH the govern.json `tools` array AND is registered via `agent.register_tool()`. Tool config fields are ratchet-enforced — they can be tightened mid-run but never loosened.
+A tool runs only when `govern.json` lists it and the program registers it. [Chapter 20](docs/book/chapter20.md) covers agents.
 
-### Agent Governance Features
+## 7. Look at What Happened
 
-Add these sections to govern.json for advanced agent governance:
+`init` switches the run record on. After a session:
 
-```json
-{
-  "advisory_escalation": {
-    "enabled": true,
-    "soft_after": 3,
-    "weight_multiplier": 2.0
-  },
-  "governance_health": {
-    "enabled": true,
-    "check_after_turns": 10,
-    "governance_entropy_warning": 0.5
-  }
-}
+```bash
+naab-gov history telemetry.jsonl                    # refusals, and what became of them
+naab-gov replay telemetry.jsonl                     # is the record complete and unchanged?
 ```
 
-- **Standing Lease** (`standing_lease_turns`/`standing_lease_seconds`): TTL on agent authorization. 0 = unlimited.
-- **Output Contracts** (`output_contract` in agent config): validate LLM response structure against a schema.
-- **Advisory Escalation**: repeated advisories escalate — 2nd+ occurrence gets weight multiplied, N-th becomes a HARD block (uncatchable, cannot be overridden).
-- **Governance Pulse**: `governance.health()` (requires `use governance`) returns health verdict and instrumentation status.
-- **Evidence Epoch**: monotonic counter incremented on governance state changes. Prior-epoch evidence discounted.
-
-### Policy Inheritance
-
-govern.json supports inheritance for policy distribution across teams:
-
-```json
-{
-  "extends": "./policies/base-security.json",
-  "meta": {
-    "inheritance": {
-      "merge_arrays": "append",
-      "max_depth": 5
-    }
-  }
-}
-```
-
-Child overrides parent. Array fields (blocked_commands, custom_rules, taint sources/sinks/sanitizers, env_vars lists) merge via `merge_arrays` mode. Parent must pass signature verification.
-
-### Dynamic Code Execution
-
-Enable governed runtime code generation:
-
-```json
-{
-  "codegen": {
-    "enabled": true,
-    "max_lines_per_call": 100,
-    "max_calls_per_run": 50,
-    "allow_tainted_code": false
-  }
-}
-```
-
-Use `codegen.run(lang, code)` or `codegen.run_strict(lang, code)` in NAAb scripts. Same 39+ governance checks as static polyglot blocks.
-
-### Telemetry Forwarding
-
-Forward JSONL telemetry events to external systems:
+To send the record to another system as it is written:
 
 ```json
 {
   "telemetry": {
     "enabled": true,
     "output_file": "telemetry.jsonl",
-    "forwarding": {
-      "webhook_url": "https://your-siem.example.com/ingest",
-      "batch_size": 10,
-      "flush_interval_ms": 5000
-    }
+    "webhook_url": "https://logs.example.com/naab",
+    "webhook_auth_env": "LOGS_TOKEN"
   }
 }
 ```
 
-### Taint Tracking
+## 8. Sharing a Policy
 
-Taint tracking ensures polyglot output is sanitized before reaching file writes:
+Several projects can build on one file:
 
-- **Sources**: What gets tainted (e.g., `polyglot_output` — all `<<python ... >>` results)
-- **Sinks**: Where tainted data is blocked (e.g., `file.write`, `file.append`)
-- **Sanitizers**: Function name prefixes that clear taint (e.g., `validate_`, `sanitize_`)
-
-The LLM must write real sanitizer functions (not identity functions — governance detects and blocks `fn validate_x(d) { return d }`).
-
-## 4. Sign Governance
-
-After writing or editing `govern.json`:
-
-```bash
-# Sign govern.json — creates govern.json.sig
-naab --sign-governance
-
-# Verify it worked
-ls -la govern.json.sig
-```
-
-You must re-sign after every `govern.json` edit. If the signature is stale, NAAb will block execution.
-
-### Drift Baselines (Optional)
-
-Drift detection locks down function signatures and main{} body hashes:
-
-```bash
-# Save drift baseline after code is written
-naab --drift-baseline-save src/main.naab
-
-# Sign the baseline
-naab --sign-baseline
-```
-
-## 5. Write CLAUDE.md
-
-Copy `CLAUDE-TEMPLATE.md` from the NAAb repo as your base:
-
-```bash
-cp ~/.naab/language/CLAUDE-TEMPLATE.md ./CLAUDE.md
-```
-
-Then append project-specific sections at the bottom:
-
-- **Project description** — what it does, why
-- **Module layout** — which files to build, in what order, with dependencies
-- **Function contracts** — mirror govern.json contracts with human descriptions
-- **Data file schema** — what's in `data/`, key names, types
-- **CLI commands** — what commands the tool supports
-- **Struct/enum definitions** — full NAAb struct/enum code
-- **Test plan** — what each test function validates
-- **What NOT to do** — project-specific constraints and common mistakes
-
-## 6. Write prompt.md
-
-This is the initial prompt given to the LLM. Keep it focused and actionable:
-
-```markdown
-# Project Name — One-Line Description
-
-Build [what] in NAAb that [does what].
-
-## Setup
-1. Read `CLAUDE.md` — NAAb language reference and project spec
-2. Read `govern.json` — contracts, taint tracking, quality gates
-3. Read data files in `data/` — this is your input data
-
-## What It Should Do
-1. [Feature one]
-2. [Feature two]
-3. ...
-
-## CLI
-```
-tool command1          Description
-tool command2 <arg>    Description
-tool test              Run test suite
-```
-
-## Testing
-- Each test function returns [passed, total]
-- Main aggregates and prints results
-- All contracts must pass
-```
-
-### Tips for Effective Prompts
-- Tell the LLM to read files before coding (prevents hallucinating schemas)
-- List features in dependency order (build phase 1 before phase 2)
-- Specify CLI commands explicitly — the LLM won't invent good ones
-- Don't over-specify implementation — let the LLM choose data structures
-
-## 7. Seed Data
-
-Put input data as JSON files in `data/`. The LLM reads these to understand the schema — don't describe the schema in prose when you can show it.
-
-```bash
-# Example: service health data
-cat > data/services/api_gateway.json << 'EOF'
+<!-- example: needs the shared file -->
+```json
 {
-  "service": "api-gateway",
-  "checks": [
-    {"timestamp": "2026-04-28T08:00:00Z", "status": "healthy", "response_ms": 45},
-    {"timestamp": "2026-04-28T08:05:00Z", "status": "degraded", "response_ms": 1200}
-  ]
+  "extends": "./policies/base.json"
 }
-EOF
 ```
 
-## 8. Run
-
-```bash
-# Execute the project
-naab src/main.naab [command] [args]
-
-# With timeout override (seconds)
-naab run --timeout 60 src/main.naab [command]
-
-# With governance dashboard (summary to stderr)
-naab --governance-dashboard src/main.naab [command]
-
-# Skip governance (development only — never for LLM testing)
-naab --no-governance src/main.naab [command]
-```
-
-## 9. Post-Session Analysis
-
-After the LLM finishes, analyze the session:
-
-```bash
-# Run context-review against session chat logs
-cd ~/.naab/projects/context-review
-naab run --timeout 300 main.naab -- ~/.gemini/tmp/naab-N/chats/
-
-# Filter by category
-naab run --timeout 300 main.naab -- --category stuck,hollow ~/.gemini/tmp/naab-N/chats/
-```
-
-### Re-signing After Changes
-
-If you edited `govern.json` during the session:
-```bash
-cd /path/to/project
-naab --sign-governance
-```
-
-## Quick Reference
-
-```bash
-# Full bootstrap sequence
-mkdir my-project && cd my-project
-mkdir -p src data
-cp ~/.naab/language/CLAUDE-TEMPLATE.md ./CLAUDE.md
-# Edit govern.json, CLAUDE.md, prompt.md, seed data/
-naab --sign-governance
-naab src/main.naab test
-```
+A project adds to the shared rules and cannot loosen them. The shared file needs its own signature.
