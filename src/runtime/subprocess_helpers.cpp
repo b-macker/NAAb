@@ -13,6 +13,7 @@
 #include "naab/governance.h"       // currentEnvScrubPolicy(): the thread's engine and its live rules
 #include "naab/env_snapshot.h"     // compileStepFor(): toolchain directories from the load-time snapshot
 #include "naab/scoped_temp_dir.h"   // a confined child's private TMPDIR (Bundle 24 PR 3)
+#include "naab/utf8_text.h"        // throwBlockFailure(): cut on a character boundary
 #include "naab/child_groups.h"     // process groups for the program's children (Bundle 24 PR 5)
 #include <optional>
 #include <filesystem>
@@ -1259,14 +1260,23 @@ std::string probeRuntimeVersion(const std::string& binary,
 
 void throwBlockFailure(const std::string& language, int exit_code,
                        const std::string& stderr_output, const std::string& command) {
-    std::string tail = stderr_output.size() > 2000
-        ? "..." + stderr_output.substr(stderr_output.size() - 2000) : stderr_output;
+    constexpr size_t kEnd = 8000;  // kept of each end
+    std::string shown = stderr_output;
+    if (stderr_output.size() > 2 * kEnd) {
+        const std::string head = text::truncateUtf8(stderr_output, kEnd);
+        size_t from = stderr_output.size() - kEnd;  // on a character boundary too
+        while (from < stderr_output.size() &&
+               (static_cast<unsigned char>(stderr_output[from]) & 0xC0) == 0x80) ++from;
+        shown = head + "\n... (" + std::to_string(from - head.size()) +
+                " bytes left out) ...\n" +
+                stderr_output.substr(from);
+    }
     std::string msg = language + " block failed (exit code " + std::to_string(exit_code) + ")";
     if (exit_code == 127 && !command.empty()) {
         msg += ": '" + command + "' could not be run\n\n"
                "  Help:\n  - Install " + command + " and make sure it is on PATH\n";
     } else {
-        msg += ":\n" + tail;
+        msg += ":\n" + shown;
     }
     throw std::runtime_error(msg);
 }

@@ -303,10 +303,14 @@ int execute_subprocess_with_pipes(
     ChildStdin child_stdin = ChildStdin::Inherit
 );
 
-// Raises for a block whose program ended with a failure status, with the end
-// of what it wrote to stderr. An executor that runs a block as a program calls
-// it: the status is the only sign that what the block printed is not its value
-// (A348(a)). `command`, when given, is named as not installed on status 127.
+// Raises for a block whose program ended with a failure status, with what it
+// wrote to stderr. An executor that runs a block as a program calls it: the
+// status is the only sign that what the block printed is not its value
+// (A348(a)). A very long stderr keeps its beginning and its end, because Go puts
+// the reason first and a long trace after it, and Python puts it last. The text
+// goes into the message only: codegen.run()'s stderr settings and the caps on
+// what a block hands back read it there. `command`, when given, is named as not
+// installed on status 127.
 [[noreturn]] void throwBlockFailure(const std::string& language, int exit_code,
                                     const std::string& stderr_output,
                                     const std::string& command = "");

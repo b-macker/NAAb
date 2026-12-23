@@ -16,10 +16,17 @@
 #                    Where it fails the language is UNMEASURABLE here
 #   FB-<lang>-next   the next block of the language gets its own value, with
 #                    nothing left over from the failed one
+#   FB-<lang>-long   a block that writes 24 KB to stderr before it fails: the error
+#                    holds the beginning and the end of it and says how much it
+#                    left out. Go puts the reason first and a long trace after it;
+#                    a message holding the last 2,000 characters alone lost it
+#                    (PHP and TypeScript too, since before this suite)
 #   FB-R*            Ruby: names a block defined survive its error, and an
 #                    error longer than one read of the pipe still raises
 #   FB-C*            codegen.run() reports exit_code 1 with the error in stderr
-#                    and the printed text in output; run_strict() raises
+#                    and the printed text in output; run_strict() raises. C4: a
+#                    long stderr is in the stderr field, under codegen's own
+#                    limit, and none of it in output
 #   FB-00            control: the interpreter runs, so UNMEASURABLE below means the
 #                    language, not naab-lang
 #   FB-J1, FB-P1     an error in a JavaScript block, and what a C++ block printed
@@ -36,6 +43,11 @@
 #   C++ keeps text it already printed                 FB-P1
 #   JavaScript hands its error text back as output    FB-J1
 #   the compiled executors / Ruby's drop it           FB-*-raise, FB-C2 / FB-ruby-raise
+#   the error keeps the last 2,000 characters only
+#     (as first pushed)                               FB-*-long, FB-C4
+#   it keeps one end only, or both without the note   FB-*-long (the end alone: FB-C4 too)
+#   it is not bounded                                 FB-*-long
+#   the text goes to the block's output as well       FB-C4
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -73,6 +85,28 @@ OK_CODE[ruby]='"value-ok"'
 FAIL_CODE[ruby]=$'puts "printed-first"\nraise "why-it-failed"'
 WHY[ruby]='RuntimeError'
 
+# Three marks in 24 KB of noise: one first, one in the middle, one last.
+declare -A LONG_CODE
+LONG_CODE[go]=$'package main\nimport ("fmt"; "os"; "strings")\nfunc noise() { for i := 0; i < 120; i++ { fmt.Fprintln(os.Stderr, strings.Repeat("n", 100)) } }\nfunc main() {\n  fmt.Fprintln(os.Stderr, "why-first"); noise()\n  fmt.Fprintln(os.Stderr, "why-middle"); noise()\n  fmt.Fprintln(os.Stderr, "why-last"); os.Exit(3)\n}'
+LONG_CODE[rust]=$'fn noise() { for _ in 0..120 { eprintln!("{}", "n".repeat(100)); } }\nfn main() {\n  eprintln!("why-first"); noise();\n  eprintln!("why-middle"); noise();\n  eprintln!("why-last"); std::process::exit(3);\n}'
+LONG_CODE[nim]=$'import strutils\nproc noise() =\n  for i in 0..<120: stderr.writeLine(repeat("n", 100))\nstderr.writeLine("why-first")\nnoise()\nstderr.writeLine("why-middle")\nnoise()\nstderr.writeLine("why-last")\nquit(3)'
+LONG_CODE[zig]=$'const std = @import("std");\nfn noise() void { var i: usize = 0; while (i < 120) : (i += 1) std.debug.print("n" ** 100 ++ "\\n", .{}); }\npub fn main() !void {\n  std.debug.print("why-first\\n", .{}); noise();\n  std.debug.print("why-middle\\n", .{}); noise();\n  std.debug.print("why-last\\n", .{}); std.process.exit(3);\n}'
+LONG_CODE[php]=$'function noise() { for ($i = 0; $i < 120; $i++) fwrite(STDERR, str_repeat("n", 100) . "\\n"); }\nfwrite(STDERR, "why-first\\n"); noise();\nfwrite(STDERR, "why-middle\\n"); noise();\nfwrite(STDERR, "why-last\\n"); exit(3);'
+OK_CODE[php]=$'echo "value-ok\\n";'
+
+long_failure() { # LANG ENGINE DIR
+    local l=$1 e=$2 d=$3 out msg
+    [ -n "${LONG_CODE[$l]:-}" ] || return 0
+    printf 'main {\n  try {\n    let v = <<%s\n%s\n>>\n    print("NO ERROR")\n  } catch (e) { print("RAISED<" + e.message + ">END") }\n}\n' \
+        "$l" "${LONG_CODE[$l]}" > "$d/long.naab"
+    out="$(run "$d/long.naab" "$e")"
+    msg="$(sed -n '/RAISED</,/>END/p' <<<"$out")"
+    if grep -q 'why-first' <<<"$msg" && grep -q 'why-last' <<<"$msg" \
+       && grep -qE '^ *\.\.\. \([0-9]+ bytes left out\) \.\.\.$' <<<"$msg"; then
+        ok "FB-$l-long [$e] the error holds the start and the end, and says what it left out"
+    else bad "FB-$l-long [$e] (message ${#msg} characters)" "$(grep -v '^n*$' <<<"$out")"; fi
+}
+
 one() { # LANG ENGINE -> results on stdout
     local l=$1 e=$2 d out
     d="$l-$e"; mkdir -p "$d"
@@ -85,6 +119,8 @@ one() { # LANG ENGINE -> results on stdout
         skip "FB-$l [$e]: a $l block does not run here: $(tail -1 <<<"$out" | cut -c1-120)"; return
     fi
     ok "FB-$l-ok [$e]"
+    long_failure "$l" "$e" "$d"
+    [ -n "${FAIL_CODE[$l]:-}" ] || return 0   # php: its short failure always raised
     printf 'main {\n  try {\n    let v = <<%s\n%s\n>>\n    print("NO ERROR, V=", v)\n  } catch (e) { print("RAISED<" + e.message + ">") }\n  let n = <<%s\n%s\n>>\n  print("NEXT=" + n)\n}\n' \
         "$l" "${FAIL_CODE[$l]}" "$l" "${OK_CODE[$l]}" > "$d/fail.naab"
     out="$(run "$d/fail.naab" "$e")"
@@ -98,7 +134,7 @@ one() { # LANG ENGINE -> results on stdout
 }
 
 echo "=== a failing block, both engines ==="
-LANGS="go rust nim zig ruby"
+LANGS="go rust nim zig ruby php"
 for l in $LANGS; do for e in vm tree-walk; do one "$l" "$e" > "r-$l-$e.txt" 2>&1 & done; wait; done
 for l in $LANGS; do for e in vm tree-walk; do
     cat "r-$l-$e.txt"
@@ -150,6 +186,7 @@ echo "=== codegen.run ==="
 CG=""; for l in go rust nim zig ruby; do grep -q "PASS: FB-$l-ok \[vm\]" "r-$l-vm.txt" && { CG=$l; break; }; done
 if [ -z "$CG" ]; then skip "FB-C1..C3: none of the five languages runs here"; else
     mkdir -p cg; printf '%s' "${FAIL_CODE[$CG]}" > cg/fail.txt; printf '%s' "${OK_CODE[$CG]}" > cg/ok.txt
+    printf '%s' "${LONG_CODE[$CG]:-}" > cg/long.txt
     echo '{"mode": "enforce", "security": {"sandbox_level": "elevated"}, "codegen": {"enabled": true}, "capabilities": {"filesystem": {"mode": "read"}}}' > cg/govern.json
     cat > cg/cg.naab <<E
 use codegen
@@ -159,6 +196,9 @@ main {
   print("EXIT=" + string(bad.exit_code))
   print("ERR=" + string((bad.get("stderr") ?? "").contains("why-it-failed")))
   print("OUT=" + string(bad.output.contains("printed-first")))
+  let long = codegen.run("$CG", file.read("long.txt"))
+  let le = long.get("stderr") ?? ""
+  print("LONG=" + string(le.contains("why-first")) + string(len(le) < 2200) + string(long.output.contains("why-")))
   let good = codegen.run("$CG", file.read("ok.txt"))
   print("GOOD=" + string(good.exit_code) + ":" + good.output)
   try { codegen.run_strict("$CG", file.read("fail.txt"), {}) print("STRICT RAN") } catch (e) { print("STRICT RAISED") }
@@ -168,6 +208,8 @@ E
     if ! grep -q '^GOOD=0:' <<<"$out"; then skip "FB-C*: codegen.run of $CG does not work under this config: $(tail -3 <<<"$out")"; else
         if grep -qx 'EXIT=1' <<<"$out" && grep -qx 'ERR=true' <<<"$out"; then ok "FB-C1 exit_code 1, the error in stderr ($CG)"; else bad "FB-C1" "$out"; fi
         if grep -qx 'OUT=true' <<<"$out" && grep -qx 'GOOD=0:value-ok' <<<"$out"; then ok "FB-C2 what it printed is its own output, not the next call's"; else bad "FB-C2" "$out"; fi
+        if [ -z "${LONG_CODE[$CG]:-}" ]; then skip "FB-C4: no long failure for $CG"
+        elif grep -qx 'LONG=truetruefalse' <<<"$out"; then ok "FB-C4 a long failure: its start in stderr, cut by codegen's limit, none of it in output"; else bad "FB-C4" "$(grep '^LONG' <<<"$out")"; fi
         if grep -qx 'STRICT RAISED' <<<"$out"; then ok "FB-C3 run_strict raises"; else bad "FB-C3" "$out"; fi
     fi
 fi
