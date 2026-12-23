@@ -25,6 +25,7 @@
 #include "naab/agent_review.h"
 #include "naab/agent_provider.h"
 #include "naab/crypto_utils.h"
+#include "naab/code_spelling.h"
 #include "naab/literal_entry_match.h"
 #include "naab/trust_store.h"
 #include "naab/secure_file.h"
@@ -1180,6 +1181,9 @@ void GovernanceEngine::addGovernanceProtectedPaths(GovernanceRules& target_rules
     {
         const std::string home = naab::paths::home();
         addProtectedPath(home + "/.naab/trusted-keys");
+        // Protected whether or not it exists: a program running as root could
+        // otherwise create the one store every later run would trust (A332).
+        addProtectedPath(naab::security::TrustStore::systemStorePath());
     }
     // The credential an https guidance source sends (its auth_env variable) is
     // withheld from the program like a blocked_read entry -- from env.get, the
@@ -3392,9 +3396,15 @@ std::string GovernanceEngine::checkEnvDumpAllowed() {
 std::string GovernanceEngine::checkShellCommandAllowed(const std::string& command_line) {
     clearTrace();
     if (!isActive()) return "";
+    // In its plain spelling too, as a shell block is read (X23): `sh -c
+    // "echo  x"` runs `echo x`.
+    const std::string plain = rules().capabilities.shell.blocked_commands.empty()
+        ? std::string() : naab::spelling::plainCommands(command_line, "shell");
     for (const auto& blocked : rules().capabilities.shell.blocked_commands) {
         if (blocked.empty()) continue;   // an empty entry must match nothing
-        if (naab::governance::blockedCommandMatches(command_line, blocked)) {
+        if (naab::governance::blockedCommandMatches(command_line, blocked) ||
+            naab::governance::blockedCommandMatches(
+                plain, naab::spelling::plainCommands(blocked, "shell"))) {
             return enforce("capabilities.shell.blocked_commands", EnforcementLevel::HARD,
                 formatError(EnforcementLevel::HARD,
                     fmt::format("Blocked shell command detected: '{}'", blocked),
@@ -7224,7 +7234,11 @@ bool GovernanceEngine::signatureAgeAcceptable(const std::string& file_path,
     } else {
         return true;
     }
-    if (tp.stale_signature_level == governance::EnforcementLevel::HARD) {
+    // approval_required and detect refuse as hard does: nothing can approve or
+    // catch a refusal before the program runs (the A29(b) rule).
+    if (tp.stale_signature_level == governance::EnforcementLevel::HARD ||
+        tp.stale_signature_level == governance::EnforcementLevel::APPROVAL_REQUIRED ||
+        tp.stale_signature_level == governance::EnforcementLevel::DETECT) {
         sigDiag("[governance] STALE SIGNATURE BLOCK: %s.\n"
                 "  The signing key holder must re-sign this file.\n", block_what.c_str());
         return false;
@@ -7247,6 +7261,16 @@ bool GovernanceEngine::verifySignatureImpl(
     bool have_trust_keys = hasTrustStoreKeys();
     const char* hmac_key = std::getenv(GOVERN_KEY_ENV);
     bool have_hmac_key = hmac_key && *hmac_key;
+
+    // A system key store that exists and is not root's alone decides nothing,
+    // and the user's store is not asked instead (A332).
+    if (const std::string problem = security::TrustStore::systemStoreProblem(); !problem.empty()) {
+        sigDiag(
+            "[governance] INTEGRITY BLOCK: the system key store cannot be trusted: %s.\n"
+            "  %s and every file in it must belong to root, and only root may write there.\n",
+            problem.c_str(), security::TrustStore::systemStorePath().c_str());
+        return false;
+    }
 
     // Detect mid-process trust store deletion (keys existed at startup, now gone)
     if (trustStoreTampered()) {

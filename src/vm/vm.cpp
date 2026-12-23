@@ -5089,6 +5089,14 @@ VM::importModule(const std::string& module_path) {
 
 interpreter::NaabVal VM::callBuiltinMethod(interpreter::NaabVal& obj, const std::string& method,
                                            int argc, interpreter::NaabVal* args) {
+    // s.trim() is string.trim(s): charged alike, or a loop written with methods
+    // walks past the limit (X9, the owner's decision of 2026-12-22).
+    if (governance_ && governance_->isActive() &&
+        (obj.isString() || obj.isList() || obj.isDict())) {
+        std::string rate_err = governance_->checkStdlibRate();
+        if (!rate_err.empty()) runtimeError("%s", rate_err.c_str());
+    }
+
     // String methods
     if (obj.isString()) {
         const std::string& s = obj.asString();

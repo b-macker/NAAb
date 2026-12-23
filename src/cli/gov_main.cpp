@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -156,8 +157,11 @@ static void printHelp() {
         "  --ratchet-only          Judge the ratchet alone; a reload also verifies <new>'s\n"
         "                          signature, which is checked unless this is given\n"
         "  --json                  Print the decision as JSON\n"
-        "  <new> is judged as if it replaced <old> in place: its relative paths resolve\n"
-        "  against <old>'s directory. Exit 0 = accepted, 1 = refused, 4 = a config error.\n"
+        "  <new> is judged as if it replaced <old> in place: its relative policy paths\n"
+        "  resolve against <old>'s directory. Its `extends` parents are read beside <new>\n"
+        "  itself, so that two copies of a project can be compared: copy the parents too,\n"
+        "  or the chain does not load and the answer is a refusal.\n"
+        "  Exit 0 = accepted, 1 = refused, 4 = a config error.\n"
         "\n"
         "contracts OPTIONS:\n"
         "  --seed <n>              Seed for the generated inputs (default 1; same seed,\n"
@@ -191,6 +195,51 @@ static void printHelp() {
 // ---------------------------------------------------------------------------
 // lint command
 // ---------------------------------------------------------------------------
+
+// `import "../lib.naab" as l` names a module; it builds no path. The run judges
+// the file it loads (path policy, manifest), and no_path_traversal reads the
+// `"../` as traversal, so lint refused a program that runs (X8, the owner's
+// decision of 2026-12-22). The path of each NAAb import statement is blanked,
+// found by the lexer the run uses, so the same words in a string, a comment or
+// a polyglot block are still read. A file the lexer rejects is read whole.
+static std::string withoutImportPaths(const std::string& source) {
+    std::vector<naab::lexer::Token> tokens;
+    try {
+        tokens = naab::lexer::Lexer(source).tokenize();
+    } catch (const std::exception&) {
+        return source;
+    }
+    using T = naab::lexer::TokenType;
+    std::set<int> path_lines;
+    int depth = 0;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        if (tokens[i].type == T::LBRACE) { ++depth; continue; }
+        if (tokens[i].type == T::RBRACE) { --depth; continue; }
+        if (tokens[i].type != T::IMPORT || depth != 0) continue;
+        // import "p" as a | import * as a from "p" | import {a, b as c} from "p"
+        size_t j = i + 1;
+        while (j < tokens.size() && tokens[j].type != T::STRING && tokens[j].type != T::IMPORT &&
+               tokens[j].type != T::MAIN && tokens[j].type != T::FUNCTION && j - i < 200) ++j;
+        if (j < tokens.size() && tokens[j].type == T::STRING) path_lines.insert(tokens[j].line);
+    }
+    if (path_lines.empty()) return source;
+    std::string out;
+    std::istringstream in(source);
+    std::string line;
+    int n = 0;
+    while (std::getline(in, line)) {
+        ++n;
+        // The first quoted text of the line is the import's path; one statement
+        // a line is what the parser accepts.
+        if (path_lines.count(n)) {
+            const size_t open = line.find_first_of("\"'");
+            const size_t close = open == std::string::npos ? open : line.find(line[open], open + 1);
+            if (close != std::string::npos) line.erase(open + 1, close - open - 1);
+        }
+        out += line + "\n";
+    }
+    return out;
+}
 
 static int cmdLint(const std::vector<std::string>& args) {
     if (args.empty()) {
@@ -279,6 +328,12 @@ static int cmdLint(const std::vector<std::string>& args) {
         }
     }
 
+    // The keys the loader does not read, as a run prints them: a misspelled
+    // setting is silent otherwise, and lint is what checks a config before it is
+    // signed (X3).
+    for (const auto& w : naab::governance::GovernanceEngine::validateSchema(engine.getLoadedPath()))
+        std::cerr << w << "\n";
+
     // Apply environment overlay
     if (!env_name.empty() && loaded) {
         engine.applyEnvironment(env_name);
@@ -342,7 +397,7 @@ static int cmdLint(const std::vector<std::string>& args) {
         lintOnly([&] { return engine.checkDebugArtifacts("naab", source); });
         lintOnly([&] { return engine.checkUnsafeDeserialization(source); });
         lintOnly([&] { return engine.checkSqlInjection(source); });
-        lintOnly([&] { return engine.checkPathTraversal(source); });
+        lintOnly([&] { return engine.checkPathTraversal(withoutImportPaths(source)); });
         lintOnly([&] { return engine.checkShellInjection(source); });
         lintOnly([&] { return engine.checkCodeInjection("naab", source, source); });
         lintOnly([&] { return engine.checkHardcodedUrls(source); });

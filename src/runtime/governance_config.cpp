@@ -20,6 +20,7 @@
 #include "naab/paths.h"
 #include "naab/telemetry_forwarder.h"
 #include "naab/limits.h"
+#include "naab/run_limits.h"
 #include "naab/language_registry.h"
 #include "naab/interpreter.h"
 #include "naab/analyzer/task_pattern_detector.h"
@@ -1673,6 +1674,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
     // Top-level sandbox_level (convenience — also available under governance. or security.)
     if (j.contains("sandbox_level") && j["sandbox_level"].is_string()) {
         rules_.sandbox_level_config = j["sandbox_level"].get<std::string>();
+        rules_.explicitly_set.insert("security.sandbox_level");
     }
 
     // Governance behavior settings (govern.json alternative to CLI flags)
@@ -1696,7 +1698,10 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
         if (gov.contains("strict_types") && gov["strict_types"].is_boolean()) rules_.strict_types_config = gov["strict_types"].get<bool>();
         if (gov.contains("gc_threshold") && gov["gc_threshold"].is_number_unsigned()) rules_.runtime.gc_threshold = gov["gc_threshold"].get<size_t>();
         if (gov.contains("gc_stats") && gov["gc_stats"].is_boolean()) rules_.runtime.gc_stats = gov["gc_stats"].get<bool>();
-        if (gov.contains("sandbox_level") && gov["sandbox_level"].is_string()) rules_.sandbox_level_config = gov["sandbox_level"].get<std::string>();
+        if (gov.contains("sandbox_level") && gov["sandbox_level"].is_string()) {
+            rules_.sandbox_level_config = gov["sandbox_level"].get<std::string>();
+            rules_.explicitly_set.insert("security.sandbox_level");
+        }
         if (gov.contains("explanations") && gov["explanations"].is_boolean()) rules_.explanations_enabled = gov["explanations"].get<bool>();
         if (gov.contains("require_override_reason") && gov["require_override_reason"].is_boolean()) rules_.require_override_reason = gov["require_override_reason"].get<bool>();
     }
@@ -1713,7 +1718,10 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
     // Security section
     if (j.contains("security") && j["security"].is_object()) {
         auto& sec = j["security"];
-        if (sec.contains("sandbox_level") && sec["sandbox_level"].is_string()) rules_.sandbox_level_config = sec["sandbox_level"].get<std::string>();
+        if (sec.contains("sandbox_level") && sec["sandbox_level"].is_string()) {
+            rules_.sandbox_level_config = sec["sandbox_level"].get<std::string>();
+            rules_.explicitly_set.insert("security.sandbox_level");
+        }
         // Bundle 24 PR 3: "auto" or "required" (any other value refused the
         // config in checkRestrictionTypes()).
         if (sec.contains("os_confinement") && sec["os_confinement"].is_string()) {
@@ -4188,10 +4196,12 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
             rules_.trust_policy.require_fresh_signature = tp["require_fresh_signature"].get<bool>(); rules_.explicitly_set.insert("trust_policy.require_fresh_signature"); }
         if (tp.contains("stale_signature_level") && tp["stale_signature_level"].is_string()) {
             rules_.explicitly_set.insert("trust_policy.stale_signature_level");
-            std::string lev = normalizeLevelName(tp["stale_signature_level"].get<std::string>());
-            if (lev == "hard") rules_.trust_policy.stale_signature_level = EnforcementLevel::HARD;
-            else if (lev == "soft") rules_.trust_policy.stale_signature_level = EnforcementLevel::SOFT;
-            else rules_.trust_policy.stale_signature_level = EnforcementLevel::ADVISORY;
+            // This level, a prerequisite's, contradiction_detection.max_level,
+            // governance_baseline.level and a runtime pin's read every value but
+            // hard and soft as advisory: a typo ("hardd"), and approval_required
+            // and detect, which are stricter, only warned (X35). They set only a
+            // level, so an unknown one is hard, as at every such key (A237).
+            rules_.trust_policy.stale_signature_level = parseLevelOnly(tp["stale_signature_level"]);
         }
         if (tp.contains("check_key_expiry") && tp["check_key_expiry"].is_boolean()) {
             rules_.trust_policy.check_key_expiry = tp["check_key_expiry"].get<bool>(); rules_.explicitly_set.insert("trust_policy.check_key_expiry"); }
@@ -4211,10 +4221,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
                 if (chk.contains("name") && chk["name"].is_string()) pc.name = chk["name"].get<std::string>();
                 if (chk.contains("required") && chk["required"].is_string()) pc.required = chk["required"].get<std::string>();
                 if (chk.contains("level") && chk["level"].is_string()) {
-                    std::string lev = normalizeLevelName(chk["level"].get<std::string>());
-                    if (lev == "hard") pc.level = EnforcementLevel::HARD;
-                    else if (lev == "soft") pc.level = EnforcementLevel::SOFT;
-                    else pc.level = EnforcementLevel::ADVISORY;
+                    pc.level = parseLevelOnly(chk["level"]);   // X35
                 }
                 if (chk.contains("message") && chk["message"].is_string()) pc.message = chk["message"].get<std::string>();
                 rules_.prerequisites.checks.push_back(std::move(pc));
@@ -4228,10 +4235,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
         rules_.explicitly_set.insert("contradiction_detection");
         if (cd.contains("enabled") && cd["enabled"].is_boolean()) rules_.contradiction_detection.enabled = cd["enabled"].get<bool>();
         if (cd.contains("max_level") && cd["max_level"].is_string()) {
-            std::string lev = normalizeLevelName(cd["max_level"].get<std::string>());
-            if (lev == "hard") rules_.contradiction_detection.max_level = EnforcementLevel::HARD;
-            else if (lev == "soft") rules_.contradiction_detection.max_level = EnforcementLevel::SOFT;
-            else rules_.contradiction_detection.max_level = EnforcementLevel::ADVISORY;
+            rules_.contradiction_detection.max_level = parseLevelOnly(cd["max_level"]);   // X35
         }
     }
 
@@ -5493,9 +5497,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
         if (gb.contains("fail_on_regression") && gb["fail_on_regression"].is_boolean()) rules_.governance_baseline.fail_on_regression = gb["fail_on_regression"].get<bool>();
         if (gb.contains("level") && gb["level"].is_string()) {
             auto lvl = normalizeLevelName(gb["level"].get<std::string>());
-            if (lvl == "hard") rules_.governance_baseline.level = EnforcementLevel::HARD;
-            else if (lvl == "soft") rules_.governance_baseline.level = EnforcementLevel::SOFT;
-            else rules_.governance_baseline.level = EnforcementLevel::ADVISORY;
+            rules_.governance_baseline.level = parseLevelOnly(gb["level"]);   // X35
         }
     }
 
@@ -5532,10 +5534,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
             if (pin_json.contains("message") && pin_json["message"].is_string())
                 pin.message = pin_json["message"].get<std::string>();
             if (pin_json.contains("level") && pin_json["level"].is_string()) {
-                auto lvl = normalizeLevelName(pin_json["level"].get<std::string>());
-                if (lvl == "hard") pin.level = EnforcementLevel::HARD;
-                else if (lvl == "soft") pin.level = EnforcementLevel::SOFT;
-                else pin.level = EnforcementLevel::ADVISORY;
+                pin.level = parseLevelOnly(pin_json["level"]);   // X35
             }
             if (!pin.language.empty() && !pin.required_version.empty())
                 rules_.runtime_versions.push_back(pin);
@@ -6993,6 +6992,38 @@ static bool checkRatchetViolation(
     // F4: lowering the function-capability level mid-run (e.g. hard -> advisory)
     // converts blocks into warnings, so it is loosening like any other level.
     chkLevel(old_r.capabilities.functions_level, new_r.capabilities.functions_level, "capabilities.functions.level");
+    // The gate has no switch of its own: an unknown level string turns it off,
+    // and levelRefusal() ranks off beside advisory, since neither refuses. Off
+    // reports nothing either, and removing an advisory restrictions check is
+    // refused, so switching this one off is too (X29, the owner's decision of
+    // 2026-12-22). A change between levels keeps A96's rule.
+    if (new_r.capabilities.functions_level == EnforcementLevel::NONE &&
+        old_r.capabilities.functions_level != EnforcementLevel::NONE &&
+        !levelLoosens(old_r.capabilities.functions_level, EnforcementLevel::NONE)) {
+        violations.push_back(fmt::format("capabilities.functions.level: {} -> off (loosened)",
+            ratchetLevelStr(old_r.capabilities.functions_level)));
+    }
+
+    // The level a run started by this config, with no --sandbox-level, would
+    // have. The level is applied once, at startup, so nothing compared it: a
+    // reload to a looser one was accepted and named by neither naab-gov ratchet
+    // nor diff (X36, the owner's decision of 2026-12-22). A tighter one is
+    // accepted, and says it waits for the next start.
+    {
+        auto started = [](const GovernanceRules& r) {
+            return naab::runlimits::effectiveSandboxLevel("unrestricted", r.sandbox_level_config,
+                                                          r.mode == GovernanceMode::ENFORCE);
+        };
+        const std::string was = started(old_r), now = started(new_r);
+        const int wr = naab::runlimits::sandboxLevelRank(was), nr = naab::runlimits::sandboxLevelRank(now);
+        if (nr > wr) {
+            violations.push_back(fmt::format("security.sandbox_level: {} -> {} (loosened)", was, now));
+        } else if (nr < wr) {
+            notices.push_back(fmt::format(
+                "security.sandbox_level: {} -> {} (tightened; it applies from the next start, "
+                "and this run keeps the level it started with)", was, now));
+        }
+    }
 
     // --- D. Boolean restrictions (true = stricter) ---
     auto chkRestrict = [&](bool old_v, bool new_v, const char* name) {
@@ -7900,7 +7931,7 @@ static bool agentBehaviorFieldsDiffer(const AgentConfig& a, const AgentConfig& b
 // setting (naab::limits::setMaxJsonDepth) while it parses. A reload parses the
 // new file before it decides, so an evaluation must leave that setting as it
 // found it -- a refused reload used to raise the JSON depth limit anyway
-// (A106) -- and the install applies the accepted file's value.
+// (A106) -- and the install applies the accepted chain's value.
 namespace {
 struct JsonDepthRestore {
     int saved = naab::limits::getMaxJsonDepth();
@@ -7908,18 +7939,28 @@ struct JsonDepthRestore {
 };
 }  // namespace
 
-static void applyInstalledJsonDepth(const std::string& config_text) {
-    try {
-        const nlohmann::json j = nlohmann::json::parse(config_text);
-        if (!j.contains("limits") || !j["limits"].is_object()) return;
-        const auto& lim = j["limits"];
-        if (!lim.contains("data") || !lim["data"].is_object()) return;
-        const auto& d = lim["data"];
-        if (d.contains("max_json_depth") && d["max_json_depth"].is_number_integer())
-            naab::limits::setMaxJsonDepth(d["max_json_depth"].get<int>());
-    } catch (...) {
-        // The text was parsed once already; nothing to apply if it no longer parses.
+// The strictest value any file of the chain sets, at startup and on a reload.
+// The loader sets the process's value as it parses each file, so at startup the
+// LAST file read decided -- the topmost parent, over a stricter child -- and a
+// reload read the child alone: a parent's tightened depth was announced as
+// applied and was not (X26).
+static void applyInstalledJsonDepth(const std::vector<std::string>& chain_texts) {
+    int strictest = 0;
+    for (const auto& text : chain_texts) {
+        try {
+            const nlohmann::json j = nlohmann::json::parse(text);
+            if (!j.contains("limits") || !j["limits"].is_object()) continue;
+            const auto& lim = j["limits"];
+            if (!lim.contains("data") || !lim["data"].is_object()) continue;
+            const auto& d = lim["data"];
+            if (!d.contains("max_json_depth") || !d["max_json_depth"].is_number_integer()) continue;
+            const int depth = d["max_json_depth"].get<int>();
+            if (depth > 0 && (strictest == 0 || depth < strictest)) strictest = depth;
+        } catch (...) {
+            // The text was parsed once already; nothing to apply if it no longer parses.
+        }
     }
+    if (strictest > 0) naab::limits::setMaxJsonDepth(strictest);
 }
 
 GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
@@ -8091,48 +8132,62 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
         return ev;
     }
 
-    // Read optional update_reason from JSON
-    if (j.contains("update_reason") && j["update_reason"].is_string()) {
-        ev.update_reason = j["update_reason"].get<std::string>();
+    // The reason the operator wrote beside the change: read from the files that
+    // changed, nearest first. It was read from the child alone, so an edit to a
+    // parent was reported with no reason, or with whatever the child still said
+    // about an older edit (X37).
+    bool any_changed = false;
+    for (size_t i = 0; i < new_files.size(); ++i) {
+        size_t was = 0;
+        while (was < installed_chain_paths_.size() && installed_chain_paths_[was] != ev.chain_paths[i]) ++was;
+        if (was < installed_chain_texts_.size() && installed_chain_texts_[was] == ev.chain_texts[i]) continue;
+        any_changed = true;
+        const auto& f = new_files[i];
+        if (f.contains("update_reason") && f["update_reason"].is_string()) {
+            ev.update_reason = f["update_reason"].get<std::string>();
+            break;
+        }
     }
+    if (!any_changed && j.contains("update_reason") && j["update_reason"].is_string())
+        ev.update_reason = j["update_reason"].get<std::string>();
     ev.outcome = Outcome::Accepted;
     return ev;
 }
 
-// What reloadIfChanged() compares to decide that the config changed: with no
-// `extends`, govern.json's modification time in whole seconds, as it always
-// was; with a chain, a hash over every file's path and time (a parent that
-// cannot be read counts as -1), so an edit to any file of the chain is a change
-// (X12: a parent edited alone was never re-read -- a tightening there never
-// applied mid-run, and a loosening waited for the next edit of the child to be
-// installed with it). False when govern.json itself cannot be read: no reload,
-// as before.
+// What reloadIfChanged() compares to decide that the config changed: a hash
+// over every file of the installed extends chain (X12: a parent edited alone was
+// never re-read) and each one's .sig -- its path, the file that path leads to
+// (a link pointed elsewhere, X25), its size and its modification time as finely
+// as the filesystem keeps it. The time was cut to whole seconds and the
+// signatures were not looked at, so an edit in the second of the load was not
+// seen until the next one, and a parent's signature replaced alone was not seen
+// at all (X27). A file that is not there counts as absent, not as unreadable.
+// False when govern.json itself cannot be read: no reload, as before.
 static bool configChangeStamp(const std::vector<std::string>& chain_paths,
                               const std::string& loaded_path, int64_t& out) {
-    auto secondsOf = [](const std::string& p, int64_t& secs) {
-        try {
-            auto ftime = std::filesystem::last_write_time(p);
-            secs = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::seconds>(
-                ftime.time_since_epoch()).count());
-            return true;
-        } catch (...) {
-            return false;
-        }
-    };
-    int64_t child = 0;
-    if (!secondsOf(loaded_path, child)) return false;
-    if (chain_paths.size() <= 1) { out = child; return true; }
-    uint64_t h = 1469598103934665603ULL;   // FNV-1a over "path\0secs;" for each file
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::last_write_time(loaded_path, ec);
+    if (ec) return false;
+    uint64_t h = 1469598103934665603ULL;   // FNV-1a
     auto mix = [&h](const std::string& text) {
         for (unsigned char c : text) { h ^= c; h *= 1099511628211ULL; }
+        h ^= 0xff; h *= 1099511628211ULL;   // a separator no UTF-8 text holds
     };
-    for (size_t i = 0; i < chain_paths.size(); ++i) {
-        int64_t secs = -1;
-        if (i == 0) secs = child;
-        else if (!secondsOf(chain_paths[i], secs)) secs = -1;
-        mix(chain_paths[i]);
-        mix(std::string(1, '\0') + std::to_string(secs) + ";");
-    }
+    auto mixFile = [&](const std::string& p) {
+        mix(p);
+        std::error_code e;
+        const auto when = fs::last_write_time(p, e);
+        if (e) { mix("absent"); return; }
+        mix(std::to_string(static_cast<long long>(when.time_since_epoch().count())));
+        const auto size = fs::file_size(p, e);
+        mix(e ? "?" : std::to_string(static_cast<unsigned long long>(size)));
+        const fs::path target = fs::weakly_canonical(p, e);
+        mix(e ? "?" : target.string());
+    };
+    auto withSignature = [&](const std::string& p) { mixFile(p); mixFile(p + ".sig"); };
+    withSignature(loaded_path);
+    for (size_t i = 1; i < chain_paths.size(); ++i) withSignature(chain_paths[i]);
     out = static_cast<int64_t>(h);
     return true;
 }
@@ -8240,6 +8295,9 @@ bool GovernanceEngine::reloadIfChanged() {
         const bool sandbox_shell_allowed = ev.sandbox_shell_allowed;
         const bool file_active = ev.file_active;
         std::vector<std::string> notices = std::move(ev.notices);
+        std::string sandbox_notice;
+        for (const auto& n : notices)
+            if (n.rfind("security.sandbox_level: ", 0) == 0) sandbox_notice = n;
         const std::string update_reason = ev.update_reason;
         if (!update_reason.empty()) {
             notices.insert(notices.begin(),
@@ -8277,7 +8335,7 @@ bool GovernanceEngine::reloadIfChanged() {
         installed_chain_texts_ = ev.chain_texts;
         installed_chain_paths_ = ev.chain_paths;
         configChangeStamp(installed_chain_paths_, loaded_path_, current_mtime);
-        applyInstalledJsonDepth(ev.config_text);  // what the evaluation withheld (A106)
+        applyInstalledJsonDepth(ev.chain_texts);  // what the evaluation withheld (A106)
         // As at startup: active when the file's own mode is not off, or when an
         // overlay (an environment) raises it to audit or enforce. This read the
         // overlaid mode alone, so a run started under an environment whose mode
@@ -8447,6 +8505,10 @@ bool GovernanceEngine::reloadIfChanged() {
         fmt::print(stderr, "[governance] Config reloaded mid-run: {} change(s) applied{}\n",
             notice_count,
             update_reason.empty() ? "" : " (" + update_reason + ")");
+        // The one accepted change this run does not take on: "applied" above
+        // would be false for it (X36).
+        if (!sandbox_notice.empty())
+            fmt::print(stderr, "[governance]   {}\n", sandbox_notice);
 
         return true;
 
@@ -8635,9 +8697,19 @@ std::string GovernanceEngine::resolveExtendsPath(const std::string& extends_val,
     if (extends_val.find("http://") == 0 || extends_val.find("https://") == 0) {
         return ""; // caller will error
     }
-    // Relative to config directory
-    auto p = std::filesystem::path(config_dir) / extends_val;
-    return std::filesystem::weakly_canonical(p).string();
+    // Relative to the config directory. The path as written, not where a link in
+    // it leads today: weakly_canonical() recorded the target, so a parent link
+    // pointed at another file mid-run was never seen, while the same link
+    // written as an absolute path was (X25). "a/../b" is shortened only where
+    // that names the same file, which it does not when `a` is a link.
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path written = fs::absolute(fs::path(config_dir) / extends_val, ec);
+    if (ec) return (fs::path(config_dir) / extends_val).string();
+    const fs::path shorter = written.lexically_normal();
+    if (fs::weakly_canonical(shorter, ec) == fs::weakly_canonical(written, ec) && !ec)
+        return shorter.string();
+    return written.string();
 }
 
 void GovernanceEngine::mergeRules(const GovernanceRules& base, GovernanceRules& child,
@@ -10778,6 +10850,9 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
     return true;
 }
 
+static void noteFlooredSettings(const GovernanceRules& written, const GovernanceRules& floored,
+                                const std::string& parent_path);
+
 bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
                                         int max_depth,
                                         std::set<std::string>& visited,
@@ -10884,12 +10959,50 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
     mergeRules(base_rules, child_rules, child_rules.meta.inheritance);
     // Then the floor: no security setting looser than the parent's (A98).
     std::string floor_error;
+    const GovernanceRules as_written = child_rules;
     if (!applyExtendsFloor(base_rules, child_rules, run_dir, floor_error)) {
         fmt::print(stderr, "[governance] Config error in extends ({}): {}\n", path, floor_error);
         return false;
     }
+    noteFlooredSettings(as_written, child_rules, path);
 
     return true;
+}
+
+// X7: a setting this config writes and its extends parent holds stricter does
+// not apply, and nothing said so (`shell.enabled: true` under a parent's false
+// read as shell being on until a block was refused). What was dropped is what
+// the reload ratchet would call loosened going from the floored rules back to
+// the written ones, so one comparison decides both; only a setting this config
+// wrote is named -- inheriting a parent's setting in silence is what `extends`
+// is for. A blocked or banned list is not named: its own entries still hold,
+// beside the parent's.
+static void noteFlooredSettings(const GovernanceRules& written, const GovernanceRules& floored,
+                                const std::string& parent_path) {
+    std::vector<std::string> loosened, tightened;
+    checkRatchetViolation(floored, written, [](const std::string& p) { return p; },
+                          loosened, tightened);
+    std::set<std::string> names;
+    for (const auto& v : loosened) {
+        const std::string key = v.substr(0, v.find(": "));
+        if (!written.explicitly_set.count(key) || key == "capabilities.functions") continue;
+        const std::string leaf = key.substr(key.rfind('.') + 1);
+        if (leaf.rfind("blocked", 0) == 0 || leaf.rfind("banned", 0) == 0) continue;
+        names.insert(key);
+    }
+    if (names.empty()) return;
+    std::string list;
+    size_t shown = 0;
+    for (const auto& n : names) {
+        if (shown == 8) break;
+        list += (list.empty() ? "" : ", ") + n;
+        ++shown;
+    }
+    if (names.size() > shown) list += fmt::format(" and {} more", names.size() - shown);
+    fmt::print(stderr,
+        "[governance] Note: the extends parent {} is stricter than this config on {}; "
+        "the parent's setting applies\n",
+        std::filesystem::path(parent_path).filename().string(), list);
 }
 
 // Bundle 22 PR 3, item 5: guidance the engine makes when govern.json has no
@@ -11068,8 +11181,10 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
             telemetry_forwarder_ = std::make_shared<TelemetryForwarder>(fwd_cfg);
         }
 
-        // Store mtime for mid-run reload detection (truncate to seconds for
-        // portability) -- of every file of the extends chain (X12).
+        // The strictest JSON depth of the chain, whichever file was read last (X26).
+        applyInstalledJsonDepth(installed_chain_texts_);
+
+        // What the chain looks like now, for mid-run reload detection (X12, X27).
         if (!configChangeStamp(installed_chain_paths_, path, loaded_mtime_ns_)) {
             loaded_mtime_ns_ = 0;
         }

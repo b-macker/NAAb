@@ -12,6 +12,7 @@
 #include "naab/analyzer/task_pattern_detector.h"
 #include "naab/language_descriptors.h"
 #include "naab/crypto_utils.h"
+#include "naab/code_spelling.h"
 #include "naab/literal_entry_match.h"
 #include "naab/import_allowlist.h"
 #include <algorithm>
@@ -108,6 +109,25 @@ static size_t emitInterpolationAt(const std::string& code, size_t i, char quote,
         if (it.quote.size() != 1 || it.quote[0] != quote) continue;
         if (!it.prefix.empty() && prefix.find(it.prefix) == std::string::npos) continue;
         if (code.compare(i, it.open.size(), it.open) != 0) continue;
+        if (it.close.empty()) {
+            // A bare variable ("#$g", "$g[k]"): the name after the opener, and
+            // an index or property right after it, which PHP reads too (X20).
+            size_t j = i + it.open.size();
+            auto word = [&](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_'; };
+            if (j >= code.size() || !word(code[j]) || std::isdigit(static_cast<unsigned char>(code[j]))) continue;
+            while (j < code.size() && word(code[j])) ++j;
+            if (j < code.size() && code[j] == '[') {
+                const size_t close = code.find_first_of("]\n\"", j);
+                if (close != std::string::npos && code[close] == ']') j = close + 1;
+            } else if (code.compare(j, 2, "->") == 0) {
+                size_t k = j + 2;
+                while (k < code.size() && word(code[k])) ++k;
+                if (k > j + 2) j = k;
+            }
+            const size_t name = i + it.open.size();
+            out += ' ' + it.keep + code.substr(name, j - name) + ' ';
+            return j - 1;
+        }
         if (it.open == "{" && i + 1 < code.size() && code[i + 1] == '{') return i + 1;
         const size_t from = i + it.open.size();
         const size_t end = findInterpolationEnd(code, from, it);
@@ -326,51 +346,12 @@ static std::string stripStringLiterals(const std::string& code,
 // Normalize Unicode homoglyphs and zero-width characters to prevent evasion.
 // Replaces confusable characters (Cyrillic/Greek lookalikes, fullwidth Latin,
 // zero-width joiners/spaces) with their ASCII equivalents so regex patterns match.
-// Map Mathematical Alphanumeric Symbols (U+1D400-U+1D7FF) to ASCII equivalents.
-// These 4-byte UTF-8 codepoints include 13 alphabet variants (Bold, Italic,
-// Bold Italic, Script, Bold Script, Fraktur, Bold Fraktur, Double-Struck,
-// Sans-Serif, Sans-Serif Bold, Sans-Serif Italic, Sans-Serif Bold Italic,
-// Monospace) plus digit variants, used to evade pattern matching.
-static char mapMathAlpha(uint32_t cp) {
-    // Mathematical alphabet ranges — each variant has 52 chars (A-Z then a-z)
-    // with some holes for characters borrowed from other blocks
-    struct AlphaRange { uint32_t upper_start; uint32_t lower_start; };
-    static const AlphaRange ranges[] = {
-        {0x1D400, 0x1D41A}, // Bold
-        {0x1D434, 0x1D44E}, // Italic
-        {0x1D468, 0x1D482}, // Bold Italic
-        {0x1D49C, 0x1D4B6}, // Script
-        {0x1D4D0, 0x1D4EA}, // Bold Script
-        {0x1D504, 0x1D51E}, // Fraktur
-        {0x1D538, 0x1D552}, // Double-Struck
-        {0x1D56C, 0x1D586}, // Bold Fraktur
-        {0x1D5A0, 0x1D5BA}, // Sans-Serif
-        {0x1D5D4, 0x1D5EE}, // Sans-Serif Bold
-        {0x1D608, 0x1D622}, // Sans-Serif Italic
-        {0x1D63C, 0x1D656}, // Sans-Serif Bold Italic
-        {0x1D670, 0x1D68A}, // Monospace
-    };
-    for (const auto& r : ranges) {
-        if (cp >= r.upper_start && cp < r.upper_start + 26)
-            return static_cast<char>('A' + (cp - r.upper_start));
-        if (cp >= r.lower_start && cp < r.lower_start + 26)
-            return static_cast<char>('a' + (cp - r.lower_start));
-    }
-    // Mathematical digit variants (Bold through Monospace, 5 ranges of 10)
-    static const uint32_t digit_ranges[] = {
-        0x1D7CE, // Bold digits
-        0x1D7D8, // Double-Struck digits
-        0x1D7E2, // Sans-Serif digits
-        0x1D7EC, // Sans-Serif Bold digits
-        0x1D7F6, // Monospace digits
-    };
-    for (uint32_t dr : digit_ranges) {
-        if (cp >= dr && cp < dr + 10)
-            return static_cast<char>('0' + (cp - dr));
-    }
-    return 0; // Not a mathematical alphanumeric
-}
-
+// The characters Python itself folds to ASCII in a name (NFKC) come from one
+// generated table (spelling::nfkcAscii()): the ranges written here by hand --
+// mathematical letters, superscripts, subscripts, fullwidth forms -- left out
+// the long s, script small o and double-struck C among others, so
+// `import o\xC5\xBF` ran under a ban on os (X19). What is below that is a
+// lookalike, not a folding: Cyrillic and Greek letters, zero-width characters.
 static std::string normalizeUnicode(const std::string& code) {
     std::string result;
     result.reserve(code.size());
@@ -393,10 +374,9 @@ static std::string normalizeUnicode(const std::string& code) {
             // U+00AD SOFT HYPHEN
             if (cp == 0x00AD) { i += 1; continue; }
 
-            // Superscript digits in Latin-1 Supplement
-            if (cp == 0x00B2) { result += '2'; i += 1; continue; } // ²
-            if (cp == 0x00B3) { result += '3'; i += 1; continue; } // ³
-            if (cp == 0x00B9) { result += '1'; i += 1; continue; } // ¹
+            if (const char* folded = naab::spelling::nfkcAscii(cp)) {
+                result += folded; i += 1; continue;
+            }
 
             // Cyrillic confusables (U+0400-U+04FF)
             char replacement = 0;
@@ -463,63 +443,11 @@ static std::string normalizeUnicode(const std::string& code) {
                 continue;
             }
 
-            // Superscript letters/digits (U+2070-U+207F)
-            // U+2070=⁰, U+00B9=¹ (2-byte), U+00B2=² (2-byte), U+00B3=³ (2-byte)
-            // U+2074=⁴, U+2075=⁵, U+2076=⁶, U+2077=⁷, U+2078=⁸, U+2079=⁹
-            // U+207F=ⁿ
-            if (cp >= 0x2074 && cp <= 0x2079) {
-                result += static_cast<char>('0' + (cp - 0x2070));
-                i += 2; continue;
+            if (const char* folded = naab::spelling::nfkcAscii(cp)) {
+                result += folded; i += 2; continue;
             }
-            if (cp == 0x2070) { result += '0'; i += 2; continue; }
-            if (cp == 0x207F) { result += 'n'; i += 2; continue; }
+            if (cp == 0x2094) { result += 'e'; i += 2; continue; }  // subscript schwa: a lookalike
 
-            // Subscript letters/digits (U+2080-U+209C)
-            // U+2080=₀..U+2089=₉, U+2090=ₐ, U+2091=ₑ, U+2092=ₒ,
-            // U+2093=ₓ, U+2094=ₔ, U+2095=ₕ, U+2096=ₖ, U+2097=ₗ,
-            // U+2098=ₘ, U+2099=ₙ, U+209A=ₚ, U+209B=ₛ, U+209C=ₜ
-            if (cp >= 0x2080 && cp <= 0x2089) {
-                result += static_cast<char>('0' + (cp - 0x2080));
-                i += 2; continue;
-            }
-            {
-                char sub_rep = 0;
-                switch (cp) {
-                    case 0x2090: sub_rep = 'a'; break; // ₐ
-                    case 0x2091: sub_rep = 'e'; break; // ₑ
-                    case 0x2092: sub_rep = 'o'; break; // ₒ
-                    case 0x2093: sub_rep = 'x'; break; // ₓ
-                    case 0x2094: sub_rep = 'e'; break; // ₔ (schwa → e)
-                    case 0x2095: sub_rep = 'h'; break; // ₕ
-                    case 0x2096: sub_rep = 'k'; break; // ₖ
-                    case 0x2097: sub_rep = 'l'; break; // ₗ
-                    case 0x2098: sub_rep = 'm'; break; // ₘ
-                    case 0x2099: sub_rep = 'n'; break; // ₙ
-                    case 0x209A: sub_rep = 'p'; break; // ₚ
-                    case 0x209B: sub_rep = 's'; break; // ₛ
-                    case 0x209C: sub_rep = 't'; break; // ₜ
-                    default: break;
-                }
-                if (sub_rep) { result += sub_rep; i += 2; continue; }
-            }
-
-            // Fullwidth Latin letters (U+FF21-FF3A = A-Z, U+FF41-FF5A = a-z)
-            if (cp >= 0xFF21 && cp <= 0xFF3A) {
-                result += static_cast<char>('A' + (cp - 0xFF21));
-                i += 2;
-                continue;
-            }
-            if (cp >= 0xFF41 && cp <= 0xFF5A) {
-                result += static_cast<char>('a' + (cp - 0xFF41));
-                i += 2;
-                continue;
-            }
-            // Fullwidth digits (U+FF10-FF19 = 0-9)
-            if (cp >= 0xFF10 && cp <= 0xFF19) {
-                result += static_cast<char>('0' + (cp - 0xFF10));
-                i += 2;
-                continue;
-            }
             // Fullwidth punctuation
             if (cp == 0xFF08) { result += '('; i += 2; continue; } // （
             if (cp == 0xFF09) { result += ')'; i += 2; continue; } // ）
@@ -544,9 +472,8 @@ static std::string normalizeUnicode(const std::string& code) {
                           (static_cast<uint32_t>(c2 & 0x3F) << 12) |
                           (static_cast<uint32_t>(c3 & 0x3F) << 6) |
                           static_cast<uint32_t>(c4 & 0x3F);
-            char mapped = mapMathAlpha(cp);
-            if (mapped) {
-                result += mapped;
+            if (const char* folded = naab::spelling::nfkcAscii(cp)) {
+                result += folded;
                 i += 3;
                 continue;
             }
@@ -567,14 +494,20 @@ static std::string normalizeUnicode(const std::string& code) {
 
 // Normalize whitespace in code to prevent evasion via newlines/spaces in
 // dotted access (os.\nsystem, os . system) and line continuations (os.\\\nsystem).
-// Collapses whitespace around dots and removes Python line continuations.
-static std::string normalizeWhitespace(const std::string& code) {
+// Collapses whitespace around dots and removes line continuations, a CRLF one
+// too (X22) -- not in shell, where `\` before a CR quotes the CR and the line
+// ends: joining the two would hide the second line's command.
+static std::string normalizeWhitespace(const std::string& code, const std::string& lang) {
     // Pass 1: Remove line continuation (backslash + newline)
     std::string pass1;
     pass1.reserve(code.size());
     for (size_t i = 0; i < code.size(); ++i) {
         if (code[i] == '\\' && i + 1 < code.size() && code[i + 1] == '\n') {
             i += 1; // skip both backslash and newline
+            continue;
+        }
+        if (lang != "shell" && code.compare(i, 3, "\\\r\n") == 0) {
+            i += 2;
             continue;
         }
         pass1 += code[i];
@@ -7269,17 +7202,43 @@ std::string GovernanceEngine::checkNaabBannedFunctions(const std::string& source
     // (X14) whenever banned_functions was empty.
     if (it == rules().languages.per_language.end() || !it->second.hasBanList())
         return "";
-    return checkBannedFunctions("naab", naabTextWithoutBlockBodies(source));
+    // A name inside a NAAb string is data, as it is in a block (A325), and code
+    // the string evaluates is code: `"wait a while"` was refused by a ban on
+    // `while` (X28). The commands list reads the strings too, as it does in a
+    // block (A326): `process.run("sh", ["-c", "rm -rf /"])` is only there.
+    static const naab::lang::LanguageDescriptor naab_strings = [] {
+        naab::lang::LanguageDescriptor d = *naab::lang::findLanguage("naab");
+        for (const char* q : {"\"", "'"}) {
+            d.interpolations.push_back({q, "", "${", "}", ""});
+            d.interpolations.push_back({q, "f", "{", "}", ""});
+        }
+        return d;
+    }();
+    const std::string text = naabTextWithoutBlockBodies(source);
+    return checkBannedFunctions("naab", stripStringLiterals(text, &naab_strings), 0, &text);
 }
 
 std::string GovernanceEngine::checkBannedFunctions(const std::string& language,
                                                     const std::string& code, int line,
-                                                    const std::string* unstripped) {
+                                                    const std::string* unstripped,
+                                                    const std::string* as_written) {
     auto it = rules().languages.per_language.find(language);
     if (it == rules().languages.per_language.end()) return "";
     auto& lc = it->second;
     if (!lc.hasBanList()) return "";
     clearTrace();
+
+    // Each list is read in the block as written and in its plain spelling
+    // (naab/code_spelling.h): a name a comment, a space, an escape or a quote
+    // splits is the same name to the language (X21-X23). Beside, not instead:
+    // the plain text can only add a match. An entry is spelled plainly too.
+    const std::string plain = language == "shell"
+        ? naab::spelling::plainShellNames(unstripped ? *unstripped : code)
+        : naab::spelling::plainNames(as_written ? *as_written : code, language);
+    auto plainEntry = [&](const std::string& e) {
+        return language == "shell" ? e : naab::spelling::plainNames(e, language);
+    };
+    const std::string commands = naab::spelling::plainCommands(unstripped ? *unstripped : code, language);
 
     // banned_keywords, banned_globals, banned_namespaces (X14): parsed since
     // bcf647a0, unioned under extends (314bccfd), ratcheted as entries that may
@@ -7301,7 +7260,8 @@ std::string GovernanceEngine::checkBannedFunctions(const std::string& language,
         for (const auto& name : *list.entries) {
             if (name.empty()) continue;
             try {
-                if (literalNameMatches(code, name, language)) {
+                if (literalNameMatches(code, name, language) ||
+                    literalNameMatches(plain, plainEntry(name), language)) {
                     return enforce(std::string("languages.per_language.") + list.key,
                         EnforcementLevel::HARD,
                         formatError(EnforcementLevel::HARD,
@@ -7332,7 +7292,8 @@ std::string GovernanceEngine::checkBannedFunctions(const std::string& language,
         if (cmd.empty()) continue;
         try {
             if (literalEntryMatches(code, cmd, language) ||
-                (unstripped && literalEntryMatches(*unstripped, cmd, language))) {
+                (unstripped && literalEntryMatches(*unstripped, cmd, language)) ||
+                literalEntryMatches(commands, naab::spelling::plainCommands(cmd, "shell"), language)) {
                 return enforce("languages.per_language.banned_commands", EnforcementLevel::HARD,
                     formatError(EnforcementLevel::HARD,
                         fmt::format("Banned command in {} block: \"{}\"", language, cmd),
@@ -7350,7 +7311,8 @@ std::string GovernanceEngine::checkBannedFunctions(const std::string& language,
             // Literal, case-insensitive, the language's reserved word skipped
             // (naab/literal_entry_match.h, shared with
             // restrictions.dangerous_calls.blocklist_extra; A184).
-            if (literalEntryMatches(code, func, language)) {
+            if (literalEntryMatches(code, func, language) ||
+                literalEntryMatches(plain, plainEntry(func), language)) {
                 // Per-function alternatives so LLMs know what to use instead
                 static const std::unordered_map<std::string, std::string> alternatives = {
                     {"eval(",     "Use a lookup table or if/else chain instead of dynamic evaluation"},
@@ -7853,15 +7815,18 @@ struct BlockViews {
     const std::string& raw;
     std::string normalized;    // homoglyphs and whitespace tricks undone
     std::string stripped;      // normalized, string literals removed, aliases expanded
+    std::string names;         // string literals removed, the lines as written (ban lists)
     std::string comment_scan;  // stripped, other comment openers re-marked as '#'
 };
 
 BlockViews makeBlockViews(const std::string& language, const std::string& code) {
-    BlockViews v{normalizeLanguage(language), code, {}, {}, {}};
+    BlockViews v{normalizeLanguage(language), code, {}, {}, {}, {}};
     // Unicode homoglyphs and whitespace are normalized on BOTH the raw and the
     // stripped paths (Cyrillic е→e, fullwidth ｅ→e, zero-width removals;
     // os.\nsystem, os . system, line continuations).
-    v.normalized = normalizeWhitespace(normalizeUnicode(code));
+    const std::string folded = normalizeUnicode(naab::spelling::decodeIdentifierEscapes(code, v.lang));
+    v.normalized = normalizeWhitespace(folded, v.lang);
+    v.names = stripStringLiterals(folded, naab::lang::findLanguage(v.lang));
     // FIX 16: strip string literals so code or paths inside a string are not
     // matched as code.
     v.stripped = stripStringLiterals(v.normalized, naab::lang::findLanguage(v.lang));
@@ -8057,12 +8022,17 @@ std::string GovernanceEngine::checkPolyglotBlockScan(
         // the former only, and reading the stripped text alone let it run
         // (X24, test_stripped_text_bypasses.sh D). The same whole-command test
         // process.run's check uses (checkShellCommandAllowed(); A331).
+        // And in the plain spelling, as banned_commands is (X23).
+        const std::string commands = rules().capabilities.shell.blocked_commands.empty()
+            ? std::string() : naab::spelling::plainCommands(views.normalized, "shell");
         for (const auto& blocked : rules().capabilities.shell.blocked_commands) {
             // An empty entry refuses every shell block here, as the substring
             // test did; process.run skips it (and the ratchet keeps both).
             if (blocked.empty() ||
                 naab::governance::blockedCommandMatches(stripped, blocked) ||
-                naab::governance::blockedCommandMatches(views.normalized, blocked)) {
+                naab::governance::blockedCommandMatches(views.normalized, blocked) ||
+                naab::governance::blockedCommandMatches(
+                    commands, naab::spelling::plainCommands(blocked, "shell"))) {
                 err = enforce("capabilities.shell.blocked_commands", EnforcementLevel::HARD,
                     formatError(EnforcementLevel::HARD,
                         fmt::format("Blocked shell command detected: '{}'", blocked),
@@ -8168,7 +8138,7 @@ std::string GovernanceEngine::checkPolyglotBlockScan(
     // Per-language checks — checkImports matches require('mod')/import 'mod' patterns
     err = runBlockCheck(*this, BlockCheck::Imports, views, line);
     if (!err.empty()) return err;
-    err = checkBannedFunctions(lang, stripped, line, &normalized);
+    err = checkBannedFunctions(lang, stripped, line, &normalized, &views.names);
     if (!err.empty()) return err;
     err = checkLanguageStyle(lang, stripped, line);
     if (!err.empty()) return err;
@@ -8342,7 +8312,10 @@ std::vector<std::string> GovernanceEngine::validateSchema(const std::string& jso
                 for (const auto& c : cands) {
                     auto it = schema.children.find(c);
                     if (it != schema.children.end())
-                        for (const auto& n : it->second) if (n != "*" && n != "[]") names.push_back(n);
+                        for (const auto& n : it->second)
+                            // A retired key does nothing, so it corrects nothing (X6).
+                            if (n != "*" && n != "[]" && !schema.retired.count(c + '\x1f' + n))
+                                names.push_back(n);
                 }
                 bool closed = false;
                 for (const auto& c : cands) if (schema.children.count(c)) { closed = true; break; }
@@ -8389,8 +8362,11 @@ const KnownConfigSchema& knownConfigSchema() {
     };
     static const KnownConfigSchema schema = [] {
         KnownConfigSchema sc;
-        for (const auto& p : KNOWN_PATHS) {
+        for (const auto& listed : KNOWN_PATHS) {
+            const bool retired = !listed.empty() && listed[0] == '!';
+            const std::string p = retired ? listed.substr(1) : listed;
             sc.known.insert(p);
+            if (retired) sc.retired.insert(p);
             auto cut = p.rfind('\x1f');
             std::string parent = cut == std::string::npos ? std::string() : p.substr(0, cut);
             std::string leaf = cut == std::string::npos ? p : p.substr(cut + 1);

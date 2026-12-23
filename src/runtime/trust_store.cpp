@@ -8,6 +8,8 @@
 #include <ctime>
 #ifndef _WIN32
 #  include <sys/stat.h>
+#  include <cerrno>
+#  include <cstring>
 #endif
 
 namespace naab {
@@ -31,7 +33,79 @@ static std::string findFileByFingerprint(const std::string& store,
     return "";  // Not found
 }
 
+// The system key store (A332, X4). HOME and NAAB_TRUST_STORE_DIR belong to
+// whoever starts the process, so they cannot say which keys an operator trusts:
+// pointed at an empty directory a tampered, signed govern.json ran with a
+// warning, and pointed at one holding a planted key it ran, re-signed, with
+// none (both observed). Only root can write under /etc, and no variable names
+// this path.
+static const char* const kSystemStore = "/etc/naab/trusted-keys";
+
+namespace detail {
+SystemStoreState inspectSystemStore(const std::string& store, unsigned owner,
+                                    std::string& problem) {
+    problem.clear();
+#ifdef _WIN32
+    (void)store; (void)owner;
+    return SystemStoreState::Absent;
+#else
+    auto bad = [&problem](const std::string& path, const std::string& why) {
+        problem = path + " " + why;
+        return SystemStoreState::Unusable;
+    };
+    // Its parent too: whoever can write there can rename the store away.
+    const std::string parent = std::filesystem::path(store).parent_path().string();
+    for (const std::string& dir : {parent, store}) {
+        struct stat st;
+        if (lstat(dir.c_str(), &st) != 0) {
+            if (errno == ENOENT || errno == ENOTDIR) return SystemStoreState::Absent;
+            return bad(dir, std::string("cannot be read: ") + std::strerror(errno));
+        }
+        if (!S_ISDIR(st.st_mode)) return bad(dir, "is not a directory (a link is not followed)");
+        if (st.st_uid != owner) return bad(dir, "is not owned by root");
+        if (st.st_mode & (S_IWGRP | S_IWOTH)) return bad(dir, "can be written by users other than root");
+    }
+    std::error_code ec;
+    std::filesystem::directory_iterator it(store, ec), end;
+    if (ec) return bad(store, "cannot be read: " + ec.message());
+    bool any = false;
+    for (; it != end; it.increment(ec)) {
+        const std::string path = it->path().string();
+        const std::string name = it->path().filename().string();
+        const bool key = it->path().extension() == ".pub";
+        const bool meta = name.size() > 10 && name.compare(name.size() - 10, 10, ".meta.json") == 0;
+        if (!key && !meta) continue;
+        struct stat st;
+        if (lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+            return bad(path, "is not a regular file");
+        if (st.st_uid != owner) return bad(path, "is not owned by root");
+        if (st.st_mode & (S_IWGRP | S_IWOTH)) return bad(path, "can be written by users other than root");
+        any = any || key;
+    }
+    // A failed step ends the iteration, so the loop never sees its error.
+    if (ec) return bad(store, "cannot be read: " + ec.message());
+    return any ? SystemStoreState::Active : SystemStoreState::Absent;
+#endif
+}
+}  // namespace detail
+
+std::string TrustStore::systemStorePath() { return kSystemStore; }
+
+std::string TrustStore::systemStoreProblem() {
+    std::string problem;
+    detail::inspectSystemStore(kSystemStore, 0, problem);
+    return problem;
+}
+
 std::string TrustStore::getStorePath() {
+    // A system store that holds a key is the ONLY store: adding the user's keys
+    // to it would let a redirected HOME bring its own. One that exists but
+    // cannot be trusted is named by systemStoreProblem(), which every signature
+    // check asks first and refuses on -- never a reason to use the user's.
+    std::string problem;
+    if (detail::inspectSystemStore(kSystemStore, 0, problem) != detail::SystemStoreState::Absent)
+        return kSystemStore;
+
     // Allow test isolation via explicit override (not in LLM-facing docs)
     const char* override_dir = std::getenv("NAAB_TRUST_STORE_DIR");
     if (override_dir && *override_dir) return std::string(override_dir);

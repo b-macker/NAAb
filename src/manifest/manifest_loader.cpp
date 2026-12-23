@@ -129,13 +129,20 @@ std::optional<Manifest> ManifestLoader::load(const std::string& file_path) {
 std::optional<Manifest> ManifestLoader::findAndLoad(const std::string& start_dir) {
     namespace fs = std::filesystem;
 
-    // Search up directory tree for naab.toml
-    fs::path dir = fs::absolute(start_dir);
+    // Search up directory tree for naab.toml. A directory this user may not
+    // look into holds no manifest for this run: the throwing forms ended every
+    // program started there in SIGABRT (X11).
+    std::error_code ec;
+    fs::path dir = fs::absolute(start_dir, ec);
+    if (ec) {
+        last_error_ = "Cannot resolve the working directory: " + ec.message();
+        return std::nullopt;
+    }
 
     while (true) {
         fs::path manifest_path = dir / "naab.toml";
 
-        if (fs::exists(manifest_path)) {
+        if (fs::exists(manifest_path, ec)) {
             LOG_DEBUG("[Manifest] Found: {}\n", manifest_path.string());
             return load(manifest_path.string());
         }

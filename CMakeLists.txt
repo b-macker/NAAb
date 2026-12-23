@@ -433,6 +433,7 @@ add_library(naab_security
     src/runtime/capability_manifest.cpp     # The signed capability manifest's file format (Bundle 11)
     src/runtime/policy_probes.cpp           # Requests judged by the gates (ratchet harness, naab-gov diff)
     src/runtime/language_descriptors.cpp    # The one language table (aliases, comment syntax)
+    src/runtime/code_spelling.cpp           # One name in every fixed spelling a language reads (ban lists)
     src/runtime/score_accumulator.cpp      # ScoreAccumulator — script-facing scoring math
     src/runtime/agent_provider.cpp         # Shared LLM API calling layer (Gemini/Anthropic)
     src/runtime/finding_parser.cpp         # Shared FINDING/VERDICT line parser
@@ -909,11 +910,21 @@ foreach(_rx_user naab_security naab_analyzer naab_runtime naab_stdlib naab_scann
 endforeach()
 
 # Main executable
+# The commit and time `naab-lang version` prints, written on every build (X1).
+set(NAAB_BUILD_INFO "${CMAKE_CURRENT_BINARY_DIR}/generated/naab_build_info.inc")
+add_custom_target(naab_build_info
+    COMMAND ${CMAKE_COMMAND} "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}" "-DOUT=${NAAB_BUILD_INFO}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_info.cmake"
+    BYPRODUCTS "${NAAB_BUILD_INFO}"
+    COMMENT "" VERBATIM)
 add_executable(naab-lang
+    src/cli/build_info.cpp
     src/cli/main.cpp
     src/cli/repl.cpp
     src/cli/governance_init.cpp
 )
+add_dependencies(naab-lang naab_build_info)
+target_include_directories(naab-lang PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_include_directories(naab-lang PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/external/json/single_include
 )
@@ -1529,6 +1540,8 @@ if(HAVE_GOOGLETEST)
         # what they checked is here now, where CI runs it.
         tests/unit/js_executor_test.cpp         # QuickJS executor; adapter across threads (A61)
         tests/unit/cpp_executor_test.cpp        # C++ blocks, library detection, the registry
+        tests/unit/trust_store_test.cpp         # The system key store's rules (A332)
+        tests/unit/code_spelling_test.cpp       # One name in every fixed spelling (ban lists)
         tests/unit/string_functions_test.cpp    # string module, about five cases per function
         tests/unit/rx_test.cpp                  # naab::rx, the engine's regular expressions (A89)
         tests/unit/stdlib_modules_test.cpp      # one call into each of ten stdlib modules

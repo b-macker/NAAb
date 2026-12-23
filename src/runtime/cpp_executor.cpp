@@ -47,20 +47,31 @@ CompiledBlock::~CompiledBlock() {
 // ============================================================================
 
 CppExecutor::CppExecutor() {
-    // Create cache directory in user's home for dlopen compatibility
+    // In the user's home, for dlopen compatibility. Made when a block is first
+    // compiled, not here: this constructor runs at every start, `--version`
+    // included, and with an unwritable home it printed an error into the
+    // program's stdout and left a .cpp_cache in the working directory -- or,
+    // where that was unwritable too, ended the process in SIGABRT (X13).
     cache_dir_ = naab::paths::cpp_cache_dir();
+}
 
-    try {
-        if (!fs::exists(cache_dir_)) {
-            fs::create_directories(cache_dir_);
-            // Created C++ compilation cache (silent)
-        }
-    } catch (const std::exception& e) {
-        fmt::print("[ERROR] Failed to create cache directory: {}\n", e.what());
-        // Fallback to current directory
-        cache_dir_ = ".cpp_cache";
-        fs::create_directories(cache_dir_);
-    }
+bool CppExecutor::ensureCacheDir() {
+    std::error_code ec;
+    if (fs::is_directory(cache_dir_, ec)) return true;
+    fs::create_directories(cache_dir_, ec);
+    if (!ec) return true;
+    const std::string home_error = ec.message();
+    const std::string home_dir = cache_dir_;
+    // Fallback: the working directory, as an absolute path -- loading a compiled
+    // block refuses a relative one, so this fallback had never worked.
+    cache_dir_ = fs::absolute(".cpp_cache", ec).string();
+    if (!ec) fs::create_directories(cache_dir_, ec);
+    if (!ec) return true;
+    fmt::print(stderr,
+        "[ERROR] No directory for compiled C++ blocks: {} ({}), and {} in the working directory ({})\n",
+        home_dir, home_error, cache_dir_, ec.message());
+    cache_dir_ = home_dir;
+    return false;
 }
 
 CppExecutor::~CppExecutor() {
@@ -144,13 +155,9 @@ bool CppExecutor::compileBlock(
 
     // Compiling block (silent)
 
-    if (!dependencies.empty()) {
-        // Dependencies (silent)
-        for (const auto& dep : dependencies) {
-            fmt::print("{} ", dep);
-        }
-        fmt::print("\n");
-    }
+    (void)dependencies;
+
+    if (!ensureCacheDir()) return false;
 
     // Check if already compiled and cached
     std::string so_path = getLibraryPath(block_id);
@@ -172,7 +179,7 @@ bool CppExecutor::compileBlock(
     }
     ScopedTempDir compile_dir(base_tmp, "naab_cpp_bl_");  // removed on every exit
     if (!compile_dir.valid()) {
-        fmt::print("[ERROR] Failed to create secure temp directory for block compilation\n");
+        fmt::print(stderr, "[ERROR] Failed to create secure temp directory for block compilation\n");
         return false;
     }
     std::string temp_source_path = (compile_dir.path() / (block_id + ".cpp")).string();
@@ -180,7 +187,7 @@ bool CppExecutor::compileBlock(
 
     std::ofstream source_file(temp_source_path);
     if (!source_file.is_open()) {
-        fmt::print("[ERROR] Failed to create source file in secure temp dir\n");
+        fmt::print(stderr, "[ERROR] Failed to create source file in secure temp dir\n");
         return false;
     }
 
@@ -224,7 +231,7 @@ bool CppExecutor::compileBlock(
     }
 
     if (ec) {
-        fmt::print("[ERROR] Failed to install compiled block to cache: {}\n", ec.message());
+        fmt::print(stderr, "[ERROR] Failed to install compiled block to cache: {}\n", ec.message());
         return false;
     }
 
@@ -269,7 +276,7 @@ bool CppExecutor::compileToSharedLibrary(
     for (const auto& a : compile_args) flat_cmd += " " + a;
     auto* sandbox = security::ScopedSandbox::getCurrent();
     if (sandbox && !sandbox->canExecuteCommand(flat_cmd)) {
-        fmt::print("[ERROR] Sandbox violation: Command execution denied\n");
+        fmt::print(stderr, "[ERROR] Sandbox violation: Command execution denied\n");
         sandbox->logViolation("executeCommand", flat_cmd, "SYS_EXEC capability required");
         return false;
     }
@@ -309,17 +316,17 @@ bool CppExecutor::compileToSharedLibrary(
     } catch (const governance::GovernanceHardError&) {
         throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const security::ResourceLimitException& e) {
-        fmt::print("[ERROR] Compilation timeout (60s): {}\n", e.what());
+        fmt::print(stderr, "[ERROR] Compilation timeout (60s): {}\n", e.what());
         security::AuditLogger::logTimeout("C++ compilation", 60);
         return false;
     } catch (const std::exception& e) {
-        fmt::print("[ERROR] Compilation error: {}\n", e.what());
+        fmt::print(stderr, "[ERROR] Compilation error: {}\n", e.what());
         return false;
     }
 
     if (exit_code != 0) {
-        fmt::print("[ERROR] Compilation failed (exit code: {})\n", exit_code);
-        fmt::print("[ERROR] Compiler output:\n{}\n", compiler_output);
+        fmt::print(stderr, "[ERROR] Compilation failed (exit code: {})\n", exit_code);
+        fmt::print(stderr, "[ERROR] Compiler output:\n{}\n", compiler_output);
         return false;
     }
 
@@ -327,7 +334,7 @@ bool CppExecutor::compileToSharedLibrary(
 
     // Verify .so file exists
     if (!fs::exists(so_path)) {
-        fmt::print("[ERROR] Compiled library not found: {}\n", so_path);
+        fmt::print(stderr, "[ERROR] Compiled library not found: {}\n", so_path);
         return false;
     }
 
@@ -338,14 +345,14 @@ bool CppExecutor::loadCompiledBlock(const std::string& block_id) {
     std::string so_path = getLibraryPath(block_id);
 
     if (!fs::exists(so_path)) {
-        fmt::print("[ERROR] Compiled library not found: {}\n", so_path);
+        fmt::print(stderr, "[ERROR] Compiled library not found: {}\n", so_path);
         return false;
     }
 
     // Validate library path (prevent path traversal)
     std::string canonical_path = security::InputValidator::canonicalizePath(so_path);
     if (!security::InputValidator::isSafePath(canonical_path, cache_dir_)) {
-        fmt::print("[ERROR] Invalid library path: {}\n", so_path);
+        fmt::print(stderr, "[ERROR] Invalid library path: {}\n", so_path);
         security::AuditLogger::logInvalidPath(so_path, "Path traversal attempt in dlopen");
         return false;
     }
@@ -353,7 +360,7 @@ bool CppExecutor::loadCompiledBlock(const std::string& block_id) {
     // Check sandbox permissions for library execution
     auto* sandbox = security::ScopedSandbox::getCurrent();
     if (sandbox && !sandbox->canExecute(canonical_path)) {
-        fmt::print("[ERROR] Sandbox violation: Library execution denied: {}\n", canonical_path);
+        fmt::print(stderr, "[ERROR] Sandbox violation: Library execution denied: {}\n", canonical_path);
         sandbox->logViolation("executeLibrary", canonical_path, "FS_EXECUTE capability required");
         return false;
     }
@@ -366,7 +373,7 @@ bool CppExecutor::loadCompiledBlock(const std::string& block_id) {
         // real error was reported as "basic_string: construction from null".
         const char* err = dlerror();
         const std::string reason = err ? err : "unknown dlopen error";
-        fmt::print("[ERROR] Failed to load library: {}\n", reason);
+        fmt::print(stderr, "[ERROR] Failed to load library: {}\n", reason);
         security::AuditLogger::logSecurityViolation("dlopen() failed: " + reason);
         return false;
     }
@@ -405,14 +412,14 @@ interpreter::NaabVal CppExecutor::executeBlock(
     // Ensure block is compiled and loaded
     auto it = compiled_blocks_.find(block_id);
     if (it == compiled_blocks_.end()) {
-        fmt::print("[ERROR] Block not compiled or loaded: {}\n", block_id);
+        fmt::print(stderr, "[ERROR] Block not compiled or loaded: {}\n", block_id);
         return interpreter::NaabVal::makeNull();
     }
 
     auto& block = it->second;
 
     if (!block->is_loaded || !block->handle) {
-        fmt::print("[ERROR] Block loaded but handle is null: {}\n", block_id);
+        fmt::print(stderr, "[ERROR] Block loaded but handle is null: {}\n", block_id);
         return interpreter::NaabVal::makeNull();
     }
 
@@ -422,7 +429,7 @@ interpreter::NaabVal CppExecutor::executeBlock(
 
     if (!execute) {
         const char* err = dlerror();  // NULL when the symbol exists but is NULL
-        fmt::print("[ERROR] Failed to find entry point '{}': {}\n",
+        fmt::print(stderr, "[ERROR] Failed to find entry point '{}': {}\n",
                    block->entry_point, err ? err : "symbol is null");
         return interpreter::NaabVal::makeNull();
     }
@@ -612,6 +619,8 @@ void CppExecutor::clearCache() {
     compiled_blocks_.clear();
 
     // Remove cached files
+    std::error_code ec;
+    if (!fs::is_directory(cache_dir_, ec)) return;  // nothing was compiled
     try {
         for (const auto& entry : fs::directory_iterator(cache_dir_)) {
             if (entry.path().extension() == ".cpp" ||
@@ -827,7 +836,7 @@ interpreter::NaabVal CppExecutor::callWithFFI(
         security::ScopedTimeout timeout(10);  // 10-second timeout for function execution
         ffi_call(&cif, FFI_FN(func_ptr), &result, arg_values.data());
     } catch (const security::ResourceLimitException& e) {
-        fmt::print("[ERROR] Function execution timeout: {}\n", e.what());
+        fmt::print(stderr, "[ERROR] Function execution timeout: {}\n", e.what());
         security::AuditLogger::logTimeout("FFI function call", 10);
         throw std::runtime_error("Function execution timed out");
     }

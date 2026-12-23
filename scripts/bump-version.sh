@@ -104,7 +104,7 @@ set_line "$CMAKE_FILE" \
     "/project\\(naab_lang/,/\\)/ s/^([[:space:]]*VERSION )[^[:space:])]+/\\1$NEW_VERSION/" \
     "^[[:space:]]*VERSION $V\$"
 set_line "$PROJECT_ROOT/include/naab/config.h" \
-    "s/^(#define NAAB_VERSION_STRING )\"[^\"]*\"/\\1\"$NEW_VERSION\"/; s/^(#define NAAB_BUILD_TIMESTAMP )\"[^\"]*\"/\\1\"$(date +%Y-%m-%d)\"/" \
+    "s/^(#define NAAB_VERSION_STRING )\"[^\"]*\"/\\1\"$NEW_VERSION\"/" \
     "^#define NAAB_VERSION_STRING \"$V\"\$"
 set_line "$PROJECT_ROOT/naab.toml" \
     "0,/^version = / s/^version = \"[^\"]*\"/version = \"$NEW_VERSION\"/" \

@@ -87,10 +87,10 @@ integrity.blocked_flags                            startup -- read only by the C
 # --- Top-level and sandbox keys ---------------------------------------------
 description                                        neutral -- free text; no check reads it (screened, grep for readers)
 version                                            neutral -- schema version string; read into rules_.version and consulted by no check (screened, grep)
-extends                                            startup -- resolved by loadFromFile at startup only; reloadIfChanged() parses with loadFromJson and never resolves it (CLAUDE.md, capability-mirrors gotcha)
-sandbox_level                                      startup -- the sandbox level is applied in main.cpp at startup; the reload sync only removes capabilities and never changes the level (traced)
-governance.sandbox_level                           startup -- second spelling of sandbox_level; same startup-only application (traced)
-security.sandbox_level                             startup -- third spelling of sandbox_level; same startup-only application (traced)
+extends                                            neutral -- the path itself refuses nothing: a reload resolves the new chain (A135), and every setting a file of it holds is compared, in the merged rules and by the declared orders over both chains (A323)
+sandbox_level                                      ratchet "security.sandbox_level" -- traced: the level a run started by this config would have (X36); a looser one is refused, a tighter one accepted for the next start
+governance.sandbox_level                           ratchet "security.sandbox_level" -- second spelling of the same setting; the three are read into one field
+security.sandbox_level                             ratchet "security.sandbox_level" -- third spelling of the same setting
 security.os_confinement                            startup -- Bundle 24 PR 3: `required` is checked once, before the program runs (osConfinementRequiredRefusal, main.cpp); a reload cannot make a started run require it. Each child's ruleset is compiled from the LIVE rules, so a tightening reload of the path policy still reaches later children (Review 10)
 
 # --- naab-lang mcp (docs/plan-mcp-service.md) --------------------------------
@@ -374,9 +374,9 @@ meta.feature_flags.verbose_parsing               inert -- screened: no reader of
 meta.schema_validation.suggest_corrections       inert -- screened: no reader of the field outside the loader and naab-lang init's generator (grep of its struct path)
 meta.schema_validation.warn_unknown_keys         inert -- screened: no reader of the field outside the loader and naab-lang init's generator (grep of its struct path)
 meta.environment.allow_env_var_substitution      fixed -- untraced: read by governance_reports.cpp; any mid-run change refused
-meta.inheritance.max_depth                       startup -- traced: read only while resolving `extends` in loadFromFile(); a reload parses the file alone and resolves no extends
-meta.inheritance.merge_arrays                    startup -- traced: read only while resolving `extends` in loadFromFile(); a reload parses the file alone and resolves no extends
-meta.inheritance.merge_strategy                  startup -- traced: read only while resolving `extends` in loadFromFile(); a reload parses the file alone and resolves no extends
+meta.inheritance.max_depth                         fixed -- decides how the extends chain is merged, which a reload does as startup does (A135); no single tighter direction (append and replace, child_wins and parent_wins each keep what the other drops), so any change is refused (X18)
+meta.inheritance.merge_arrays                      fixed -- decides how the extends chain is merged, which a reload does as startup does (A135); no single tighter direction (append and replace, child_wins and parent_wins each keep what the other drops), so any change is refused (X18)
+meta.inheritance.merge_strategy                    fixed -- decides how the extends chain is merged, which a reload does as startup does (A135); no single tighter direction (append and replace, child_wins and parent_wins each keep what the other drops), so any change is refused (X18)
 
 # hooks
 hooks.on_complete.inherit_governance_keys        order false -- traced: true hands the hook process NAAb's governance keys (governance_reports.cpp fireHook); false withholds them
@@ -409,7 +409,7 @@ baselines.hash_keys                              fixed -- untraced: no single ti
 baselines.path                                   fixed -- untraced: where baselines are read and written; moving it mid-run changes which baselines count
 
 # governance_baseline
-governance_baseline.level                        order level -- rule: the level a regression is enforced at
+governance_baseline.level                          order level -- read by no check today (traced 2026-12-22): fail_on_regression alone decides whether a regression fails the run; compared so that wiring it later finds it held
 governance_baseline.path                         fixed -- untraced: where the baseline is read; moving it changes what counts as a regression
 
 # scoring

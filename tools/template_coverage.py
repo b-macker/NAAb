@@ -456,7 +456,8 @@ class Extractor:
 
 
 # ---------------------------------------------------------------- comparison
-LEVEL_VALUE_KEYS = ("level", "missing_level", "cross_block_level")
+LEVEL_VALUE_KEYS = ("level", "missing_level", "cross_block_level", "max_level",
+                    "stale_signature_level")
 
 
 def is_placeholder(seg):

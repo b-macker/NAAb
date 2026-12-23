@@ -26,13 +26,29 @@ struct KeyMetadata {
     std::vector<std::string> purposes;
 };
 
+namespace detail {
+// Absent: none, or it holds no key. Active: owned by `owner`, writable by nobody
+// else, holds a key. Unusable: it exists and is not that (`problem` says why).
+// Split out, with the path and owner as arguments, so a unit test can judge it.
+enum class SystemStoreState { Absent, Active, Unusable };
+SystemStoreState inspectSystemStore(const std::string& store, unsigned owner,
+                                    std::string& problem);
+}  // namespace detail
+
 // V-SC-009: External trust store for Ed25519 public keys.
 // Located at ~/.naab/trusted-keys/ — outside any project sandbox.
 // When keys exist in the trust store, all governance files must be signed.
 class TrustStore {
 public:
-    // Get trust store directory path (~/.naab/trusted-keys/)
+    // The store keys are read from and written to: /etc/naab/trusted-keys when
+    // that system store holds a key (Linux, macOS; A332), else
+    // ~/.naab/trusted-keys/ (or NAAB_TRUST_STORE_DIR).
     static std::string getStorePath();
+
+    // The system store's path, and why it cannot be trusted ("" when it can, or
+    // when there is none). A non-empty answer refuses every signature check.
+    static std::string systemStorePath();
+    static std::string systemStoreProblem();
 
     // Check if trust store exists and contains at least one .pub key
     static bool hasKeys();

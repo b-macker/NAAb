@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,50 @@ const char* kAddMultiply = R"(
 )";
 
 }  // namespace
+
+#ifndef _WIN32
+// X13: the constructor made the cache directory -- at every start -- and threw
+// out of main() when it could not. A home of /dev/null can hold no directory,
+// for root either.
+class CppCacheDirectory : public ::testing::Test {
+protected:
+    void SetUp() override {
+        char tmpl[] = "/tmp/naab_cxc_XXXXXX";
+        ASSERT_NE(mkdtemp(tmpl), nullptr);
+        dir_ = tmpl;
+        was_ = std::filesystem::current_path();
+        const char* h = std::getenv("HOME");
+        home_ = h ? h : "";
+        setenv("HOME", "/dev/null", 1);
+        std::filesystem::current_path(dir_);
+    }
+    void TearDown() override {
+        std::filesystem::current_path(was_);
+        if (home_.empty()) unsetenv("HOME"); else setenv("HOME", home_.c_str(), 1);
+        std::error_code ec;
+        std::filesystem::remove_all(dir_, ec);
+    }
+    std::filesystem::path dir_, was_;
+    std::string home_;
+};
+
+TEST_F(CppCacheDirectory, IsNotMadeUntilABlockIsCompiled) {
+    CppExecutor cpp;
+    EXPECT_FALSE(std::filesystem::exists(dir_ / ".cpp_cache"));
+    if (!haveCompiler()) GTEST_SKIP() << "no C++ compiler on PATH";
+    EXPECT_TRUE(cpp.compileBlock("UNIT-CACHE", kAddMultiply, "add"));
+    EXPECT_TRUE(std::filesystem::exists(dir_ / ".cpp_cache"));
+}
+
+TEST_F(CppCacheDirectory, NowhereToMakeItIsAFailedCompileNotAnException) {
+    if (!std::filesystem::is_directory("/proc/self")) GTEST_SKIP() << "no /proc to stand in";
+    std::filesystem::current_path("/proc/self");
+    CppExecutor cpp;
+    bool compiled = true;
+    EXPECT_NO_THROW(compiled = cpp.compileBlock("UNIT-NOWHERE", kAddMultiply, "add"));
+    EXPECT_FALSE(compiled);
+}
+#endif
 
 TEST(CppBlockTest, CompilesAndCallsIntFunctions) {
     if (!haveCompiler()) GTEST_SKIP() << "no C++ compiler on PATH";

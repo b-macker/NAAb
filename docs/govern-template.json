@@ -41,6 +41,7 @@
       "shell": {
         "timeout": 10,
         "max_lines": 50,
+        "_comment_banned_lists": "banned_commands, banned_functions, banned_keywords, banned_globals and banned_namespaces (in any language's entry) match text, in every fixed spelling the language reads as the same name: quotes, backslashes, spacing, escapes, comments, NFKC letters. What depends on a value -- $EMPTY added to a word, a name joined at run time -- is not seen.",
         "banned_commands": ["rm -rf /", "mkfs", "dd if=/dev/zero"],
         "require_set_e": false
       },
@@ -132,7 +133,7 @@
       "blocked_subprocess_prefixes": []
     },
     "_comment_functions": "Function-scope capabilities (third rung after capabilities.* and agents.<name>.allowed_actions). Map a NAAb function name to {\"allowed_actions\": [...]} using FS_READ, FS_WRITE, NET_CONNECT, SHELL_EXEC, AGENT_SEND, ENV_READ, ENV_WRITE; a \"default\" entry applies to every function without its own. Permissions INTERSECT down the call stack, so a caller's entry narrows its callees. No function entries (the default) = feature unused.",
-    "_comment_functions_level": "functions.level: enforcement level for undeclared effects -- advisory (default; violations collected into one grouped summary per run), soft, hard or detect. An unrecognised string DISABLES the gate (with a warning). Lowering it mid-run is a ratchet violation.",
+    "_comment_functions_level": "functions.level: enforcement level for undeclared effects -- advisory (default; violations collected into one grouped summary per run), soft, hard or detect. An unrecognised string DISABLES the gate (with a warning). Lowering it or switching it off mid-run is a ratchet violation.",
     "functions": {
       "level": "advisory"
     },
@@ -187,6 +188,7 @@
     },
     "rate": {
       "max_polyglot_per_second": 10,
+      "_comment_max_stdlib_calls_per_second": "Standard-library calls per second, a built-in method on a string, list or dict included: s.trim() is string.trim(s). The call that crosses it is refused (HARD).",
       "max_stdlib_calls_per_second": 100,
       "max_file_ops_per_second": 20
     }
@@ -1860,7 +1862,7 @@
     }
   },
 
-  "_comment_governance_baseline": "Governance Baseline — regression detection across runs. Use --governance-baseline-save to snapshot.",
+  "_comment_governance_baseline": "Governance Baseline — regression detection across runs. Use --governance-baseline-save to snapshot. fail_on_regression alone decides whether a regression fails the run (exit 2); level is read by no check today.",
   "governance_baseline": {
     "enabled": false,
     "path": ".naab/governance-baseline.json",

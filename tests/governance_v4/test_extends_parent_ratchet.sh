@@ -107,9 +107,9 @@
 # EP-2L, EP-UN, EP-FB, IP-01, IP-02, IP-03 and EP-SW (419 of 463) fail; EP-PF,
 # IP-04 and every control pass.
 #
-# Not covered: Windows (no shell executor there; the suite is skipped); the
-# reload compares modification times in whole seconds, so an edit in the same
-# second as the load is not seen until the next one (the IP arms wait past it).
+# Not covered: Windows (no shell executor there; the suite is skipped). The IP
+# arms wait past the second before they swap: until A337 an edit in the second of
+# the load was not seen (test_reload_gaps.sh RG-27 covers that case).
 #
 # Usage: test_extends_parent_ratchet.sh [path/to/naab-lang]  (naab-gov beside it,
 # or NAAB_GOV). Exit 1 on any FAIL (a control that did not hold is a FAIL); 0 otherwise, with
@@ -315,7 +315,7 @@ else fail EP-PF "the child dropped a key the parent sets alike: reload not refus
 echo "== in a running program: an operator edits the chain mid-run (reloadIfChanged)"
 # Each run: the program's first block asks the external operator
 # (tests/helpers/config_swap.sh) to swap files, after a pause past the whole
-# second (the reload compares modification times in whole seconds); its second
+# second (needed on builds before A337); its second
 # block is the probe, checked by the reload that runs before every block.
 source "$SCRIPT_DIR/../helpers/config_swap.sh"
 trap 'stop_swap_operators; teardown_isolated_trust; rm -rf "$W"' EXIT

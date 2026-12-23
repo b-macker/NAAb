@@ -107,10 +107,7 @@ void InlineCodeCache::storeBinary(
     std::string hash = hashCode(code);
     std::string cache_key = language + ":" + hash;
 
-    // Create language-specific cache directory
-    std::string lang_dir = getCacheDir(language);
-
-    // Destination paths
+    // Destination paths (their directory is made here, if it can be)
     std::string cached_binary = getBinaryPath(language, hash);
     std::string cached_source = getSourcePath(language, hash);
 
@@ -144,16 +141,20 @@ void InlineCodeCache::storeBinary(
         // Stored binary in cache (silent)
 
     } catch (const std::exception& e) {
-        fmt::print("[ERROR] Failed to cache binary: {}\n", e.what());
+        // The block has already compiled; without the cache it compiles again
+        // next time. On stderr: stdout is the program's.
+        fmt::print(stderr, "[cache] The compiled block was not kept: {}\n", e.what());
     }
 }
 
 std::string InlineCodeCache::getCacheDir(const std::string& language) const {
     std::string lang_dir = (cache_root_ / language).string();
 
-    if (!fs::exists(lang_dir)) {
-        fs::create_directories(lang_dir);
-    }
+    // Not throwing: a home directory that cannot be written made every C++ block
+    // fail after it had compiled and run (X13's second copy). storeBinary()
+    // reports the write that fails.
+    std::error_code ec;
+    fs::create_directories(lang_dir, ec);
 
     return lang_dir;
 }

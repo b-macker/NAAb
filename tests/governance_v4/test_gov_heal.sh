@@ -227,8 +227,8 @@ else
 fi
 
 # ---- a run that reloaded its config ----------------------------------------------
-# The engine compares the config's modification time in whole seconds, so the
-# swap is asked for more than a second after the load.
+# The swap is asked for more than a second after the load: builds before A337
+# compared the config's modification time in whole seconds.
 RELOAD_TAIL='    time.sleep(1.2)
     file.write(".swap_req", "SWAPDIR/tight.json\tSWAPDIR/govern.json\n")
     file.write(".swap_req.ready", "")

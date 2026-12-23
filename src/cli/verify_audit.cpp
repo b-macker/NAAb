@@ -283,6 +283,12 @@ int main(int argc, char* argv[]) {
         count_file.close();
 
         fmt::print("Total entries to verify: {}\n\n", total_entries);
+        // An empty trail verifies nothing (X5): the answer a trail without a
+        // chain gets, not 0.
+        if (total_entries == 0) {
+            fmt::print("Status: NOT VERIFIABLE -- the file holds no entry to verify.\n");
+            return 3;
+        }
 
         // Create verification instance
         // Note: This is a workaround - in production we'd have a read-only verifier

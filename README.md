@@ -157,6 +157,14 @@ naab-lang --trust-key ./keys/governance.pub                   # trust the public
 naab-lang --signing-key ./keys/governance --sign-governance   # writes govern.json.sig
 ```
 
+Trusted keys live in `~/.naab/trusted-keys`, which whoever starts the process can redirect (`HOME`, `NAAB_TRUST_STORE_DIR`). To pin them for a whole Linux or macOS machine, put the key in the system store as root. It is then the only store NAAb reads, whatever the environment says:
+
+```bash
+sudo mkdir -p /etc/naab/trusted-keys
+sudo cp ~/.naab/trusted-keys/* /etc/naab/trusted-keys/
+sudo chown -R root /etc/naab && sudo chmod -R go-w /etc/naab
+```
+
 ---
 
 ## What It Stops

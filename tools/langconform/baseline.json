@@ -11139,6 +11139,24 @@
      "open": "#{",
      "prefix": "",
      "quote": "\""
+    },
+    {
+     "close": "",
+     "open": "#$",
+     "prefix": "",
+     "quote": "\""
+    },
+    {
+     "close": "",
+     "open": "#@@",
+     "prefix": "",
+     "quote": "\""
+    },
+    {
+     "close": "",
+     "open": "#@",
+     "prefix": "",
+     "quote": "\""
     }
    ],
    "line_comments": [
@@ -11383,6 +11401,12 @@
      "open": "${",
      "prefix": "",
      "quote": "\""
+    },
+    {
+     "close": "",
+     "open": "$",
+     "prefix": "",
+     "quote": "\""
     }
    ],
    "line_comments": [
@@ -11416,7 +11440,20 @@
    "canonical": "julia",
    "extension": ".jl",
    "governance_only": false,
-   "interpolations": [],
+   "interpolations": [
+    {
+     "close": ")",
+     "open": "$(",
+     "prefix": "",
+     "quote": "\""
+    },
+    {
+     "close": "",
+     "open": "$",
+     "prefix": "",
+     "quote": "\""
+    }
+   ],
    "line_comments": [
     "#"
    ],
