@@ -265,9 +265,10 @@ jobs:
           path: src
       # The tag must be the version the tree declares (scripts/bump-version.sh,
       # tests/self-audit/test_version_consistency.sh). The release page carries
-      # every CHANGELOG.md section of the tag's minor line, newest first (2.0.1's
-      # notes include 2.0.0's, with its upgrade notes: 2.0.0 was never published
-      # with packages), with GitHub's list of merged pull requests after it.
+      # CHANGELOG.md's text for it, with GitHub's list of merged pull requests
+      # after: every section of the tag's minor line where that fits in what
+      # GitHub keeps, else the version's own section, else that section up to its
+      # upgrade notes with a link (release_notes.py says why; A359).
       - name: Check the tag and take the release notes from CHANGELOG.md
         run: |
           v="${GITHUB_REF_NAME#v}"
@@ -276,18 +277,7 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME but CMakeLists.txt declares $declared"
             exit 1
           fi
-          awk -v v="$v" '
-            function mm(s) { split(s, p, "."); return p[1] "." p[2] }
-            /^## \[/ {
-              h = $0; sub(/^## \[/, "", h); sub(/\].*/, "", h)
-              if (!on) { if (h == v) { on = 1; next } }
-              else if (h == "Unreleased" || mm(h) != mm(v)) exit
-            }
-            on' src/CHANGELOG.md > release-notes.md
-          if [ ! -s release-notes.md ]; then
-            echo "::error::CHANGELOG.md has no section for $v"
-            exit 1
-          fi
+          python3 -I src/.github/scripts/release_notes.py "$v" src/CHANGELOG.md > release-notes.md
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true

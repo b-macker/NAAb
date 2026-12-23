@@ -41,7 +41,7 @@ body:
     attributes:
       label: NAAb Version
       description: Output of `naab-lang --version` or commit hash.
-      placeholder: "v2.0.2"
+      placeholder: "v2.0.3"
   - type: dropdown
     id: os
     attributes:
