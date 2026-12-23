@@ -74,4 +74,4 @@ What usually matters more than the language:
 
 ## Verification
 
-`polyglot_optimization.verification` compares a result across several languages. It works only under the tree-walking engine (`--tree-walk`), which enforce mode refuses. On the default engine the setting does nothing.
+`polyglot_optimization.verification` compares a result across several languages. It works only under the tree-walking engine (`--tree-walk`), which enforce mode refuses. On the default engine the setting does nothing, and NAAb says so when it loads the file.

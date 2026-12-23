@@ -39,6 +39,7 @@ rl.on('line', (line) => {
         }
       }
     } catch(__e) {
+      // kBlockErrorMarker: the base class raises on it
       process.stderr.write('__NAAB_ERROR__:' + (__e.stack || __e.message || String(__e)) + '\n');
     }
     process.stdout.write(__SENTINEL + '\n');
@@ -78,18 +79,6 @@ std::string NodePersistentExecutor::wrapCodeForExecution(const std::string& code
 interpreter::NaabVal NodePersistentExecutor::parseOutput(
     const std::string& stdout_text, const std::string& stderr_text,
     int implicit_exit_code) const {
-
-    // Check for error marker in stderr
-    std::string error_prefix = "__NAAB_ERROR__:";
-    if (stderr_text.find(error_prefix) != std::string::npos) {
-        auto pos = stderr_text.find(error_prefix);
-        std::string error_msg = stderr_text.substr(pos + error_prefix.size());
-        // Trim trailing newlines
-        while (!error_msg.empty() && error_msg.back() == '\n') {
-            error_msg.pop_back();
-        }
-        throw std::runtime_error(error_msg);
-    }
 
     // Check for JSON result marker
     std::string json_prefix = "__NAAB_JSON__:";

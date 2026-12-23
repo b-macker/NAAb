@@ -103,13 +103,13 @@ Requires `--sandbox-level elevated` or `unrestricted`.
 | Function | Arguments | Returns | Description |
 |----------|-----------|---------|-------------|
 | `get` | `url: string` | dict | HTTP GET. Returns `{status, body, headers}` |
-| `post` | `url: string, body: string` | dict | HTTP POST with body |
-| `put` | `url: string, body: string` | dict | HTTP PUT with body |
+| `post` | `url: string, body: string \| dict \| list` | dict | HTTP POST with body |
+| `put` | `url: string, body: string \| dict \| list` | dict | HTTP PUT with body |
 | `delete` | `url: string` | dict | HTTP DELETE |
 | `head` | `url: string` | dict | HTTP HEAD (no body in response) |
-| `patch` | `url: string, body: string` | dict | HTTP PATCH with body |
+| `patch` | `url: string, body: string \| dict \| list` | dict | HTTP PATCH with body |
 
-Response fields: `status` (int), `ok` (true from 200 to 299), `body` (string), `headers` (dict). A body is text: turn a dictionary into JSON with `json.stringify()` first.
+Response fields: `status` (int), `ok` (true from 200 to 299), `body` (string), `headers` (dict). A dictionary or list body is sent as JSON, a string as it is. The content type is `application/json` unless the headers name another.
 
 **Example:**
 <!-- example: needs a network connection -->
@@ -119,7 +119,7 @@ main {
     if resp["ok"] {
         let data = json.parse(resp["body"])
     }
-    http.post("https://api.example.com/items", json.stringify({"name": "tea"}))
+    http.post("https://api.example.com/items", {"name": "tea"})
 }
 ```
 

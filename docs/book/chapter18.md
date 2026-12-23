@@ -11,13 +11,12 @@ main {
     let package = json.parse(response["body"])
     print(package["info"]["name"])
 
-    let order = json.stringify({"item": "tea", "count": 2})
-    let created = http.post("https://api.example.com/orders", order)
+    let created = http.post("https://api.example.com/orders", {"item": "tea", "count": 2})
     print(created["status"])
 }
 ```
 
-`get`, `post`, `put`, `patch`, `delete` and `head` return a dictionary with `status`, `ok` (true for a status from 200 to 299), `body` (text) and `headers`. The body of a request is text, so turn a dictionary into JSON with `json.stringify()`. The last arguments, a dictionary of headers and a time limit in milliseconds, are optional.
+`get`, `post`, `put`, `patch`, `delete` and `head` return a dictionary with `status`, `ok` (true for a status from 200 to 299), `body` (text) and `headers`. A dictionary or a list is sent as JSON, and a string is sent as it is. The last arguments, a dictionary of headers and a time limit in milliseconds, are optional.
 
 A run without a `govern.json` needs `--allow-network`. With one, `capabilities.network` decides, and can list the hosts and ports a program may reach. Private and loopback addresses are always refused.
 

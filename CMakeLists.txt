@@ -1533,6 +1533,7 @@ if(HAVE_GOOGLETEST)
         tests/unit/polyglot_async_test.cpp  # Phase 1 Item 10 Day 5: Polyglot async integration tests
         tests/unit/inline_code_cache_test.cpp  # cache files are installed atomically (fork + reader)
         tests/unit/net_proxy_snapshot_test.cpp  # agent/telemetry proxy+CA fixed at load, not live env
+        tests/unit/http_body_test.cpp  # http.post/put/patch send a list or dict as JSON (A352)
         tests/unit/declaration_source_test.cpp  # governance checks read the parsed text, both engines (A45)
         tests/unit/bsd_stdlib_events_test.cpp  # the BSD stdlib event table vs the compiled modules (A22)
         # A58: seven standalone test programs in the default target stopped

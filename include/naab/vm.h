@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
@@ -135,8 +136,10 @@ enum class OpCode : uint8_t {
     OP_TRY_END,         // Pop exception handler
     OP_THROW,           // Throw TOS as exception
     OP_CATCH_BEGIN,     // [var_slot:24] Store exception in local
-    OP_FINALLY_BEGIN,   // Start finally block
-    OP_FINALLY_END,     // End finally; re-throw if pending
+    OP_FINALLY_BEGIN,   // [offset:24] A351: push the handler that guards a catch block which has a
+                        // finally block: an error is kept in pending_errors_ and execution goes to
+                        // the offset, with nothing pushed
+    OP_FINALLY_END,     // A351: raise the error OP_FINALLY_BEGIN's handler kept
 
     // Polyglot
     OP_POLYGLOT,        // [info_idx:24] Execute polyglot block
@@ -188,6 +191,14 @@ enum class OpCode : uint8_t {
     // field -- with the rule the tree-walker applies (naab/declared_type.h).
     // Leaves TOS. [site:24] indexes the running function's type_sites.
     OP_CHECK_TYPE,
+    // A351: leave the slots from [slot:24] up: close the variables closures
+    // captured there and drop the values. What `break`, `continue` and the way
+    // into a finally block do with the locals they leave behind.
+    OP_TRUNCATE,
+    // A351: a `return` that leaves through a finally block: the declared return
+    // type, while the try's own catch can still take the error, as on the
+    // tree-walker. [mode:24] 0 = TOS, 1 = a bare `return` (null).
+    OP_CHECK_RETURN,
 };
 
 // ============================================================================
@@ -404,10 +415,19 @@ struct ObjUpvalue {
 struct ExceptionHandler {
     int frame_index = 0;
     uint32_t* catch_ip = nullptr;
-    uint32_t* finally_ip = nullptr;
     interpreter::NaabVal* stack_base = nullptr;
-    int handler_slot = -1;
     size_t cond_taint_depth = 0;  // the condition-taint stack when the handler was pushed
+    bool guards_catch = false;    // A351: pushed by OP_FINALLY_BEGIN
+    size_t pending_depth = 0;     // A351: pending_errors_ when the handler was pushed
+};
+
+// A351: an error that left a catch block whose finally block is running. The
+// exception itself, so what reaches the next handler, or ends the program, is
+// what would have without the finally block (process.exit() is one).
+struct PendingError {
+    std::exception_ptr error;
+    std::string trace;            // for an error run() adds its trace to on delivery
+    interpreter::NaabVal value;   // a thrown value, kept here so the collector sees it
 };
 
 // ============================================================================
@@ -633,6 +653,12 @@ private:
 
     // Exception handlers
     std::vector<ExceptionHandler> exception_handlers_;
+    // A351: errors that left a catch block whose finally block is running,
+    // innermost last. A finally block may hold a try of its own.
+    std::vector<PendingError> pending_errors_;
+    // The trace of the error OP_FINALLY_END is raising again: where it was
+    // raised first, not the end of the finally block.
+    std::string carried_trace_;
 
     // Globals
     std::unordered_map<std::string, interpreter::NaabVal> globals_;
@@ -812,6 +838,14 @@ private:
     // Upvalue management
     std::shared_ptr<ObjUpvalue> captureUpvalue(interpreter::NaabVal* local);
     void closeUpvalues(interpreter::NaabVal* last);
+    // Unwinds to the innermost handler and gives it the error (`error` and
+    // `trace` are kept only by one that guards a catch block, A351). Returns
+    // the frame execution goes on in.
+    CallFrame* deliverToHandler(const interpreter::NaabVal& value, bool tainted,
+                                std::exception_ptr error, std::string trace);
+    // The values the collector must treat as reachable: the stack, the
+    // globals and the errors pending a finally block.
+    std::vector<interpreter::NaabVal> gcRoots() const;
 
     // Module import
     std::shared_ptr<std::unordered_map<std::string, interpreter::NaabVal>>

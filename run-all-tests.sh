@@ -2893,6 +2893,49 @@ else
     echo "  test_python_block_value.sh: not found, skipping"
 fi
 
+# A finally block runs on every way out of a try, on both engines (A351), and
+# closures keep the variables of a block left early (A355). 43 arms RED on
+# 3e6b4dfa.
+FINALLY_SCRIPT="tests/vm/test_finally.sh"
+if [ -f "$FINALLY_SCRIPT" ]; then
+    if run_shell_test "$FINALLY_SCRIPT" 2>&1; then
+        echo "  test_finally.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_finally.sh")
+    fi
+else
+    echo "  test_finally.sh: not found, skipping"
+fi
+
+# A Go, Rust, Nim, Zig or Ruby block that fails raises (A348(a)). 15 arms RED on
+# 3e6b4dfa.
+FAILING_BLOCK_SCRIPT="tests/vm/test_failing_block.sh"
+if [ -f "$FAILING_BLOCK_SCRIPT" ]; then
+    if run_shell_test "$FAILING_BLOCK_SCRIPT" 2>&1; then
+        echo "  test_failing_block.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_failing_block.sh")
+    fi
+else
+    echo "  test_failing_block.sh: not found, skipping"
+fi
+
+# http.post, put and patch send a list or dictionary as JSON (A352). 5 arms RED
+# on 3e6b4dfa.
+HTTP_BODY_SCRIPT="tests/stdlib/test_http_body.sh"
+if [ -f "$HTTP_BODY_SCRIPT" ]; then
+    if run_shell_test "$HTTP_BODY_SCRIPT" 2>&1; then
+        echo "  test_http_body.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_http_body.sh")
+    fi
+else
+    echo "  test_http_body.sh: not found, skipping"
+fi
+
 # A program may not rewrite the file its project's govern.json inherits from
 # (A343). 7 arms RED on 3e6b4dfa.
 EXTENDS_PARENT_WRITE_SCRIPT="tests/security/test_extends_parent_write.sh"
@@ -6305,6 +6348,19 @@ if [ -f "$NIMLAST_SCRIPT" ]; then
     fi
 else
     echo "  test_nim_last_line.sh: not found, skipping"
+fi
+
+# Two Nim blocks compiled at the same moment each get their own result (A356).
+NIMCACHE_SCRIPT="tests/robustness/test_nim_own_cache.sh"
+if [ -f "$NIMCACHE_SCRIPT" ]; then
+    if run_shell_test "$NIMCACHE_SCRIPT" 2>&1; then
+        echo "  test_nim_own_cache.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_nim_own_cache.sh")
+    fi
+else
+    echo "  test_nim_own_cache.sh: not found, skipping"
 fi
 
 # TypeScript runs under the child memory budget without raising its address-space ceiling (D13).

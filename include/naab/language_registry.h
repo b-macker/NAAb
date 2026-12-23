@@ -39,6 +39,11 @@ public:
     // Get captured stdout/stderr from the executor
     virtual std::string getCapturedOutput() = 0;
 
+    // What a block printed before it failed, for a caller that caught its
+    // error to print at that point (A348(a)). Left in the buffer it would come
+    // out with the language's next block.
+    virtual std::string takeOutputOfFailedBlock() { return getCapturedOutput(); }
+
     // Get runtime version string (e.g., "Python 3.11.2")
     // Default returns empty string. Override in concrete executors.
     virtual std::string getRuntimeVersion() const { return ""; }

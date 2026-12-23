@@ -495,6 +495,22 @@ interpreter::NaabVal PersistentProcessExecutor::executeWithReturn(
 
     execution_count_++;
 
+    // The loop reads one buffer of stderr per pass and returns at the sentinel,
+    // so a long error's end, the marker with it, could still be in the pipe --
+    // and would then have been the next block's.
+    stderr_text += drainStderr();
+
+    // The eval loop's report that the block raised (A348(a)). What the block
+    // printed before that is its output, not its value.
+    const auto failed = stderr_text.find(kBlockErrorMarker);
+    if (failed != std::string::npos) {
+        std::string message = stderr_text.substr(failed + std::strlen(kBlockErrorMarker));
+        while (!message.empty() && message.back() == '\n') message.pop_back();
+        stdout_buffer_.append(stdout_text);
+        if (failed > 0) stderr_buffer_.append(stderr_text.substr(0, failed));
+        throw std::runtime_error(message);
+    }
+
     // Buffer stderr for getCapturedOutput()
     if (!stderr_text.empty()) {
         stderr_buffer_.append(stderr_text);

@@ -336,6 +336,10 @@ interpreter::NaabVal JSONModule::parse(
     }
 }
 
+std::string jsonText(const interpreter::NaabVal& value, int indent) {
+    return valueToJson(value).dump(indent);  // -1: compact
+}
+
 interpreter::NaabVal JSONModule::stringify(
     std::vector<interpreter::NaabVal>& args) {
 
@@ -344,24 +348,12 @@ interpreter::NaabVal JSONModule::stringify(
     }
 
     try {
-        // Convert NAAb Value to JSON
-        json j = valueToJson(args[0]);
-
         // Optional: indentation (pretty print)
         int indent = -1;  // Compact by default
         if (args.size() >= 2) {
             indent = args[1].toInt();
         }
-
-        // Stringify
-        std::string result;
-        if (indent >= 0) {
-            result = j.dump(indent);  // Pretty print
-        } else {
-            result = j.dump();  // Compact
-        }
-
-        return interpreter::NaabVal::makeString(result);
+        return interpreter::NaabVal::makeString(jsonText(args[0], indent < 0 ? -1 : indent));
 
     } catch (const std::exception& e) {
         throw std::runtime_error(

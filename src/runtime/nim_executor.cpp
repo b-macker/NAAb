@@ -53,6 +53,17 @@ static std::string printOrRunLastLine(const std::string& indent, const std::stri
            indent + "else: naabLastLine()\n";
 }
 
+// The compiler's arguments, one copy for both compile sites. The cache
+// directory is the block's own (A356): without --nimcache every block of a
+// user, all named src.nim, compiled into ~/.cache/nim/src_d, and two compiled
+// at the same moment linked each other's program.
+static std::vector<std::string> nimCompileArgs(const std::filesystem::path& dir,
+                                               const std::filesystem::path& source,
+                                               const std::filesystem::path& binary) {
+    return {"c", "--hints:off", "--nimcache:" + (dir / "nimcache").string(),
+            "-o:" + binary.string(), source.string()};
+}
+
 std::string NimExecutor::wrapNimCode(const std::string& code, bool for_return) {
     std::vector<std::string> lines;
     std::istringstream stream(code);
@@ -169,9 +180,8 @@ bool NimExecutor::execute(const std::string& code) {
 
         // Compile with nim c
         std::string compile_stdout, compile_stderr;
-        std::vector<std::string> compile_args = {
-            "c", "--hints:off", "-o:" + temp_bin.string(), temp_nim.string()
-        };
+        const std::vector<std::string> compile_args =
+            nimCompileArgs(compile_dir.path(), temp_nim, temp_bin);
 
         // Bundle 24 PR 3: confined like the block (decisions 7, 14).
         auto compile_step_175 = compileStepFor(temp_bin.parent_path().string(), "nim");
@@ -254,7 +264,7 @@ interpreter::NaabVal NimExecutor::executeWithReturn(
         // Bundle 24 PR 3: confined like the block (decisions 7, 14).
         auto compile_step_248 = compileStepFor(temp_bin.parent_path().string(), "nim");
         int compile_exit = execute_subprocess_with_pipes(
-            "nim", {"c", "--hints:off", "-o:" + temp_bin.string(), temp_nim.string()},
+            "nim", nimCompileArgs(compile_dir.path(), temp_nim, temp_bin),
             compile_stdout, compile_stderr, &compile_step_248.env, &compile_step_248.containment
         );
 
@@ -305,10 +315,17 @@ interpreter::NaabVal NimExecutor::executeWithReturn(
         std::string exec_stdout, exec_stderr;
         auto containment = SubprocessContainment::fromCurrentSandbox(temp_bin.string());
         containment.confine_read.push_back(temp_bin.string());  // Bundle 24 PR 3
-        execute_subprocess_with_pipes(
+        int exec_exit = execute_subprocess_with_pipes(
             temp_bin.string(), {},
             exec_stdout, exec_stderr, nullptr, &containment
         );
+
+        // A348(a): a program that failed has no value. Its exit status was ignored,
+        // so a panic gave null, or the last line it had printed as the value.
+        if (exec_exit != 0) {
+            stdout_buffer_.append(exec_stdout);
+            throwBlockFailure("nim", exec_exit, exec_stderr);
+        }
 
         // Buffer only log output (strip last line = return value)
         if (!exec_stdout.empty()) {

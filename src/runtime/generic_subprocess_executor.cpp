@@ -150,24 +150,6 @@ std::string withPrelude(const std::string& language, const std::string& code) {
     return d->prelude + code;
 }
 
-// A block whose process failed must fail the program, as every other
-// executor's does. This one used to ignore the exit status and parse
-// whatever stdout held -- usually nothing, so a missing `tsx`, a PHP fatal
-// error or a Python exception became `null` under exit 0.
-[[noreturn]] void throwBlockFailure(const std::string& language, const std::string& cmd,
-                                    int exit_code, const std::string& stderr_output) {
-    std::string tail = stderr_output.size() > 2000
-        ? "..." + stderr_output.substr(stderr_output.size() - 2000) : stderr_output;
-    std::string msg = language + " block failed (exit code " + std::to_string(exit_code) + ")";
-    if (exit_code == 127) {
-        msg += ": '" + cmd + "' could not be run\n\n"
-               "  Help:\n  - Install " + cmd + " and make sure it is on PATH\n";
-    } else {
-        msg += ":\n" + tail;
-    }
-    throw std::runtime_error(msg);
-}
-
 }  // namespace
 
 // Helper to unescape string literals (e.g. convert "\\n" to actual newline)
@@ -516,13 +498,12 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
     if (!stdout_output.empty()) {
         stdout_buffer_.append(stdout_output);
     }
+    if (exit_code != 0) {  // its stderr is in the message
+        std::string cmd = command_template_.substr(0, command_template_.find(' '));
+        throwBlockFailure(language_id_, exit_code, stderr_output, cmd);
+    }
     if (!stderr_output.empty()) {
         stderr_buffer_.append(stderr_output);
-    }
-
-    if (exit_code != 0) {
-        std::string cmd = command_template_.substr(0, command_template_.find(' '));
-        throwBlockFailure(language_id_, cmd, exit_code, stderr_output);
     }
 
     // Trim trailing whitespace/newlines

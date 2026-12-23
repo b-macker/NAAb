@@ -96,6 +96,23 @@ private:
         // handler is already gone by then, on both the fall-through path
         // (OP_TRY_END) and the exception path (the unwinder pops it).
         std::vector<int> open_try_depths;
+
+        // A351: a `try` statement with a finally block that is being compiled,
+        // innermost last. The block is compiled once. Whatever leaves the
+        // statement early -- a return, break or continue in the try or catch
+        // block, an error in the catch block -- records what it was doing in
+        // `action_slot` (a returned value in `value_slot`), drops the locals
+        // above, and jumps to the block; the code after it goes on with it.
+        struct FinallyContext {
+            bool running = false;       // the finally block itself is being compiled
+            int value_slot = -1;
+            int action_slot = -1;
+            size_t open_tries = 0;      // handlers open outside the statement
+            size_t loops = 0;           // loops open outside the statement
+            unsigned actions = 0;       // the PendingActions that occur, as bits
+            std::vector<int> jumps;     // to the block; once running, to its end
+        };
+        std::vector<FinallyContext> finallies;
         // A118: values the expression being compiled holds on the stack above
         // the declared locals -- a callee and earlier arguments, a left
         // operand, earlier list elements -- while it compiles another child.
@@ -278,6 +295,18 @@ private:
     void visit(ast::InlineCodeExpr& node) override;
     void visit(ast::IfExpr& node) override;
     void emitTryEndsForLoopExit(int loop_depth, int line);
+    // A351: what was under way when a finally block was entered. Ordered: a
+    // `return` in the block counts below Return, `break` and `continue` only
+    // at None; an error raised in it replaces any of them.
+    enum PendingAction { kPendingNone, kPendingBreak, kPendingContinue,
+                         kPendingReturn, kPendingReturnNull, kPendingError };
+    void emitReturn(bool has_value, int line);      // the value is on the stack
+    void emitLoopExit(bool is_break, int line);
+    void emitSetAction(int action_slot, PendingAction action, int line);
+    void emitLeaveToFinally(size_t context, PendingAction action, int line);
+    // Inside a running finally block: unless what is pending is at most `most`,
+    // end the block here and let it go on.
+    void emitYieldToPending(size_t context, PendingAction most, int line);
 
     void visit(ast::TryCatchExpr& node) override;
     void visit(ast::ThrowExpr& node) override;

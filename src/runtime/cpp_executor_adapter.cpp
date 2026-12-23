@@ -217,7 +217,10 @@ bool CppExecutorAdapter::execute(const std::string& code) {
 // bool and print, as they always have; the inline statement path sets
 // throw_on_failure_ so a failed block stops the program instead.
 bool CppExecutorAdapter::fail(const std::string& msg) {
-    if (throw_on_failure_) throw std::runtime_error(msg);
+    if (throw_on_failure_) {
+        captured_output_.clear();  // execute() has printed it
+        throw std::runtime_error(msg);
+    }
     fmt::print("[ERROR] {}\n", msg);
     return false;
 }
@@ -493,6 +496,7 @@ interpreter::NaabVal CppExecutorAdapter::executeWithReturn(
         if (exec_exit != 0) {
             std::string error_msg = "C++ code execution failed with exit code " + std::to_string(exec_exit);
             if (!exec_stderr.empty()) error_msg += "\n  stderr: " + exec_stderr;
+            captured_output_ = exec_stdout;
             throw std::runtime_error(error_msg);
         }
 

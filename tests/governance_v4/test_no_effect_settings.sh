@@ -51,6 +51,11 @@
 #   NE-10   no init preset (every language, taint on) writes a never-parsed key
 #   NE-11*  the hint names a setting that works: a imports.blocked_from vs
 #           imports.blocked; b custom_rules[].multiline vs (?:^|\n)
+#   NE-12*  A342: polyglot_optimization.verification (and its drift_tracking)
+#           compares results on the tree-walker only, and says so at load.
+#           a each `enabled: true` is named by one warning; b absent or false,
+#           and the shipped template, draw none; c the warning is true: the same
+#           program under audit is compared with --tree-walk and not without it
 #   Traced only, no arm: input_size (no defined meaning), max_parallel_blocks,
 #   the persistent_runtime limits, max_bound_variables, require_naab_return,
 #   validate_encoding, record_decisions, record_proof_objects -- each has no
@@ -85,6 +90,10 @@
 #       the first version of this suite) -> NE-09c
 #   K17 (A321, 2026-12-17) the capabilities.shell.allow_pipes entry dropped
 #       from the table -> NE-01, NE-02 (observed)
+# Added for A342 (2026-12-23, each observed):
+#   K18 the warnTreeWalkOnlySettings() call removed          -> NE-12a
+#   K19 it warns whatever the value (kAskPresent)            -> NE-12b
+#   K20 the "drift_tracking." row dropped                    -> NE-12a
 #
 # OUTPUT CHANNEL. build-windows at fbe08de5 failed NE-01/NE-02 with the engine
 # right: the group lists were print()ed, Windows ends each line with CRLF, and
@@ -593,6 +602,43 @@ a + evil_call
 truth NE-11b "custom_rules[].multiline: true with a ^ anchor on line 2" \
     '{"custom_rules": [{"id": "ML", "name": "ml", "pattern": "(?:^|\\n)\\s*let evil_call", "languages": ["javascript"], "level": "hard", "message": "no"}]}' \
     '{"custom_rules": [{"id": "ML", "name": "ml", "pattern": "^\\s*let evil_call", "languages": ["javascript"], "level": "hard", "message": "no", "multiline": true}]}' "$MLINE"
+
+# --- NE-12: cross-language verification runs on the tree-walker only (A342) ---
+TW_RE='works only with --tree-walk'
+vcfg() { echo '{"polyglot_optimization": {"verification": {'"$1"'}}}'; }
+HELLO='main { print("DONE") }'
+bad=""
+for c in '"enabled": true|verification.enabled' \
+         '"enabled": false, "drift_tracking": {"enabled": true}|verification.drift_tracking.enabled'; do
+    d="$TEST_TMP/ne12a_${c##*|}"; mk "$d" "$(vcfg "${c%%|*}")"; run "$d" "$HELLO"
+    n=$(grep -c "\"polyglot_optimization.${c##*|}\" $TW_RE" <<<"$OUT")
+    [ "$n" -eq 1 ] && [ "$(grep -c "$TW_RE" <<<"$OUT")" -eq 1 ] && grep -q DONE <<<"$OUT" || bad="$bad ${c##*|}($n)"
+done
+if [ -z "$bad" ]; then pass NE-12a "verification and its drift tracking: one warning each, naming the key"
+else fail NE-12a "a tree-walk-only setting is not named once" "$bad"; fi
+bad=""
+for c in '' '"enabled": false' '"enabled": false, "drift_tracking": {"enabled": false}'; do
+    d="$TEST_TMP/ne12b_${#c}"; mk "$d" "$(vcfg "$c")"; run "$d" "$HELLO"
+    grep -q "$TW_RE" <<<"$OUT" && bad="$bad {$c}"
+    grep -q DONE <<<"$OUT" || bad="$bad {$c did not run}"
+done
+d="$TEST_TMP/ne12b_template"; mkdir -p "$d"
+python3 -I -c 'import json,sys; j=json.load(open(sys.argv[1],"rb")); j.pop("extends",None); sys.stdout.buffer.write(json.dumps(j).encode())' \
+    "$REPO/govern-template.json" > "$d/govern.json"
+echo "$HELLO" > "$d/t.naab"
+T="$(cd "$d" && "$NAAB" run t.naab 2>&1)"
+grep -q DONE <<<"$T" || bad="$bad template(did not run)"
+grep -q "$TW_RE" <<<"$T" && bad="$bad template"
+if [ -z "$bad" ]; then pass NE-12b "absent, false and the shipped template: no warning"
+else fail NE-12b "a warning about a setting that asks for nothing" "$bad"; fi
+d="$TEST_TMP/ne12c"; mkdir -p "$d"
+echo '{"mode": "audit", "polyglot_optimization": {"verification": {"enabled": true, "enforcement_level": "advisory", "consensus_languages": ["python", "javascript"], "min_consensus": 2}}}' > "$d/govern.json"
+printf 'main {\n  let r = <<python\n0.1 + 0.2\n>>\n  print("DONE")\n}\n' > "$d/t.naab"
+TW="$(cd "$d" && "$NAAB" --tree-walk t.naab 2>&1)"; VM="$(cd "$d" && "$NAAB" t.naab 2>&1)"
+if ! grep -q 'agree' <<<"$TW"; then unm NE-12c "the tree-walker compared nothing here (python and javascript are needed)"
+elif grep -q DONE <<<"$VM" && ! grep -q 'agree' <<<"$VM" && grep -q "$TW_RE" <<<"$VM"; then
+    pass NE-12c "the warning is true: compared with --tree-walk, not by the default engine"
+else fail NE-12c "the default engine compared results, or did not warn" "$(tail -4 <<<"$VM")"; fi
 
 echo
 echo "=== Results: $PASS passed, $FAIL failed, $UNM unmeasurable ==="

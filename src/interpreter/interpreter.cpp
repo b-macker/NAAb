@@ -2782,7 +2782,53 @@ void Interpreter::visit(ast::DestructureStmt& node) {
 }
 
 // Phase 4.1: Exception handling
+//
+// The finally block runs whatever leaves the try and catch blocks -- their end,
+// a return, a break or continue, an error raised in the catch block (A351) --
+// except a governance block, which nothing runs after. What was under way goes
+// on after it: the finally block's own return does not replace a return or an
+// error, its break or continue does not replace anything, and an error raised
+// in it replaces all of them. The VM's rule is the same (Compiler::PendingAction).
 void Interpreter::visit(ast::TryStmt& node) {
+    if (!node.hasFinally()) {
+        runTryCatch(node);
+        return;
+    }
+    std::exception_ptr error;
+    try {
+        runTryCatch(node);
+    } catch (const governance::GovernanceHardError&) {
+        throw;
+    } catch (...) {
+        error = std::current_exception();
+    }
+
+    // The flags are cleared, or the block would stop after its first statement
+    // and its loops after their first pass.
+    const bool was_returning = returning_, was_breaking = breaking_, was_continuing = continuing_;
+    const auto value = result_;
+    const bool value_tainted = governance_ && governance_->lastReturnWasTainted();
+    const std::string taint_source = governance_ ? governance_->lastTaintSource() : std::string();
+    returning_ = breaking_ = continuing_ = false;
+    result_ = NaabVal::makeNull();
+
+    node.getFinallyBody()->accept(*this);
+
+    if (error || was_returning) {
+        returning_ = !error;
+        breaking_ = continuing_ = false;
+        result_ = value;
+        // A call in the finally block must not launder the value (the return
+        // flag is last-write-wins).
+        if (governance_) governance_->setLastReturnTainted(value_tainted, taint_source);
+    } else if ((was_breaking || was_continuing) && !returning_) {
+        breaking_ = was_breaking;
+        continuing_ = was_continuing;
+    }
+    if (error) std::rethrow_exception(error);
+}
+
+void Interpreter::runTryCatch(ast::TryStmt& node) {
     try {
         // Execute try block
         node.getTryBody()->accept(*this);
@@ -2918,36 +2964,6 @@ void Interpreter::visit(ast::TryStmt& node) {
 
         current_env_ = prev_env;
     }
-
-    // CRITICAL FIX: Save return state BEFORE finally block
-    // Bug: Finally blocks were overriding return values from try/catch
-    // The finally block should execute but not affect return semantics
-    bool try_catch_returned = returning_;
-    auto try_catch_result = result_;
-
-    // Execute finally block if present (always runs)
-    if (node.hasFinally()) {
-        // Reset return flags so finally can't override try/catch return
-        returning_ = false;
-        result_ = NaabVal::makeNull();
-
-        try {
-            node.getFinallyBody()->accept(*this);
-        } catch (...) {
-            // Finally block threw - propagate that exception instead
-            throw;
-        }
-    }
-
-    // CRITICAL FIX: Restore return state AFTER finally block
-    // This ensures finally executes but doesn't break function returns
-    if (try_catch_returned) {
-        returning_ = true;
-        result_ = try_catch_result;
-    }
-
-    // If break/continue/return was triggered, they are handled by the flags
-    // and will be checked by the enclosing loop/function
 }
 
 void Interpreter::visit(ast::ThrowStmt& node) {
