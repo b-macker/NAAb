@@ -17,7 +17,7 @@
 # Controls: CC-00 (the same agents sending one at a time verify -- so a red
 # batch arm is the batch, not the fixture), CC-00v (the verifier reports a
 # break on a file with a line removed, so its "verified" means something),
-# CV-00 (an untouched file and an empty one still exit 0).
+# CV-00 (an untouched file exits 0; an empty one 2, nothing verified, A333).
 #
 # Mutants (each applied, built, the suite run with CC_ROUNDS=8, the tree
 # restored):
@@ -101,8 +101,8 @@ printf 'main {\n  print("ok")\n}\n' > "$V/p.naab"
 : > "$V/empty.jsonl"
 verify "$V" tel.jsonl; r1=$VRC; o1=$VOUT
 verify "$V" empty.jsonl; r2=$VRC
-if [ -s "$V/tel.jsonl" ] && [ $r1 = 0 ] && [[ "$o1" == *"Chain verified"* ]] && [ $r2 = 0 ]; then
-    pass "CV-00" "control: an untouched file verifies, and an empty one still exits 0"
+if [ -s "$V/tel.jsonl" ] && [ $r1 = 0 ] && [[ "$o1" == *"Chain verified"* ]] && [ $r2 = 2 ]; then
+    pass "CV-00" "control: an untouched file verifies, and an empty one exits 2 (nothing verified)"
 else
     fail "CV-00" "the verifier on untouched input (rc=$r1, empty rc=$r2)" "$o1"
 fi

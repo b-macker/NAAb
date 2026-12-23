@@ -613,6 +613,17 @@ void Interpreter::visit(ast::CallExpr& node) {
                 }
             }
 
+            // A value method is charged as the module function it is (X9). A dict
+            // entry holding a function is the program's own call, and a module
+            // marker goes to the stdlib branch, which charges it there.
+            if (governance_ && governance_->isActive() &&
+                (obj_val.isList() ||
+                 (obj_val.isDict() && !obj_val.asDict().count(method_name)) ||
+                 (obj_val.isString() && obj_val.asString().compare(0, 2, "__") != 0))) {
+                std::string rate_err = governance_->checkStdlibRate();
+                if (!rate_err.empty()) throw std::runtime_error(rate_err);
+            }
+
             // Built-in DICT methods
             if (obj_val.isDict()) {
                 auto& dict = obj_val.asDict();

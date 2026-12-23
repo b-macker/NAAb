@@ -91,6 +91,9 @@ private:
     TypeMarshaller marshaller_;
 
     // Helper methods
+    // Make cache_dir_ (or its fallback); false, with the reason on stderr, when
+    // neither can be made.
+    bool ensureCacheDir();
     std::string getSourcePath(const std::string& block_id) const;
     std::string getLibraryPath(const std::string& block_id) const;
     std::string wrapFragmentIfNeeded(const std::string& code);

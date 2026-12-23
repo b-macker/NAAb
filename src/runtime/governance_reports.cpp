@@ -409,8 +409,23 @@ int GovernanceEngine::verifyTelemetryChain(const std::string& filepath,
     // Bounded like every reader of this file (A163): a line it will not read
     // is reported and fails the verification, it is never skipped silently.
     TelemetryChainReport report;
-    return analyzeTelemetryChain(filepath, hmac_key,
+    const int rc = analyzeTelemetryChain(filepath, hmac_key,
         evidence::kMaxTelemetryLineBytes, evidence::kMaxJsonDepth, true, report);
+    // Nothing verified is not a verified file: an empty or chainless one exits
+    // 2, as `naab-gov replay` does when the same file holds nothing to check
+    // (X5, the owner's decision of 2026-12-22; it exited 0).
+    if (rc == 0 && report.chained == 0) {
+        fprintf(stderr, "Chain NOT VERIFIED: there is no chained event to check\n");
+        return 2;
+    }
+    // An unkeyed chain is what `naab-lang init` writes, and it verifies; what it
+    // does not show belongs beside the verdict (X10).
+    if (rc == 0 && hmac_key.empty())
+        fprintf(stdout,
+            "Unkeyed chain: this shows the lines agree with each other, not who wrote them --\n"
+            "anyone who can edit the file can recompute it. A key the program cannot read\n"
+            "(telemetry.tamper_evidence.hmac_key_env) closes that.\n");
+    return rc;
 }
 
 std::string GovernanceEngine::telemetryChainKeyFromEnvironment() {

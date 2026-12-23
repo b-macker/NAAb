@@ -70,7 +70,7 @@ std::vector<LanguageDescriptor> buildRows() {
     return {
         // canonical     aliases        line comments  block comments            gov-only
         //   extension  prelude   syntax checks (parse only, never run)  runtime variants
-        //   string interpolations {quote, prefix, open, close}   backtick runs a command
+        //   string interpolations {quote, prefix, open, close[, keep]}   backtick runs a command
         {"python",     {"py"},              {"#"},             {},                        false,
          ".py",   "",        {{"python3", "-c", kPyParse, "{file}"}}, {}, {{"\"", "f", "{", "}"}, {"'", "f", "{", "}"}}, false},
         {"javascript", {"js", "node"},      {"//"},            {kCBlock},                 false,
@@ -80,7 +80,7 @@ std::vector<LanguageDescriptor> buildRows() {
         {"shell",      {"sh", "bash"},      {{"#", true}},     {},                        false,
          ".sh",   "",        {{"bash", "-n", "{file}"}}, {}, {{"\"", "", "$(", ")"}, {"\"", "", "`", "`"}, {"\"", "", "${", "}"}}, true},
         {"ruby",       {"rb"},              {{"#", true}},    {{"=begin", "=end", true}}, false,
-         ".rb",   "",        {{"ruby", "-c", "{file}"}}, {}, {{"\"", "", "#{", "}"}}, true},
+         ".rb",   "",        {{"ruby", "-c", "{file}"}}, {}, {{"\"", "", "#{", "}"}, {"\"", "", "#$", "", "$"}, {"\"", "", "#@@", "", "@@"}, {"\"", "", "#@", "", "@"}}, true},
         {"go",         {"golang"},          {"//"},            {kCBlock},                 false,
          ".go",   "package main\n", {{"gofmt", "-e", "{file}"}}, {}, {}, false},
         {"cpp",        {"c++", "cxx"},      {"//"},            {kCBlock},                 false,
@@ -93,9 +93,9 @@ std::vector<LanguageDescriptor> buildRows() {
         {"nim",        {},                  {"#"},             {{"#[", "]#", false}},     false,
          ".nim",  "",        {{"nim", "check", "--hints:off", "{file}"}}, {}, {}, false},
         {"php",        {},                  {"//", {"#", false, {"["}}}, {kCBlock},        false,
-         ".php",  "<?php\n", {{"php", "-l", "{file}"}}, {}, {{"\"", "", "{$", "}"}, {"\"", "", "${", "}"}}, true},
+         ".php",  "<?php\n", {{"php", "-l", "{file}"}}, {}, {{"\"", "", "{$", "}"}, {"\"", "", "${", "}"}, {"\"", "", "$", "", "$"}}, true},
         {"julia",      {},                  {"#"},             {{"#=", "=#", false}},     false,
-         ".jl",   "",        {{"julia", "--startup-file=no", "{file}"}}, {}, {}, false},
+         ".jl",   "",        {{"julia", "--startup-file=no", "{file}"}}, {}, {{"\"", "", "$(", ")"}, {"\"", "", "$", "", ""}}, false},
         {"zig",        {},                  {"//"},            {},                        false,
          ".zig",  "",        {{"zig", "ast-check", "{file}"}}, {}, {}, false},
         {"sql",        {"sqlite"},          {"--"},            {kCBlock},                 false,

@@ -162,6 +162,19 @@ jobs:
           grep -q "baseline section: root (euid 0)" <<<"$out" || { echo "FAIL: the suite did not run as root"; exit 1; }
           exit "$rc"
 
+      # The system key store (A332) is read from /etc/naab/trusted-keys, so its
+      # suite works in a mount namespace over a private /etc. This runner does
+      # not give its own user one, and the suite then reads UNMEASURABLE in the
+      # step above. The step fails unless every arm was measured.
+      - name: System key store as root (A332)
+        if: ${{ !cancelled() }}
+        run: |
+          rc=0
+          out="$(sudo env "PATH=$PATH" HOME=/root bash tests/security/test_system_key_store.sh 2>&1)" || rc=$?
+          printf '%s\n' "$out"
+          grep -q ", 0 failed, 0 unmeasurable" <<<"$out" || { echo "FAIL: an arm failed or was not measured"; exit 1; }
+          exit "$rc"
+
   # Every suite must be able to FAIL when the interpreter does nothing.
   #
   # tools/testrunner/dead_gate.py replaces build/naab-lang -- in a scratch copy,

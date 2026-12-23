@@ -14,6 +14,13 @@ esac
 # V-SC-009: Back up and clear trust store so unsigned test govern.json files work.
 # Test govern.json files are NOT signed — .sig files are gitignored.
 # Signature verification is tested by test_uncatchable.sh (dynamic config creation).
+# A key in the system store (A332) decides whatever HOME says, so every unsigned
+# test config is an integrity block there: say so instead of failing everywhere.
+if ls /etc/naab/trusted-keys/*.pub >/dev/null 2>&1; then
+  echo "UNMEASURABLE: this machine has trusted keys in /etc/naab/trusted-keys, which every NAAb run obeys." >&2
+  echo "  The suite's configs are unsigned; run it on a machine or in a container without that store." >&2
+  exit 1
+fi
 REAL_TRUST="$HOME/.naab/trusted-keys"
 TRUST_BAK=""
 if [ -d "$REAL_TRUST" ]; then
@@ -2751,6 +2758,79 @@ if [ -f "$STRIPPED_TEXT_SCRIPT" ]; then
     fi
 else
     echo "  test_stripped_text_bypasses.sh: not found, skipping"
+fi
+
+# A banned name or command in any fixed spelling its language reads: NFKC
+# letters, escapes, spacing, continuations, interpolated variables, quoting
+# (playbook X19-X23, X28). RED on 447b4676.
+BAN_SPELLINGS_SCRIPT="tests/governance_v4/test_ban_spellings.sh"
+if [ -f "$BAN_SPELLINGS_SCRIPT" ]; then
+    if run_shell_test "$BAN_SPELLINGS_SCRIPT" 2>&1; then
+        echo "  test_ban_spellings.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_ban_spellings.sh")
+    fi
+else
+    echo "  test_ban_spellings.sh: not found, skipping"
+fi
+
+# What a mid-run reload did not see (meta.inheritance, sandbox_level, a parent
+# link, its .sig, its JSON depth, a same-second edit), and five level settings
+# read as advisory (playbook X18, X25-X27, X29, X35-X37). RED on 447b4676.
+RELOAD_GAPS_SCRIPT="tests/governance_v4/test_reload_gaps.sh"
+if [ -f "$RELOAD_GAPS_SCRIPT" ]; then
+    if run_shell_test "$RELOAD_GAPS_SCRIPT" 2>&1; then
+        echo "  test_reload_gaps.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_reload_gaps.sh")
+    fi
+else
+    echo "  test_reload_gaps.sh: not found, skipping"
+fi
+
+# What NAAb's reports say about themselves: version, lint, the chain verifiers,
+# key suggestions, an overridden setting (playbook X1-X3, X5-X8, X10). RED on
+# 447b4676.
+SAYS_WHAT_SCRIPT="tests/cli/test_says_what_it_did.sh"
+if [ -f "$SAYS_WHAT_SCRIPT" ]; then
+    if run_shell_test "$SAYS_WHAT_SCRIPT" 2>&1; then
+        echo "  test_says_what_it_did.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_says_what_it_did.sh")
+    fi
+else
+    echo "  test_says_what_it_did.sh: not found, skipping"
+fi
+
+# Starting where the user cannot look or write: no abort, nothing on stdout,
+# no stray directory (playbook X11, X13). RED on 447b4676.
+STARTUP_UNWRITABLE_SCRIPT="tests/cli/test_startup_unwritable.sh"
+if [ -f "$STARTUP_UNWRITABLE_SCRIPT" ]; then
+    if run_shell_test "$STARTUP_UNWRITABLE_SCRIPT" 2>&1; then
+        echo "  test_startup_unwritable.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_startup_unwritable.sh")
+    fi
+else
+    echo "  test_startup_unwritable.sh: not found, skipping"
+fi
+
+# /etc/naab/trusted-keys decides whatever HOME says (playbook X4, A332), in a
+# mount namespace over a private /etc. RED on 447b4676.
+SYSTEM_KEY_STORE_SCRIPT="tests/security/test_system_key_store.sh"
+if [ -f "$SYSTEM_KEY_STORE_SCRIPT" ]; then
+    if run_shell_test "$SYSTEM_KEY_STORE_SCRIPT" 2>&1; then
+        echo "  test_system_key_store.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_system_key_store.sh")
+    fi
+else
+    echo "  test_system_key_store.sh: not found, skipping"
 fi
 
 # per_language banned_keywords / banned_globals / banned_namespaces refuse a

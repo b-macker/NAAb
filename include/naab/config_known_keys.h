@@ -16,6 +16,9 @@ namespace governance {
 
 struct KnownConfigSchema {
     std::unordered_set<std::string> known;
+    // Known only so that a config an earlier `naab-lang init` wrote loads
+    // quietly: no reader, so never a correction to suggest.
+    std::unordered_set<std::string> retired;
     std::unordered_map<std::string, std::vector<std::string>> children;
     // The known paths that extend each candidate by `seg`: the key itself, and
     // '*' where the candidate is an open map.

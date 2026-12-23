@@ -70,6 +70,9 @@ struct Interpolation {
     std::string prefix;  // a letter the string must carry ("f", "$"); "" = none needed
     std::string open;
     std::string close;   // nests with `open` (braces/parens) unless open == close
+    // `close` empty: a bare variable, `open` then its name ("#$g" in Ruby,
+    // "$g" in PHP). `keep` is the sigil the code has outside a string.
+    std::string keep;
 };
 
 struct LanguageDescriptor {

@@ -12,6 +12,7 @@
 #include "naab/utc_time.h"
 #include "naab/sql_executor.h"
 #include "repl.h"
+#include "naab/build_info.h"
 #include "naab/config.h"
 #include "naab/paths.h"
 #include "naab/lexer.h"
@@ -2051,6 +2052,21 @@ int main(int argc, char** argv) {
         // audit and off, one warning. "Under enforce" is judged as for
         // --tree-walk below: with --env, and with governance.default_env.
         // The setting is named, never the variable's name or value.
+        // X10 (the owner's decision of 2026-12-22): the verifier reads
+        // NAAB_TELEMETRY_HMAC_KEY and a run does not, so an operator who set it
+        // had an unkeyed chain and nothing said so. A keyless chain without the
+        // variable is `naab-lang init`'s own setup and stays quiet here; the
+        // verifier says what it does not show.
+        if (gov_loaded) {
+            const auto& to = shared_governance.getRules().telemetry_output;
+            const char* verifier_key = std::getenv("NAAB_TELEMETRY_HMAC_KEY");
+            if (to.enabled && to.tamper_evidence.enabled && to.tamper_evidence.hmac_key.empty() &&
+                !to.tamper_evidence.key_variable_unset && verifier_key && *verifier_key)
+                fprintf(stderr,
+                    "[governance] Warning: NAAB_TELEMETRY_HMAC_KEY is set, but only the verifier reads it:\n"
+                    "  this run's telemetry chain is written unkeyed. To key it, name the variable in\n"
+                    "  telemetry.tamper_evidence.hmac_key_env.\n");
+        }
         if (gov_loaded) {
             const auto unset = shared_governance.unsetKeyVariableSettings();
             if (!unset.empty()) {
@@ -4963,8 +4979,8 @@ int main(int argc, char** argv) {
         auto languages = registry.supportedLanguages();
 
         fmt::print("NAAb Block Assembly Language v{}\n", NAAB_VERSION_STRING);
-        fmt::print("Git: {}\n", NAAB_GIT_HASH);
-        fmt::print("Built: {}\n", NAAB_BUILD_TIMESTAMP);
+        fmt::print("Git: {}\n", naab::buildCommit());
+        fmt::print("Built: {}\n", naab::buildTime());
         fmt::print("API Version: {}\n", NAAB_API_VERSION);
         fmt::print("Supported languages: ");
         for (size_t i = 0; i < languages.size(); i++) {

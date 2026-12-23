@@ -22,6 +22,12 @@
 #   RL-04   polyglot limit crossed (JavaScript block in a loop): exit 3
 #   RL-05   codegen.run() shares the polyglot limit: exit 3
 #   RL-06c  CONTROL no limit configured: 200 calls run (exit 0)
+#   RL-07   a value method counts like the module function it is, for a string,
+#           a list and a dict (X9: s.trim() walked past the limit that stops
+#           string.trim(s)); RL-07m the two together share one budget
+#   RL-07c  CONTROL under the limit the same methods run; RL-07d an entry of a
+#           dict that holds a function is the program's own call, not counted
+#   RL-07t  the tree-walker (audit) records the same refusal
 #
 # Kill table (each mutant applied alone, rebuilt -- the binary's checksum
 # confirmed changed -- and this suite run; observed 2026-11-09):
@@ -29,6 +35,10 @@
 #   checkFileOpsRate refuses with a plain throw                  RL-03
 #   checkPolyglotRate refuses with a plain throw                 RL-04, RL-05
 #   codegen.run() asks no rate check                             RL-05
+# RL-07's (observed 2026-12-22, each alone, switched on in one scratch build):
+#   methods not charged on the VM; strings; lists; dicts         RL-07 all, 07m |
+#                                                                its own arm each
+#   not charged on the tree-walker                               RL-07t
 # (An earlier table named call-site mutants against the bool checks these
 # replaced; the checks now decide themselves, so the mutants are theirs.)
 # Red first (observed, master 314bccfd): RL-01..RL-05 fail; the controls pass.
@@ -122,6 +132,27 @@ else fail RL-05 "a codegen rate refusal did not exit 3 (rc=$RC)" "$OUT"; fi
 run rl06 '{}' "$(loop_prog 200 'let t = string.trim(s)')"
 if [ "$RC" -eq 0 ] && grep -q "DONE i=200" <<<"$OUT"; then pass RL-06c "CONTROL: no limit configured, 200 calls run"
 else fail RL-06c "unlimited calls did not run (rc=$RC)" "$OUT"; fi
+
+m_prog() { printf 'use string\nfn own() {\n    return 1\n}\nmain {\n    let s = " a "\n    let l = [1, 2]\n    let d = {"k": 1, "f": own}\n    let i = 0\n    while i < %s {\n        %s\n        i = i + 1\n    }\n    print("DONE i=" + string(i))\n}\n' "$1" "$2"; }
+for m in 's.trim()' 'l.contains(1)' 'd.has("k")'; do
+    run rl07 '{"max_stdlib_calls_per_second": 5}' "$(m_prog 40 "let t = $m")"
+    if blocked max_stdlib_calls_per_second; then pass "RL-07 $m" "a value method counts against the limit"
+    else fail "RL-07 $m" "40 value-method calls ran under a limit of 5 (rc=$RC)" "$OUT"; fi
+    run rl07c '{"max_stdlib_calls_per_second": 1000}' "$(m_prog 40 "let t = $m")"
+    if [ "$RC" -eq 0 ] && grep -q "DONE i=40" <<<"$OUT"; then pass "RL-07c $m" "CONTROL: under the limit it runs"
+    else fail "RL-07c $m" "under the limit it did not run (rc=$RC)" "$OUT"; fi
+done
+run rl07m '{"max_stdlib_calls_per_second": 6}' "$(m_prog 4 'let t = string.trim(s) + s.trim()')"
+if blocked max_stdlib_calls_per_second; then pass RL-07m "module and method calls share one budget (8 calls, limit 6)"
+else fail RL-07m "4 module and 4 method calls passed a limit of 6 (rc=$RC)" "$OUT"; fi
+run rl07d '{"max_stdlib_calls_per_second": 5}' "$(m_prog 40 'let t = d.f()')"
+if [ "$RC" -eq 0 ] && grep -q "DONE i=40" <<<"$OUT"; then pass RL-07d "CONTROL: a function in a dict is not a stdlib call"
+else fail RL-07d "the program's own function was counted (rc=$RC)" "$OUT"; fi
+d="$W/rl07t"; mkdir -p "$d"; m_prog 40 'let t = s.trim()' > "$d/p.naab"
+printf '{"version": "5.0", "mode": "audit", "limits": {"rate": {"max_stdlib_calls_per_second": 5}}}\n' > "$d/govern.json"
+RC=0; OUT=$(cd "$d" && timeout 60s "$NAAB" --tree-walk p.naab 2>&1) || RC=$?
+if [ "$RC" -eq 0 ] && grep -q "DONE i=40" <<<"$OUT" && grep -q "limits.rate.max_stdlib_calls_per_second" <<<"$OUT"; then pass RL-07t "the tree-walker records it under audit"
+else fail RL-07t "the tree-walker did not record it (rc=$RC)" "$OUT"; fi
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

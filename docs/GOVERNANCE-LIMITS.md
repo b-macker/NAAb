@@ -208,21 +208,30 @@ There is no support for generic/parametric types (e.g., `List<int>`). Collection
 
 ### Known Limitations
 
-#### 5.1 Static Configuration Only
+#### 5.1 A Mid-Run Change Can Only Tighten
 
 **Severity:** Low
 **Status:** By design
 
-`govern.json` is loaded once at startup. There is no hot-reload mechanism. Changes to governance rules require restarting the NAAb process.
+A changed `govern.json`, or a changed file of its `extends` chain, is read again before the next polyglot block and before each agent turn. It is applied only if it tightens the rules; one that loosens any of them is refused whole and the run keeps the configuration it had. Settings read once at startup need a restart: a tighter `security.sandbox_level` is accepted and applies from the next start.
 
-#### 5.2 REPL Ignores Governance
+#### 5.2 No REPL in a Governed Project
 
 **Severity:** Low
 **Status:** By design
 
-The REPL (`naab-repl`) does not load or enforce governance rules. This is intentional for interactive development workflows.
+The REPL does not load governance rules, so it refuses to start beside a `govern.json` in mode `enforce` or `audit`. Run a program file instead.
 
-#### 5.3 Override Flag Is All-or-Nothing
+#### 5.3 Ban Lists Read Text
+
+**Severity:** Medium
+**Status:** By design
+
+`banned_functions`, `banned_commands`, `capabilities.shell.blocked_commands` and the other ban lists compare the text of a block, in every fixed spelling its language reads as the same name. A name that depends on a value is not seen: `rm$EMPTY`, `${X:-rm}`, `getattr(os, "sys" + "tem")`. Where the thing itself must not happen, use a capability (`capabilities.shell.enabled: false`) rather than a list.
+
+**Test:** `tests/governance_v4/test_ban_spellings.sh` (BS-L pins what is not seen)
+
+#### 5.4 Override Flag Is All-or-Nothing
 
 **Severity:** Low
 **Status:** By design

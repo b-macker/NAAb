@@ -4331,10 +4331,13 @@ public:
     // `code` is the block with string literals stripped. `unstripped`, when
     // given, is the same block with its strings kept: banned_commands reads it
     // too, because a command run by a quoted string (`sh -c "..."`, `eval`,
-    // `os.system("...")`) is inside one.
+    // `os.system("...")`) is inside one. `as_written`, when given, is the block
+    // with string literals stripped and its lines not yet joined, from which the
+    // plain spelling is taken (naab/code_spelling.h).
     std::string checkBannedFunctions(const std::string& language,
                                       const std::string& code, int line = 0,
-                                      const std::string* unstripped = nullptr);
+                                      const std::string* unstripped = nullptr,
+                                      const std::string* as_written = nullptr);
     std::string checkLanguageStyle(const std::string& language,
                                     const std::string& code, int line = 0);
     std::string checkCodeSize(const std::string& language,
