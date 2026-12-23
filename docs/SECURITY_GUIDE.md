@@ -1,6 +1,6 @@
 # Security Guide
 
-**Version:** 2.0.2
+**Version:** 2.0.3
 
 How to hold a NAAb program to what you want it to do. For the short version, see the [security model](SECURITY.md). For what is known to get through, see [What governance does not catch](GOVERNANCE-LIMITS.md).
 

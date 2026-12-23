@@ -23,8 +23,31 @@
 #          the repository default, which can be write)
 #   RL-06  in release.yml only the signing job gets an OIDC token (keyless
 #          cosign needs one; nothing else does)
+#   RL-07  the step that takes the notes, run on this tree and the version it
+#          declares, gives notes GitHub keeps whole (A359: 2.0.3's were 243,000
+#          characters, and the page would have stopped at 125,000, inside an
+#          entry, without a word)
+#   RL-08  the same step on small changelogs: a short minor line is published
+#          whole; one that does not fit, as the version's own section; a section
+#          that does not fit, up to the end of its upgrade notes with a link;
+#          and one without upgrade notes refuses
+#   RL-09  the same step refuses a tag the tree does not declare, and a version
+#          with no section
 #   RL-C1..C5  CONTROLS: each check above, run on a planted copy of the
 #          workflows, reports the planted fault
+#   RL-C6  CONTROL: the size check reports notes that would be cut
+#
+# Kill table, RL-07..RL-09 (each mutant run by hand on a copy, 2026-12-23):
+#   master's release.yml (the whole minor line always)     RL-07 RL-08
+#   release_notes.py: no limit                             RL-07 RL-08
+#   ... no fall back to the version's own section          RL-08
+#   ... the minor line never published whole               RL-08
+#   ... the short form not ended at the upgrade notes      RL-07 RL-08
+#   ... cut at the limit instead of refusing               RL-08
+#   ... no link in the short form                          RL-08
+#   ... a version with no section takes another's          RL-09
+#   release.yml: a tag the tree does not declare goes on   RL-09
+#
 #
 # Vocabulary (screened): a step counts as publishing when it `uses:` one of
 # the release actions named in RELEASE_USES, or its `run:` calls `gh release
@@ -176,6 +199,95 @@ fi
 IDT=$(grep '^IDTOKEN release.yml:' <<<"$OUT" || true)
 if [ "$IDT" = "IDTOKEN release.yml:sign" ]; then pass RL-06 "in release.yml only the signing job gets an OIDC token"
 else fail RL-06 "release.yml's OIDC token is not limited to the signing job" "${IDT:-(no job has one)}"; fi
+
+# --- the notes: the workflow's own step, run on a tree ------------------------
+# GitHub keeps 125,000 characters; the action adds its list of merged pull
+# requests after ours, so the notes must leave it room (release_notes.py LIMIT).
+python3 - "$WF/release.yml" > "$W/notes_step.sh" <<'PY'
+import sys, yaml
+with open(sys.argv[1], encoding="utf-8") as fh: y = yaml.safe_load(fh)
+steps = y["jobs"]["create-release"]["steps"]
+hit = [s["run"] for s in steps if "release-notes.md" in str(s.get("run") or "")]
+if len(hit) != 1: sys.exit("expected one step writing release-notes.md, found %d" % len(hit))
+sys.stdout.write(hit[0])
+PY
+take_notes() {  # take_notes NAME CHANGELOG TAG -> runs the step; NOTES, NRC, NERR
+    local d="$W/notes_$1"; rm -rf "$d"; mkdir -p "$d/src/.github"
+    cp "$REPO/CMakeLists.txt" "$d/src/"; cp -r "$REPO/.github/scripts" "$d/src/.github/"
+    cp "$2" "$d/src/CHANGELOG.md"
+    NERR=$(cd "$d" && GITHUB_REF_NAME="$3" bash -e "$W/notes_step.sh" 2>&1); NRC=$?
+    NOTES="$d/release-notes.md"
+}
+fits() {  # fits FILE -> why its text would not reach the page whole, or nothing
+    python3 - "$1" <<'PY'
+import sys
+t = open(sys.argv[1], encoding="utf-8").read()
+n = len(t.encode("utf-16-le")) // 2
+if not t.strip(): print("the notes are empty")
+elif n > 100000: print("%d characters: GitHub keeps 125,000 with its own list added" % n)
+PY
+}
+V=$(sed -n '/project(naab_lang/,/)/ s/^[[:space:]]*VERSION \([^[:space:])]*\).*/\1/p' "$REPO/CMakeLists.txt")
+if [ -z "$V" ] || [ ! -s "$W/notes_step.sh" ]; then
+    fail RL-07 "no step writes release-notes.md, or no declared version" "version: ${V:-none}"
+else
+    take_notes tree "$REPO/CHANGELOG.md" "v$V"
+    if [ "$NRC" -eq 0 ]; then WHY=$(fits "$NOTES"); else WHY="the step exited $NRC: $NERR"; fi
+    if [ -z "$WHY" ]; then pass RL-07 "v$V's notes reach the page whole ($NERR)"
+    else fail RL-07 "v$V's release page would not carry its notes whole" "$WHY"; fi
+
+    # Changelogs for the declared version: a short minor line, a long section
+    # with upgrade notes, a long one without, and one with no section for it.
+    python3 - "$W" "$V" <<'PY'
+import sys
+w, v = sys.argv[1], sys.argv[2]
+minor = ".".join(v.split("-")[0].split(".")[:2])
+older, other = minor + ".0-old", "0.0.1"
+def entry(tag, n):
+    return "### Fixed\n" + "".join("- %s entry %04d %s\n" % (tag, i, "x" * 80) for i in range(n)) + "\n"
+up = "### Upgrading from before\n- UPGRADE-NOTE\n\n"
+def doc(own):
+    return ("# Changelog\n\n## [Unreleased]\n\nNOT-RELEASED\n\n"
+            "## [%s] - 2026-01-02\n\nINTRO-TEXT\n\n%s"
+            "## [%s] - 2026-01-01\n\n%s"
+            "## [%s] - 2025-01-01\n\nOTHER-LINE\n" % (v, own, older, entry("OLDER", 3), other))
+def put(name, text):
+    with open("%s/%s.md" % (w, name), "w", encoding="utf-8", newline="") as fh: fh.write(text)
+put("cl_short", doc(up + entry("OWN", 3)))
+put("cl_mid", doc(up + entry("OWN", 900)).replace("OLDER entry 0002", "OLDER entry 0002 " + "y" * 20000))
+put("cl_long", doc(up + entry("OWN", 1500)))
+put("cl_noup", doc(entry("OWN", 1500)))
+put("cl_none", "# Changelog\n\n## [Unreleased]\n\n## [%s] - 2025-01-01\n\nOTHER-LINE\n" % other)
+PY
+    has() { grep -qF -- "$1" "$NOTES"; }
+    BAD=""
+    take_notes short "$W/cl_short.md" "v$V"
+    if [ "$NRC" -ne 0 ] || ! has 'OWN entry 0002' || ! has 'OLDER entry 0002' \
+        || has NOT-RELEASED || has OTHER-LINE; then BAD+="a short minor line is not published whole (rc=$NRC $NERR)"$'\n'; fi
+    take_notes mid "$W/cl_mid.md" "v$V"
+    if [ "$NRC" -ne 0 ] || ! has 'OWN entry 0899' || has 'OLDER entry'; then
+        BAD+="a line that does not fit is not cut to the version's own section (rc=$NRC $NERR)"$'\n'; fi
+    take_notes long "$W/cl_long.md" "v$V"
+    if [ "$NRC" -ne 0 ] || [ -n "$(fits "$NOTES")" ] || ! has INTRO-TEXT || ! has UPGRADE-NOTE \
+        || has 'OWN entry' || has 'OLDER entry' || ! has "/blob/v$V/CHANGELOG.md"; then
+        BAD+="a long section is not published up to its upgrade notes, with a link (rc=$NRC $NERR)"$'\n'; fi
+    take_notes noup "$W/cl_noup.md" "v$V"
+    if [ "$NRC" -eq 0 ] || ! grep -qF "no '### Upgrading' part" <<<"$NERR"; then
+        BAD+="a long section without upgrade notes is not refused (rc=$NRC $NERR)"$'\n'; fi
+    if [ -z "$BAD" ]; then pass RL-08 "a short line whole, else the version's section, else that up to its upgrade notes with a link, else refused"
+    else fail RL-08 "the wrong part of the changelog is published" "$BAD"; fi
+
+    BAD=""
+    take_notes tag "$W/cl_short.md" "v0.0.1"
+    if [ "$NRC" -eq 0 ] || ! grep -qF 'CMakeLists.txt declares' <<<"$NERR"; then BAD+="a tag the tree does not declare (rc=$NRC $NERR)"$'\n'; fi
+    take_notes none "$W/cl_none.md" "v$V"
+    if [ "$NRC" -eq 0 ] || ! grep -qF "no section for $V" <<<"$NERR"; then BAD+="a version with no section (rc=$NRC $NERR)"$'\n'; fi
+    if [ -z "$BAD" ]; then pass RL-09 "a tag the tree does not declare, and a version with no section, are refused"
+    else fail RL-09 "a release would be published for the wrong version" "$BAD"; fi
+
+    if grep -qF 'GitHub keeps' <<<"$(fits "$W/cl_long.md")"; then pass RL-C6 "CONTROL: notes that would be cut are reported"
+    else fail RL-C6 "CONTROL: notes over GitHub's limit are not reported"; fi
+fi
 
 # --- controls: each check reports a planted fault ---------------------------
 plant() {   # plant NAME PYTHON-SNIPPET -> a copy of the workflows with the fault
