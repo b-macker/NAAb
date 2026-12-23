@@ -661,7 +661,7 @@ main {
     log.info("Server started")
     log.warn("High memory usage")
     log.debug("This is suppressed")   // filtered by level
-    log.set_output("/var/log/app.log")
+    log.set_output("app.log")
     log.error("Connection failed")
 }
 ```

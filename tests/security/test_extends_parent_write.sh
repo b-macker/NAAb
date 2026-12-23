@@ -22,7 +22,7 @@
 #          loosened parent is reported
 #
 # Not covered: a subprocess language where Linux Landlock does not confine it
-# (CONTRA-013). Windows has no shell operator here, so PW-03 is UNMEASURABLE there.
+# (CONTRA-013); on a build without embedded Python that includes Python. Windows has no shell operator here, so PW-03 is UNMEASURABLE there.
 #
 # Kill table (observed 2026-12-23: each mutant alone, switched on in one scratch
 # build of the engine by an environment variable, and this suite run; with none
@@ -94,6 +94,9 @@ if grep -q "Python support not available" <<<"$OUT"; then unm PW-01p "no embedde
 elif [ "$(cat "$P/base.json")" = "$before" ] && grep -q "PYRAN PermissionError" <<<"$OUT"; then pass PW-01p "embedded Python writing the parent: refused"
 else fail PW-01p "embedded Python wrote the parent" "$OUT"; mk "$W/a"; fi
 
+# From a fresh parent: without embedded Python the block above ran as a separate
+# process and did write it (build-windows at d338a8ad; CONTRA-013, "Not covered").
+mk "$W/a"
 prog "$P/w.naab" "file.write(\"base.json\", \"$LOOSE\")"; run "$P" w.naab
 run "$P" read.naab
 if [ "$RC" = 3 ] && ! grep -q "pw-secret-value" <<<"$OUT"; then pass PW-02 "the next run still refuses what the parent refuses"
