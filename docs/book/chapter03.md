@@ -4,7 +4,7 @@ Control flow statements are the backbone of any programming language, allowing y
 
 ## 3.1 Conditional Execution: `if`, `else if`, and `else`
 
-NAAb uses `if`, `else if`, and `else` statements to execute code conditionally. The condition inside an `if` or `else if` statement must evaluate to a boolean (`true` or `false`). Unlike some languages, parentheses around the condition are optional.
+NAAb uses `if`, `else if`, and `else` statements to execute code conditionally. Parentheses around the condition are optional. `null`, `0` and an empty string count as false. Everything else is true, an empty list or dictionary included, so write `list.length() == 0` to test for one.
 
 ```naab
 main {

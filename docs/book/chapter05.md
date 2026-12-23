@@ -1,157 +1,99 @@
-# Chapter 5: The Polyglot Block System
+# Chapter 5: Polyglot Blocks
 
-NAAb's most distinctive and powerful feature is its integrated polyglot block system. This system allows you to embed and execute code written in other programming languages directly within your NAAb program, treating these foreign code snippets as first-class citizens. This capability is central to NAAb's "Orchestrate in NAAb, Compute in the Best Language" philosophy.
+A polyglot block is code in another language, written inside a NAAb program. NAAb runs it and gives back its value.
 
-## 5.1 The `<<lang` Syntax
-
-The core of the polyglot system is the `<<lang` syntax. This construct tells the NAAb interpreter to switch to a specified foreign language, execute the code within the block, and then return control (and optionally, data) back to the NAAb program.
-
-The basic syntax is:
-
-```naab
-<<language
-    // Foreign code here
->>
-```
-
-Here, `language` is the identifier for the foreign language executor (e.g., `python`, `javascript`, `cpp`, `bash`). The code within the `<<` and `>>` delimiters is parsed and executed by the respective language's runtime.
-
-### 5.1.1 Supported Languages
-
-NAAb provides robust integration with a wide array of popular programming languages. The `<<lang` syntax works for the following:
-
-*   **`python`**: For data science, scripting, and leveraging Python's vast ecosystem.
-*   **`javascript`**: For lightweight scripting, JSON processing, and web technologies.
-*   **`cpp`**: For high-performance, low-level computations, and critical algorithms.
-*   **`bash` (or `sh`, `shell`)**: For system-level operations, shell scripting, and command execution.
-*   **`rust`**: For performance-critical tasks with memory safety guarantees.
-*   **`go`**: For concurrent programming and efficient system utilities.
-*   **`ruby`**: For text processing, web scripting, and rapid prototyping.
-*   **`csharp` (or `cs`)**: For enterprise applications and leveraging the .NET ecosystem.
-
-Here are basic "Hello, World!" examples for some of these languages:
+## 5.1 The `<<language` Syntax
 
 ```naab
 main {
-    print("--- Polyglot Hello World Examples ---")
-
-    <<python
-    print("Hello from Python!")
+    let total = <<python
+sum(range(1, 11))
     >>
-
-    <<javascript
-    console.log("Hello from JavaScript!");
-    >>
-
-    <<cpp
-    #include <iostream>
-    std::cout << "Hello from C++!" << std::endl;
-    >>
-
-    <<bash
-    echo "Hello from Bash!"
-    >>
-
-    print("--- End Polyglot Hello World Examples ---")
+    print(total)                            // Output: 55
 }
 ```
 
-## 5.2 Passing Variables into Blocks
+The opening `<<python` ends its line, the code follows, and the closing `>>` stands at the start of its own line. The code may be indented as a whole.
 
-One of the most powerful aspects of NAAb's polyglot system is the ability to seamlessly transfer data from your NAAb program into a foreign code block. This is achieved by listing the NAAb variables you want to bind to the foreign execution context within square brackets after the language identifier.
+### 5.1.1 Languages
 
-The syntax for passing variables is:
+| Where it runs | Languages |
+|---|---|
+| Inside NAAb's process | `python` (`py`), `javascript` (`js`), `sql` |
+| In its own interpreter | `shell` (`sh`, `bash`), `ruby` (`rb`), `php`, `node`, `typescript` (`ts`), `julia` |
+| Compiled, then run | `cpp`, `rust`, `go`, `csharp` (`cs`), `nim`, `zig` |
 
-```naab
-<<language[naab_var1, naab_var2, ...]
-    // Foreign code can now access naab_var1, naab_var2
->>
-```
+A language outside the first row must be installed. `naab-lang version` lists the ones NAAb knows, and `naab-lang calibrate` tries the ones on your machine.
 
-NAAb handles the automatic serialization of your NAAb data types (int, float, string, bool, arrays, dictionaries, structs) into their equivalent representations in the target language (e.g., NAAb `int` to Python `int`, NAAb `array<string>` to JavaScript `Array`).
+Which of them your project may use is decided by its `govern.json`: `languages.allowed` names them, and every language outside the first row also needs `capabilities.shell.enabled`, because a separate program can start others.
+
+## 5.2 Passing Values In
+
+List the variables a block may use in square brackets. NAAb declares them in the block's language:
 
 ```naab
 main {
-    let username = "NAAbMaster"
-    let user_id = 12345
-    let permissions = ["read", "write", "execute"]
-    let config = {"debug": true, "level": "info"}
+    let name = "Ada"
+    let scores = [81, 93, 77]
+    let options = {"debug": true}
 
-    print("--- Passing Variables to Polyglot Blocks ---")
-
-    // Python block accessing NAAb variables
-    <<python[username, user_id, permissions, config]
-    print(f"Python sees: User '{username}' (ID: {user_id})")
-    print(f"Permissions: {permissions}")
-    print(f"Config: {config}")
-    if config["debug"]:
-        print("Debug mode is ON in Python!")
+    let line = <<python[name, scores, options]
+f"{name}: best {max(scores)}, debug {options['debug']}"
     >>
+    print(line)                             // Output: Ada: best 93, debug True
 
-    // JavaScript block accessing NAAb variables
-    <<javascript[username, permissions]
-    console.log(`JavaScript sees: User '${username}'`);
-    console.log(`Permissions: ${permissions.join(', ')}`);
+    let upper = <<javascript[name]
+name.toUpperCase()
     >>
-
-    // C++ block accessing NAAb variables
-    // Note: Common headers like <iostream>, <string>, <vector> are automatically included.
-    <<cpp[user_id]
-    std::cout << "C++ sees User ID: " << user_id << std::endl;
-    >>
-
-    print("--- End Passing Variables ---")
+    print(upper)                            // Output: ADA
 }
 ```
 
-## 5.3 Capturing Return Values from Blocks
+Only the listed variables are visible. The block gets copies, so changing one there changes nothing in NAAb. A string arrives as text and is never run as code, whatever it contains.
 
-Just as you can pass data into blocks, you can also capture results from foreign code execution and bring them back into your NAAb program. The value of the last expression evaluated in the foreign block is automatically converted back into a NAAb `Value` and can be assigned to a NAAb variable.
+## 5.3 Getting a Value Out
 
-The syntax for capturing return values is:
-
-```naab
-let naab_result = <<language
-    // Foreign code where the last expression is the return value
->>
-```
-
-NAAb handles the automatic deserialization of common data types from the foreign language's output back into NAAb's type system.
+In Python and JavaScript, the value of a block is its last expression:
 
 ```naab
 main {
-    print("--- Capturing Return Values from Polyglot Blocks ---")
-
-    // Python block returning an integer
-    let python_sum: int = <<python
-    a = 10
-    b = 20
-    a + b # Last expression is returned
+    let stats = <<python
+import statistics
+data = [2, 4, 4, 5]
+{
+    "mean": statistics.mean(data),
+    "median": statistics.median(data)
+}
     >>
-    print("Python sum:", python_sum) // Output: Python sum: 30
+    print(stats["mean"], stats["median"])   // Output: 3.75 4
 
-    // JavaScript block returning a string
-    let js_message: string = <<javascript
-    const name = "World";
-    `Hello, ${name} from JS!` // Last expression (template literal) is returned
+    let tenths = <<javascript
+[10, 20, 30].map(x => x / 10)
     >>
-    print("JavaScript message:", js_message) // Output: JavaScript message: Hello, World from JS!
-
-    // Python returning a dictionary/object
-    let python_data: dict<string, any> = <<python
-    {"name": "PythonDict", "value": 100}
-    >>
-    print("Python dict:", python_data)
-    print("Python dict name:", python_data["name"])
-
-    // JavaScript returning an array
-    let js_array: array<int> = <<javascript
-    [10, 20, 30].map(x => x / 10)
-    >>
-    print("JavaScript array:", js_array) // Output: JavaScript array: [1, 2, 3]
-
-    print("--- End Capturing Return Values ---")
+    print(tenths)                           // Output: [1, 2, 3]
 }
 ```
 
-By combining variable passing and return value capturing, NAAb allows you to build complex multi-language workflows where data flows seamlessly between your orchestrating NAAb code and specialized foreign language components.
+A Python or JavaScript block that ends in a statement (`for`, an assignment) has no value; NAAb gives what a Python block printed, or `null`.
+
+For a language that runs as a separate program, the value is what the block prints to standard output. C++ and Rust blocks may also end in an expression.
+
+## 5.4 When a Block Fails
+
+An error in a block is an error in the program, and `try` catches it:
+
+```naab
+main {
+    try {
+        <<python
+int("not a number")
+        >>
+    } catch (e) {
+        print("the block failed")           // Output: the block failed
+    }
+}
+```
+
+A shell block fails when its last command does. Go, Rust, Nim, Zig and Ruby blocks are the exception: when one fails while it runs, its error is printed, its value is `null`, and the program goes on. Check for `null`.
+
+**Next Chapter:** [Chapter 6](chapter06.md) goes through the languages one by one.

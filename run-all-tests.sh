@@ -2005,6 +2005,24 @@ else
     echo "  test_compile_tempdir_cleanup.sh: not found, skipping"
 fi
 
+# --- A C# block must not kill the user's other processes (A350) ---
+echo ""
+echo "═══════════════════════════════════════════════════════════"
+echo "  C# Under a Process Limit (kills nobody)"
+echo "═══════════════════════════════════════════════════════════"
+echo ""
+CSHARP_KILL_SCRIPT="tests/security/test_csharp_kills_nobody.sh"
+if [ -f "$CSHARP_KILL_SCRIPT" ]; then
+    if run_shell_test "$CSHARP_KILL_SCRIPT" 2>&1; then
+        echo "  test_csharp_kills_nobody.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_csharp_kills_nobody.sh")
+    fi
+else
+    echo "  test_csharp_kills_nobody.sh: not found, skipping"
+fi
+
 # --- Path policy precedence (F9) ---
 echo ""
 echo "═══════════════════════════════════════════════════════════"
@@ -2831,6 +2849,62 @@ if [ -f "$SYSTEM_KEY_STORE_SCRIPT" ]; then
     fi
 else
     echo "  test_system_key_store.sh: not found, skipping"
+fi
+
+# Where the trusted keys are is settled before the program runs: it cannot add
+# a key, move the store or keep a tightening out (A339). 8 arms RED on 3e6b4dfa.
+TRUST_STORE_PLACE_SCRIPT="tests/security/test_trust_store_place.sh"
+if [ -f "$TRUST_STORE_PLACE_SCRIPT" ]; then
+    if run_shell_test "$TRUST_STORE_PLACE_SCRIPT" 2>&1; then
+        echo "  test_trust_store_place.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_trust_store_place.sh")
+    fi
+else
+    echo "  test_trust_store_place.sh: not found, skipping"
+fi
+
+# Text inside a list or dict bound into a block arrives as text on every route
+# (A349). 34 arms RED on 3e6b4dfa.
+BOUND_CONTAINERS_SCRIPT="tests/governance_v4/test_bound_containers.sh"
+if [ -f "$BOUND_CONTAINERS_SCRIPT" ]; then
+    if run_shell_test "$BOUND_CONTAINERS_SCRIPT" 2>&1; then
+        echo "  test_bound_containers.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_bound_containers.sh")
+    fi
+else
+    echo "  test_bound_containers.sh: not found, skipping"
+fi
+
+# A Python block's value over several lines, a failing block run once, and the
+# environment it was not shown given back (A346, A347). 13 arms RED on 3e6b4dfa.
+PYTHON_BLOCK_VALUE_SCRIPT="tests/vm/test_python_block_value.sh"
+if [ -f "$PYTHON_BLOCK_VALUE_SCRIPT" ]; then
+    if run_shell_test "$PYTHON_BLOCK_VALUE_SCRIPT" 2>&1; then
+        echo "  test_python_block_value.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_python_block_value.sh")
+    fi
+else
+    echo "  test_python_block_value.sh: not found, skipping"
+fi
+
+# A program may not rewrite the file its project's govern.json inherits from
+# (A343). 7 arms RED on 3e6b4dfa.
+EXTENDS_PARENT_WRITE_SCRIPT="tests/security/test_extends_parent_write.sh"
+if [ -f "$EXTENDS_PARENT_WRITE_SCRIPT" ]; then
+    if run_shell_test "$EXTENDS_PARENT_WRITE_SCRIPT" 2>&1; then
+        echo "  test_extends_parent_write.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_extends_parent_write.sh")
+    fi
+else
+    echo "  test_extends_parent_write.sh: not found, skipping"
 fi
 
 # per_language banned_keywords / banned_globals / banned_namespaces refuse a
@@ -5938,6 +6012,32 @@ if [ -f "$README_CLAIMS_SCRIPT" ]; then
     fi
 else
     echo "  test_readme_claims.sh: not found, skipping"
+fi
+
+DOC_EXAMPLES_SCRIPT="tests/self-audit/test_doc_examples.sh"
+if [ -f "$DOC_EXAMPLES_SCRIPT" ]; then
+    # Every example in the book and the guides, links, the API reference.
+    if run_shell_test "$DOC_EXAMPLES_SCRIPT" 2>&1; then
+        echo "  test_doc_examples.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_doc_examples.sh")
+    fi
+else
+    echo "  test_doc_examples.sh: not found, skipping"
+fi
+
+WEB_PAGES_SCRIPT="tests/self-audit/test_web_pages.sh"
+if [ -f "$WEB_PAGES_SCRIPT" ]; then
+    # docs/index.html and the policy builder against the binary.
+    if run_shell_test "$WEB_PAGES_SCRIPT" 2>&1; then
+        echo "  test_web_pages.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_web_pages.sh")
+    fi
+else
+    echo "  test_web_pages.sh: not found, skipping"
 fi
 
 TIMING_SCRIPT="tests/self-audit/test_test_timing.sh"

@@ -409,7 +409,6 @@ baselines.hash_keys                              fixed -- untraced: no single ti
 baselines.path                                   fixed -- untraced: where baselines are read and written; moving it mid-run changes which baselines count
 
 # governance_baseline
-governance_baseline.level                          order level -- read by no check today (traced 2026-12-22): fail_on_regression alone decides whether a regression fails the run; compared so that wiring it later finds it held
 governance_baseline.path                         fixed -- untraced: where the baseline is read; moving it changes what counts as a regression
 
 # scoring

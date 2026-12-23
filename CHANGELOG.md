@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed -- a program cannot choose the trusted keys or rewrite the policy it inherits; text bound in a list is never code; a C# block kills nothing (A339-A350)
+- **The program cannot choose which keys NAAb trusts (A339).** A program could write a key of its own into the directory `NAAB_TRUST_STORE_DIR` names, and the next run trusted a `govern.json` that key had signed. By changing `HOME` or `NAAB_TRUST_STORE_DIR` it could also have an operator's tightening reload refused, or have an approval honoured whose key was not installed. The store's place is now settled before the program starts, and the directory it names is as closed to the program as `~/.naab/trusted-keys`.
+- **A C# block no longer kills the user's other processes (A350).** At `standard`, the level an enforced project gets by default, Mono cannot start for an ordinary user, and its crash handler then killed everything that user was running. C# is now refused there with a message, and Mono is started with that handler switched off.
+- **The files a `govern.json` inherits from are protected like the file itself (A343).** A program could overwrite its project's `extends` parent, and in an unsigned project the next run loaded what the program had written. Reading or writing a parent, or its signature, from the program is now refused.
+- **Text inside a list or dict given to `codegen.run_with_args()` is text (A349).** It was written into the block without quotes, so a model's reply passed in a list ran as Python, Ruby, PHP or shell code, under enforce. Plain strings were already quoted.
+- **A shell block receives a list or dict as JSON text (A349).** `[1, 2]` arrived as `[1,`, with an error from bash.
+- **A Python block that raises runs once (A346).** Its statements ran a second time so NAAb could read the error: whatever the block had sent or written happened twice, and if the second run succeeded the error was never reported.
+- **A Python block's value may span several lines (A346).** A dict, list or call written over several lines gave `null` when anything came before it, a bound variable included.
+- **A Python block that raises gives back the environment (A347).** Variables withheld from the block were gone for the rest of the program.
+- **`naab-lang init --languages a,b` works without a preset (A345).** It was ignored.
+- **`uuid.v5()` works (A344).** It refused on every build with "requires OpenSSL".
+- **A misspelled setting in an `extends` parent is named (A340)**, with its file, by a run and by `naab-gov lint`. Only the project's own file was checked.
+- **`governance_baseline.level` is retired (A341).** No check read it; `fail_on_regression` decides whether a regression fails the run. It is out of the template, and a config that still sets it gets a warning.
+
+### Documentation -- every page checked against this version, and kept so by tests
+- **The book, the guides, the API reference, the security pages, both `CLAUDE-TEMPLATE.md` copies, the web pages and the VS Code extension's page were rewritten or corrected.** They described syntax, settings and outputs that no longer held.
+- **Every example runs in the test suite** (`tests/self-audit/test_doc_examples.sh`): programs must print what the page says, settings must be ones NAAb reads, links must resolve, and the API reference must list every function. `tests/self-audit/test_web_pages.sh` does the same for the web pages, the policy builder in a real browser included.
+- **Three rows of the template's language scores named tasks the check never looks up (A354).** Two are renamed and one is gone.
+
 ### Changed -- a system key store; every fixed spelling of a banned name; what a reload did not see; honest reports (A332-A338)
 - **`/etc/naab/trusted-keys` decides which keys are trusted (A332).** The keys were found only through `HOME` or `NAAB_TRUST_STORE_DIR`, so whoever started the process could point NAAb at an empty or planted store and run a tampered, signed `govern.json`. On Linux and macOS a key in the system store is now the only one that counts. The store must belong to root and be writable by root alone, or every signature check refuses. Machines without it behave as before.
 - **A banned name or command is refused in every fixed spelling its language reads (A336).** `import oſ`, `global\u0054his`, `std :: getenv`, `sorted (x)`, `"#$g"`, `e\cho  x` and `$'\x65cho'` ran under a ban on the plain form. `banned_functions`, `_keywords`, `_globals`, `_namespaces`, `_commands` and `capabilities.shell.blocked_commands` (in a block and in `process.run`) now read the plain spelling beside the text as written. A spelling that depends on a value (`x$EMPTY`) is still not seen. A NAAb ban list no longer refuses a name inside a string (`print("wait a while")` under a ban on `while`).

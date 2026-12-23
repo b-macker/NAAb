@@ -331,7 +331,7 @@ static int cmdLint(const std::vector<std::string>& args) {
     // The keys the loader does not read, as a run prints them: a misspelled
     // setting is silent otherwise, and lint is what checks a config before it is
     // signed (X3).
-    for (const auto& w : naab::governance::GovernanceEngine::validateSchema(engine.getLoadedPath()))
+    for (const auto& w : engine.unknownKeyWarnings())
         std::cerr << w << "\n";
 
     // Apply environment overlay

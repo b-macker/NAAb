@@ -1,245 +1,121 @@
-# Chapter 20: Future Roadmap
+# Chapter 20: AI Agents
 
-NAAb is a living language, continuously evolving to meet the demands of modern polyglot development. This chapter outlines the current state of implemented features, what's planned for upcoming releases, and how you can contribute to the project.
+The `agent` module talks to language models. Every agent is described in `govern.json`, so its model, budget and permissions are the project's decision and not the script's.
 
-## 20.1 Implemented Features
+## 20.1 A First Agent
 
-The following features are fully implemented and tested:
+`govern.json`:
 
-### 20.1.1 Asynchronous Programming (`async`/`await`)
+```json
+{
+  "version": "5.0",
+  "mode": "enforce",
+  "agents": {
+    "reviewer": {
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "api_key_env": "GEMINI_API_KEY",
+      "system_prompt": "You review short Python functions. Name one problem, or say OK.",
+      "max_tokens": 512,
+      "max_turns": 10
+    }
+  }
+}
+```
 
-NAAb supports `async`/`await` for concurrent function execution:
+The program:
 
+<!-- example: needs a model and its key -->
 ```naab
-async fn fetch_data(url) {
-    let result = <<python[url]
-import urllib.request
-urllib.request.urlopen(url).read().decode()
-    >>
-    return result
+use agent
+
+main {
+    let reviewer = agent.create("reviewer")
+    let reply = agent.send(reviewer, "def mean(xs): return sum(xs) / len(xs)")
+    print(reply["content"])
+    print(reply["usage"]["output_tokens"], "tokens")
+}
+```
+
+`provider` is `gemini` or `anthropic`. The key stays in the environment variable that `api_key_env` names. The program never needs to read it.
+
+## 20.2 What a Reply Goes Through
+
+The engine checks a reply before your program sees it:
+
+*   Secrets: a reply holding something shaped like a key or password stops the run, unless `code_quality.no_secrets` is set to `false`.
+*   Form: `output_contract` can require JSON with certain fields.
+*   Drift: with `behavioral_sequences` and `context_drift` on, the engine scores how far an agent has moved from its task, and can hold its replies, question it, or stop it.
+
+A model's text is also marked as untrusted, so taint tracking can keep it out of a shell block or a file.
+
+## 20.3 Budgets
+
+`agent_dispatch.hard_stop` caps the whole run. Every call to a model counts, retries included:
+
+```json
+{
+  "agent_dispatch": {
+    "max_concurrent": 4,
+    "hard_stop": {
+      "max_calls_per_run": 100,
+      "max_tokens_per_run": 200000
+    }
+  }
+}
+```
+
+`agent.dispatch_status()` shows what has been used.
+
+## 20.4 Several Agents
+
+| Function | What it does |
+|---|---|
+| `agent.batch(requests)` | Send to several agents at the same time |
+| `agent.fan_out(handles, message)` | Send one message to several agents |
+| `agent.pipeline(handles, message)` | Give each agent the reply of the one before |
+| `agent.propose(handle, message, n)` | Ask for several candidate replies without keeping any |
+| `agent.commit(handle, candidate)` | Keep one of them |
+| `agent.register_tool(name, fn, schema)` | Let agents call a NAAb function, when `govern.json` allows it |
+
+Several agents checking each other is only as good as the order they run in. A script can forget the check, or fill in the result itself.
+
+## 20.5 Shapes: Pipelines the Engine Runs
+
+A shape describes the steps in `govern.json`: who does each step, what it reads, the one step allowed to write each field, and how often it may repeat. The engine runs it and keeps the record:
+
+<!-- example: needs a model and its key -->
+```naab
+use agent
+
+fn run_tests(record) {
+    let ok = record["candidate_code"].contains("def ")
+    let errors = if ok { [] } else { ["defines no function"] }
+    return {"validation_passed": ok, "validation_errors": errors}
 }
 
 main {
-    let data = await fetch_data("https://example.com")
-    print(data)
+    let result = agent.run_shape("PipelineState", {"raw_request": "sum a list"})
+    print(result["status"])
 }
 ```
 
-Async functions run concurrently with independent taint state (snapshot-based isolation). See Chapter 8 for details.
+The program cannot set `validation_passed`, skip `run_tests`, or publish code the tests did not pass. `examples/shape_pipeline/` holds the whole project.
 
-### 20.1.2 Null Coalescing (`??`)
+## 20.6 Guidance
 
-The null coalescing operator provides default values for `null` expressions:
+`guidance.sources` lists documents with the project's own knowledge. When the engine refuses something, or an agent starts to drift, it adds the section that fits:
 
-```naab
-let name = env.get("USER") ?? "anonymous"
-let config = settings.get("timeout") ?? 30
-```
-
-**Important:** `??` only triggers on `null`, not on falsy values like `false`, `0`, or `""`. This differs from JavaScript's `||` operator.
-
-### 20.1.3 Governance Engine v4.0
-
-The governance engine provides comprehensive policy-as-code enforcement:
-
-- **50+ built-in checks** across security, code quality, and LLM anti-drift categories
-- **Taint tracking** — variable-level tracking of untrusted data from sources through sinks
-- **VM taint lineage** — every tainted value carries a source-to-sink chain showing where it was tainted and why
-- **Cross-module contracts** — parameter type validation at function call sites
-- **Enhanced audit trail** — JSONL logging with tamper-evident hash chains
-- **Built-in scanner** — 139 static analysis checks across 6 categories
-- **Project context awareness** — reads CLAUDE.md, .eslintrc, package.json to supplement govern.json
-- **12 polyglot languages** — Python, JavaScript, Shell, Go, Nim, Zig, Julia, Rust, C++, C#, Ruby, PHP
-- **CI/CD integration** — SARIF, JUnit XML, and JSON report output
-- **Cumulative risk scoring** — advisory findings accumulate weighted scores with green/yellow/red zones
-
-See [Chapter 21: Governance and LLM Code Quality](chapter21.md) for the full reference.
-
-### 20.1.4 Pattern Matching
-
-```naab
-match value {
-    1 => { print("one") }
-    2 => { print("two") }
-    default => { print("other") }
+```json
+{
+  "guidance": { "sources": ["docs/agent-playbook.md"] }
 }
 ```
 
-### 20.1.5 Lambda Expressions and Closures
+A `govern.json` that says nothing about guidance still shows matching sections of `CLAUDE.md`, `AGENTS.md`, `gemini.md`, `.github/copilot-instructions.md` and `README.md` beside a refusal.
 
-```naab
-let adder = fn(x) { return fn(y) { return x + y } }
-let add5 = adder(5)
-print(add5(3))  // 8
-```
+## 20.7 NAAb as a Tool for an Assistant
 
-### 20.1.6 Pipeline Operator
+`naab-lang mcp` lets an assistant that speaks the Model Context Protocol run NAAb programs under the project's `govern.json`. Every call runs in its own process, and a caller can ask for narrower permissions than the project gives, never wider ones. The [README](../../README.md#mcp-server) shows how to connect a client.
 
-```naab
-let result = data |> transform |> analyze |> format
-```
-
-### 20.1.7 String Comparison
-
-String `<`, `<=`, `>`, `>=` operators use lexicographic comparison:
-
-```naab
-if "apple" < "banana" { print("correct") }
-```
-
-### 20.1.8 Optional Chaining (`?.`)
-
-Safely access properties of potentially `null` objects without throwing:
-
-```naab
-let city = user?.address?.city ?? "unknown"
-
-// Works with method calls too:
-let len = maybe_array?.length()    // null if maybe_array is null
-let val = maybe_dict?.get("key")   // null if maybe_dict is null
-```
-
-`?.` returns `null` immediately if the left side is `null`, instead of throwing an error. Chains propagate: `a?.b?.c` returns `null` if either `a` or `a.b` is `null`.
-
-### 20.1.9 Destructuring Assignment
-
-Extract values from arrays and dicts into named variables:
-
-```naab
-// Array destructuring
-let [x, y, z] = [1, 2, 3]
-let [first, second] = get_coordinates()
-
-// Spread/rest operator
-let [head, ...tail] = [1, 2, 3, 4, 5]  // head=1, tail=[2,3,4,5]
-let [a, b, ...rest] = get_items()       // rest collects remaining
-
-// Dict destructuring
-let {name, age} = get_user()
-let {city, zip} = {"city": "NYC"}  // zip is null (missing key)
-```
-
-Array destructuring is positional — extra elements are ignored (or collected with `...rest`). Dict destructuring matches by key name — missing keys produce `null`. Destructured values follow NAAb's value semantics (independent copies).
-
-### 20.1.10 Ed25519 Governance Signing
-
-Trust-anchored governance signing ensures govern.json integrity:
-
-- `--keygen <path>` generates Ed25519 keypair
-- `--sign-governance` signs govern.json with your private key
-- `--trust-key <pubkey>` installs a public key to the trust store (`~/.naab/trusted-keys/`)
-- `--list-keys` displays trusted key fingerprints
-- One-way ratchet on mid-run reload — governance can only tighten, never loosen
-
-### 20.1.11 Agent Module
-
-The `agent` stdlib module provides governed LLM conversations:
-
-- `agent.create(name, config)` — create an LLM-backed agent (Anthropic or Gemini)
-- `agent.send(handle, message)` — single-turn interaction with governance enforcement
-- `agent.batch(handle, prompts)` — parallel execution across multiple prompts
-- `agent.fan_out(handle, fn, data)` — map operation over data
-- `agent.pipeline(handle, stages)` — sequential processing pipeline
-- Server-side turn/token enforcement immune to handle mutation
-- Output filtering: secrets (18 patterns) and PII (5 patterns) blocked in all responses
-
-### 20.1.12 Behavioral Sequence Detection (BSD)
-
-Runtime detection of multi-step attack patterns:
-
-- FSM-based pattern matching over an event ring buffer
-- User-defined sequences in govern.json (e.g., read secrets → encode → exfiltrate)
-- Detail globs for per-argument matching (`env.get:*SECRET*|*TOKEN*`)
-- Pre-execution blocking — sequences blocked before the final dangerous step runs
-- Decay/expiry — old events expire after N turns or seconds
-
-### 20.1.13 Context Drift Detection (CDD)
-
-Coherence monitoring for LLM agent conversations:
-
-- Tracks declared intent vs observed actions across agent turns
-- Drift signals: repeated failures, circular actions, scope creep, contradictions
-- Per-signal configurable weights and coherence threshold
-- Governance notices surfaced via `agent.send()` return dict
-
-### 20.1.14 Tooling
-
-The following development tools are implemented:
-
-- **Debugger** — interactive debugging with `--debug` flag (breakpoints, step-through, variable inspection, call stack navigation)
-- **Package Manager** — `naab install` for dependency management with SHA-256 integrity verification via naab.lock
-- **Formatter** — code formatting via the formatter module
-- **Linter / Scanner** — static analysis via `--scan` with SARIF output
-- **Profiler** — performance profiling via `--profile` flag
-
-## 20.2 Planned Language Features
-
-### 20.2.1 Enhanced Generics and Type System
-
-Future work will focus on expanding the capabilities of the type system:
-
-*   **Type Constraints**: Allow generics to be constrained (e.g., `fn sort<T: Comparable>`).
-*   **Variadic Generics**: Support functions that accept a variable number of type arguments.
-*   **Advanced Type Inference**: Further reduce the need for explicit type annotations.
-
-### 20.2.2 String Interpolation in Polyglot Blocks
-
-Currently, NAAb variables must be explicitly bound to polyglot blocks. A future enhancement would allow inline interpolation:
-
-```naab
-// Planned:
-let name = "world"
-<<python
-print(f"Hello {naab.name}")
->>
-```
-
-## 20.3 The Tooling Roadmap
-
-### 20.3.1 Language Server Protocol (LSP) — In Progress
-
-The NAAb Language Server is being developed to provide IDE-like features:
-
-*   **Intelligent Autocompletion**: Keywords, variables, functions, stdlib methods.
-*   **Real-time Diagnostics**: Syntax errors, governance violations.
-*   **Hover Information**: Type signatures, documentation.
-*   **Go-to-Definition and Find References**: Codebase navigation.
-
-## 20.4 Test Suite Status
-
-NAAb maintains a comprehensive test suite with multiple verification layers:
-
-| Category | Tests | Description |
-|----------|-------|-------------|
-| Core regression | 391 | Full language + governance + polyglot |
-| Security leak checks | 112 | Error message bypass flag scanning |
-| Robustness | 313 | Exhaustive stdlib, operators, closures, control flow |
-| Mutations | 45 | Wrong-answer detection (meta-test) |
-| Sensitivity | 33 | Input-dependency verification (meta-test) |
-| Static audit | 7 | Structural integrity of test files |
-| Runtime manifest | 8 | Output verification against expected values |
-| Stdlib coverage | 92/92 | 100% of all stdlib functions tested |
-
-## 20.5 Contributing to NAAb
-
-NAAb is an open-source project, and contributions are highly encouraged.
-
-### 20.5.1 Reporting Bugs and Suggesting Features
-
-Report issues on the project's GitHub repository. Clear, detailed bug reports with reproducible steps are invaluable.
-
-### 20.5.2 Code Contributions
-
-The NAAb core is primarily written in C++. Contributions could involve:
-
-*   Implementing planned language features (generics, type constraints).
-*   Improving the LSP server.
-*   Adding new polyglot language executors.
-*   Enhancing governance checks and scanner rules.
-*   Expanding BSD/CDD detection patterns.
-
-### 20.5.3 Documentation and Examples
-
-High-quality documentation is vital for adoption. Contributions to the user guide, API reference, tutorials, and code examples are always welcome.
-
-Join the NAAb community and help shape the future of polyglot programming!
+**Next Chapter:** [Chapter 21](chapter21.md) is the governance reference.

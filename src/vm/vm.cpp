@@ -531,82 +531,12 @@ interpreter::NaabVal VM::callBuiltinFunction(const std::string& name, int argc,
 // Polyglot Helpers (standalone — no Interpreter dependency)
 // ============================================================================
 
-static std::string serializeForLanguage(const interpreter::NaabVal& nval, const std::string& language, int depth = 0) {
-    // V-VM-002: prevent unbounded recursion on deeply-nested structures
-    if (depth > 64) {
-        throw std::runtime_error(
-            "Serialization error: nested structure exceeds maximum depth (64).\n\n"
-            "  Polyglot blocks cannot serialize structures nested more than 64 levels.\n"
-            "  Flatten the structure before passing it to a polyglot block.\n"
-        );
-    }
-    if (nval.isNull()) {
-        if (language == "python") return "None";
-        if (language == "go") return "nil";
-        if (language == "ruby") return "nil";
-        if (language == "nim") return "\"\"";
-        if (language == "shell" || language == "sh" || language == "bash") return "\"\"";
-        return "null";
-    }
-    if (nval.isInt()) return std::to_string(nval.asInt());
-    if (nval.isDouble()) {
-        char buf[64];
-        snprintf(buf, sizeof(buf), "%.15g", nval.asDouble());
-        return std::string(buf);
-    }
-    if (nval.isString()) {
-        // One quoting for every route (naab/polyglot_literal.h, A294).
-        return naab::poly::quoteString(nval.asString(), language);
-    }
-    if (nval.isBool()) {
-        bool b = nval.asBool();
-        if (language == "python") return b ? "True" : "False";
-        if (language == "shell" || language == "sh" || language == "bash") return b ? "1" : "0";
-        return b ? "true" : "false";
-    }
-    if (nval.isList()) {
-        const auto& list = nval.asListConst();
-        std::string prefix = "[", suffix = "]";
-        if (language == "php") { prefix = "array("; suffix = ")"; }
-        else if (language == "rust") { prefix = "vec!["; suffix = "]"; }
-        else if (language == "go") { prefix = "[]interface{}{"; suffix = "}"; }
-        else if (language == "nim") { prefix = "@["; suffix = "]"; }
-        std::string result = prefix;
-        for (size_t i = 0; i < list.size(); i++) {
-            if (i > 0) result += ", ";
-            result += serializeForLanguage(list[i], language, depth + 1);
-        }
-        result += suffix;
-        return result;
-    }
-    if (nval.isDict()) {
-        const auto& dict = nval.asDictConst();
-        std::string result = "{";
-        bool first = true;
-        for (const auto& [key, val] : dict) {
-            if (!first) result += ", ";
-            first = false;
-            // A key is a string literal too (A294); PHP and Ruby pair with "=>".
-            const std::string k = naab::poly::quoteString(key, language);
-            if (language == "ruby" || language == "php")
-                result += k + " => " + serializeForLanguage(val, language, depth + 1);
-            else
-                result += k + ": " + serializeForLanguage(val, language, depth + 1);
-        }
-        result += "}";
-        if (language == "go") { result = "map[string]interface{}" + result; }
-        else if (language == "php") { result = "array(" + result.substr(1, result.size()-2) + ")"; }
-        return result;
-    }
-    return "null";
-}
-
 static std::string buildVarDeclarations(const std::string& language,
     const std::vector<std::string>& var_names,
     const std::vector<interpreter::NaabVal>& var_vals) {
     std::string decls;
     for (size_t i = 0; i < var_names.size() && i < var_vals.size(); i++) {
-        std::string serialized = serializeForLanguage(var_vals[i], language);
+        const std::string serialized = naab::poly::literal(var_vals[i], language);
         if (language == "python") {
             decls += var_names[i] + " = " + serialized + "\n";
         } else if (language == "shell" || language == "sh" || language == "bash") {

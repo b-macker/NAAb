@@ -805,7 +805,6 @@ const EnvironmentCheckKey kEnvironmentChecks[] = {
     NAAB_ENV_LEVEL("codegen.level", codegen.level),
     NAAB_ENV_LEVEL("contracts.level", contracts.level),
     NAAB_ENV_LEVEL("baselines.level", baselines.level),
-    NAAB_ENV_LEVEL("governance_baseline.level", governance_baseline.level),
     NAAB_ENV_LEVEL("context_drift.level", context_drift.level),
     NAAB_ENV_LEVEL("context_drift.reality_checkpoint.level", context_drift.reality_checkpoint.level),
     NAAB_ENV_LEVEL("exposure_tracking.level", exposure_tracking.level),
@@ -1440,6 +1439,10 @@ static const NoEffectSetting kNoEffectSettings[] = {
      " No check measures a string's entropy.", kAskPresent, true},
     {"code_quality.no_secrets.entropy_check.min_length",
      " No check measures a string's entropy.", kAskPresent, true},
+    // A341: parsed since the baseline shipped, read by no check.
+    {"governance_baseline.level",
+     " \"governance_baseline.fail_on_regression\" alone decides whether a regression fails the run.",
+     kAskPresent, false},
     {"custom_rules.[].multiline",
      " A rule's pattern is matched against the whole block, so ^ is the block's start; (?:^|\\n) matches at a line start.",
      kAskTrue, false},
@@ -4196,9 +4199,8 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
             rules_.trust_policy.require_fresh_signature = tp["require_fresh_signature"].get<bool>(); rules_.explicitly_set.insert("trust_policy.require_fresh_signature"); }
         if (tp.contains("stale_signature_level") && tp["stale_signature_level"].is_string()) {
             rules_.explicitly_set.insert("trust_policy.stale_signature_level");
-            // This level, a prerequisite's, contradiction_detection.max_level,
-            // governance_baseline.level and a runtime pin's read every value but
-            // hard and soft as advisory: a typo ("hardd"), and approval_required
+            // This level, a prerequisite's, contradiction_detection.max_level and
+            // a runtime pin's read every value but hard and soft as advisory: a typo ("hardd"), and approval_required
             // and detect, which are stricter, only warned (X35). They set only a
             // level, so an unknown one is hard, as at every such key (A237).
             rules_.trust_policy.stale_signature_level = parseLevelOnly(tp["stale_signature_level"]);
@@ -5495,10 +5497,6 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
         if (gb.contains("enabled") && gb["enabled"].is_boolean()) rules_.governance_baseline.enabled = gb["enabled"].get<bool>();
         if (gb.contains("path") && gb["path"].is_string()) rules_.governance_baseline.path = gb["path"].get<std::string>();
         if (gb.contains("fail_on_regression") && gb["fail_on_regression"].is_boolean()) rules_.governance_baseline.fail_on_regression = gb["fail_on_regression"].get<bool>();
-        if (gb.contains("level") && gb["level"].is_string()) {
-            auto lvl = normalizeLevelName(gb["level"].get<std::string>());
-            rules_.governance_baseline.level = parseLevelOnly(gb["level"]);   // X35
-        }
     }
 
     // --- Environment Overrides (Feature 5) ---
@@ -8084,7 +8082,10 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
     applyStartupOverlays(ev.rules);
 
     // Re-apply governance self-protection to new rules (survives reload)
-    addGovernanceProtectedPaths(ev.rules);
+    // The new chain's files too, in a real reload. naab-gov ratchet and diff
+    // judge another file as if it stood in this one's place, and that file's
+    // own parents are not files this run would read.
+    addGovernanceProtectedPaths(ev.rules, path == loaded_path_ ? &ev.chain_paths : nullptr);
 
     // One-way ratchet: reject any loosening
     auto resolve_path = [this](const std::string& p) { return resolvePolicyPath(p); };

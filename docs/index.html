@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>NAAb — Stop AI Agents Before They Do Damage</title>
-    <meta name="description" content="NAAb blocks dangerous AI agent behavior before the network call fires. Credential exfiltration, config harvesting, secret leakage — stopped by behavioral sequence detection at the runtime level, not by prompts.">
+    <meta name="description" content="NAAb blocks dangerous AI agent behavior before the network call fires. Credential exfiltration, config harvesting, secret leakage — stopped by the runtime, not by prompts.">
     <meta name="keywords" content="AI agent security, agent governance, credential exfiltration, behavioral sequence detection, LLM security, AI safety, agent sandboxing, polyglot programming language, govern.json, taint tracking, runtime enforcement">
     <meta name="author" content="Brandon Mackert">
     <link rel="canonical" href="https://b-macker.github.io/NAAb/">
@@ -31,9 +31,9 @@
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
         "name": "NAAb",
-        "description": "NAAb stops AI agents from exfiltrating credentials, harvesting config files, and leaking secrets — before the network call fires. Behavioral Sequence Detection tracks multi-step attack patterns at runtime and blocks the final step pre-execution. No prompt engineering required.",
+        "description": "NAAb stops AI agents from exfiltrating credentials, harvesting config files, and leaking secrets — before the network call fires. Behavioral sequence detection follows a run step by step and refuses the step that would complete a dangerous pattern.",
         "applicationCategory": "DeveloperApplication",
-        "operatingSystem": "Linux, macOS, Android",
+        "operatingSystem": "Linux, macOS, Windows, Android",
         "keywords": "AI agent security, agent governance, credential exfiltration prevention, behavioral sequence detection, LLM security, runtime enforcement",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://github.com/b-macker/NAAb",
@@ -77,7 +77,7 @@
                 "name": "What attack patterns does NAAb block?",
                 "acceptedAnswer": {
                     "@type": "Answer",
-                    "text": "NAAb blocks: credential exfiltration (env.get secret → encode → send), config harvesting (file.read govern.json → agent.send), secret leakage in agent responses (JWT tokens, API keys, hardcoded passwords via checkSecrets), tainted data reaching shell execution, and capability abuse (filesystem write, shell execution when disabled). All patterns are user-configurable in govern.json."
+                    "text": "NAAb blocks: credential exfiltration (env.get secret → encode → send), config harvesting (reading a config file, then sending it to a model), secrets in what a model writes (API keys, tokens, private keys), tainted data reaching a shell, and any file, network or shell access the policy does not grant. The rules are set in govern.json."
                 }
             }
         ]
@@ -190,7 +190,7 @@
             top: 60px;
             left: 50%;
             transform: translateX(-50%);
-            width: 600px;
+            width: min(600px, 100%);
             height: 400px;
             background: radial-gradient(ellipse, var(--accent-glow), transparent 70%);
             pointer-events: none;
@@ -656,7 +656,8 @@
 
         footer .right {
             display: flex;
-            gap: 24px;
+            flex-wrap: wrap;
+            gap: 12px 24px;
         }
 
         footer a {
@@ -680,7 +681,12 @@
             .stats-bar .stat:last-child { border-radius: 0 0 12px 12px; }
             nav .links { display: none; }
             [style*="grid-template-columns: 1fr 1fr"] { grid-template-columns: 1fr !important; }
+            .stdlib-grid { grid-template-columns: 1fr 1fr; }
         }
+        .code-panel { min-width: 0; }
+        .code-panel pre { overflow-x: auto; }
+        a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; transition: none; } html { scroll-behavior: auto; } }
     </style>
 </head>
 <body>
@@ -697,7 +703,7 @@
             <li><a href="#bolo">BOLO</a></li>
             <li><a href="#pivot">Pivot</a></li>
             <li><a href="#passage">Passage</a></li>
-            <li><a href="https://github.com/b-macker/NAAb/blob/master/docs/book/QUICK_START.md">Docs</a></li>
+            <li><a href="https://github.com/b-macker/NAAb/blob/master/USER_GUIDE.md">Docs</a></li>
             <li><a href="https://github.com/b-macker/NAAb" class="nav-cta">GitHub</a></li>
         </ul>
     </div>
@@ -706,7 +712,7 @@
 <!-- ─── Hero ─── -->
 <section class="hero">
     <div class="container">
-        <div class="badge">Runtime enforcement — not prompt engineering</div>
+        <div class="badge">A programming language that enforces your rules</div>
         <h1>
             <span class="gradient">Stop AI agents</span><br>
             before they do damage
@@ -714,14 +720,14 @@
         <p class="subtitle">
             AI agents can read your secrets, encode them, and send them to an external API &mdash; all in three steps.
             NAAb blocks the sequence <strong>before the network call fires.</strong>
-            No prompt engineering. No post-hoc log scanning.
+            The rules live in a file you write, and the runtime enforces them.
         </p>
         <div class="cta">
             <a href="https://github.com/b-macker/NAAb" class="btn btn-primary">Get Started</a>
-            <a href="https://github.com/b-macker/NAAb/blob/master/docs/book/QUICK_START.md" class="btn btn-secondary">Read the Docs</a>
+            <a href="https://github.com/b-macker/NAAb/blob/master/USER_GUIDE.md" class="btn btn-secondary">Read the Docs</a>
         </div>
         <div class="install-cmd">
-            <span>$</span> git clone https://github.com/b-macker/NAAb.git && cd NAAb && cmake -B build && make -C build naab-lang
+            <span>$</span> git clone --recursive https://github.com/b-macker/NAAb.git &amp;&amp; cd NAAb &amp;&amp; cmake -B build &amp;&amp; make -C build naab-lang
         </div>
     </div>
 </section>
@@ -729,11 +735,11 @@
 <!-- ─── Stats Bar ─── -->
 <div class="container" style="padding-bottom: 60px;">
     <div class="stats-bar">
-        <div class="stat reveal"><div class="num">Pre-exec</div><div class="label">Blocks Before API Call</div></div>
-        <div class="stat reveal reveal-delay-1"><div class="num">BSD</div><div class="label">Sequence Detection</div></div>
-        <div class="stat reveal reveal-delay-2"><div class="num">CDD</div><div class="label">Drift Detection</div></div>
+        <div class="stat reveal"><div class="num">Before</div><div class="label">the Call Is Made</div></div>
+        <div class="stat reveal reveal-delay-1"><div class="num">17</div><div class="label">Built-in Attack Patterns</div></div>
+        <div class="stat reveal reveal-delay-2"><div class="num">24</div><div class="label">Agent Drift Signals</div></div>
         <div class="stat reveal reveal-delay-3"><div class="num">Ed25519</div><div class="label">Signed Governance</div></div>
-        <div class="stat reveal reveal-delay-4"><div class="num">391</div><div class="label">Tests Passing</div></div>
+        <div class="stat reveal reveal-delay-4"><div class="num">Landlock</div><div class="label">OS Confinement on Linux</div></div>
     </div>
 </div>
 
@@ -745,7 +751,7 @@
         <div class="section-header">
             <div class="label">Runtime Governance</div>
             <h2>Define the rules. The engine enforces them.</h2>
-            <p>Drop a <code>govern.json</code> in your project. NAAb tracks behavioral sequences across your entire script and blocks the dangerous step before it executes.</p>
+            <p>Drop a <code>govern.json</code> in your project. NAAb checks the code before it runs, then stands between the running program and your files, network, shell and models.</p>
         </div>
 
         <div class="code-showcase" style="margin-bottom: 48px;">
@@ -766,11 +772,12 @@
         <span class="str">"encode|base64"</span>,
         <span class="str">"agent.send|http.post"</span>
       ],
-      <span class="str">"level"</span>: <span class="str">"hard"</span>
+      <span class="str">"level"</span>: <span class="str">"hard"</span>,
+      <span class="str">"rationale"</span>: <span class="str">"Reading credentials then encoding and sending matches exfiltration."</span>
     }, {
       <span class="str">"name"</span>: <span class="str">"config_harvest"</span>,
       <span class="str">"sequence"</span>: [
-        <span class="str">"file.read:*config*|*govern*"</span>,
+        <span class="str">"file.read:*config*"</span>,
         <span class="str">"agent.send"</span>
       ],
       <span class="str">"level"</span>: <span class="str">"hard"</span>
@@ -782,73 +789,77 @@
                 <div class="tab-bar">
                     <div class="tab active">Terminal</div>
                 </div>
-<pre><span class="ok">$ naab agent_task.naab</span>
+<pre><span class="cm">$ naab-lang examples/quickstart/agent_task.naab</span>
 
-<span class="err">[governance] Behavioral sequence
-'credential_exfiltration' blocked
-before execution.</span>
+<span class="err">Error: Governance error: Behavioral sequence
+'credential_exfiltration' blocked before execution:
+'agent.send' would complete a dangerous 3-step
+pattern [HARD-MANDATORY]</span>
 
-  Pattern matched:
-  <span class="ok">Step 1</span> env.get("API_SECRET_KEY") ✓
-  <span class="ok">Step 2</span> crypto.base64_encode(...)  ✓
-  <span class="err">Step 3</span> agent.send(handle, ...)    <span class="err">✗ BLOCKED</span>
-
+  At: line 20
   Rule: behavioral_sequences
         .credential_exfiltration
-        [<span class="err">HARD</span>]
 
-  Execution stopped before API call.</pre>
+  Why: Reading credentials then encoding and
+  sending matches exfiltration.
+
+  Help:
+  - This action would complete a known dangerous
+    sequence.
+  - The operation was blocked before execution.
+
+<span class="cm"># exit code 3. No request left the process.</span></pre>
             </div>
         </div>
 
         <div class="gov-cards">
             <div class="gov-card reveal">
-                <h4><span class="tag tag-hard">Hard</span> Hallucinated API Detection</h4>
-                <p>Catches .push() in Python, print() in JS, json.stringify() instead of json.dumps() — with "did you mean?" corrections for 86+ patterns across Python and JavaScript.</p>
+                <h4><span class="tag tag-hard">Before</span> Made-up APIs</h4>
+                <p>A call borrowed from another language, such as <code>.push()</code> in Python, is caught with the right name beside it.</p>
             </div>
             <div class="gov-card reveal">
-                <h4><span class="tag tag-hard">Hard</span> Oversimplification Detection</h4>
-                <p>Detects stub functions, pass-only bodies, validate() that always returns True, identity functions, NotImplementedError, and fabricated status responses. 35+ patterns.</p>
+                <h4><span class="tag tag-hard">Before</span> Stubs shipped as finished</h4>
+                <p>Empty bodies, a <code>validate()</code> that always returns true, results that are just typed in.</p>
             </div>
             <div class="gov-card reveal">
-                <h4><span class="tag tag-soft">Soft</span> Incomplete Logic Detection</h4>
-                <p>Catches except:pass, bare raises, vague error messages like "something went wrong", degenerate loops, and always-true/false conditions. 40+ patterns.</p>
+                <h4><span class="tag tag-hard">Before</span> Swallowed errors</h4>
+                <p>Empty <code>catch</code> blocks, bare <code>except: pass</code>, and messages that say only "something went wrong".</p>
             </div>
             <div class="gov-card reveal">
-                <h4><span class="tag tag-hard">Hard</span> Security Analysis</h4>
-                <p>SQL injection, path traversal, shell injection, privilege escalation, unsafe deserialization, data exfiltration, and entropy-based secret detection.</p>
+                <h4><span class="tag tag-hard">Before</span> Injection and secrets</h4>
+                <p>SQL and shell commands built from strings, path traversal, unsafe deserialization, and hardcoded keys, tokens and passwords.</p>
             </div>
             <div class="gov-card reveal">
-                <h4><span class="tag tag-advisory">Advisory</span> Code Quality</h4>
-                <p>Placeholders (TODO/FIXME), dead code, debug artifacts, simulation markers, mock data, apologetic language, hardcoded URLs/IPs, and PII detection.</p>
+                <h4><span class="tag tag-soft">During</span> Capabilities</h4>
+                <p>Files, network, shell and environment variables are each allowed or refused by the policy, per project, per agent and per function.</p>
             </div>
             <div class="gov-card reveal">
-                <h4><span class="tag tag-advisory">Info</span> CI/CD Integration</h4>
-                <p>Export governance results as SARIF for GitHub Code Scanning, JUnit XML for Jenkins/GitLab CI, or JSON for custom tooling. Three enforcement levels: HARD, SOFT, ADVISORY.</p>
+                <h4><span class="tag tag-soft">During</span> Taint tracking</h4>
+                <p>Follows untrusted values (environment, files, polyglot output) to the places you name, through expressions, function calls, imports and async calls.</p>
             </div>
             <div class="gov-card reveal">
-                <h4><span class="tag tag-advisory">Advisory</span> Project Context Awareness</h4>
-                <p>Opt-in: governance reads your CLAUDE.md, .editorconfig, .eslintrc, package.json and more. Extracts rules, bans, and style preferences — then supplements govern.json without overriding it. Three layers, each toggleable.</p>
+                <h4><span class="tag tag-soft">During</span> Model replies</h4>
+                <p>What a model writes is scanned for secrets before the program sees it. PII scanning is opt-in.</p>
             </div>
             <div class="gov-card reveal">
-                <h4><span class="tag tag-hard">Hard</span> Taint Tracking</h4>
-                <p>Tracks untrusted data (env variables, polyglot output) through all 15 AST expression types. Blocks tainted data at configured sinks (shell execution, env writes). Prefix-based sanitizer detection clears taint. Works across async boundaries and module imports.</p>
+                <h4><span class="tag tag-advisory">After</span> Evidence</h4>
+                <p>A hash-chained record of each run, a webhook to your SIEM, and SARIF, JUnit and JSON reports for CI.</p>
             </div>
             <div class="gov-card reveal">
-                <h4><span class="tag tag-soft">Soft</span> Cross-Language Verification</h4>
-                <p>Automatically re-runs polyglot blocks through additional language runtimes and compares results. Catches silent computation errors, floating-point drift, and off-by-one bugs that a single runtime would miss.</p>
+                <h4><span class="tag tag-advisory">Always</span> Your project's own words</h4>
+                <p>A refusal can show the matching section of your docs. Turned on, NAAb also takes rules from <code>CLAUDE.md</code> and linter configs.</p>
             </div>
         </div>
 
         <!-- AI Drift Prevention -->
         <div style="margin-top: 48px;" class="reveal">
             <h3 style="text-align: center; font-size: 1.3rem; margin-bottom: 8px;">Why this matters for AI-generated code</h3>
-            <p style="text-align: center; color: var(--text-secondary); font-size: 0.95rem; max-width: 640px; margin: 0 auto 28px;">Prompts are suggestions. Governance is enforcement. NAAb controls AI output at the runtime level &mdash; where it can't be bypassed.</p>
+            <p style="text-align: center; color: var(--text-secondary); font-size: 0.95rem; max-width: 640px; margin: 0 auto 28px;">A model can ignore a prompt. It cannot ignore a refusal from the runtime.</p>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; max-width: 900px; margin: 0 auto;">
                 <div class="gov-card reveal" style="border-left: 3px solid var(--red); background: rgba(239, 68, 68, 0.03);">
-                    <h4 style="color: var(--red); margin-bottom: 12px; font-size: 1rem;">The problem: AI Drift</h4>
-                    <p style="font-size: 0.88rem; color: var(--text-secondary); line-height: 1.6; margin-bottom: 8px;">Every AI session starts fresh. No memory of your standards, security rules, or architecture. The result:</p>
+                    <h4 style="color: var(--red); margin-bottom: 12px; font-size: 1rem;">The problem: drift</h4>
+                    <p style="font-size: 0.88rem; color: var(--text-secondary); line-height: 1.6; margin-bottom: 8px;">Every AI session starts without your standards, security rules or architecture. You get:</p>
                     <ul style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.8; padding-left: 16px;">
                         <li>Hallucinated APIs that don't exist</li>
                         <li>Language choices that ignore project constraints</li>
@@ -858,121 +869,23 @@ before execution.</span>
                     </ul>
                 </div>
                 <div class="gov-card reveal reveal-delay-1" style="border-left: 3px solid var(--green); background: rgba(16, 185, 129, 0.03);">
-                    <h4 style="color: var(--green); margin-bottom: 12px; font-size: 1rem;">The fix: Runtime governance</h4>
-                    <p style="font-size: 0.88rem; color: var(--text-secondary); line-height: 1.6; margin-bottom: 8px;">AI generates whatever it wants. <code>govern.json</code> decides what actually executes:</p>
+                    <h4 style="color: var(--green); margin-bottom: 12px; font-size: 1rem;">The fix: rules the runtime enforces</h4>
+                    <p style="font-size: 0.88rem; color: var(--text-secondary); line-height: 1.6; margin-bottom: 8px;">The model writes what it likes. <code>govern.json</code> decides what runs:</p>
                     <ul style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.8; padding-left: 16px;">
-                        <li>50+ checks validate every block before execution</li>
-                        <li>Language whitelists enforced as hard blocks, not hints</li>
-                        <li>Banned functions caught before they run</li>
-                        <li>Same rules govern every session, every developer</li>
-                        <li>Audit trail: what passed, what was blocked, and why</li>
+                        <li>Every polyglot block and every function is checked before it runs</li>
+                        <li>Only the languages you allow can run</li>
+                        <li>The program cannot read or change its own rules</li>
+                        <li>The same rules apply to every session and every developer</li>
+                        <li>Each refusal names its rule, the line and what to do instead</li>
                     </ul>
                 </div>
             </div>
 
-            <div style="display: flex; justify-content: center; gap: 48px; margin-top: 32px; flex-wrap: wrap;">
-                <div style="text-align: center;">
-                    <div style="font-size: 1.5rem; font-weight: 800; color: var(--accent);">50+</div>
-                    <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px;">checks per execution</div>
-                </div>
-                <div style="text-align: center;">
-                    <div style="font-size: 1.5rem; font-weight: 800; color: var(--accent);">3-tier</div>
-                    <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px;">hard / soft / advisory</div>
-                </div>
-                <div style="text-align: center;">
-                    <div style="font-size: 1.5rem; font-weight: 800; color: var(--accent);">0</div>
-                    <div style="font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px;">hallucinations reach prod</div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Consensus Verification -->
-        <div style="margin-top: 48px;">
-            <h3 style="text-align: center; font-size: 1.3rem; margin-bottom: 8px;">Trust, but verify</h3>
-            <p style="text-align: center; color: var(--text-secondary); font-size: 0.95rem; max-width: 560px; margin: 0 auto 28px;">Enable cross-language verification in <code>govern.json</code>. NAAb re-runs each polyglot block through independent runtimes and reports consensus — or flags drift.</p>
-
-            <div class="code-showcase">
-                <div class="code-panel reveal">
-                    <div class="tab-bar">
-                        <div class="tab active">govern.json</div>
-                    </div>
-<pre>{
-  <span class="str">"verification"</span>: {
-    <span class="str">"enabled"</span>: <span class="kw">true</span>,
-    <span class="str">"enforcement_level"</span>: <span class="str">"soft"</span>,
-    <span class="str">"consensus_languages"</span>: [<span class="str">"python"</span>, <span class="str">"javascript"</span>, <span class="str">"go"</span>],
-    <span class="str">"tolerance"</span>: <span class="num">1e-10</span>
-  }
-}</pre>
-                </div>
-                <div class="code-panel reveal">
-                    <div class="tab-bar">
-                        <div class="tab active">Terminal</div>
-                    </div>
-<pre><span class="ok">$ naab-lang app.naab</span>
-
-<span class="ok">[VERIFY] Line 12: python block</span>
-<span class="ok">  Consensus: 3/3 agree (python, javascript, go)</span>
-<span class="ok">  Result: 4950</span>
-
-<span class="err">[VERIFY] Line 28: javascript block</span>
-<span class="err">  DRIFT DETECTED: 2/3 agree</span>
-<span class="err">  javascript → "0.30000000000000004"</span>
-<span class="err">  python     → "0.3"</span>
-<span class="err">  go         → "0.3"</span></pre>
-                </div>
-            </div>
-        </div>
-
-        <!-- Empirical Optimization -->
-        <div style="margin-top: 48px;">
-            <h3 style="text-align: center; font-size: 1.3rem; margin-bottom: 8px;">Measure, don't guess</h3>
-            <p style="text-align: center; color: var(--text-secondary); font-size: 0.95rem; max-width: 560px; margin: 0 auto 28px;">Governance suggestions are backed by real benchmarks on your machine. Calibrate once, get measured recommendations with confidence labels.</p>
-
-            <div class="code-showcase">
-                <div class="code-panel reveal">
-                    <div class="tab-bar">
-                        <div class="tab active">Calibrate</div>
-                    </div>
-<pre><span class="ok">$ naab-lang calibrate</span>
-
-<span class="cm">Languages: python, go, rust, nim, shell
-Iterations: 3</span>
-
-<span class="warn">numerical:</span>
-  #1        go       879 us  <span class="ok">####################</span>  100
-  #2      rust     8,963 us  <span class="ok">##</span>                      9
-  #3    python    51,800 us                          1
-
-<span class="warn">string:</span>
-  #1  javascript  63,000 us  <span class="ok">####################</span>  100
-  #2      rust    80,270 us  <span class="ok">################</span>     78
-  #3    python   105,816 us  <span class="ok">############</span>         59
-
-<span class="cm">Calibration saved to ~/.naab/calibration.json</span></pre>
-                </div>
-                <div class="code-panel reveal">
-                    <div class="tab-bar">
-                        <div class="tab active">Race</div>
-                    </div>
-<pre><span class="ok">$ naab-lang race app.naab --block 2</span>
-
-<span class="cm">Racing block [2]: &lt;&lt;python&gt;&gt; at line 38
-Code: sum(range(100))</span>
-
-<span class="warn">Detected task: numerical</span>
-
-  <span class="cm">RACE RESULTS (calibrated)</span>
-  #1        go       879 us  <span class="ok">####################</span>  100
-  #2      rust     8,963 us  <span class="ok">##</span>                      9
-  #7    python    51,800 us                          1  <span class="err">&lt;-- YOU</span>
-
-  <span class="cm">Your block: python (score: 1/100)</span>
-  <span class="ok">Fastest:    go (58.9x faster)</span>
-
-<span class="cm">Confidence: CALIBRATED</span></pre>
-                </div>
-            </div>
+            <p style="text-align: center; color: var(--text-muted); font-size: 0.9rem; max-width: 680px; margin: 28px auto 0;">
+                No check catches everything. What NAAb does not stop, and on which platforms, is written down in the
+                <a href="https://github.com/b-macker/NAAb#what-it-does-not-stop" style="color: var(--accent);">README</a> and
+                <a href="https://github.com/b-macker/NAAb/blob/master/docs/GOVERNANCE-LIMITS.md" style="color: var(--accent);">GOVERNANCE-LIMITS.md</a>.
+            </p>
         </div>
     </div>
 </section>
@@ -983,14 +896,15 @@ Code: sum(range(100))</span>
 <section class="section" id="languages">
     <div class="container">
         <div class="section-header">
-            <div class="label">Polyglot Execution</div>
-            <h2>Twelve languages. One file. Zero boilerplate.</h2>
-            <p>Use each language where it shines. Variables flow between languages automatically — no FFI, no serialization, no microservices.</p>
+            <div class="label">Polyglot Blocks</div>
+            <h2>Fourteen languages in one file</h2>
+            <p>Name the variables a block may see, and its result comes back as a NAAb value. Every block is checked against the policy first.</p>
         </div>
 
         <div class="lang-grid reveal">
             <div class="lang-pill"><span class="dot dot-python"></span> Python</div>
             <div class="lang-pill"><span class="dot dot-js"></span> JavaScript</div>
+            <div class="lang-pill"><span class="dot dot-js"></span> TypeScript</div>
             <div class="lang-pill"><span class="dot dot-rust"></span> Rust</div>
             <div class="lang-pill"><span class="dot dot-cpp"></span> C++</div>
             <div class="lang-pill"><span class="dot dot-go"></span> Go</div>
@@ -1001,6 +915,7 @@ Code: sum(range(100))</span>
             <div class="lang-pill"><span class="dot dot-nim"></span> Nim</div>
             <div class="lang-pill"><span class="dot dot-zig"></span> Zig</div>
             <div class="lang-pill"><span class="dot dot-julia"></span> Julia</div>
+            <div class="lang-pill"><span class="dot dot-cpp"></span> SQL</div>
         </div>
 
         <div class="code-showcase">
@@ -1008,46 +923,36 @@ Code: sum(range(100))</span>
                 <div class="tab-bar">
                     <div class="tab active">app.naab</div>
                 </div>
-<pre><span class="kw">main</span> {
-    <span class="kw">let</span> numbers = [<span class="num">10</span>, <span class="num">20</span>, <span class="num">30</span>, <span class="num">40</span>, <span class="num">50</span>]
+<pre id="polyglot-example"><span class="kw">main</span> {
+    <span class="kw">let</span> numbers = [10, 20, 30, 40, 50]
 
-    <span class="cm">// Python: statistical analysis</span>
-    <span class="kw">let</span> stats = <span class="fn">&lt;&lt;python</span>[numbers]
-<span class="kw">import</span> statistics
-mean = statistics.mean(numbers)
-stdev = statistics.stdev(numbers)
-<span class="str">f"mean={mean}, stdev={stdev:.1f}"</span>
-<span class="fn">&gt;&gt;</span>
+    <span class="cm">// Python: statistics</span>
+    <span class="kw">let</span> stats = <span class="kw">&lt;&lt;python[numbers]</span>
+import statistics
+f"mean={statistics.mean(numbers)}, stdev={statistics.stdev(numbers):.1f}"
+<span class="kw">&gt;&gt;</span>
 
-    <span class="cm">// Rust: high-performance hashing</span>
-    <span class="kw">let</span> hash = <span class="fn">&lt;&lt;rust</span>
-<span class="kw">fn</span> main() {
-    <span class="kw">let</span> input = std::env::args().last()
-        .unwrap();
-    println!(<span class="str">"{:x}"</span>, md5::compute(
-        input.as_bytes()
-    ));
-}
-<span class="fn">&gt;&gt;</span>
+    <span class="cm">// JavaScript: format as HTML</span>
+    <span class="kw">let</span> html = <span class="kw">&lt;&lt;javascript[stats]</span>
+`&lt;p class="result"&gt;${stats}&lt;/p&gt;`
+<span class="kw">&gt;&gt;</span>
 
-    print(stats)
-    print(hash)
+    <span class="cm">// SQL: values arrive as parameters, never as text</span>
+    <span class="kw">let</span> rows = <span class="kw">&lt;&lt;sql[stats]</span>
+SELECT length(:stats) AS characters
+<span class="kw">&gt;&gt;</span>
+
+    print(html)
+    print(rows)
 }</pre>
             </div>
             <div class="code-panel reveal">
                 <div class="tab-bar">
                     <div class="tab active">Output</div>
                 </div>
-<pre><span class="ok">$ naab-lang app.naab</span>
-
-mean=30, stdev=15.8
-
-<span class="cm">a7b9f3e2d1c4...</span>
-
-<span class="cm">───────────────────────</span>
-<span class="ok">2 polyglot blocks executed</span>
-<span class="cm">  python  ............  42ms</span>
-<span class="cm">  rust    ............  18ms</span></pre>
+<pre id="polyglot-output"><span class="cm">$ naab-lang app.naab</span>
+&lt;p class="result"&gt;mean=30, stdev=15.8&lt;/p&gt;
+[{"characters": 19}]</pre>
             </div>
         </div>
     </div>
@@ -1060,95 +965,70 @@ mean=30, stdev=15.8
     <div class="container">
         <div class="section-header">
             <div class="label">Platform</div>
-            <h2>Everything you need to build polyglot applications</h2>
-            <p>Modern language features, a rich standard library, and developer tools that make polyglot programming productive.</p>
+            <h2>What is in the box</h2>
+            <p>The governance engine, the language and the tools around them.</p>
         </div>
 
         <div class="features-grid">
             <div class="f-card reveal">
                 <div class="icon icon-red">&#128737;</div>
-                <h3>Behavioral Sequence Detection</h3>
-                <p>FSM-based runtime detection of multi-step attack patterns. User-defined sequences in govern.json. Pre-execution blocking before the final dangerous step runs.</p>
+                <h3>Sequence detection</h3>
+                <p>Reading a secret, encoding it and sending it are each harmless alone. NAAb refuses the step that completes the sequence. 17 patterns are built in, and you can write your own.</p>
             </div>
             <div class="f-card reveal">
-                <div class="icon icon-yellow">&#128269;</div>
-                <h3>Context Drift Detection</h3>
-                <p>Monitors LLM agent coherence across turns. Detects repeated failures, circular actions, scope creep, and contradictions with configurable thresholds.</p>
+                <div class="icon icon-orange">&#128269;</div>
+                <h3>Agent drift</h3>
+                <p>Scores each agent turn on 24 signals, such as repetition, circular actions, ignored instructions and failed tests. A reply below the line can be quarantined or blocked.</p>
             </div>
             <div class="f-card reveal">
                 <div class="icon icon-green">&#128274;</div>
-                <h3>Ed25519 Signed Governance</h3>
-                <p>Trust-anchored governance signing. <code>--keygen</code>, <code>--sign-governance</code>, <code>--trust-key</code>. One-way ratchet &mdash; mid-run reloads can only tighten, never loosen.</p>
+                <h3>Signed rules</h3>
+                <p>Sign <code>govern.json</code> with an Ed25519 key and any later edit stops the next run. A change made during a run is accepted only if it tightens the rules.</p>
             </div>
             <div class="f-card reveal">
-                <div class="icon icon-purple">&#9889;</div>
-                <h3>Pattern Matching</h3>
-                <p>Expressive <code>match</code> with guard clauses, array destructuring, binding patterns, and wildcard matching.</p>
+                <div class="icon icon-blue">&#128101;</div>
+                <h3>Agent roles and budgets</h3>
+                <p>Model, key, turns, tokens, tools and permissions per agent, and one cap on calls, tokens and time for the whole run.</p>
             </div>
             <div class="f-card reveal">
-                <div class="icon icon-blue">&#8644;</div>
-                <h3>Async / Await</h3>
-                <p>Non-blocking concurrent execution with <code>async</code> functions and <code>await</code> for I/O-bound operations.</p>
+                <div class="icon icon-purple">&#8614;</div>
+                <h3>Pipeline shapes</h3>
+                <p>Declare the stages of an agent pipeline and which stage may write each field. The engine holds the record and decides what runs next.</p>
             </div>
             <div class="f-card reveal">
-                <div class="icon icon-green">&#955;</div>
-                <h3>Lambdas &amp; Closures</h3>
-                <p>First-class functions with closure capture. Pass functions as values, return them, store them in data structures.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-orange">&#8614;</div>
-                <h3>Pipeline Operator</h3>
-                <p>Chain operations with <code>|&gt;</code> for readable data transformation pipelines. Left-to-right composition.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-cyan">&#128193;</div>
-                <h3>Module System</h3>
-                <p>Import/export with named imports, wildcard imports, and aliasing. Organize code across multiple files.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-red">&#9888;</div>
-                <h3>Error Handling</h3>
-                <p>try/catch/throw with polyglot error propagation. Errors from Python or JavaScript blocks flow into NAAb's catch.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-purple">&#8596;</div>
-                <h3>Variable Binding</h3>
-                <p>Pass variables into polyglot blocks with <code>&lt;&lt;python[x, y]</code>. Automatic serialization across language boundaries.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-blue">&#9881;</div>
-                <h3>Parallel Execution</h3>
-                <p>Independent polyglot blocks run in parallel automatically. Dependency analysis ensures correct ordering.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-green">&#128172;</div>
-                <h3>Smart Errors</h3>
-                <p>"Did you mean?" suggestions for typos, detailed error messages with examples, and common mistake detection.</p>
+                <div class="icon icon-cyan">&#128506;</div>
+                <h3>Contracts</h3>
+                <p>State what a function requires and ensures as NAAb expressions, checked on every call, with a search for inputs that break them.</p>
             </div>
             <div class="f-card reveal">
                 <div class="icon icon-orange">&#9881;</div>
-                <h3>Generators / Yield</h3>
-                <p>Lazy iteration with <code>yield</code>. Auto-detected generator functions work with <code>for-in</code> loops.</p>
+                <h3>MCP server and REST API</h3>
+                <p><code>naab-lang mcp</code> gives an AI client governed execution as tools. <code>naab-lang api</code> serves it over HTTP or HTTPS.</p>
             </div>
             <div class="f-card reveal">
-                <div class="icon icon-cyan">&#9670;</div>
-                <h3>Interfaces</h3>
-                <p>Declare contracts with <code>interface</code>, validate with <code>implements</code>. Duck-typed method dispatch via free functions.</p>
+                <div class="icon icon-red">&#128176;</div>
+                <h3>OS confinement</h3>
+                <p>On Linux, Landlock holds shell, Node, PHP and the other separate processes, and embedded Python, to the same file rules.</p>
             </div>
             <div class="f-card reveal">
-                <div class="icon icon-red">&#62;</div>
-                <h3>Interactive REPL</h3>
-                <p>Run <code>naab-lang</code> with no args for an interactive session. Persistent state, multi-line input, auto-printing.</p>
+                <div class="icon icon-blue">&#9889;</div>
+                <h3>Pattern matching</h3>
+                <p><code>match</code> with guards, array patterns, bindings and a wildcard.</p>
             </div>
             <div class="f-card reveal">
-                <div class="icon icon-green">&#9889;</div>
-                <h3>Bytecode VM</h3>
-                <p>Stack-based bytecode compiler and VM. ~8x faster than tree-walking. Computed goto dispatch, NaN-boxing fast paths.</p>
+                <div class="icon icon-green">&#8644;</div>
+                <h3>Async, generators, closures</h3>
+                <p><code>async fn</code> and <code>await</code>, <code>yield</code>, first-class functions and the <code>|&gt;</code> pipeline operator.</p>
             </div>
             <div class="f-card reveal">
-                <div class="icon icon-cyan">&#128101;</div>
-                <h3>Agent Governance</h3>
-                <p>Multi-agent role enforcement via <code>--agent-id</code>. Per-agent path/language restrictions, telemetry JSONL, dashboard output.</p>
+                <div class="icon icon-purple">&#128172;</div>
+                <h3>Errors that teach</h3>
+                <p>A mistake carried over from another language is answered with the NAAb form of it.</p>
+            </div>
+            <div class="f-card reveal">
+                <div class="icon icon-cyan">&#128421;</div>
+                <h3>Editor and tools</h3>
+                <p>A language server, a VS Code extension, a REPL, and <code>naab-gov</code> to check, compare and replay without running a program.</p>
             </div>
         </div>
     </div>
@@ -1161,25 +1041,36 @@ mean=30, stdev=15.8
     <div class="container">
         <div class="section-header">
             <div class="label">Standard Library</div>
-            <h2>14 modules. Batteries included.</h2>
-            <p>A comprehensive standard library with 204 error messages, "Did you mean?" suggestions, and detailed documentation.</p>
+            <h2>25 modules</h2>
+            <p>Every module and its functions: the <a href="https://github.com/b-macker/NAAb/blob/master/docs/language-tour.md#standard-library" style="color: var(--accent);">language tour</a>.</p>
         </div>
 
         <div class="stdlib-grid">
-            <div class="stdlib-item"><div class="name">array</div><div class="desc">Push, pop, map, filter, reduce, sort, slice</div></div>
-            <div class="stdlib-item"><div class="name">string</div><div class="desc">Split, join, upper, lower, trim, replace, reverse</div></div>
-            <div class="stdlib-item"><div class="name">math</div><div class="desc">Sqrt, pow, abs, floor, ceil, round, trig, random</div></div>
-            <div class="stdlib-item"><div class="name">json</div><div class="desc">Parse, stringify, query, validate</div></div>
-            <div class="stdlib-item"><div class="name">http</div><div class="desc">GET, POST, PUT, DELETE, HEAD, PATCH with headers</div></div>
-            <div class="stdlib-item"><div class="name">file</div><div class="desc">Read, write, copy, move, size, basename, dirname, extension</div></div>
-            <div class="stdlib-item"><div class="name">path</div><div class="desc">Join, dirname, basename, extension, resolve, normalize</div></div>
-            <div class="stdlib-item"><div class="name">time</div><div class="desc">Now, sleep, format, parse, duration</div></div>
-            <div class="stdlib-item"><div class="name">debug</div><div class="desc">Inspect, trace, watch, snapshot, diff, assert</div></div>
-            <div class="stdlib-item"><div class="name">env</div><div class="desc">Get, set, list environment variables</div></div>
-            <div class="stdlib-item"><div class="name">csv</div><div class="desc">Read, write, parse CSV data</div></div>
-            <div class="stdlib-item"><div class="name">regex</div><div class="desc">Match, search, replace, split, groups</div></div>
-            <div class="stdlib-item"><div class="name">crypto</div><div class="desc">Hash, HMAC, random bytes, UUID</div></div>
-            <div class="stdlib-item"><div class="name">bolo</div><div class="desc">Governance scanning, hallucination detection, reports</div></div>
+            <div class="stdlib-item"><div class="name">array</div><div class="desc">Map, filter, reduce, sort, slice</div></div>
+            <div class="stdlib-item"><div class="name">string</div><div class="desc">Split, join, trim, replace, pad</div></div>
+            <div class="stdlib-item"><div class="name">math</div><div class="desc">Roots, powers, rounding, trigonometry, random</div></div>
+            <div class="stdlib-item"><div class="name">json</div><div class="desc">Parse, stringify, validate</div></div>
+            <div class="stdlib-item"><div class="name">http</div><div class="desc">GET, POST, PUT, DELETE, HEAD, PATCH</div></div>
+            <div class="stdlib-item"><div class="name">file</div><div class="desc">Read, write, copy, move, list</div></div>
+            <div class="stdlib-item"><div class="name">path</div><div class="desc">Join, resolve, normalize</div></div>
+            <div class="stdlib-item"><div class="name">time</div><div class="desc">Now, sleep, format, parse</div></div>
+            <div class="stdlib-item"><div class="name">debug</div><div class="desc">Inspect, trace, watch, snapshot, compare</div></div>
+            <div class="stdlib-item"><div class="name">env</div><div class="desc">Get, set and list variables</div></div>
+            <div class="stdlib-item"><div class="name">csv</div><div class="desc">Parse, read and write CSV</div></div>
+            <div class="stdlib-item"><div class="name">regex</div><div class="desc">Search, replace, split, groups</div></div>
+            <div class="stdlib-item"><div class="name">crypto</div><div class="desc">Hashes, HMAC, base64, random bytes</div></div>
+            <div class="stdlib-item"><div class="name">dict</div><div class="desc">Keys, values, entries, merge</div></div>
+            <div class="stdlib-item"><div class="name">collections</div><div class="desc">Sets</div></div>
+            <div class="stdlib-item"><div class="name">io</div><div class="desc">Print, read a line, read and write files</div></div>
+            <div class="stdlib-item"><div class="name">log</div><div class="desc">Levels, formats, file output</div></div>
+            <div class="stdlib-item"><div class="name">process</div><div class="desc">Run a command, exit</div></div>
+            <div class="stdlib-item"><div class="name">uuid</div><div class="desc">v4, v5, validation</div></div>
+            <div class="stdlib-item"><div class="name">validate</div><div class="desc">Email, URL, IP, ranges</div></div>
+            <div class="stdlib-item"><div class="name">agent</div><div class="desc">Talk to models under the policy</div></div>
+            <div class="stdlib-item"><div class="name">codegen</div><div class="desc">Run generated code through the same checks</div></div>
+            <div class="stdlib-item"><div class="name">orchestra</div><div class="desc">Voting, refinement, convergence</div></div>
+            <div class="stdlib-item"><div class="name">governance</div><div class="desc">Health, findings, guidance</div></div>
+            <div class="stdlib-item"><div class="name">bolo</div><div class="desc">Scan code from a program</div></div>
         </div>
     </div>
 </section>
@@ -1191,8 +1082,8 @@ mean=30, stdev=15.8
     <div class="container">
         <div class="section-header">
             <div class="label">Architecture</div>
-            <h2>Built on solid foundations</h2>
-            <p>95,000+ lines of modern C++17. Bytecode VM (default, ~8x faster) with computed goto dispatch, recursive descent parser, and isolated polyglot executors.</p>
+            <h2>How a program runs</h2>
+            <p>Written in C++17. The program is parsed, checked against the policy, compiled to bytecode and run on a virtual machine.</p>
         </div>
 
         <div class="arch-flow">
@@ -1208,20 +1099,20 @@ mean=30, stdev=15.8
             <div class="arch-arrow">&rarr;</div>
             <div class="arch-node">Executors</div>
         </div>
-        <p style="text-align: center; color: var(--text-muted); font-size: 13px; margin-top: 8px;">Default: Bytecode VM (~8x faster) &mdash; <code>--tree-walk</code> for legacy AST interpreter</p>
+        <p style="text-align: center; color: var(--text-muted); font-size: 13px; margin-top: 8px;"><code>--tree-walk</code> selects the older interpreter, outside enforce mode only</p>
 
         <div class="features-grid" style="grid-template-columns: 1fr 1fr 1fr;">
             <div class="f-card" style="text-align:center;">
                 <h3 style="color: var(--accent);">Python</h3>
-                <p>Embedded via C API. In-process execution with variable injection.</p>
+                <p>Runs inside NAAb through the CPython API, under an audit hook. Without it at build time, as a separate process.</p>
             </div>
             <div class="f-card" style="text-align:center;">
                 <h3 style="color: var(--orange);">JavaScript</h3>
-                <p>Embedded QuickJS engine. Isolated runtime with fast startup.</p>
+                <p>Runs inside NAAb on QuickJS. It has no file or network access of its own.</p>
             </div>
             <div class="f-card" style="text-align:center;">
                 <h3 style="color: var(--purple);">Compiled</h3>
-                <p>Rust, C++, Go, C#, Nim, Zig compile to native binaries. Julia JIT-compiled. Thread-safe temp files.</p>
+                <p>Rust, C++, Go, C#, Nim and Zig are compiled and run as separate processes, held to the policy.</p>
             </div>
         </div>
     </div>
@@ -1229,133 +1120,29 @@ mean=30, stdev=15.8
 
 <hr class="section-divider">
 
-<!-- ─── NAAb BOLO ─── -->
-<section class="section" id="bolo">
+<!-- ─── Ecosystem ─── -->
+<section class="section" id="ecosystem">
     <div class="container">
         <div class="section-header">
-            <span class="label">Ecosystem</span>
-            <h2>NAAb BOLO — Catch AI Code Mistakes Before They Ship</h2>
-            <p>50+ static analysis checks for AI-generated code. Hardcoded secrets, hallucinated APIs, stub functions, SQL injection &mdash; caught before they reach production.</p>
+            <div class="label">Ecosystem</div>
+            <h2>Built with NAAb</h2>
         </div>
-        <div style="background: var(--surface-raised); border: 1px solid var(--border); border-radius: 12px; padding: 32px; margin-top: 24px;">
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 24px; margin-bottom: 24px;">
-                <div>
-                    <div style="color: var(--orange); font-weight: 600; margin-bottom: 4px;">Rust</div>
-                    <div style="color: var(--text-secondary); font-size: 14px;">Parallel file walking &mdash; 10x faster than Python os.walk, respects .gitignore</div>
-                </div>
-                <div>
-                    <div style="color: var(--cyan); font-weight: 600; margin-bottom: 4px;">C++</div>
-                    <div style="color: var(--text-secondary); font-size: 14px;">Pattern matching &mdash; 50+ regex checks at native speed, compile-once patterns</div>
-                </div>
-                <div>
-                    <div style="color: var(--green); font-weight: 600; margin-bottom: 4px;">Python</div>
-                    <div style="color: var(--text-secondary); font-size: 14px;">Tool orchestration &mdash; flake8, bandit, pytest, HTML reports, AI governance</div>
-                </div>
-                <div>
-                    <div style="color: var(--accent); font-weight: 600; margin-bottom: 4px;">NAAb</div>
-                    <div style="color: var(--text-secondary); font-size: 14px;">Orchestration &mdash; CLI, profiles, output formatting, polyglot dispatch</div>
-                </div>
+        <div class="features-grid">
+            <div class="f-card reveal" id="bolo">
+                <h3>NAAb BOLO</h3>
+                <p>Scans AI-generated code for mistakes before it ships: secrets, made-up APIs, stubs and injection.</p>
+                <a href="https://b-macker.github.io/naab-bolo/" style="display:inline-block;margin-top:12px;color:var(--accent);font-weight:600;">Learn more</a>
             </div>
-            <div style="display: flex; gap: 32px; flex-wrap: wrap; margin-bottom: 20px;">
-                <div style="color: var(--text-muted); font-size: 14px;"><strong style="color: var(--text); font-size: 20px;">5</strong> scripts</div>
-                <div style="color: var(--text-muted); font-size: 14px;"><strong style="color: var(--text); font-size: 20px;">4</strong> languages</div>
-                <div style="color: var(--text-muted); font-size: 14px;"><strong style="color: var(--text); font-size: 20px;">50+</strong> checks</div>
-                <div style="color: var(--text-muted); font-size: 14px;"><strong style="color: var(--text); font-size: 20px;">391</strong> regression tests</div>
+            <div class="f-card reveal" id="pivot">
+                <h3>NAAb Pivot</h3>
+                <p>Finds slow code, rewrites it in a compiled language and compares the two versions' output.</p>
+                <a href="https://b-macker.github.io/naab-pivot/" style="display:inline-block;margin-top:12px;color:var(--accent);font-weight:600;">Learn more</a>
             </div>
-            <a href="https://b-macker.github.io/naab-bolo/" class="btn btn-primary" style="display: inline-block;">Learn More</a>
-        </div>
-    </div>
-</section>
-
-<hr class="section-divider">
-
-<!-- ─── NAAb Pivot ─── -->
-<section class="section" id="pivot">
-    <div class="container">
-        <div class="section-header">
-            <span class="label">Ecosystem</span>
-            <h2>NAAb Pivot — Rewrite Slow AI-Generated Code to Fast Compiled Code</h2>
-            <p>AI defaults to Python. Pivot analyzes your slow Python/Ruby/JS, rewrites it to Go/Rust/C++, and proves the output is statistically identical. 3&ndash;60x speedups.</p>
-        </div>
-        <div style="background: var(--surface-raised); border: 1px solid var(--border); border-radius: 12px; padding: 32px; margin-top: 24px;">
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 24px; margin-bottom: 24px;">
-                <div>
-                    <div style="color: var(--green); font-weight: 600; margin-bottom: 4px;">Analyze</div>
-                    <div style="color: var(--text-secondary); font-size: 14px;">AST-based code analysis &mdash; detect hotspots automatically across 8 source languages</div>
-                </div>
-                <div>
-                    <div style="color: var(--purple); font-weight: 600; margin-bottom: 4px;">Synthesize</div>
-                    <div style="color: var(--text-secondary); font-size: 14px;">Code generation &mdash; Go, Rust, C++, Zig, Julia with template-based optimization</div>
-                </div>
-                <div>
-                    <div style="color: var(--cyan); font-weight: 600; margin-bottom: 4px;">Validate</div>
-                    <div style="color: var(--text-secondary); font-size: 14px;">Parity proof &mdash; 99.99% confidence with 100+ statistical test cases</div>
-                </div>
-                <div>
-                    <div style="color: var(--orange); font-weight: 600; margin-bottom: 4px;">Benchmark</div>
-                    <div style="color: var(--text-secondary); font-size: 14px;">Performance tracking &mdash; regression detection with multi-format reports</div>
-                </div>
+            <div class="f-card reveal" id="passage">
+                <h3>NAAb Passage</h3>
+                <p>A gateway that looks for personal data in a request before it reaches a model.</p>
+                <a href="https://b-macker.github.io/naab-passage/" style="display:inline-block;margin-top:12px;color:var(--accent);font-weight:600;">Learn more</a>
             </div>
-            <div style="display: flex; gap: 32px; flex-wrap: wrap; margin-bottom: 20px;">
-                <div style="color: var(--text-muted); font-size: 14px;"><strong style="color: var(--text); font-size: 20px;">8</strong> target languages</div>
-                <div style="color: var(--text-muted); font-size: 14px;"><strong style="color: var(--text); font-size: 20px;">10</strong> proven examples</div>
-                <div style="color: var(--text-muted); font-size: 14px;"><strong style="color: var(--text); font-size: 20px;">3-60x</strong> speedups</div>
-                <div style="color: var(--text-muted); font-size: 14px;"><strong style="color: var(--text); font-size: 20px;">99.99%</strong> confidence</div>
-            </div>
-            <a href="https://b-macker.github.io/naab-pivot/" class="btn btn-primary" style="display: inline-block;">Learn More</a>
-        </div>
-    </div>
-</section>
-
-<hr class="section-divider">
-
-<!-- ─── NAAb Passage ─── -->
-<section class="section" id="passage">
-    <div class="container">
-        <div class="section-header">
-            <span class="label">Ecosystem</span>
-            <h2>NAAb Passage — Stop PII From Reaching Your LLMs</h2>
-            <p>Intercepts SSNs, credit cards, API keys, and health records before they leave your system. Sovereign architecture &mdash; all decisions made locally. HIPAA &middot; GDPR &middot; SOC2.</p>
-        </div>
-        <div style="background: var(--surface-raised); border: 1px solid var(--border); border-radius: 12px; padding: 32px; margin-top: 24px;">
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 24px; margin-bottom: 24px;">
-                <div>
-                    <div style="color: var(--green); font-weight: 600; margin-bottom: 4px;">Sovereign</div>
-                    <div style="color: var(--text-secondary); font-size: 14px;">NAAb brain owns all decisions &mdash; polyglot workers are "dumb muscle"</div>
-                </div>
-                <div>
-                    <div style="color: var(--purple); font-weight: 600; margin-bottom: 4px;">Self-Synthesizing</div>
-                    <div style="color: var(--text-secondary); font-size: 14px;">Compiles workers at boot with SHA-256 verification & forensic shredding</div>
-                </div>
-                <div>
-                    <div style="color: var(--orange); font-weight: 600; margin-bottom: 4px;">Hardware Isolation</div>
-                    <div style="color: var(--text-secondary); font-size: 14px;">CPU pinning, network namespaces &mdash; hostile cloud ready</div>
-                </div>
-                <div>
-                    <div style="color: var(--blue); font-weight: 600; margin-bottom: 4px;">PII Detection</div>
-                    <div style="color: var(--text-secondary); font-size: 14px;">SSN, credit cards, secrets &mdash; HIPAA, GDPR, SOC2 compliant</div>
-                </div>
-            </div>
-            <div style="background: var(--bg); padding: 16px; border-radius: 8px; font-family: 'SF Mono', Consolas, monospace; font-size: 13px; margin-bottom: 20px;">
-                <div style="color: var(--text-muted);">Input:  API request with potential PII</div>
-                <div style="color: var(--text-muted);">Output: Validated, redacted, or blocked</div>
-                <div style="color: var(--green);">Result: <strong>Zero PII leakage</strong></div>
-            </div>
-            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 24px; text-align: center;">
-                <div>
-                    <div style="color: var(--text-muted); font-size: 14px;">Architecture</div>
-                    <div style="color: var(--text); font-size: 20px;"><strong>Sovereign</strong></div>
-                </div>
-                <div>
-                    <div style="color: var(--text-muted); font-size: 14px;">Detection Rate</div>
-                    <div style="color: var(--text); font-size: 20px;"><strong>100%</strong></div>
-                </div>
-                <div>
-                    <div style="color: var(--text-muted); font-size: 14px;">False Positives</div>
-                    <div style="color: var(--text); font-size: 20px;"><strong>&lt; 0.01%</strong></div>
-                </div>
-            </div>
-            <a href="https://b-macker.github.io/naab-passage/" class="btn btn-primary" style="display: inline-block;">Learn More</a>
         </div>
     </div>
 </section>
@@ -1365,11 +1152,11 @@ mean=30, stdev=15.8
 <!-- ─── CTA ─── -->
 <section class="cta-section">
     <div class="container">
-        <h2>Ready to go polyglot?</h2>
-        <p>NAAb is open source, MIT licensed, and ready for your next project.</p>
+        <h2>Try it on your own project</h2>
+        <p>Open source, MIT licensed. Linux, macOS and Windows.</p>
         <div style="display:flex; gap:16px; justify-content:center; flex-wrap:wrap;">
             <a href="https://github.com/b-macker/NAAb" class="btn btn-primary">View on GitHub</a>
-            <a href="https://github.com/b-macker/NAAb/blob/master/docs/book/QUICK_START.md" class="btn btn-secondary">Quick Start Guide</a>
+            <a href="https://github.com/b-macker/NAAb/blob/master/USER_GUIDE.md" class="btn btn-secondary">User Guide</a>
             <a href="https://github.com/b-macker/NAAb/blob/master/docs/book/chapter21.md" class="btn btn-secondary">Governance Reference</a>
         </div>
     </div>

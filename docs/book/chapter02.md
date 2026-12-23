@@ -38,7 +38,11 @@ main {
     print("New score:", score)     // Output: New score: 150
 }
 ```
-**Note on `let` Scope:** While `let` can technically declare global variables, it's generally recommended that `let` declarations appear within function bodies (e.g., inside `main {}`). When `use` statements or type definitions (structs, enums) are present globally, directly followed by a global `let` declaration, the parser may interpret this as an error. For robust code, declare variables within functions.
+A name declared with `const` cannot be reassigned.
+
+A declared type is checked when the variable is declared, not on later assignments. An `int` is not a `float`: `let temperature: float = 25` is an error, `25.0` is not.
+
+**Where `let` goes:** inside `main {}` or a function. At the top level of a file, only an exported variable is allowed (`export let limit = 10`).
 
 ## 2.2 Primitive Data Types
 
@@ -46,7 +50,7 @@ NAAb supports a concise set of primitive data types:
 
 *   **`int`**: For whole numbers (e.g., `42`, `-5`, `0`).
 *   **`float`**: For decimal numbers (e.g., `3.14`, `0.0`, `-1.5`).
-*   **`string`**: For sequences of characters, enclosed in double quotes (e.g., `"hello world"`).
+*   **`string`**: For sequences of characters, in double or single quotes (e.g., `"hello world"`, `'hello'`).
 *   **`bool`**: For boolean values, either `true` or `false`.
 
 ```naab
@@ -124,10 +128,10 @@ A significant feature in NAAb is the ability to modify array elements in place u
 ```naab
 main {
     let colors = ["red", "green", "blue"]
-    print("Original colors:", colors) // Output: Original colors: ["red", "green", "blue"]
+    print("Original colors:", colors) // Output: Original colors: [red, green, blue]
 
     colors[1] = "yellow" // Modifying an element
-    print("Modified colors:", colors) // Output: Modified colors: ["red", "yellow", "blue"]
+    print("Modified colors:", colors) // Output: Modified colors: [red, yellow, blue]
 
     // Attempting to access an out-of-bounds index will result in a runtime error.
 }
@@ -137,57 +141,27 @@ main {
 
 Dictionaries (also known as maps or hash tables) are unordered collections of key-value pairs. Keys must be strings, and values can be of any type. They are declared using curly braces `{}`.
 
-**IMPORTANT: Dictionary keys MUST be quoted strings, and values are accessed using bracket notation `[]`.**
-
-✅ **Correct dictionary syntax:**
 ```naab
-use io
-
 main {
     let person = {
-        "name": "Alice",      // ✅ Keys are quoted strings
+        "name": "Alice",
         "age": 30,
-        "is_student": true
+        is_student: true        // an unquoted key is the string "is_student"
     }
-    let config: dict<string, any> = { // Explicitly typed dict
-        "debug_mode": false,
-        "api_key": "some_secret"
-    }
+    let settings: dict<string, any> = {"debug_mode": false}
 
-    io.write("Person: ", person, "\n")
-    io.write("Person's name: ", person["name"], "\n")  // ✅ Bracket notation
+    print(person["name"])                   // Output: Alice
+    print(person.age)                       // Output: 30
 
-    // Modifying a value
-    person["age"] = 31
-    io.write("New age: ", person["age"], "\n")
+    person["age"] = 31                      // change a value
+    person["city"] = "New York"             // add a key
+    print(person["age"], person["city"])    // Output: 31 New York
 
-    // Adding a new key-value pair
-    person["city"] = "New York"
-    io.write("Person with city: ", person, "\n")
+    print(person.get("email", "none"))      // Output: none
 }
 ```
 
-❌ **Common mistakes:**
-```naab
-main {
-    // MISTAKE 1: Unquoted keys (treated as variable references)
-    let broken = {
-        name: "Alice",    // ERROR: Undefined variable: name
-        age: 30
-    }
-
-    let person = {"name": "Alice"}
-
-    // MISTAKE 2: Using dot notation (only works for structs, not dicts)
-    let name = person.name  // ERROR: Dot notation doesn't work on dicts
-}
-```
-
-**Key Rules:**
-1. **Keys are strings** - Always use quotes: `"key"`
-2. **Access with brackets** - Use `dict["key"]` not `dict.key`
-3. **Dynamic keys** - Dictionaries are for data with unknown or dynamic keys
-4. **No type checking** - Dictionary values can be any type (checked at runtime)
+`dict["key"]` and `dict.key` read the same value. Both are errors when the key is missing, so read a key that may be absent with `.get(key, default)`.
 
 ## 2.4 User-Defined Types: Structs
 
@@ -251,178 +225,35 @@ main {
     print("Modified Origin X:", origin.x) // Output: Modified Origin X: 5
 }
 ```
-**Important:** The `new` keyword is crucial for distinguishing struct instantiation from dictionary literals. Omitting `new` will cause the parser to treat `{...}` as a dictionary.
+Each field's declared type is checked when the struct is built: `new Point { x: "five", ... }` is an error. Assigning to a field later is not checked.
 
-### 2.4.3 Structs vs. Dictionaries: When to Use Which?
+### 2.4.3 Struct or Dictionary?
 
-A common question for new NAAb programmers is: "When should I use a struct, and when should I use a dictionary?" Understanding the differences will help you write cleaner, more maintainable code.
-
-#### Quick Comparison Table
-
-| Feature | Struct | Dictionary |
+| | Struct | Dictionary |
 |---------|--------|------------|
-| **Keys/Fields** | Identifiers (unquoted) | Strings (quoted) |
-| **Access syntax** | `obj.field` (dot notation) | `dict["key"]` (bracket notation) |
-| **Type checking** | Compile-time | Runtime |
-| **Field definition** | Fixed at definition | Dynamic at runtime |
-| **When to use** | Known structure | Dynamic/JSON data |
-| **Performance** | Slightly faster | Slightly slower |
-| **Type safety** | Strong | Weak |
+| **Fields** | Fixed by the declaration; all are required | Any string key, added at any time |
+| **Access** | `obj.field` | `d["key"]`, `d.key`, `d.get("key", default)` |
+| **Types** | Checked when the struct is built | Not checked |
+| **Use it for** | Data whose fields you know: a user, a point, an order | Parsed JSON, or keys you learn at run time |
 
-#### Side-by-Side Example
+A common pattern is to read outside data as a dictionary and turn it into a struct, so that a missing field or a wrong type is reported there and not later:
 
 ```naab
-use io
-
-// Define a struct with known fields
-struct Person {
-    name: string
-    age: int
-    email: string
-}
-
-main {
-    // STRUCTS: Known structure, type-safe
-    let alice = new Person {
-        name: "Alice",     // Unquoted field names
-        age: 30,
-        email: "alice@example.com"
-    }
-
-    // Access with dot notation
-    io.write("Name: ", alice.name, "\n")
-    io.write("Age: ", alice.age, "\n")
-
-    // Field assignment
-    alice.age = 31
-    // alice.age = "thirty"  // ERROR: Type mismatch (compile-time)
-
-    // DICTIONARIES: Dynamic structure, flexible
-    let bob = {
-        "name": "Bob",     // Quoted key names
-        "age": 25,
-        "role": "developer"
-    }
-
-    // Access with bracket notation
-    io.write("Name: ", bob["name"], "\n")
-    io.write("Age: ", bob["age"], "\n")
-
-    // Can add new keys dynamically
-    bob["department"] = "Engineering"
-
-    // No type checking at assignment
-    bob["age"] = "twenty-five"  // OK at compile-time, but might cause issues later
-}
-```
-
-#### When to Use Structs
-
-Use structs when:
-- ✅ You know all the fields ahead of time
-- ✅ You want compile-time type checking
-- ✅ The data structure represents a concrete entity (User, Point, Config)
-- ✅ You want IDE autocomplete and refactoring support
-- ✅ Performance matters (structs are slightly faster)
-
-**Example use cases:**
-- Configuration objects
-- Data models (User, Product, Order)
-- Mathematical structures (Point, Vector, Matrix)
-- Application state
-
-#### When to Use Dictionaries
-
-Use dictionaries when:
-- ✅ The keys are not known at compile time
-- ✅ You're parsing JSON or other dynamic data
-- ✅ You need to add/remove keys at runtime
-- ✅ The structure varies between instances
-- ✅ You're building generic data processors
-
-**Example use cases:**
-- JSON API responses
-- User-provided configuration
-- Key-value caches
-- Dynamic attribute storage
-- Parsing unknown data formats
-
-#### Migration Example: From Dict to Struct
-
-As your code matures, you might start with dictionaries and migrate to structs:
-
-```naab
-use io
-use json
-
-// Phase 1: Start with dictionary (prototype)
-fn process_user_dict(user: dict<string, any>) {
-    io.write("Processing: ", user["name"], "\n")
-    let age = user["age"]  // No type safety!
-}
-
-// Phase 2: Migrate to struct (production)
 struct User {
     name: string
     age: int
-    email: string
 }
 
-fn process_user_struct(user: User) {
-    io.write("Processing: ", user.name, "\n")
-    let age = user.age  // Type-safe!
+fn to_user(data: dict) -> User {
+    return new User { name: data["name"], age: data["age"] }
 }
 
 main {
-    // Dictionary version (for JSON parsing)
-    let json_str = "{\"name\": \"Alice\", \"age\": 30, \"email\": \"alice@example.com\"}"
-    let user_dict = json.parse(json_str)
-
-    // Struct version (for application logic)
-    let user_struct = new User {
-        name: "Alice",
-        age: 30,
-        email: "alice@example.com"
-    }
-
-    process_user_dict(user_dict)
-    process_user_struct(user_struct)
+    let data = json.parse('{"name": "Alice", "age": 30}')
+    let user = to_user(data)
+    print(user.name, user.age)              // Output: Alice 30
 }
 ```
-
-#### Common Mistake: Mixing Syntax
-
-❌ **Don't mix struct and dictionary syntax:**
-```naab
-struct Person { name: string, age: int }
-
-main {
-    let person = new Person { name: "Alice", age: 30 }
-
-    // ERROR: Can't use bracket notation on structs
-    io.write(person["name"])  // WRONG!
-
-    let data = {"name": "Bob", "age": 25}
-
-    // ERROR: Can't use dot notation on dictionaries
-    io.write(data.name)  // WRONG!
-}
-```
-
-✅ **Use the right syntax for each type:**
-```naab
-struct Person { name: string, age: int }
-
-main {
-    let person = new Person { name: "Alice", age: 30 }
-    io.write(person.name)  // ✅ Dot notation for structs
-
-    let data = {"name": "Bob", "age": 25}
-    io.write(data["name"])  // ✅ Bracket notation for dicts
-}
-```
-
-**Verification:** See `docs/book/verification/ch02_basics/structs_vs_dicts.naab` for a complete working example.
 
 ## 2.5 Enums
 
@@ -456,7 +287,6 @@ main {
 
 ## 2.6 Advanced Types: Generics and Null Safety
 
-NAAb is designed with advanced type system features that enhance code robustness and flexibility. While some aspects of these features are still under active development (as of NAAb v1.0), their syntax and design principles are already established.
 
 ### 2.6.1 Generics
 
@@ -474,49 +304,54 @@ fn identity<T>(x: T) -> T {
 }
 
 main {
-    // These examples demonstrate the supported syntax.
     let int_box = new Box<int> { value: 123 }
     let string_box = new Box<string> { value: "generic" }
     print("Int Box:", int_box.value)
 
-    // Type inference also works for generic functions
+    // A generic function infers its type
     let result_int = identity(42)
     let result_string = identity("test")
     print("Identity Int:", result_int)
 }
 ```
-**Generics Support:** NAAb supports defining generic structs and functions. You can instantiate generic structs explicitly (e.g., `new Box<int>`) or rely on type inference for generic function calls.
+### 2.6.2 Null Safety
 
-### 2.5.2 Null Safety
+A type cannot hold `null` unless it ends in `?`. This is checked where a value meets a declared type: a parameter, a return value, a struct field, or a variable's declaration.
 
-NAAb's type system is designed to be null-safe by default, preventing a common class of runtime errors known as "null pointer exceptions." This means that unless a type is explicitly marked as nullable, it cannot hold a `null` value.
+```naab
+fn shout(text: string) -> string {
+    return text.upper()
+}
 
-*   **Non-nullable by Default**: A type like `string` or `int` is assumed to never be `null`.
-*   **Nullable Types**: To allow a variable to hold `null`, you append a question mark (`?`) to its type (e.g., `string?`, `int?`).
+main {
+    let greeting: string? = null            // `?` allows null
+    print(greeting ?? "nothing yet")        // Output: nothing yet
+
+    greeting = "hello"
+    print(shout(greeting))                  // Output: HELLO
+}
+```
+
+<!-- example: error -->
+```naab
+main {
+    let name: string = null                 // ERROR: Null safety error
+}
+```
+
+`??` gives a default for a null value, and `?.` reads a member of a value that may be null:
 
 ```naab
 main {
-    let name: string = "Alice" // Cannot be null
-    // name = null             // This would be a compile-time error in a null-safe build
+    let settings = {"server": {"port": 8080}}
+    print(settings?.server?.port)           // Output: 8080
 
-    let optional_greeting: string? = null // Can be null
-    print("Optional Greeting:", optional_greeting) // Output: Optional Greeting: null
-
-    optional_greeting = "Hello!"
-    print("Optional Greeting (set):", optional_greeting) // Output: Optional Greeting (set): Hello!
-
-    // In a fully null-safe build, accessing members of a nullable type
-    // without a null check would also be a compile-time error.
-    // For example, optional_greeting.length would be an error if optional_greeting is string?
-    // You would need to check:
-    // if (optional_greeting != null) {
-    //     print(optional_greeting.length)
-    // }
+    let nothing = null
+    print(nothing?.port)                    // Output: null
 }
 ```
-**Current Status:** Null safety is designed and planned for NAAb. The type system will enforce non-nullable by default semantics. While some aspects are already recognized, full compile-time enforcement and language features like optional chaining (`?.`) are still under active implementation.
 
-## 2.6 Scope and Shadowing
+## 2.7 Scope and Shadowing
 
 In NAAb, variables have a defined scope, which determines where they can be accessed in your program. NAAb uses block-level scoping, meaning a variable declared within a block (like `main` or an `if` statement) is only accessible within that block.
 
@@ -530,7 +365,7 @@ main {
         print("Inside if:", inner_var)
     }
 
-    // print("Outside if:", inner_var) // This would be a compile-time error: 'inner_var' not found
+    // print("Outside if:", inner_var) // ERROR: Undefined variable 'inner_var'
 
     let x = 10
     if (true) {
@@ -542,42 +377,15 @@ main {
 ```
 Shadowing allows you to declare a new variable with the same name in an inner scope. This new variable temporarily "hides" the outer variable, but the outer variable's value remains unchanged.
 
-## 2.7 Reserved Keywords
+## 2.8 Reserved Keywords
 
-The following identifiers are reserved and cannot be used as variable, function, or type names. Keywords are case-sensitive.
+These words cannot be used as names. They are case-sensitive.
 
-### Control Flow
-`if`, `else`, `for`, `in`, `while`, `break`, `continue`, `match`, `return`
+*   **Control flow**: `if`, `else`, `for`, `while`, `break`, `continue`, `return`, `yield`
+*   **Errors**: `try`, `catch`, `throw`, `finally`
+*   **Declarations**: `let`, `const`, `struct`, `interface`, `new`, `async`, `main`
+*   **Values**: `true`, `false`, `null`
 
-### Error Handling
-`try`, `catch`, `throw`, `finally`
+Words such as `match`, `enum`, `use`, `fn` and `config` have a meaning only where the grammar expects them. They can be used as variable names, though a name that is also a keyword is harder to read.
 
-### Type System
-`struct`, `class`, `enum`, `new`, `ref`
-
-### Functions
-`fn` (aliases: `func`, `function`), `async`, `await`, `method`
-
-### Modules
-`use`, `as`, `module`, `export`, `import`
-
-### Variables
-`let`, `const`
-
-### Special
-`main`, `config`, `init`, `null`, `true`, `false`
-
-### Common Pitfall: `config` is Reserved
-
-The word `config` is reserved because it is used for NAAb's configuration blocks. This catches many developers by surprise since it is a common variable name in other languages:
-
-```naab
-// This will NOT work:
-// let config = {"debug": true}    // ERROR: config is reserved
-
-// Use an alternative name instead:
-let settings = {"debug": true}     // OK
-let app_config = {"debug": true}   // OK (config is reserved, but app_config is not)
-```
-
-Note that keywords are case-sensitive: `Config` (uppercase C) is a valid identifier, while `config` (lowercase) is reserved.
+**Next Chapter:** [Chapter 3](chapter03.md) covers conditions and loops.

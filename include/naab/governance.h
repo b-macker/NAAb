@@ -2358,8 +2358,7 @@ struct ScorerConfig {
 struct GovernanceBaselineConfig {
     bool enabled = false;
     std::string path = ".naab/governance-baseline.json";
-    bool fail_on_regression = true;
-    EnforcementLevel level = EnforcementLevel::SOFT;
+    bool fail_on_regression = true;   // alone decides whether a regression fails the run
 };
 
 // ============================================================================
@@ -3571,7 +3570,12 @@ public:
     const GovernanceRules& getRules() const;
     std::shared_ptr<const GovernanceRules> getRulesPtr() const;
     GovernanceRules& getMutableRules();  // init-only — UB if called during concurrent execution
-    void addGovernanceProtectedPaths(GovernanceRules& target_rules);
+    // incoming_chain: the files of a reload being judged, not installed yet.
+    void addGovernanceProtectedPaths(GovernanceRules& target_rules,
+                                     const std::vector<std::string>* incoming_chain = nullptr);
+    // The files the installed rules came from: the loaded one, then each
+    // `extends` parent, nearest first.
+    const std::vector<std::string>& configChainFiles() const { return installed_chain_paths_; }
     // Records the CLI's output overlay and applies it to the live rules.
     // Init-only, like getMutableRules(); reloadIfChanged() re-applies it.
     void setStartupOutputs(const StartupOutputs& outputs);
@@ -5091,6 +5095,9 @@ public:
 
     // --- Schema Validation ---
     static std::vector<std::string> validateSchema(const std::string& json_path);
+    // The same for the config this engine loaded and every parent it extends;
+    // a parent's warning names the parent (A340).
+    std::vector<std::string> unknownKeyWarnings() const;
 
 private:
     // checkTaintedSink() and checkTaintedValueAtSink() once the value is known
@@ -5155,6 +5162,13 @@ private:
     // re-read).
     std::vector<std::string> installed_chain_texts_;
     std::vector<std::string> installed_chain_paths_;
+    // The directories trusted keys are read from, as found at the first load
+    // (A339); protected on every load and reload.
+    std::vector<std::string> trust_store_paths_;
+    // The `extends` parents this run has installed and their signatures, links
+    // resolved when installed (A343). Grow-only: a parent a reload dropped
+    // stays protected.
+    std::vector<std::string> parent_files_seen_;
     // Run identity, computed once at load and emitted on the RunStart anchor.
     //
     // Telemetry could not say WHICH config produced a run. report.py reads

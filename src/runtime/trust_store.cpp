@@ -1,11 +1,13 @@
 #include "naab/trust_store.h"
 #include "naab/crypto_utils.h"
 #include <nlohmann/json.hpp>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
 #include <cstdio>
 #include <ctime>
+#include <mutex>
 #ifndef _WIN32
 #  include <sys/stat.h>
 #  include <cerrno>
@@ -97,15 +99,8 @@ std::string TrustStore::systemStoreProblem() {
     return problem;
 }
 
-std::string TrustStore::getStorePath() {
-    // A system store that holds a key is the ONLY store: adding the user's keys
-    // to it would let a redirected HOME bring its own. One that exists but
-    // cannot be trusted is named by systemStoreProblem(), which every signature
-    // check asks first and refuses on -- never a reason to use the user's.
-    std::string problem;
-    if (detail::inspectSystemStore(kSystemStore, 0, problem) != detail::SystemStoreState::Absent)
-        return kSystemStore;
-
+// The user's store as the environment names it.
+static std::string userStoreFromEnvironment() {
     // Allow test isolation via explicit override (not in LLM-facing docs)
     const char* override_dir = std::getenv("NAAB_TRUST_STORE_DIR");
     if (override_dir && *override_dir) return std::string(override_dir);
@@ -118,6 +113,33 @@ std::string TrustStore::getStorePath() {
         home = "/tmp";
     }
     return std::string(home) + "/.naab/trusted-keys";
+}
+
+// Written once, before the program (and any thread it starts) runs.
+static std::string g_pinned_store;
+static std::atomic<bool> g_store_pinned{false};
+
+void TrustStore::pinStorePath() {
+    static std::once_flag once;
+    std::call_once(once, []() {
+        const std::string found = userStoreFromEnvironment();
+        std::error_code ec;
+        const auto abs = std::filesystem::absolute(found, ec);
+        g_pinned_store = ec ? found : abs.lexically_normal().string();
+        g_store_pinned.store(true, std::memory_order_release);
+    });
+}
+
+std::string TrustStore::getStorePath() {
+    // A system store that holds a key is the ONLY store: adding the user's keys
+    // to it would let a redirected HOME bring its own. One that exists but
+    // cannot be trusted is named by systemStoreProblem(), which every signature
+    // check asks first and refuses on -- never a reason to use the user's.
+    std::string problem;
+    if (detail::inspectSystemStore(kSystemStore, 0, problem) != detail::SystemStoreState::Absent)
+        return kSystemStore;
+    if (g_store_pinned.load(std::memory_order_acquire)) return g_pinned_store;
+    return userStoreFromEnvironment();
 }
 
 bool TrustStore::hasKeys() {

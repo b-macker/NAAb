@@ -1,72 +1,74 @@
-# Chapter 11: Composing Pipelines
+# Chapter 11: Pipelines
 
-The true power of NAAb lies in its ability to compose blocks from different languages into a coherent workflow. This "block assembly" process allows you to build complex applications by chaining together specialized components.
+A pipeline passes a value through a chain of functions. Each function can be written in the language that suits it, and the chain reads the same.
 
-## 11.1 Importing and Aliasing Blocks
-
-To use a block in your program, you must first import it using the `use` statement. It is best practice to give each block a meaningful alias that describes its function within your specific context.
+## 11.1 A Pipeline in Two Languages
 
 ```naab
-// Import blocks with clear aliases
-use BLOCK-PY-10234 as load_dataset
-use BLOCK-JS-05678 as clean_data
-use BLOCK-CPP-09912 as compute_statistics
-```
+fn parse(text) {
+    return <<python[text]
+import csv, io
+[dict(row) for row in csv.DictReader(io.StringIO(text))]
+    >>
+}
 
-## 11.2 Building a Data Pipeline
+fn only_paid(rows) {
+    return <<javascript[rows]
+rows.filter(r => r.status === "paid")
+    >>
+}
 
-A typical data pipeline involves loading data, processing it, and then analyzing or saving the results. In NAAb, you can pass data between blocks of different languages transparently.
+fn total(rows) {
+    let sum = 0
+    for row in rows { sum = sum + float(row["amount"]) }
+    return sum
+}
 
-### 11.2.1 Sequential Composition
-
-The most robust way to build a pipeline is by storing the result of each step in a variable and passing it to the next step. This is clear, easy to debug, and ensures type safety at each stage.
-
-```naab
 main {
-    // Step 1: Load Data (Python)
-    print("Step 1: Loading data...")
-    let raw_data = load_dataset("data.csv")
-    print("Data loaded, rows:", array.length(raw_data))
+    let orders = "id,status,amount\n1,paid,20\n2,open,99\n3,paid,22.5"
 
-    // Step 2: Clean Data (JavaScript)
-    print("Step 2: Cleaning data...")
-    let cleaned_data = clean_data(raw_data)
-    
-    // Step 3: Compute Statistics (C++)
-    print("Step 3: Analyzing...")
-    let stats = compute_statistics(cleaned_data)
+    let result = orders
+        |> parse
+        |> only_paid
+        |> total
 
-    print("Final Analysis:", stats)
+    print(result)                           // Output: 42.5
 }
 ```
 
-### 11.2.2 The Pipeline Operator
+`value |> f` is `f(value)`, and `value |> f(x)` is `f(value, x)`.
 
-As introduced in Chapter 4, NAAb includes a pipeline operator (`|>`) syntax for more fluid composition. This operator allows you to chain function calls across multiple lines, improving readability.
+## 11.2 Checking Between Steps
+
+A step in another language can return something you did not expect. Declared types catch that where it happens:
 
 ```naab
-// Pipeline Syntax
-let stats = "data.csv" 
-    |> load_dataset 
-    |> clean_data 
-    |> compute_statistics
+struct Order {
+    id: int
+    amount: float
+}
+
+fn to_order(row: dict) -> Order {
+    return new Order { id: row["id"], amount: row["amount"] }
+}
+
+main {
+    let rows = <<python
+[{"id": 1, "amount": 20.0}, {"id": 2, "amount": "n/a"}]
+    >>
+
+    for row in rows {
+        try {
+            print("order", to_order(row).id)        // Output: order 1
+        } catch (e) {
+            print("skipped", row["id"])             // Output: skipped 2
+        }
+    }
+}
 ```
 
-## 11.3 Validating Compatibility
+## 11.3 Pipelines of Agents
 
-Before running a pipeline, you might want to ensure that the blocks are compatible (e.g., that the output of `load_dataset` matches the input of `clean_data`).
+`agent.pipeline()` passes a prompt through several agents, and `agent.run_shape()` runs a pipeline that `govern.json` describes: which stage may write which field, what must hold before a stage runs, and how often it may be retried. The engine keeps the record, so the program cannot skip a step or fill in a result itself. [Chapter 20](chapter20.md) and `examples/shape_pipeline/` show both.
 
-The NAAb CLI provides a `validate` command for this purpose:
-
-```bash
-naab-lang validate "BLOCK-PY-10234,BLOCK-JS-05678,BLOCK-CPP-09912"
-```
-
-This command checks the type signatures of the blocks and reports any mismatches or suggests necessary adapters.
-
-## 11.4 Pipeline Best Practices
-
-1.  **Explicit Aliases**: Always alias imported blocks to readable names (`clean_data` vs `BLOCK-JS-05678`).
-2.  **Type Awareness**: Be mindful of data types flowing between languages. NAAb handles serialization, but complex objects (like custom classes) are often best passed as JSON strings or dictionaries.
-3.  **Modular testing**: Test each block individually (using `<<lang` snippets or isolated `use` calls) before assembling a long pipeline.
-4.  **Error Handling**: Wrap pipeline execution in `try/catch` blocks to handle failures in foreign code gracefully.
+**Next Chapter:** [Chapter 12](chapter12.md) covers errors.

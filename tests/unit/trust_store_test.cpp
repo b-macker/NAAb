@@ -44,6 +44,27 @@ protected:
 };
 }  // namespace
 
+// A339: once the store's place is settled, neither the environment nor the
+// working directory moves it. In a child process, because it is settled for the
+// life of one; exit 7 is a machine whose system store decides instead.
+TEST(TrustStorePlace, StaysWhereItWasWhenSettled) {
+    auto place = [](bool settle) {
+        if (!naab::security::TrustStore::systemStoreProblem().empty()) _exit(7);
+        setenv("NAAB_TRUST_STORE_DIR", "rel/keys", 1);
+        const std::string here = fs::current_path().string() + "/rel/keys";
+        if (naab::security::TrustStore::getStorePath() != "rel/keys") _exit(7);
+        if (settle) naab::security::TrustStore::pinStorePath();
+        setenv("NAAB_TRUST_STORE_DIR", "/elsewhere", 1);
+        setenv("HOME", "/elsewhere-too", 1);
+        if (chdir("/") != 0) _exit(8);
+        naab::security::TrustStore::pinStorePath();  // again: changes nothing once settled
+        const std::string now = naab::security::TrustStore::getStorePath();
+        _exit(now == here ? 0 : now == "/elsewhere" ? 1 : 2);
+    };
+    EXPECT_EXIT(place(true), ::testing::ExitedWithCode(0), "");
+    EXPECT_EXIT(place(false), ::testing::ExitedWithCode(1), "");  // control: not settled, it moves
+}
+
 TEST_F(SystemStore, MissingOrWithoutAKeyIsAbsent) {
     EXPECT_EQ(state(), SystemStoreState::Absent);           // exists, no key
     file("README");

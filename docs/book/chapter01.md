@@ -2,70 +2,53 @@
 
 ## 1.1 What is NAAb? The Orchestration Philosophy
 
-NAAb is a modern, high-performance programming language designed from the ground up to excel in **polyglot orchestration**. In today's complex software landscape, no single language is perfectly suited for every task. NAAb embraces this reality by providing a seamless, type-safe environment to integrate and execute code written in multiple programming languages—all within a single, cohesive application.
+NAAb is a scripting language for programs written in more than one language, with a governance engine built into its runtime. You write the control flow in NAAb and put Python, JavaScript, C++, Rust, Go, SQL or shell code directly inside it, where that language does the job best: **orchestrate in NAAb, compute in the best language for the task.**
 
-The core philosophy of NAAb can be summarized as: **Orchestrate in NAAb, Compute in the Best Language for the Task.**
-
-This means you leverage NAAb's robust control flow, module system, and fast native Standard Library for the overall application logic, data flow, and glue code. For computationally intensive tasks, domain-specific logic, or to tap into existing rich ecosystems (like Python's data science libraries or C++'s performance), you seamlessly invoke code from those languages directly within your NAAb program.
+The governance engine reads the project's `govern.json` and checks what a program may do before it does it: which languages it may use, which files, hosts and environment variables it may reach, what its code and output may contain. That matters most when the code was written by a model. [Chapter 21](chapter21.md) covers it; until then every example here runs under the `govern.json` that `naab-lang init` writes.
 
 ## 1.2 Key Features at a Glance
 
-*   **Polyglot by Design**: Execute code blocks in Python, JavaScript, Shell, Go, Nim, Rust, C++, C#, Ruby, PHP, Zig, and Julia natively.
-*   **Type-Safe Composition**: NAAb's type system helps validate the compatibility of data and function calls across language boundaries, catching errors early.
-*   **Native Performance**: A lightning-fast C++ core with a bytecode VM (default engine, ~8x faster than tree-walking) and NaN-boxing ensure that NAAb's orchestration layer introduces minimal overhead.
-*   **Block Assembly**: A powerful package management system allows you to discover, integrate, and reuse pre-built code blocks from a vast registry, fostering modularity and rapid development.
-*   **Pipeline Syntax**: A clear `|>` operator for chaining operations, enhancing readability and functional composition.
-*   **Modern Language Constructs**: Features like structs, first-class functions, and robust error handling provide a familiar yet powerful development experience.
+*   **Polyglot blocks**: Python, JavaScript, TypeScript, Shell, Go, Nim, Rust, C++, C#, Ruby, PHP, Zig, Julia and SQL, with variables passed in and values returned.
+*   **Governance**: `govern.json` limits what a program can do, at three levels: hard (refused), soft (refused unless overridden) and advisory (a warning).
+*   **Checked types**: a declared parameter, return, variable or field type is checked when the value arrives.
+*   **Pipelines**: `|>` passes a value through a chain of functions.
+*   **Agents**: calls to language models, with budgets, tools and drift detection ([Chapter 20](chapter20.md)).
+*   **Familiar constructs**: structs, enums, pattern matching, closures, generators, `async`/`await` and `try`/`catch`.
 
 ## 1.3 Setting Up Your NAAb Development Environment
 
-NAAb is built to be lean and efficient. The primary tool for development is the `naab-lang` command-line interpreter.
+You need two programs: `naab-lang` runs programs, `naab-gov` works with `govern.json`.
 
 ### 1.3.1 Installation
 
-**Prerequisites:**
+Download a release for Linux, macOS or Windows, or build from source: [INSTALL.md](../../INSTALL.md) has both. Then check it:
 
-*   CMake 3.15+
-*   C++17 compatible compiler (GCC 9+, Clang 10+)
-*   Python 3.8+ with development headers (`python3-dev` on Debian/Ubuntu, `python` on Termux)
-*   fmt library (`libfmt-dev` on Debian/Ubuntu, `fmt` on Termux)
+```bash
+naab-lang --version
+```
 
-**Build steps:**
+NAAb needs a `govern.json` to run a program. Make one for your project:
 
-1.  **Clone the Repository**:
-    ```bash
-    git clone https://github.com/b-macker/NAAb.git
-    cd naab
-    ```
+```bash
+mkdir my-project && cd my-project
+naab-lang init
+```
 
-2.  **Build from Source**:
-    ```bash
-    cmake -B build
-    cmake --build build --target naab-lang -j$(nproc)
-    ```
-    This compiles the `naab-lang` interpreter into the `build/` directory.
-
-3.  **Verify Installation**:
-    ```bash
-    ./build/naab-lang --version
-    ```
-    You should see output like `NAAb Polyglot Language v0.7.0`.
+The file it writes allows Python and shell blocks. To choose others, name them: `naab-lang init --languages python,javascript,sql`. Those three run inside NAAb's own process. Every other language runs as a separate program. The sandbox refuses the shell, Node and Ruby, and stops some others from working, until `govern.json` says `"security": {"sandbox_level": "elevated"}`.
 
 ### 1.3.2 The NAAb REPL (Read-Eval-Print Loop)
 
-For interactive experimentation and quick testing of NAAb code, you can use the `naab-repl` tool, also found in the `build/` directory.
+`naab-lang --repl` evaluates what you type:
 
-```bash
-./build/naab-repl
 ```
-Once in the REPL, you can type NAAb expressions and statements:
-```naab
-> let x = 10
-> print(x * 2)
+>>> let x = 10
+>>> print(x * 2)
 20
-> "Hello, " + "World!"
+>>> "Hello, " + "World!"
 Hello, World!
 ```
+
+The REPL reads no `govern.json`, so it refuses to start in a directory where one is enforced. Start it somewhere else.
 
 ## 1.4 Your First NAAb Program: "Hello, World!"
 
@@ -80,19 +63,13 @@ main {
 }
 ```
 
-Now, execute this program using the `naab-lang` interpreter:
+Now run it:
 
 ```bash
-./build/naab-lang run hello.naab
+naab-lang hello.naab
 ```
 
-You should see the output:
-
-```
-Hello, NAAb!
-```
-
-If you encounter any errors during installation or execution, check the project's `README.md` for troubleshooting tips.
+It prints `Hello, NAAb!`. The lines around it, starting with `[governance]`, name the `govern.json` that was loaded, warn about what it leaves open, and end with the verdict: `-- Governance: PASS`.
 
 ### 1.4.1 Understanding the Entry Point: `main {}`
 
@@ -106,109 +83,31 @@ main {
 ```
 
 ❌ **Common mistake (will fail):**
+<!-- example: error -->
 ```naab
-fn main() {  // ERROR: Parser expects a function name after 'fn'
+fn main() {  // ERROR: NAAb uses 'main {}' as the entry point
     print("Hello, NAAb!")
 }
 ```
 
-**Why this design?**
+`main` is not a function: it takes no parameters, returns nothing and cannot be called.
 
-The `main` block is a special language construct that serves as the entry point. It's not a function you define—it's a keyword that marks where program execution begins. This design choice:
+## 1.5 How a Program Runs
 
-1. **Simplifies syntax** - No need to declare parameter types or return values for the entry point
-2. **Distinguishes purpose** - Makes it immediately clear that `main` is special, not just another function
-3. **Reduces verbosity** - `main { ... }` is cleaner than `fn main() -> void { ... }`
+1.  The **lexer** and **parser** turn the file into a syntax tree. An error here names the line and suggests a fix.
+2.  **Governance** loads `govern.json` and checks the program's text: secrets, banned functions, unfinished code and the project's own rules.
+3.  The **compiler** turns the tree into bytecode, and the **VM** runs it.
+4.  Each call that reaches outside the program (a file, a host, an environment variable, another process, a polyglot block) asks governance first. A refusal at the hard level ends the run with exit code 3, and a program cannot catch it.
 
-If you see an error like:
-```
-Parse error: Expected function name Got: 'main'
-```
+An older engine, the tree-walker (`--tree-walk`), interprets the syntax tree directly. It is kept for comparison and cannot run under an enforced `govern.json`.
 
-This means you've written `fn main()` when you should use `main {}`.
+### 1.5.1 Where a Polyglot Block Runs
 
-**Verification:** See `docs/book/verification/ch01_intro/hello.naab` for a working example.
+*   **Inside NAAb's process**: Python (CPython), JavaScript (QuickJS) and SQL (an in-memory SQLite).
+*   **In that language's own interpreter**: Shell, Ruby, PHP, TypeScript, Julia and Node.js. The first and last keep one process for the whole run.
+*   **Compiled, then run**: C++, Rust, Go, C#, Nim and Zig. NAAb writes the source to a temporary directory and runs the result.
 
-## 1.5 Architecture and Execution Model
-
-NAAb programs are compiled to bytecode and executed by a stack-based VM (default), or interpreted via AST tree-walking (`--tree-walk`). For polyglot blocks, NAAb hands off code to the appropriate language executor.
-
-### 1.5.1 The Execution Pipeline
-
-```
-Source File (.naab)
-       ↓
-┌──────────────────────────────────┐
-│  Lexer (src/lexer/lexer.cpp)     │  Tokenizes source into keywords,
-│  Keywords, identifiers, literals │  operators, and polyglot blocks
-└──────────────┬───────────────────┘
-               ↓
-┌──────────────────────────────────┐
-│  Parser (src/parser/parser.cpp)  │  Recursive descent parser builds
-│  Builds Abstract Syntax Tree     │  a tree of expression/statement nodes
-└──────────────┬───────────────────┘
-               ↓
-    ┌──────────┴──────────┐
-    ↓ (default)           ↓ (--tree-walk)
-┌────────────────────┐  ┌──────────────────────────────┐
-│  Compiler → VM     │  │  Interpreter                  │
-│  (src/vm/)         │  │  (src/interpreter/)           │
-│  AST→bytecode,     │  │  AST Visitor + Environment    │
-│  computed goto,    │  │  Legacy execution path        │
-│  NaN-boxing fast   │  │                               │
-│  paths             │  │                               │
-└────────┬───────────┘  └──────────┬────────────────────┘
-         └──────────┬──────────────┘
-                    ↓
-    ┌───────────────┴───────────────┐
-    ↓                               ↓
-┌─────────────────┐  ┌─────────────────────────────────┐
-│  Standard       │  │  Polyglot Executors              │
-│  Library        │  │  (src/runtime/)                  │
-│  (12 modules)   │  │  Python, JS, Shell, C++, Rust,  │
-│                 │  │  Go, Nim, Ruby, C#, PHP, Zig,   │
-│                 │  │  Julia                           │
-└─────────────────┘  └─────────────────────────────────┘
-```
-
-Each stage in the pipeline:
-
-1.  **Lexing**: Scans your `.naab` file into a stream of tokens. Recognizes NAAb keywords, polyglot block delimiters (`<<python`, `>>`), and keyword aliases (`fn`/`func`/`function` all map to the same token).
-2.  **Parsing**: Builds an Abstract Syntax Tree (AST) from the token stream. Each node represents a language construct (function declaration, if-statement, polyglot block, etc.).
-3.  **Compilation** (default path): The bytecode compiler translates the AST into a flat sequence of opcodes, with constant folding optimizations. The stack-based VM executes these opcodes using computed goto dispatch and NaN-boxing integer fast paths.
-4.  **Interpretation** (`--tree-walk` path): The legacy interpreter walks the AST using the visitor pattern. For native NAAb code, it executes directly. For polyglot blocks (`<<python ... >>`), it dispatches to the appropriate executor.
-5.  **Memory Management**: NAAb uses NaN-boxed 8-byte values for primitives (int, double, bool, null) and C++ smart pointers (RAII) for heap-allocated objects. You do not need to manually allocate or free memory.
-
-### 1.5.2 Polyglot Execution
-
-When the interpreter encounters a polyglot block, it routes execution based on the language tag:
-
-*   **Embedded executors** (JavaScript via QuickJS, Python via CPython): Run within the NAAb process for low overhead.
-*   **Subprocess executors** (Bash, Ruby, Go, PHP): Run as separate OS processes, communicating via stdin/stdout pipes.
-*   **Compiled executors** (C++, Rust, C#): Compile source to a temporary binary, execute it, and capture the output.
-
-Data flows between NAAb and polyglot blocks through a type marshalling layer that converts NAAb values (integers, strings, arrays, dictionaries) to their equivalents in the target language and back.
-
-### 1.5.3 Project Structure
-
-For contributors or those exploring the source:
-
-```
-language/
-├── src/
-│   ├── cli/              # Command-line interface (main.cpp)
-│   ├── lexer/            # Tokenization (lexer.cpp)
-│   ├── parser/           # Syntax analysis (parser.cpp)
-│   ├── interpreter/      # Execution engine (interpreter.cpp)
-│   ├── stdlib/           # Standard library modules (12 modules)
-│   ├── runtime/          # Polyglot executors (9 languages)
-│   └── debugger/         # Interactive debugger
-├── include/naab/         # Public C++ headers
-├── tools/naab-lsp/       # LSP server for IDE integration
-├── vscode-naab/          # VS Code extension
-├── docs/book/            # This book and verification tests
-└── CMakeLists.txt        # Build configuration
-```
+Lists, dicts, numbers, strings and booleans are converted on the way in and on the way out. The [architecture page](../ARCHITECTURE.md) shows where each part lives in the source.
 
 ## 1.6 Common Beginner Mistakes
 
@@ -217,6 +116,7 @@ When learning NAAb, developers coming from other languages often encounter a few
 ### 1.6.1 Using `fn main()` Instead of `main {}`
 
 ❌ **Mistake:**
+<!-- example: error -->
 ```naab
 fn main() {  // ERROR!
     print("Hello!")
@@ -234,110 +134,92 @@ main {
 
 ---
 
-### 1.6.2 Forgetting to Import Standard Library Modules
+### 1.6.2 Forgetting `use` for a Module That Needs It
+
+`array`, `crypto`, `dict`, `env`, `file`, `http`, `io`, `json`, `math`, `string` and `time` are always there. The other modules (`regex`, `path`, `process`, `csv`, `log`, `uuid` and more) need a `use` line.
 
 ❌ **Mistake:**
+<!-- example: error -->
 ```naab
 main {
-    io.write("Hello!\n")  // ERROR: Undefined variable: io
+    print(regex.find_all("one two", "[a-z]+"))  // ERROR: Undefined variable 'regex'
 }
 ```
 
 ✅ **Correct:**
 ```naab
-use io
+use regex
 
 main {
-    io.write("Hello!\n")
+    print(regex.find_all("one two", "[a-z]+"))
 }
 ```
 
-**Why:** All modules, including standard library modules (io, string, json, etc.), must be imported with `use` statements. They are not automatically available.
-
 ---
 
-### 1.6.3 Using Unquoted Keys in Dictionary Literals
+### 1.6.3 Reading a Key That Is Not There
 
 ❌ **Mistake:**
+<!-- example: error -->
 ```naab
-let person = {
-    name: "Alice",  // ERROR: Undefined variable: name
-    age: 30
+main {
+    let person = {"name": "Alice"}
+    print(person["age"])  // ERROR: Key 'age' not found
 }
 ```
 
 ✅ **Correct:**
 ```naab
-let person = {
-    "name": "Alice",
-    "age": 30
+main {
+    let person = {"name": "Alice"}
+    print(person.get("age", 0))
 }
 ```
 
-**Why:** Dictionary keys must be quoted strings in NAAb. Unquoted identifiers are treated as variable references. We'll cover this in detail in Chapter 2.
-
 ---
 
-### 1.6.4 Using Dot Notation to Access Dictionary Values
+### 1.6.4 A Polyglot Block on One Line
 
 ❌ **Mistake:**
+<!-- example: error -->
 ```naab
-let data = {"key": "value"}
-print(data.key)  // ERROR: This doesn't work for dictionaries
+main {
+    let result = <<python 1 + 2 >>  // ERROR: polyglot blocks span several lines
+}
 ```
 
 ✅ **Correct:**
 ```naab
-let data = {"key": "value"}
-print(data["key"])  // Use bracket notation
-```
-
-**Why:** Dot notation (`.`) is for struct fields, not dictionary keys. Use bracket notation `["key"]` for dictionaries. See Chapter 2 for the distinction.
-
----
-
-### 1.6.5 Assuming Polyglot Blocks Don't Work in Functions
-
-**This is not a mistake—it works!** A common misconception is that polyglot blocks can only be used in `main {}`. This is false.
-
-✅ **Polyglot blocks work everywhere:**
-```naab
-fn calculate() -> int {
+main {
     let result = <<python
-x = 10
-y = 20
-x + y
+1 + 2
     >>
-    return result
-}
-
-export fn process_data(data: list<int>) -> float {
-    let avg = <<python[data]
-import numpy as np
-np.array(data).mean()
-    >>
-    return avg
+    print(result)
 }
 ```
 
-Polyglot blocks can be used in:
-- The `main {}` block
-- Local functions
-- Exported functions
-- Functions in external module files
-
-We'll explore polyglot programming in depth in Chapter 5.
-
 ---
 
-## Quick Tips for Success
+### 1.6.5 Declaring a Variable Outside `main`
 
-1. **Use `main {}` not `fn main()`** - The entry point is a special construct
-2. **Always import modules** - Even stdlib modules need `use` statements
-3. **Quote dictionary keys** - Use `{"key": value}` syntax
-4. **Bracket notation for dicts** - Use `dict["key"]` not `dict.key`
-5. **Read error messages carefully** - NAAb provides helpful hints in error messages
-6. **Check the verification tests** - `docs/book/verification/` has working examples for every feature
+❌ **Mistake:**
+<!-- example: error -->
+```naab
+let limit = 10  // ERROR: only declarations are allowed at the top level
+
+main {
+    print(limit)
+}
+```
+
+✅ **Correct:** declare it inside `main` or a function, or export it from a module:
+```naab
+export let limit = 10
+
+main {
+    print(limit)
+}
+```
 
 ---
 

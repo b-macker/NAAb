@@ -1998,6 +1998,10 @@ int main(int argc, char** argv) {
             }
         }
 
+        // Where the trusted keys are is settled here, before any program code
+        // can change the environment that says so (A339).
+        naab::security::TrustStore::pinStorePath();
+
         // Guidance connectors (https / command sources) are fetched only by a
         // process that runs a program: this is that process, and this is
         // before any program code -- so the environment snapshot taken here is
@@ -2739,8 +2743,7 @@ int main(int argc, char** argv) {
                 if (gov_loaded) {
                     // Schema validation warnings (only when governance is active)
                     if (!no_governance) {
-                        auto schema_warnings = vm_governance.validateSchema(vm_governance.getLoadedPath());
-                        for (const auto& w : schema_warnings) {
+                        for (const auto& w : vm_governance.unknownKeyWarnings()) {
                             fprintf(stderr, "%s\n", w.c_str());
                         }
                     }
@@ -5019,6 +5022,7 @@ int main(int argc, char** argv) {
                        "  Create naab.toml and govern.json in the current directory.\n"
                        "  An existing file is kept unless --force is given.\n\n"
                        "  --governance-preset P  P: relaxed | standard | strict | paranoid\n"
+                       "                         (standard when --languages or --taint is given)\n"
                        "  --languages a,b        the languages govern.json allows\n"
                        "  --taint                taint tracking and sequence detection on\n"
                        "  --governance           write govern.json only\n"
@@ -5061,6 +5065,11 @@ int main(int argc, char** argv) {
                 return 1;
             }
             preset = p;
+        } else if (!languages_override.empty() || taint_flag) {
+            // A345: both were read only with a preset. `init --languages go`
+            // wrote a file that allows Python and refuses Go, and said nothing.
+            // The questions init asks at a terminal are what they answer.
+            preset = "standard";
         }
 
         fmt::print("\n");

@@ -621,6 +621,7 @@ In a new project:
 
 ### Reading files
 
+<!-- example: needs naab.toml, which init writes -->
 ```naab
 use file
 use json
@@ -819,6 +820,7 @@ Every rule has a level:
 
 The `TODO` above is SOFT, so `naab-lang total.naab --governance-override` runs it and prints `6`. A Python block that swallows an exception is HARD in a new project:
 
+<!-- example: not run: the point is the refusal -->
 ```naab
 // Refused: exit 3
 main {

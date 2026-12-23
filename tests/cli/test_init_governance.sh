@@ -396,6 +396,22 @@ else
         '[ "$CRC2" -eq 0 ] && grep -q "CLEAN_RAN ABC" <<<"$COUT2"'
 fi
 
+# --- Test 16: --languages and --taint work without a preset (A345) ---
+# Both were read only with --governance-preset: `init --languages python,go`
+# wrote a file that allows python and shell, and said nothing.
+echo ""
+echo "Test 16: --languages and --taint without a preset"
+D="$TEST_DIR/p16"; mkdir -p "$D/l" "$D/t" "$D/r" "$D/p"
+allowed() { (cd "$1" && python3 -c 'import json; print(",".join(json.load(open("govern.json"))["languages"]["allowed"]))' 2>/dev/null) | tr -d '\r'; }
+(cd "$D/l" && "$NAAB_BIN" init --languages python,go </dev/null >/dev/null 2>&1)
+(cd "$D/t" && "$NAAB_BIN" init --taint --languages javascript </dev/null >/dev/null 2>&1)
+(cd "$D/p" && "$NAAB_BIN" init </dev/null >/dev/null 2>&1)
+(cd "$D/r" && "$NAAB_BIN" init --governance-preset standard --languages python,shell </dev/null >/dev/null 2>&1)
+check "init --languages python,go allows exactly those" '[ "$(allowed "$D/l")" = "python,go" ]'
+check "... beside --taint too" '[ "$(allowed "$D/t")" = "javascript" ]'
+check "control: plain init is the standard preset with its default languages" \
+    '[ "$(allowed "$D/p")" = "python,shell" ] && cmp -s "$D/p/govern.json" "$D/r/govern.json"'
+
 # --- Summary ---
 echo ""
 echo "=== Results ==="

@@ -45,6 +45,14 @@ public:
     // ~/.naab/trusted-keys/ (or NAAB_TRUST_STORE_DIR).
     static std::string getStorePath();
 
+    // Settle the user's store as the environment names it NOW, as an absolute
+    // path, for the rest of the process (A339). Called once by a process about
+    // to run a program, before its first statement: env.set and embedded
+    // Python write the real environment, and os.chdir moves a relative path, so
+    // a store looked up later is wherever the program says it is. A system
+    // store still decides when there is one.
+    static void pinStorePath();
+
     // The system store's path, and why it cannot be trusted ("" when it can, or
     // when there is none). A non-empty answer refuses every signature check.
     static std::string systemStorePath();

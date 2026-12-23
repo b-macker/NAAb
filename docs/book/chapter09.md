@@ -1,199 +1,86 @@
-# Chapter 9: System Interaction
+# Chapter 9: Files, Time, Environment and Arguments
 
-Interacting with the underlying operating system is essential for any practical application. NAAb provides a set of native modules to handle input/output, file system operations, time management, and environment variables efficiently.
+`file`, `time`, `env`, `io`, `json` and `string` are always available. Writing `use file` is allowed and changes nothing. A `use` line is needed for a shorter name: `use file as fs`.
 
-## 9.1 The `io` Module and Output
-
-For basic output, NAAb provides the global `print` function, which writes to standard output with a newline.
+## 9.1 Input and Output
 
 ```naab
 main {
-    print("Hello, World!")
+    io.write("no newline at the end")
+    io.write("\n")
+    io.write_error("this goes to standard error\n")
 }
 ```
 
-### 9.1.1 Advanced Console I/O
+`io.read_line()` reads one line of input.
 
-For more control, the `io` module provides functions for writing without newlines, writing to stderr, and reading input. The `io` module must be brought into scope using a `use` statement.
+## 9.2 Files
 
 ```naab
-use io as io
-
 main {
-    io.write("Enter your name: ")
-    let name = io.read_line()
-    io.write("Hello, ", name, "!\n")
-    
-    // Write to standard error
-    io.write_error("Warning: System running in test mode.\n")
+    let name = "chapter9_example.txt"
+
+    file.write(name, "first line\n")
+    file.append(name, "second line\n")
+
+    print(file.exists(name))                // Output: true
+    print(file.read_lines(name)[1])         // Output: second line
+
+    file.delete(name)
+    print(file.exists(name))                // Output: false
 }
 ```
 
-## 9.2 The `file` Module: File System Operations
+`file.read(name)` gives the whole file as one string. A project's `govern.json` decides which files a program may open, and `security.sandbox_level: "standard"`, the default under an enforced policy, does not let it delete any. Deleting needs `unrestricted`.
 
-The `file` module allows you to read from and write to files on the disk. It must be brought into scope using a `use` statement, typically aliased as `fs`.
-
-```naab
-use file as fs
-
-main {
-    let filename = "example.txt"
-    let content = "This is a test file created by NAAb.\nSecond line."
-
-    // Write content to a file (overwrites existing)
-    fs.write(filename, content)
-    print("File written:", filename)
-
-    // Check if file exists
-    if fs.exists(filename) {
-        print("File exists!")
-    }
-
-    // Read content back
-    let read_content = fs.read(filename)
-    print("File content:")
-    print(read_content)
-
-    // Append to file
-    fs.append(filename, "\nThird line appended.")
-    
-    // Delete file
-    fs.delete(filename)
-    print("File deleted.")
-}
-```
-
-## 9.3 The `time` Module: Time and Scheduling
-
-The `time` module provides functions for getting the current time, measuring duration (benchmarking), and pausing execution. It must be brought into scope using a `use` statement.
+## 9.3 Time
 
 ```naab
-use time as time
-
 main {
-    // Current Unix timestamp (seconds)
-    let now = time.now()
-    print("Current timestamp:", now)
-
-    // Current time in milliseconds (good for benchmarking)
     let start = time.now_millis()
-    
-    // Formatting time
-    let formatted = time.format_timestamp(now, "%Y-%m-%d %H:%M:%S")
-    print("Current time:", formatted)
+    time.sleep(0.05)
+    print(time.now_millis() - start >= 50)                      // Output: true
 
-    // Getting date components
-    print("Year:", time.year(now))
-    print("Month:", time.month(now))
-    print("Day:", time.day(now))
-    print("Hour:", time.hour(now))
-
-    // Sleep (pause execution) for 0.5 seconds
-    print("Sleeping...")
-    time.sleep(0.5)
-    print("Woke up!")
-
-    let end = time.now_millis()
-    print("Execution took:", end - start, "ms")
+    print(time.format_timestamp(0, "%Y-%m-%d"))                 // Output: 1970-01-01
+    print(time.year(time.now()) > 2024)                         // Output: true
 }
 ```
 
-## 9.4 The `env` Module: Environment Variables
+`time.now()` is in seconds, `time.now_millis()` in milliseconds.
 
-The `env` module allows you to access and modify environment variables, which is useful for configuration and system integration. It must be brought into scope using a `use` statement.
+## 9.4 Environment Variables
 
 ```naab
-use env as env
-
 main {
-    // Get an environment variable
-    let path = env.get("PATH")
-    // print("PATH:", path) 
-
-    // Set a new environment variable (for this process)
-    env.set_var("MY_APP_MODE", "production")
-    print("MY_APP_MODE set to:", env.get("MY_APP_MODE"))
-
-    // Check if variable is set (get returns empty string or default if missing)
-    let missing = env.get("NON_EXISTENT_VAR", "default_value")
-    print("Missing var (with default):", missing)
+    env.set("APP_MODE", "test")
+    print(env.get("APP_MODE"))                      // Output: test
+    print(env.get("NAAB_BOOK_MISSING"))             // Output: null
+    print(env.get("NAAB_BOOK_MISSING", "default"))  // Output: default
 }
 ```
 
-### 9.4.1 Command-Line Arguments
+A variable the program sets is passed on to its polyglot blocks. `capabilities.env_vars` in `govern.json` names the ones a program may not read. NAAb withholds those from its blocks too.
 
-The `env` module also provides access to command-line arguments passed to your script via `env.get_args()`. This function returns a `list<string>` containing all non-flag arguments passed after the script name.
+## 9.5 Command-Line Arguments
 
-**Important:** CLI flags like `--verbose`, `--profile`, `--explain`, and `--no-color` are automatically filtered out and will NOT appear in the script arguments list.
-
-```naab
-use io
-use json
-use env
-use array
-
-main {
-    // Get all command-line arguments
-    let args = env.get_args()
-    let count = array.length(args)
-
-    io.write("Number of arguments: ", json.stringify(count), "\n")
-    io.write("Arguments: ", json.stringify(args), "\n")
-
-    // Access individual arguments
-    if count > 0 {
-        io.write("First argument: ", args[0], "\n")
-    }
-
-    // Iterate over arguments
-    for arg in args {
-        io.write("  - ", arg, "\n")
-    }
-}
-```
-
-**Usage examples:**
-
-```bash
-# No arguments
-./build/naab-lang run script.naab
-# args = []
-
-# With arguments
-./build/naab-lang run script.naab arg1 arg2 arg3
-# args = ["arg1", "arg2", "arg3"]
-
-# Arguments with spaces
-./build/naab-lang run script.naab "hello world" test
-# args = ["hello world", "test"]
-
-# Flags are filtered out
-./build/naab-lang run script.naab --verbose data.txt --profile output.txt
-# args = ["data.txt", "output.txt"]
-# (--verbose and --profile are not included)
-```
-
-**Common use cases:**
+`env.get_args()` gives everything after the file name, as a list of strings:
 
 ```naab
-use io
-use env
-use array
-
 main {
     let args = env.get_args()
-    let count = array.length(args)
-
-    // Simple file processor
-    if count == 0 {
-        io.write("Usage: script.naab <input_file> [output_file]\n")
+    if args.length() == 0 {
+        print("usage: naab-lang report.naab INPUT [OUTPUT]")
         return
     }
-
-    let input_file = args[0]
-    let output_file = if count > 1 { args[1] } else { "output.txt" }
-
-    io.write("Processing: ", input_file, " -> ", output_file, "\n")
-    // ... process files ...
+    let output = if args.length() > 1 { args[1] } else { "report.txt" }
+    print("reading", args[0], "writing", output)
 }
 ```
+
+```bash
+naab-lang report.naab data.csv "my report.txt"
+```
+
+NAAb's own options go before the file name. An option after it that NAAb knows, such as `--verbose`, works too, and the program sees it as well.
+
+**Next Chapter:** [Chapter 10](chapter10.md) covers the block registry.

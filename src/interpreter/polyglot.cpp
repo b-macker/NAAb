@@ -2188,6 +2188,13 @@ std::string Interpreter::serializeValueForLanguage(NaabVal nval, const std::stri
         return b ? "true" : "false";  // JS, Go, Ruby, Nim, Julia, Rust, C#, PHP, default
     }
 
+    // Shell has no list or dict: one word holding the JSON text, as on the VM
+    // (naab::poly::literal). A key written here in double quotes ran: the shell
+    // expands "$(...)" inside them (A349).
+    if (naab::poly::isShellLanguage(language) && (nval.isList() || nval.isDict())) {
+        return naab::poly::literal(nval, language);
+    }
+
     // List - language-specific array serialization
     if (nval.isList()) {
         const auto& list = nval.asListConst();
@@ -2307,11 +2314,9 @@ std::string Interpreter::serializeValueForLanguage(NaabVal nval, const std::stri
 
         // FIX-2: a dict key is a string literal too, so it is quoted by the one
         // helper (A294: in Ruby and PHP it interpolated); the callers add the
-        // quotes, so this returns the inside. Shell has no dict literal: its
-        // keys keep the double-quoted form.
+        // quotes, so this returns the inside.
         auto escapeKey = [&language](const std::string& k) -> std::string {
-            std::string q = naab::poly::quoteString(
-                k, naab::poly::isShellLanguage(language) ? std::string("json") : language);
+            std::string q = naab::poly::quoteString(k, language);
             return q.substr(1, q.size() - 2);
         };
 

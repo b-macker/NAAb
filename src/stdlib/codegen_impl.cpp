@@ -450,6 +450,10 @@ interpreter::NaabVal CodegenModule::call(
                     else if (language == "go") serialized = "nil";
                     else if (language == "ruby") serialized = "nil";
                     else serialized = "null";
+                } else if (!val.isInt() && !val.isDouble()) {
+                    // toString() puts no quotes on the text inside a list or
+                    // dict, so it ran as code in the block (A349).
+                    serialized = naab::poly::literal(val, language);
                 }
 
                 if (language == "python") {
@@ -460,18 +464,8 @@ interpreter::NaabVal CodegenModule::call(
                     preamble += "var " + name + " = " + serialized + "\n";
                 } else if (language == "rust") {
                     preamble += "let " + name + " = " + serialized + ";\n";
-                } else if (language == "shell") {
-                    if (val.isString()) {
-                        // Single-quote string values — prevents $, `, ! expansion
-                        std::string shell_safe;
-                        for (char c : val.asString()) {
-                            if (c == '\'') shell_safe += "'\\''";
-                            else shell_safe += c;
-                        }
-                        preamble += "export " + name + "='" + shell_safe + "'\n";
-                    } else {
-                        preamble += "export " + name + "=" + serialized + "\n";
-                    }
+                } else if (naab::poly::isShellLanguage(language)) {
+                    preamble += "export " + name + "=" + serialized + "\n";
                 } else if (language == "ruby") {
                     preamble += name + " = " + serialized + "\n";
                 } else if (language == "php") {

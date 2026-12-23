@@ -72,6 +72,29 @@ function test_nil() {
     return [passed, total]
 }
 
+// v5 is SHA-1 over the namespace and the name: the expected values are Python's
+// uuid.uuid5() (A344: it refused on every build).
+fn test_v5() {
+    let dns = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+    let url = "6ba7b811-9dad-11d1-80b4-00c04fd430c8"
+    let cases = [
+        [dns, "hello", "9342d47a-1bab-5709-9869-c840b2eac501"],
+        [url, "https://example.com/", "dd2c1780-811a-5296-81c5-178a0ef488bc"],
+        [dns, "", "4ebd0208-8328-5d69-8c44-ec50939c0967"]
+    ]
+    let passed = 0
+    for c in cases {
+        let got = uuid.v5(c[0], c[1])
+        if got == c[2] { passed = passed + 1 }
+        else { io.println("[FAIL] v5(" + c[1] + "): expected " + c[2] + ", got " + got) }
+    }
+    let refused = false
+    try { uuid.v5("not-a-uuid", "x") } catch (e) { refused = true }
+    if refused { passed = passed + 1 }
+    else { io.println("[FAIL] v5 accepted a namespace that is not a UUID") }
+    return [passed, 4]
+}
+
 main {
     let total_passed = 0
     let total_tests = 0
@@ -87,6 +110,10 @@ main {
     let r3 = test_nil()
     total_passed = total_passed + r3[0]
     total_tests = total_tests + r3[1]
+
+    let r4 = test_v5()
+    total_passed = total_passed + r4[0]
+    total_tests = total_tests + r4[1]
 
     io.println("stdlib/uuid: " + ("" + total_passed) + "/" + ("" + total_tests) + " passed")
     if total_passed != total_tests { throw "stdlib test failures" }
