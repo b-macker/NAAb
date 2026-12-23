@@ -6350,6 +6350,19 @@ else
     echo "  test_nim_last_line.sh: not found, skipping"
 fi
 
+# Two Nim blocks compiled at the same moment each get their own result (A356).
+NIMCACHE_SCRIPT="tests/robustness/test_nim_own_cache.sh"
+if [ -f "$NIMCACHE_SCRIPT" ]; then
+    if run_shell_test "$NIMCACHE_SCRIPT" 2>&1; then
+        echo "  test_nim_own_cache.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_nim_own_cache.sh")
+    fi
+else
+    echo "  test_nim_own_cache.sh: not found, skipping"
+fi
+
 # TypeScript runs under the child memory budget without raising its address-space ceiling (D13).
 TSMEM_SCRIPT="tests/robustness/test_typescript_memory_ceiling.sh"
 if [ -f "$TSMEM_SCRIPT" ]; then

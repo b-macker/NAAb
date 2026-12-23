@@ -110,9 +110,6 @@ long_failure() { # LANG ENGINE DIR
 one() { # LANG ENGINE -> results on stdout
     local l=$1 e=$2 d out
     d="$l-$e"; mkdir -p "$d"
-    # Every Nim block compiles into one shared cache directory, and two at once
-    # give each other's result (A356, open), so each engine's run has its own.
-    [ "$l" = nim ] && export XDG_CACHE_HOME="$W/$d/cache"
     printf 'main {\n  let v = <<%s\n%s\n>>\n  print("V=" + v)\n}\n' "$l" "${OK_CODE[$l]}" > "$d/ok.naab"
     out="$(run "$d/ok.naab" "$e")"
     if ! grep -qx 'V=value-ok' <<<"$out"; then
