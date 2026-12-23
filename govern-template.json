@@ -1104,6 +1104,7 @@
     },
 
     "verification": {
+      "_comment": "Compares a block's result with other languages'. Works only with --tree-walk, which mode enforce refuses; the default engine compares nothing and says so when enabled or drift_tracking.enabled is true.",
       "enabled": false,
       "enforcement_level": "advisory",
       "consensus_languages": ["python", "javascript", "go"],

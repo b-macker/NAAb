@@ -99,6 +99,11 @@ private:
     // Thread safety — one block at a time per process
     std::mutex process_mutex_;
 
+    // What a persistent loop that catches a block's error writes to stderr
+    // before the message, so that executeWithReturn() raises it. Shell has
+    // none: its result carries the exit status.
+    static constexpr const char* kBlockErrorMarker = "__NAAB_ERROR__:";
+
     // Output buffers (getCapturedOutput support)
     OutputBuffer stdout_buffer_;
     OutputBuffer stderr_buffer_;

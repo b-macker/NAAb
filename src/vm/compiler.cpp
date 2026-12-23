@@ -779,9 +779,9 @@ void Compiler::visit(ast::ReturnStmt& node) {
         }
         node.getExpr()->accept(*this);
         emitStaticTaintMark(node.getExpr(), node.getLocation().line);
-        emitOp(OpCode::OP_RETURN, node.getLocation().line);
+        emitReturn(/*has_value=*/true, node.getLocation().line);
     } else {
-        emitOp(OpCode::OP_RETURN_NULL, node.getLocation().line);
+        emitReturn(/*has_value=*/false, node.getLocation().line);
     }
 }
 
@@ -1351,7 +1351,7 @@ void Compiler::visit(ast::WhileStmt& node) {
 // Only handlers opened INSIDE the loop are closed. Popping one belonging to a
 // try that ENCLOSES the loop would destroy a handler that is still live —
 // a worse failure than the leak, which is why this is bounded by the loop's
-// own scope depth, the same bound OP_POPN already uses for locals.
+// own scope depth, the same bound emitLoopExit() uses for locals.
 void Compiler::emitTryEndsForLoopExit(int loop_depth, int line) {
     for (int i = static_cast<int>(current_->open_try_depths.size()) - 1; i >= 0; i--) {
         if (current_->open_try_depths[i] > loop_depth) {
@@ -1366,45 +1366,98 @@ void Compiler::visit(ast::BreakStmt& node) {
     if (current_->loops.empty()) {
         throw std::runtime_error("Break outside of loop");
     }
-    int line = node.getLocation().line;
-    // Pop locals that are deeper than the loop's scope depth
-    int loop_depth = current_->loops.back().scope_depth;
-    emitTryEndsForLoopExit(loop_depth, line);
-    int locals_to_pop = 0;
-    for (int i = static_cast<int>(current_->locals.size()) - 1; i >= 0; i--) {
-        if (current_->locals[i].depth > loop_depth) {
-            locals_to_pop++;
-        } else {
-            break;
-        }
-    }
-    if (locals_to_pop > 0) {
-        emit3(OpCode::OP_POPN, static_cast<uint8_t>(locals_to_pop), 0, 0, line);
-    }
-    int jump = emitJump(OpCode::OP_JUMP, line);
-    current_->loops.back().break_jumps.push_back(jump);
+    emitLoopExit(/*is_break=*/true, node.getLocation().line);
 }
 
 void Compiler::visit(ast::ContinueStmt& node) {
     if (current_->loops.empty()) {
         throw std::runtime_error("Continue outside of loop");
     }
-    int line = node.getLocation().line;
-    // Pop locals that are deeper than the loop's scope depth
-    int loop_depth = current_->loops.back().scope_depth;
-    emitTryEndsForLoopExit(loop_depth, line);
-    int locals_to_pop = 0;
-    for (int i = static_cast<int>(current_->locals.size()) - 1; i >= 0; i--) {
-        if (current_->locals[i].depth > loop_depth) {
-            locals_to_pop++;
-        } else {
-            break;
+    emitLoopExit(/*is_break=*/false, node.getLocation().line);
+}
+
+void Compiler::emitLoopExit(bool is_break, int line) {
+    // A351: the finally blocks between here and the loop run first.
+    for (size_t i = current_->finallies.size(); i-- > 0;) {
+        if (current_->finallies[i].loops < current_->loops.size()) break;  // the loop is inside it
+        if (!current_->finallies[i].running) {
+            emitLeaveToFinally(i, is_break ? kPendingBreak : kPendingContinue, line);
+            return;
         }
+        emitYieldToPending(i, kPendingNone, line);
     }
-    if (locals_to_pop > 0) {
-        emit3(OpCode::OP_POPN, static_cast<uint8_t>(locals_to_pop), 0, 0, line);
+    const int loop_depth = current_->loops.back().scope_depth;
+    emitTryEndsForLoopExit(loop_depth, line);
+    // Leave the locals that are deeper than the loop's scope depth. OP_POPN did
+    // this until A355: it left a variable a closure had captured pointing at
+    // the stack, and counted at most 255 locals.
+    size_t keep = current_->locals.size();
+    while (keep > 0 && current_->locals[keep - 1].depth > loop_depth) keep--;
+    if (keep < current_->locals.size()) {
+        emitWide(OpCode::OP_TRUNCATE, static_cast<uint32_t>(keep), line);
     }
-    emitLoop(current_->loops.back().start, line);
+    if (is_break) {
+        current_->loops.back().break_jumps.push_back(emitJump(OpCode::OP_JUMP, line));
+    } else {
+        emitLoop(current_->loops.back().start, line);
+    }
+}
+
+// ============================================================================
+// finally (A351)
+// ============================================================================
+
+void Compiler::emitReturn(bool has_value, int line) {
+    if (!current_->finallies.empty()) {
+        emitWide(OpCode::OP_CHECK_RETURN, has_value ? 0u : 1u, line);
+    }
+    for (size_t i = current_->finallies.size(); i-- > 0;) {
+        if (!current_->finallies[i].running) {
+            emitLeaveToFinally(i, has_value ? kPendingReturn : kPendingReturnNull, line);
+            return;
+        }
+        emitYieldToPending(i, kPendingContinue, line);
+    }
+    emitOp(has_value ? OpCode::OP_RETURN : OpCode::OP_RETURN_NULL, line);
+}
+
+void Compiler::emitSetAction(int action_slot, PendingAction action, int line) {
+    emitWide(OpCode::OP_CONST, static_cast<uint32_t>(
+        makeConstant(interpreter::NaabVal::makeInt(static_cast<int>(action)))), line);
+    emitWide(OpCode::OP_SET_LOCAL, static_cast<uint32_t>(action_slot), line);
+    emitOp(OpCode::OP_POP, line);
+}
+
+void Compiler::emitLeaveToFinally(size_t context, PendingAction action, int line) {
+    auto& f = current_->finallies[context];
+    if (action == kPendingReturn) {  // keeps the value's taint; TOS goes with the locals
+        emitWide(OpCode::OP_SET_LOCAL, static_cast<uint32_t>(f.value_slot), line);
+    }
+    emitSetAction(f.action_slot, action, line);
+    // The statement's own handler too: an error in the finally block is not
+    // its catch block's.
+    for (size_t i = current_->open_try_depths.size(); i > f.open_tries; i--) {
+        emitOp(OpCode::OP_TRY_END, line);
+    }
+    emitWide(OpCode::OP_TRUNCATE, static_cast<uint32_t>(f.action_slot + 1), line);
+    f.actions |= 1u << action;
+    f.jumps.push_back(emitJump(OpCode::OP_JUMP, line));
+}
+
+void Compiler::emitYieldToPending(size_t context, PendingAction most, int line) {
+    auto& f = current_->finallies[context];
+    emitWide(OpCode::OP_GET_LOCAL, static_cast<uint32_t>(f.action_slot), line);
+    emitWide(OpCode::OP_CONST, static_cast<uint32_t>(
+        makeConstant(interpreter::NaabVal::makeInt(static_cast<int>(most)))), line);
+    emitOp(OpCode::OP_LE, line);
+    int counts = emitJump(OpCode::OP_JUMP_IF_TRUE, line);
+    for (size_t i = current_->open_try_depths.size(); i > f.open_tries; i--) {
+        emitOp(OpCode::OP_TRY_END, line);
+    }
+    emitWide(OpCode::OP_TRUNCATE, static_cast<uint32_t>(f.action_slot + 1), line);
+    f.jumps.push_back(emitJump(OpCode::OP_JUMP, line));
+    patchJump(counts);
+    emitOp(OpCode::OP_POP, line);
 }
 
 void Compiler::visit(ast::IfExpr& node) {
@@ -1962,6 +2015,24 @@ void Compiler::visit(ast::ExportStmt& node) {
 
 void Compiler::visit(ast::TryStmt& node) {
     int line = node.getLocation().line;
+    const bool has_finally = node.hasFinally() && node.getFinallyBody();
+
+    // A351: where a return, break, continue or error that leaves the statement
+    // is kept while the finally block runs. No program can name the slots.
+    if (has_finally) {
+        beginScope();
+        CompilerState::FinallyContext f;
+        f.open_tries = current_->open_try_depths.size();
+        f.loops = current_->loops.size();
+        emitOp(OpCode::OP_NULL, line);
+        f.value_slot = addLocal(" __finally_value__");
+        markInitialized();
+        emitWide(OpCode::OP_CONST, static_cast<uint32_t>(
+            makeConstant(interpreter::NaabVal::makeInt(static_cast<int>(kPendingNone)))), line);
+        f.action_slot = addLocal(" __finally_action__");
+        markInitialized();
+        current_->finallies.push_back(std::move(f));
+    }
 
     // OP_TRY_BEGIN [catch_offset] — jump to catch on exception
     int try_begin = emitJump(OpCode::OP_TRY_BEGIN, line);
@@ -1982,23 +2053,75 @@ void Compiler::visit(ast::TryStmt& node) {
     // Patch try_begin to jump here (catch block)
     patchJump(try_begin);
 
+    int catch_error = -1;  // where an error in the catch block goes (A351)
     if (node.getCatchClause()) {
         beginScope();
         // The exception value is on the stack (pushed by VM on throw)
         addLocal(node.getCatchClause()->error_name);
         markInitialized();
+        if (has_finally) {
+            catch_error = emitJump(OpCode::OP_FINALLY_BEGIN, line);
+            current_->open_try_depths.push_back(current_->scope_depth);
+        }
         node.getCatchClause()->body->accept(*this);
+        if (has_finally) {
+            current_->open_try_depths.pop_back();
+            emitOp(OpCode::OP_TRY_END, line);
+        }
         endScope();
     }
 
     patchJump(skip_catch);
+    if (!has_finally) return;
 
-    // Finally block (always runs)
-    if (node.hasFinally()) {
-        beginScope();
-        node.getFinallyBody()->accept(*this);
-        endScope();
+    const size_t idx = current_->finallies.size() - 1;
+    if (catch_error >= 0) {
+        int over = emitJump(OpCode::OP_JUMP, line);
+        patchJump(catch_error);
+        auto& f = current_->finallies[idx];
+        emitSetAction(f.action_slot, kPendingError, line);
+        emitWide(OpCode::OP_TRUNCATE, static_cast<uint32_t>(f.action_slot + 1), line);
+        f.actions |= 1u << kPendingError;
+        patchJump(over);
     }
+
+    // The finally block: every way out of the try and catch blocks comes here,
+    // with the stack as it was when the statement began plus the two slots.
+    for (int jump : current_->finallies[idx].jumps) patchJump(jump);
+    current_->finallies[idx].jumps.clear();
+    current_->finallies[idx].running = true;
+    beginScope();
+    node.getFinallyBody()->accept(*this);
+    endScope();
+    for (int jump : current_->finallies[idx].jumps) patchJump(jump);
+    const CompilerState::FinallyContext f = std::move(current_->finallies[idx]);
+    current_->finallies.pop_back();
+
+    // Go on with what was under way. An enclosing finally block is next.
+    for (PendingAction action : {kPendingBreak, kPendingContinue, kPendingReturn,
+                                 kPendingReturnNull, kPendingError}) {
+        if (!(f.actions & (1u << action))) continue;
+        emitWide(OpCode::OP_GET_LOCAL, static_cast<uint32_t>(f.action_slot), line);
+        emitWide(OpCode::OP_CONST, static_cast<uint32_t>(
+            makeConstant(interpreter::NaabVal::makeInt(static_cast<int>(action)))), line);
+        emitOp(OpCode::OP_EQ, line);
+        int next = emitJump(OpCode::OP_JUMP_IF_FALSE, line);
+        emitOp(OpCode::OP_POP, line);
+        switch (action) {
+            case kPendingBreak:      emitLoopExit(/*is_break=*/true, line); break;
+            case kPendingContinue:   emitLoopExit(/*is_break=*/false, line); break;
+            case kPendingReturn:
+                emitWide(OpCode::OP_GET_LOCAL, static_cast<uint32_t>(f.value_slot), line);
+                emitReturn(/*has_value=*/true, line);
+                break;
+            case kPendingReturnNull: emitReturn(/*has_value=*/false, line); break;
+            case kPendingError:      emitOp(OpCode::OP_FINALLY_END, line); break;
+            case kPendingNone:       break;
+        }
+        patchJump(next);
+        emitOp(OpCode::OP_POP, line);
+    }
+    endScope();
 }
 
 void Compiler::visit(ast::ThrowStmt& node) {

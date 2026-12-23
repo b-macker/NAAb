@@ -996,6 +996,8 @@ void Interpreter::visit(ast::InlineCodeExpr& node) {
     } catch (const std::exception& e) {
         gc_suspended_ = false;
         std::string error_msg = e.what();
+        // What the block printed before it failed (A348(a), as on the VM)
+        std::cout << runtime::endedLines(executor->takeOutputOfFailedBlock()) << std::flush;
 
         // Phase 12: Translate temp file paths to NAAb source locations
         std::string translated = source_mapper.translateError(error_msg);

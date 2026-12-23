@@ -325,6 +325,13 @@ interpreter::NaabVal RustExecutor::executeWithReturn(
         exec_stdout, exec_stderr, nullptr, &containment
     );
 
+    // A348(a): a program that failed has no value. Its exit status was ignored,
+    // so a panic gave null, or the last line it had printed as the value.
+    if (exec_exit != 0) {
+        stdout_buffer_.append(exec_stdout);
+        throwBlockFailure("rust", exec_exit, exec_stderr);
+    }
+
     // Buffer only log output (strip last line = return value)
     if (!exec_stdout.empty()) {
         auto last_nl = exec_stdout.rfind('\n', exec_stdout.size() - 2);

@@ -31,7 +31,29 @@ checked abc
 0
 ```
 
-`finally` runs after the `try` or `catch` block has reached its end. Do not `return`, `break` or `continue` out of either block when the `finally` matters: on the default engine that skips it. So does an error raised inside `catch`.
+`finally` runs however the `try` or `catch` block is left: at its end, by `return`, `break` or `continue`, or by an error raised inside `catch`. Then what was under way goes on. The value of a `return` is worked out before `finally` runs, and a `return` inside `finally` does not replace it:
+
+```naab
+fn read_all(names) {
+    for name in names {
+        try {
+            if name == "stop" { return "stopped early" }
+            print("reading", name)              // Output: reading a
+        } catch (e) {
+            print("failed", name)
+        } finally {
+            print("closed", name)               // Output: closed a
+        }                                       // Output: closed stop
+    }
+    return "read all"
+}
+
+main {
+    print(read_all(["a", "stop", "b"]))         // Output: stopped early
+}
+```
+
+An error raised inside `finally` replaces the one that was under way. What cannot be caught (12.3) ends the program without running `finally`.
 
 ## 12.2 Raising Your Own
 
@@ -59,6 +81,8 @@ An error nobody catches travels up through the callers and ends the program with
 ## 12.3 What Cannot Be Caught
 
 A governance refusal at the **hard** level, or at **soft** without an override, ends the program with exit code 3. `catch` does not see it, because a program must not be able to work around its own rules. A refusal at the **detect** level can be caught.
+
+The run's time limit cannot be caught either: when it is reached, the program ends with exit code 1.
 
 | Exit code | Meaning |
 |---|---|

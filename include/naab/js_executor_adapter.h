@@ -45,6 +45,9 @@ public:
 
     // Get captured output
     std::string getCapturedOutput() override;
+    // What getCapturedOutput() returns after an error is the error's own text,
+    // which the caller already has.
+    std::string takeOutputOfFailedBlock() override { return ""; }
 
     // Get last execution exit code
     int getLastExitCode() const override;

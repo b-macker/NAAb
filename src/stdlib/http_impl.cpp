@@ -467,6 +467,13 @@ interpreter::NaabVal HTTPModule::get(
     return performRequest("GET", url, "", headers, timeout_ms);
 }
 
+std::string httpBodyText(const interpreter::NaabVal& data) {
+    // toString() writes a dictionary for a person to read, its strings without
+    // quotes: {"a": "b"} went out as {"a": b}, under a JSON content type.
+    if (data.isList() || data.isDict() || data.isStructVal()) return jsonText(data);
+    return data.toString();
+}
+
 interpreter::NaabVal HTTPModule::post(
     std::vector<interpreter::NaabVal>& args) {
 
@@ -475,7 +482,7 @@ interpreter::NaabVal HTTPModule::post(
     }
 
     std::string url = args[0].toString();
-    std::string data = args[1].toString();
+    std::string data = httpBodyText(args[1]);
 
     // Optional: headers
     std::unordered_map<std::string, std::string> headers;
@@ -505,7 +512,7 @@ interpreter::NaabVal HTTPModule::put(
     }
 
     std::string url = args[0].toString();
-    std::string data = args[1].toString();
+    std::string data = httpBodyText(args[1]);
 
     // Optional: headers
     std::unordered_map<std::string, std::string> headers;
@@ -589,7 +596,7 @@ interpreter::NaabVal HTTPModule::patch(
     }
 
     std::string url = args[0].toString();
-    std::string data = args[1].toString();
+    std::string data = httpBodyText(args[1]);
 
     std::unordered_map<std::string, std::string> headers;
     headers["Content-Type"] = "application/json";

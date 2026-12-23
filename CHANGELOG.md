@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed -- a failing block raises in every language; `finally` always runs; a dictionary body is JSON (A342, A348, A351, A352, A355)
+- **A Go, Rust, Nim, Zig or Ruby block that fails raises (A348).** Its error was printed and the program went on, with `null` as the block's value -- or, when the block had printed a line first, that line. `catch` now sees it, as in every other language, and `codegen.run()` reports `exit_code` 1 instead of 0. What the block printed before it failed is shown at that point.
+- **`finally` runs whatever leaves the `try` or `catch` block (A351).** On the default engine a `return`, `break` or `continue` skipped it without a word; on both engines an error raised inside `catch` did. The returned value is the one computed before `finally` ran, and a `return` inside `finally` does not replace it. A governance refusal that cannot be caught still ends the program at once.
+- **A function made in a loop or `try` body that is left early keeps its variables (A355).** After `break`, `continue` or an error, it read whatever took their place.
+- **`http.post`, `put` and `patch` send a dictionary or list as JSON (A352).** They sent the text `print()` shows, whose strings have no quotes, labelled `application/json`. A string is sent as it is.
+- **`polyglot_optimization.verification` says that it needs `--tree-walk` (A342).** The default engine compares no results, and nothing said so.
+- **Migration:** a program that relied on a failed Go, Rust, Nim, Zig or Ruby block giving `null` now needs `try`/`catch`. A program whose `finally` was skipped now runs it. A server that was given NAAb's unquoted text gets JSON.
+- **Tests:** `tests/vm/test_finally.sh`, `tests/vm/test_failing_block.sh`, `tests/stdlib/test_http_body.sh`, `tests/unit/http_body_test.cpp`, `test_no_effect_settings.sh` NE-12.
+
 ### Fixed -- a program cannot choose the trusted keys or rewrite the policy it inherits; text bound in a list is never code; a C# block kills nothing (A339-A350)
 - **The program cannot choose which keys NAAb trusts (A339).** A program could write a key of its own into the directory `NAAB_TRUST_STORE_DIR` names, and the next run trusted a `govern.json` that key had signed. By changing `HOME` or `NAAB_TRUST_STORE_DIR` it could also have an operator's tightening reload refused, or have an approval honoured whose key was not installed. The store's place is now settled before the program starts, and the directory it names is as closed to the program as `~/.naab/trusted-keys`.
 - **A C# block no longer kills the user's other processes (A350).** At `standard`, the level an enforced project gets by default, Mono cannot start for an ordinary user, and its crash handler then killed everything that user was running. C# is now refused there with a message, and Mono is started with that handler switched off.

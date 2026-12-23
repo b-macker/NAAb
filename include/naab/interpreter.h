@@ -515,6 +515,7 @@ public:
     void visit(ast::ContinueStmt& node) override;
     void visit(ast::VarDeclStmt& node) override;
     void visit(ast::TryStmt& node) override;      // Phase 4.1
+    void runTryCatch(ast::TryStmt& node);         // its try and catch blocks (A351)
     void visit(ast::ThrowStmt& node) override;    // Phase 4.1
     void visit(ast::BinaryExpr& node) override;
     void visit(ast::UnaryExpr& node) override;

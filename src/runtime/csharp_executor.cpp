@@ -222,9 +222,9 @@ interpreter::NaabVal CSharpExecutor::executeWithReturn(
 
         // Buffer output for interpreter to handle (avoid double-printing)
         if (!exec_stdout.empty()) stdout_buffer_.append(exec_stdout);
-        if (!exec_stderr.empty()) stderr_buffer_.append(exec_stderr);
 
         // The program's own failure fails the block (this was never checked).
+        // Its stderr is in the message.
         if (exec_exit == 127) {
             throw std::runtime_error("C# block failed: 'mono' could not be run\n\n"
                                      "  Help:\n  - Install mono and make sure it is on PATH\n");
@@ -233,6 +233,7 @@ interpreter::NaabVal CSharpExecutor::executeWithReturn(
             throw std::runtime_error("C# program failed (exit code " + std::to_string(exec_exit) +
                                      "):\n" + exec_stderr);
         }
+        if (!exec_stderr.empty()) stderr_buffer_.append(exec_stderr);
 
         // Trim trailing whitespace/newlines
         std::string result = exec_stdout;

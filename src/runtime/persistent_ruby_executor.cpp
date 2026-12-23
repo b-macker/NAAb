@@ -30,7 +30,9 @@ loop do
       puts result
     end
   rescue => e
-    $stderr.puts "#{e.class}: #{e.message}"
+    # kBlockErrorMarker: the base class raises on it. Printed as plain text, the
+    # error was only shown, and the block gave null (A348(a)).
+    $stderr.puts "__NAAB_ERROR__:#{e.class}: #{e.message}"
   end
   puts __SENTINEL
 end

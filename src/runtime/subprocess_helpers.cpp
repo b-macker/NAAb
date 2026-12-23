@@ -1257,5 +1257,19 @@ std::string probeRuntimeVersion(const std::string& binary,
     return "";
 }
 
+void throwBlockFailure(const std::string& language, int exit_code,
+                       const std::string& stderr_output, const std::string& command) {
+    std::string tail = stderr_output.size() > 2000
+        ? "..." + stderr_output.substr(stderr_output.size() - 2000) : stderr_output;
+    std::string msg = language + " block failed (exit code " + std::to_string(exit_code) + ")";
+    if (exit_code == 127 && !command.empty()) {
+        msg += ": '" + command + "' could not be run\n\n"
+               "  Help:\n  - Install " + command + " and make sure it is on PATH\n";
+    } else {
+        msg += ":\n" + tail;
+    }
+    throw std::runtime_error(msg);
+}
+
 } // namespace runtime
 } // namespace naab

@@ -94,6 +94,6 @@ int("not a number")
 }
 ```
 
-A shell block fails when its last command does. Go, Rust, Nim, Zig and Ruby blocks are the exception: when one fails while it runs, its error is printed, its value is `null`, and the program goes on. Check for `null`.
+It is the same in every language. A shell block fails when its last command does; a compiled block fails when its program ends with an exit status other than 0.
 
 **Next Chapter:** [Chapter 6](chapter06.md) goes through the languages one by one.

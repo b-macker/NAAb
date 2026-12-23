@@ -305,10 +305,17 @@ interpreter::NaabVal NimExecutor::executeWithReturn(
         std::string exec_stdout, exec_stderr;
         auto containment = SubprocessContainment::fromCurrentSandbox(temp_bin.string());
         containment.confine_read.push_back(temp_bin.string());  // Bundle 24 PR 3
-        execute_subprocess_with_pipes(
+        int exec_exit = execute_subprocess_with_pipes(
             temp_bin.string(), {},
             exec_stdout, exec_stderr, nullptr, &containment
         );
+
+        // A348(a): a program that failed has no value. Its exit status was ignored,
+        // so a panic gave null, or the last line it had printed as the value.
+        if (exec_exit != 0) {
+            stdout_buffer_.append(exec_stdout);
+            throwBlockFailure("nim", exec_exit, exec_stderr);
+        }
 
         // Buffer only log output (strip last line = return value)
         if (!exec_stdout.empty()) {

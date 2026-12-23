@@ -45,6 +45,7 @@
 #include <stdexcept>
 #include <chrono>
 #include <unordered_set>
+#include <utility>
 #include <naab/safe_math.h>
 #include "naab/thread_vm.h"
 #include "naab/contract_expr.h"
@@ -464,11 +465,7 @@ interpreter::NaabVal VM::callBuiltinFunction(const std::string& name, int argc,
     if (name == "gc_collect") {
         // V-RT-008: collect VM stack values and globals as GC roots
         if (gc_detector_ && gc_threshold_ > 0) {
-            std::vector<interpreter::NaabVal> roots;
-            roots.reserve(static_cast<size_t>(stack_top_ - stack_.get()) + globals_.size());
-            for (auto* p = stack_.get(); p < stack_top_; ++p) roots.push_back(*p);
-            for (auto& [k, v] : globals_) roots.push_back(v);
-            gc_detector_->detectAndCollect(nullptr, roots, {});
+            gc_detector_->detectAndCollect(nullptr, gcRoots(), {});
         }
         return interpreter::NaabVal::makeNull();
     }
@@ -750,7 +747,7 @@ interpreter::NaabVal VM::run() {
         &&vm_OP_IMPORT, &&vm_OP_IMPORT_NAME,                              // 55-56
         &&vm_OP_IMPORT_WILDCARD, &&vm_OP_EXPORT_NAME,                     // 57-58
         &&vm_OP_TRY_BEGIN, &&vm_OP_TRY_END, &&vm_OP_THROW,               // 59-61
-        &&vm_STUB_NOP, &&vm_STUB_NOP, &&vm_STUB_NOP,                      // 62-64 (CATCH/FINALLY — compiler inlines)
+        &&vm_STUB_NOP, &&vm_OP_FINALLY_BEGIN, &&vm_OP_FINALLY_END,        // 62-64 (CATCH_BEGIN — compiler inlines)
         &&vm_OP_POLYGLOT,                                                  // 65
         &&vm_STUB_NOP, &&vm_OP_GOV_TAINT_MARK, &&vm_OP_GOV_TAINT_CLEAR, &&vm_OP_GOV_TAINT_CHECK_ASSIGN, // 66-69: GOV_CHECK_FUNC(stub/TODO), TAINT_MARK, TAINT_CLEAR, TAINT_CHECK_ASSIGN
         &&vm_STUB_NOP, &&vm_STUB_NOP, &&vm_STUB_NOP, &&vm_STUB_NOP,      // 70-73 (GOV — handled at AST level)
@@ -763,6 +760,7 @@ interpreter::NaabVal VM::run() {
         &&vm_OP_TAINT_OF,                                                  // 83
         &&vm_OP_RANGE_ITER, &&vm_OP_RANGE_NEXT,                           // 84-85 (A66)
         &&vm_OP_CHECK_TYPE,                                                // 86 (A310)
+        &&vm_OP_TRUNCATE, &&vm_OP_CHECK_RETURN,                            // 87-88 (A351)
     };
 
     #define VM_CASE(opcode) vm_##opcode
@@ -1698,11 +1696,7 @@ interpreter::NaabVal VM::run() {
                 if (gc_detector_ && gc_threshold_ > 0 &&
                     ++gc_instruction_count_ >= gc_threshold_) {
                     gc_instruction_count_ = 0;
-                    std::vector<interpreter::NaabVal> roots;
-                    roots.reserve(static_cast<size_t>(stack_top_ - stack_.get()) + globals_.size());
-                    for (auto* p = stack_.get(); p < stack_top_; ++p) roots.push_back(*p);
-                    for (auto& [k, v] : globals_) roots.push_back(v);
-                    gc_detector_->detectAndCollect(nullptr, roots, {});
+                    gc_detector_->detectAndCollect(nullptr, gcRoots(), {});
                 }
             }
                 VM_NEXT();
@@ -3054,10 +3048,50 @@ interpreter::NaabVal VM::run() {
                 ExceptionHandler handler;
                 handler.frame_index = frame_count_ - 1;
                 handler.catch_ip = frame->ip + arg; // arg is relative offset from next instruction
-                handler.finally_ip = nullptr;
                 handler.stack_base = stack_top_;
                 handler.cond_taint_depth = cond_taint_.size();
+                handler.pending_depth = pending_errors_.size();
                 exception_handlers_.push_back(handler);
+            }
+                VM_NEXT();
+
+            VM_CASE(OP_FINALLY_BEGIN): {
+                // A351: guards a catch block whose try has a finally block.
+                ExceptionHandler handler;
+                handler.frame_index = frame_count_ - 1;
+                handler.catch_ip = frame->ip + arg;
+                handler.stack_base = stack_top_;
+                handler.cond_taint_depth = cond_taint_.size();
+                handler.pending_depth = pending_errors_.size();
+                handler.guards_catch = true;
+                exception_handlers_.push_back(handler);
+            }
+                VM_NEXT();
+
+            VM_CASE(OP_FINALLY_END): {
+                // The finally block has run: the error goes on as it was.
+                if (pending_errors_.empty()) runtimeError("Internal error: no error is pending");
+                PendingError pending = std::move(pending_errors_.back());
+                pending_errors_.pop_back();
+                carried_trace_ = std::move(pending.trace);
+                std::rethrow_exception(pending.error);
+            }
+                VM_NEXT();
+
+            VM_CASE(OP_TRUNCATE): {
+                interpreter::NaabVal* keep = frame->slots + arg;
+                closeUpvalues(keep);
+                while (stack_top_ > keep) pop();
+            }
+                VM_NEXT();
+
+            VM_CASE(OP_CHECK_RETURN): {
+                if (frame->function->declared_types && !frame->function->is_generator) {
+                    std::string terr = ::naab::types::returnTypeError(
+                        arg == 0 ? peek(0) : interpreter::NaabVal::makeNull(),
+                        frame->function->return_type, frame->function->name);
+                    if (!terr.empty()) runtimeError("%s", terr.c_str());
+                }
             }
                 VM_NEXT();
 
@@ -3075,27 +3109,14 @@ interpreter::NaabVal VM::run() {
                 // Unwind to nearest exception handler -- one this invocation
                 // pushed. With none, leave run() carrying the value: a nested
                 // run()'s caller restores the VM and the run() that owns the
-                // handler delivers it (A41).
-                if (exception_handlers_.size() <= handler_floor) {
+                // handler delivers it (A41). One that guards a catch block
+                // keeps the error itself, so it is raised as one (A351).
+                if (exception_handlers_.size() <= handler_floor ||
+                    exception_handlers_.back().guards_catch) {
                     throw VMThrownValue("Uncaught exception: " + exception.toString() +
                                         stackTraceText(), exception, was_tainted);
                 }
-                ExceptionHandler handler = exception_handlers_.back();
-                exception_handlers_.pop_back();
-                // C6 fix: close upvalues for each frame being unwound,
-                // matching OP_RETURN behavior (prevents dangling upvalue pointers)
-                while (frame_count_ - 1 > handler.frame_index) {
-                    closeUpvalues(frames_[frame_count_ - 1].slots);
-                    frame_count_--;
-                }
-                frame = &frames_[frame_count_ - 1];
-                stack_top_ = handler.stack_base;
-                syncTaintTop();
-                if (cond_taint_.size() > handler.cond_taint_depth) cond_taint_.resize(handler.cond_taint_depth);
-                frame->ip = handler.catch_ip;
-                // Push exception value for catch clause (preserve taint)
-                push(exception);
-                if (was_tainted) peekTaint(0) = true;
+                frame = deliverToHandler(exception, was_tainted, nullptr, "");
             }
                 VM_NEXT();
 
@@ -3627,6 +3648,10 @@ interpreter::NaabVal VM::run() {
                 } catch (const governance::GovernanceHardError&) {
                     throw;  // uncatchable — propagate to main
                 } catch (const std::exception& e) {
+                    // What the block printed before it failed is printed now:
+                    // left in the buffer, it came out with the next block of
+                    // the language, or not at all (A348(a)).
+                    std::cout << runtime::endedLines(executor->takeOutputOfFailedBlock()) << std::flush;
                     runtimeError("Polyglot %s error: %s", language.c_str(), e.what());
                 }
             }
@@ -3962,79 +3987,38 @@ interpreter::NaabVal VM::run() {
       } catch (const governance::GovernanceHardError&) {
         throw;  // uncatchable — bypass NAAb exception handlers entirely
       } catch (const VMThrownValue& t) {
+        carried_trace_.clear();
         // A NAAb throw carried out of a callback's run() (OP_THROW): the
         // catch gets the thrown value itself, as for a direct throw.
         if (exception_handlers_.size() > handler_floor) {
-            ExceptionHandler handler = exception_handlers_.back();
-            exception_handlers_.pop_back();
-            while (frame_count_ - 1 > handler.frame_index) {
-                closeUpvalues(frames_[frame_count_ - 1].slots);
-                frame_count_--;
-            }
-            frame = &frames_[frame_count_ - 1];
-            stack_top_ = handler.stack_base;
-            syncTaintTop();
-            if (cond_taint_.size() > handler.cond_taint_depth) cond_taint_.resize(handler.cond_taint_depth);
-            frame->ip = handler.catch_ip;
-            push(t.value);
-            if (t.tainted) peekTaint(0) = true;  // V-TAINT-THROW across the callback
+            // V-TAINT-THROW across the callback
+            frame = deliverToHandler(t.value, t.tainted, std::current_exception(), "");
         } else {
             throw;
         }
       } catch (const VMException& e) {
+        carried_trace_.clear();
         // Route VM runtime errors through the exception handler system
         if (exception_handlers_.size() > handler_floor) {
-            ExceptionHandler handler = exception_handlers_.back();
-            exception_handlers_.pop_back();
-            while (frame_count_ - 1 > handler.frame_index) {
-                closeUpvalues(frames_[frame_count_ - 1].slots);
-                frame_count_--;
-            }
-            frame = &frames_[frame_count_ - 1];
-            stack_top_ = handler.stack_base;
-            syncTaintTop();
-            if (cond_taint_.size() > handler.cond_taint_depth) cond_taint_.resize(handler.cond_taint_depth);
-            frame->ip = handler.catch_ip;
-            // Push error as dict with "message" key (matching tree-walker)
+            // The error as a dict with "message" key (matching tree-walker)
             std::unordered_map<std::string, interpreter::NaabVal> err;
             err["message"] = interpreter::NaabVal::makeString(e.what());
-            push(interpreter::NaabVal::makeDict(std::move(err)));
+            frame = deliverToHandler(interpreter::NaabVal::makeDict(std::move(err)), false,
+                                     std::current_exception(), "");
         } else {
             throw;  // keep the type: an outer run() routes it without a second trace
         }
       } catch (const std::runtime_error& e) {
         // Route C++ exceptions (from stdlib, polyglot, etc.) through exception handlers
         // Build stack trace so caught errors include file/line context
-        std::string trace;
-        for (int i = frame_count_ - 1; i >= 0; i--) {
-            CallFrame* f = &frames_[i];
-            CompiledFunction* fn = f->function;
-            int offset = static_cast<int>(f->ip - fn->chunk.code.data()) - 1;
-            int line = fn->chunk.getLine(offset);
-            trace += "\n  at ";
-            if (fn->name.empty()) {
-                trace += "<script>";
-            } else {
-                trace += fn->name + "()";
-            }
-            trace += " [" + fn->source_file + ":" + std::to_string(line) + "]";
-        }
+        std::string trace = std::exchange(carried_trace_, std::string());
+        if (trace.empty()) trace = stackTraceText();
         if (exception_handlers_.size() > handler_floor) {
-            ExceptionHandler handler = exception_handlers_.back();
-            exception_handlers_.pop_back();
-            while (frame_count_ - 1 > handler.frame_index) {
-                closeUpvalues(frames_[frame_count_ - 1].slots);
-                frame_count_--;
-            }
-            frame = &frames_[frame_count_ - 1];
-            stack_top_ = handler.stack_base;
-            syncTaintTop();
-            if (cond_taint_.size() > handler.cond_taint_depth) cond_taint_.resize(handler.cond_taint_depth);
-            frame->ip = handler.catch_ip;
-            // Push error as dict with "message" key (matching tree-walker)
+            // The error as a dict with "message" key (matching tree-walker)
             std::unordered_map<std::string, interpreter::NaabVal> err;
             err["message"] = interpreter::NaabVal::makeString(std::string(e.what()) + trace);
-            push(interpreter::NaabVal::makeDict(std::move(err)));
+            frame = deliverToHandler(interpreter::NaabVal::makeDict(std::move(err)), false,
+                                     std::current_exception(), trace);
         } else {
             throw;  // Re-throw if no handler
         }
@@ -4697,6 +4681,7 @@ interpreter::NaabVal VM::callNaabFunction(interpreter::NaabVal fn,
         }
     }
     const size_t caller_cond_taint = cond_taint_.size();
+    const size_t caller_pending = pending_errors_.size();
 
     // Set up the call
     auto& closure = fn.asVMClosure();
@@ -4733,6 +4718,7 @@ interpreter::NaabVal VM::callNaabFunction(interpreter::NaabVal fn,
         }
         while (exception_handlers_.size() > caller_handlers) exception_handlers_.pop_back();
         if (cond_taint_.size() > caller_cond_taint) cond_taint_.resize(caller_cond_taint);
+        while (pending_errors_.size() > caller_pending) pending_errors_.pop_back();
         stop_frame_count_ = saved_stop;
         interpreter::NaabVal* old_top = stack_top_;
         stack_top_ = saved_stack_top;
@@ -6314,6 +6300,43 @@ std::string VM::stackTraceText() const {
     return trace;
 }
 
+std::vector<interpreter::NaabVal> VM::gcRoots() const {
+    std::vector<interpreter::NaabVal> roots;
+    roots.reserve(static_cast<size_t>(stack_top_ - stack_.get()) + globals_.size() + pending_errors_.size());
+    for (auto* p = stack_.get(); p < stack_top_; ++p) roots.push_back(*p);
+    for (auto& [k, v] : globals_) roots.push_back(v);
+    for (auto& p : pending_errors_) roots.push_back(p.value);
+    return roots;
+}
+
+// The one way an error reaches a handler. There were four copies, and none
+// closed the variables a closure captured inside the try body itself, so the
+// closure read whatever used the slot next (A355).
+CallFrame* VM::deliverToHandler(const interpreter::NaabVal& value, bool tainted,
+                                std::exception_ptr error, std::string trace) {
+    const ExceptionHandler handler = exception_handlers_.back();
+    exception_handlers_.pop_back();
+    while (frame_count_ - 1 > handler.frame_index) {
+        closeUpvalues(frames_[frame_count_ - 1].slots);
+        frame_count_--;
+    }
+    closeUpvalues(handler.stack_base);
+    CallFrame* frame = &frames_[frame_count_ - 1];
+    stack_top_ = handler.stack_base;
+    syncTaintTop();
+    if (cond_taint_.size() > handler.cond_taint_depth) cond_taint_.resize(handler.cond_taint_depth);
+    // An error raised in a finally block replaces the one that was pending.
+    while (pending_errors_.size() > handler.pending_depth) pending_errors_.pop_back();
+    frame->ip = handler.catch_ip;
+    if (handler.guards_catch) {
+        pending_errors_.push_back({std::move(error), std::move(trace), value});
+    } else {
+        push(value);
+        if (tainted) peekTaint(0) = true;
+    }
+    return frame;
+}
+
 std::vector<std::string> VM::getStackTrace() const {
     std::vector<std::string> trace;
     for (int i = frame_count_ - 1; i >= 0; i--) {
@@ -6421,6 +6444,8 @@ static const char* opcodeName(OpCode op) {
         case OpCode::OP_RANGE_ITER: return "OP_RANGE_ITER";
         case OpCode::OP_RANGE_NEXT: return "OP_RANGE_NEXT";
         case OpCode::OP_CHECK_TYPE: return "OP_CHECK_TYPE";
+        case OpCode::OP_TRUNCATE: return "OP_TRUNCATE";
+        case OpCode::OP_CHECK_RETURN: return "OP_CHECK_RETURN";
     }
     return "OP_UNKNOWN";
 }
@@ -6472,7 +6497,8 @@ std::vector<stdlib::DebugLocal> VM::debugScope() const {
     // A later range shadows an earlier one of the same name.
     std::map<std::string, stdlib::DebugLocal> live;
     for (const auto& r : cf.function->local_ranges) {
-        if (r.name.empty() || r.name.compare(0, 2, "__") == 0) continue;
+        // The compiler's own locals, some named so that no program can (" __x__").
+        if (r.name.empty() || r.name[0] == ' ' || r.name.compare(0, 2, "__") == 0) continue;
         if (off < r.start || (r.end >= 0 && off >= r.end)) continue;
         if (&cf.slots[r.slot] >= stack_top_) continue;
         const interpreter::NaabVal& v = cf.slots[r.slot];
@@ -6546,6 +6572,9 @@ int disassembleInstruction(const Chunk& chunk, int offset) {
         case OpCode::OP_ARG_PASSED:
         case OpCode::OP_COND_TAINT:
         case OpCode::OP_CHECK_TYPE:
+        case OpCode::OP_FINALLY_BEGIN:
+        case OpCode::OP_TRUNCATE:
+        case OpCode::OP_CHECK_RETURN:
             printf("%-24s %d", name_str, arg);
             // For constant references, show the value
             if (op == OpCode::OP_CONST && arg < chunk.constants.size()) {

@@ -96,6 +96,15 @@ private:
         std::vector<interpreter::NaabVal>& args);
 };
 
+// The text json.stringify(value) returns. One copy, shared with the bodies the
+// http module sends.
+std::string jsonText(const interpreter::NaabVal& value, int indent = -1);
+
+// What http.post(), put() and patch() send for their data argument: a list, a
+// dictionary or a struct as JSON, anything else as its text -- so a string is
+// sent as it is, and may already be JSON (A352).
+std::string httpBodyText(const interpreter::NaabVal& data);
+
 // HTTP Module - HTTP client operations
 class HTTPModule : public Module {
 public:

@@ -520,6 +520,9 @@ interpreter::NaabVal CodegenModule::call(
         } catch (const std::exception& e) {
             exit_code = 1;
             stderr_output = e.what();
+            // What the code printed before it failed. Left in the buffer, it
+            // was part of the next call's `output` (A348(a)).
+            output = executor->takeOutputOfFailedBlock();
         }
 
         auto exec_end = std::chrono::steady_clock::now();

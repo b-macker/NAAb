@@ -1547,6 +1547,29 @@ static void warnNoEffectSettings(const nlohmann::json& j) {
     }
 }
 
+// A342: comparing a block's result with other languages'
+// (verifyPolyglotResult()) has one caller, the tree-walker's block path, and
+// nothing that runs under enforce uses that engine. The owner's decision for
+// 2.0.3 is to say so. The rest of the section does work, so this is not a row
+// of kNoEffectSettings: its text would be wrong under --tree-walk.
+static void warnTreeWalkOnlySettings(const nlohmann::json& j) {
+    for (const char* tail : {"", "drift_tracking."}) {
+        const std::string path = std::string("polyglot_optimization.verification.") + tail + "enabled";
+        std::vector<std::string> segs, hits;
+        std::string rest = path;
+        for (size_t dot; (dot = rest.find('.')) != std::string::npos; rest = rest.substr(dot + 1))
+            segs.push_back(rest.substr(0, dot));
+        segs.push_back(rest);
+        collectNoEffectHits(j, segs, 0, "", NoEffectAsk::True, hits);
+        for (const auto& shown : hits) {
+            fprintf(stderr,
+                    "[governance] Warning: \"%s\" works only with --tree-walk, which \"mode\": "
+                    "\"enforce\" refuses. The default engine compares no results.\n",
+                    shown.c_str());
+        }
+    }
+}
+
 // The import allowlist is static (naab/import_allowlist.h): checkImports()
 // lists the imports a block writes, which it can do for python, javascript,
 // typescript, go and ruby only. An allowlist it cannot judge would let every
@@ -1610,6 +1633,7 @@ static void loadFromJson(const nlohmann::json& j, GovernanceRules& rules_) {
     const nlohmann::json& loaded = j;
 #endif
     warnNoEffectSettings(loaded);
+    warnTreeWalkOnlySettings(loaded);
     loadFromJsonImpl(loaded, rules_);
     checkImportAllowlists(rules_);
     reconcileCapabilityMirrors(rules_);
