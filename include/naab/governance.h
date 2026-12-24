@@ -4788,6 +4788,11 @@ public:
                           const std::unordered_set<std::string>& content_keywords = {},
                           int input_tokens = 0, bool thinking_reported = true,
                           std::shared_ptr<const naab::claims::ClaimReading> claims = nullptr);
+    // The event a polyglot block is to sequence detection: a shell command, or a
+    // process start for every other language. Every route that runs a block asks
+    // this before it runs one; "" lets it run.
+    std::string emitPolyglotEvent(const std::string& language,
+                                  const std::string& file, int line);
     void setAgentTurn(int handle_id, int turn);
     void setAgentContext(int handle_id, int turn, const std::string& config_name);
     // B7: sets this thread's "inside an agent turn" mark, returns the old one
