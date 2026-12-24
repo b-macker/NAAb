@@ -60,6 +60,7 @@
 #  include <direct.h>
 #endif
 #include <fmt/core.h>
+#include "naab/python_api.h"      // can this machine run Python in process?
 
 namespace naab {
 
@@ -9274,7 +9275,7 @@ std::vector<AttestationResult> GovernanceEngine::runAttestation() {
 // rules: `restricted` refuses every polyglot block (#222); shell disabled
 // refuses every separate-process executor (#298); otherwise a runtime runs
 // when the language lists admit it (languageListBlocks/Admits). In-process:
-// QuickJS, SQLite, and Python where this build embeds it -- without pybind11
+// QuickJS, SQLite, and Python where this machine's can be loaded -- otherwise
 // a <<python>> block is a separate process. Written as a lambda inside
 // CONTRA-013 (Bundle 17, F-03) and moved here unchanged (Bundle 24 PR 2).
 bool separateProcessLanguageReachable(const GovernanceRules& r) {
@@ -9282,10 +9283,7 @@ bool separateProcessLanguageReachable(const GovernanceRules& r) {
     if (!r.shell_allowed || !r.capabilities.shell.enabled) return false;
     auto inProcess = [](const std::string& rt) {
         if (rt == "javascript" || rt == "sql") return true;
-#ifdef HAVE_PYBIND11
-        if (rt == "python") return true;
-#endif
-        return false;
+        return rt == "python" && naabPythonLoad();
     };
     for (const auto& d : naab::lang::allLanguages()) {
         if (d.governance_only) continue;
@@ -9303,20 +9301,15 @@ bool separateProcessLanguageReachable(const GovernanceRules& r) {
 }
 
 // The other half of what OS confinement covers (Bundle 24 PR 4): an embedded
-// <<python>> block runs on a Landlock-confined thread. Not reachable without
-// pybind11 (a <<python>> block is then a separate process, counted above),
+// <<python>> block runs on a Landlock-confined thread. Not reachable where no
+// Python can be loaded (a <<python>> block is then a separate process, above),
 // under `restricted`, or where the language lists refuse python.
 bool embeddedPythonReachable(const GovernanceRules& r) {
-#ifdef HAVE_PYBIND11
     if (r.sandbox_level_config == "restricted") return false;
     if (naab::lang::languageListBlocks(r.languages.blocked, "python")) return false;
     if (!r.languages.allowed.empty() && !naab::lang::languageListAdmits(r.languages.allowed, "python"))
         return false;
-    return true;
-#else
-    (void)r;
-    return false;
-#endif
+    return naabPythonLoad();
 }
 
 std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {

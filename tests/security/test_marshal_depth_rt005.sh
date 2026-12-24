@@ -22,7 +22,7 @@ trap cleanup EXIT
 echo "=== test_marshal_depth_rt005.sh ==="
 echo ""
 
-# Check whether Python C executor is compiled in (HAVE_PYBIND11 / Python available)
+# Check whether a Python block runs here
 # We do this by running a trivial python block and checking for an executor error.
 HAVE_PYTHON=1
 check_out=$(timeout 5s "$NAAB" --no-governance /dev/stdin 2>&1 <<'NAAB_PROBE' || true
@@ -34,7 +34,7 @@ main {
 }
 NAAB_PROBE
 )
-if grep <<<"$check_out" -qi "python.*not.*available\|executor.*not.*found\|HAVE_PYBIND11\|no.*python"; then
+if grep <<<"$check_out" -qi "python.*not.*available\|executor.*not.*found\|no.*python"; then
     HAVE_PYTHON=0
 fi
 
@@ -129,14 +129,8 @@ fi
 # ---------------------------------------------------------------------------
 echo "[C1] CONTROL: the 30-level block ran and returned its value"
 out=$(timeout 10s "$NAAB" --no-governance "$WORKDIR/test_t2.naab" 2>&1) || true
-# A build without the embedded Python executor (the Windows runner) says so,
-# and its blocks return nothing to look at: UNMEASURABLE, not a pass and not a
-# failure. Only that self-declared limitation skips -- anything else that
-# produces no result still fails.
 if grep <<<"$out" -qx "ok"; then
     ok "30-level structure marshalled and the Python block returned \"ok\""
-elif [[ "$out" == *"Python support not available"* ]]; then
-    skip "C1: this build has no embedded Python executor -- UNMEASURABLE, T2 unverified here"
 else
     fail "30-level block produced no result -- T2 proves nothing: ${out:0:120}"
 fi

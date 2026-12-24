@@ -111,10 +111,9 @@ export NAAB_SIGNING_KEY="$TEST_TMP/test-key.pem"
 #
 # Seven arms below (E3-E5, F1-F4) assert that a dangerous construct inside a
 # <<python>> block is refused, and read ANY non-zero exit as "refused". That
-# inference only holds where python expression blocks actually run. Where the
-# build has no embedded Python (no pybind11 at cmake time) the block is
-# DISABLED, the expression evaluates to null, the program exits 0 -- and the
-# arms report the engine failed to block something it never got the chance to
+# inference only holds where python expression blocks actually run. Where they
+# did not (a build without Python until A364: the expression evaluated to null
+# and the program exited 0) the arms report the engine failed to block something it never got the chance to
 # see. That is how they read on the Windows runner: 7 governance FAILURES for
 # an absent executor.
 #
@@ -156,9 +155,9 @@ fi
 # Every phase config here sets capabilities.shell.enabled: false. A project that
 # disables shell refuses every language whose runtime is a separate process
 # (LanguageRegistry::getExecutor(); tests/security/test_shell_off_subprocess_langs.sh).
-# Embedded Python runs in-process and is not refused. A build WITHOUT embedded
-# Python (no pybind11: every Windows build) registers python as a subprocess
-# executor, and there it IS refused, by design. The python programs below then
+# Python inside NAAb runs in-process and is not refused. Where NAAb can load
+# none (every Windows build, a python3 without its shared library) python is a
+# subprocess executor, and there it IS refused, by design. The python programs below then
 # stop at their first block, and their arms cannot measure what they are about:
 # C2-C5, D10, E8 and E9 fail, and C1, C6, C7, C9 and C10 would PASS on a program
 # that never ran (no timeout, a mode string, three absence checks).

@@ -34,7 +34,6 @@ jobs:
             pkg-config \
             python3-clang \
             valgrind
-          pip3 install pybind11
           # tsx, pinned, so test_typescript_memory_ceiling.sh runs here: without
           # it every TM arm SKIPs, and A146 (node 24 refusing a flag the
           # executor passed to tsx) reached no CI job. The runner's node is
@@ -55,6 +54,12 @@ jobs:
           # naab-lsp: every tests/lsp suite is registered only when it is built,
           # and no job built it, so none ran in CI (A43(d) was found by hand).
           ninja -C build naab-lang libnaab naab-verify-audit naab-gov naab-lsp -j$(nproc)
+          # python3-dev above brings the shared library, so Python must run
+          # inside NAAb in this job: the suites that test its audit hook and
+          # socket policy read UNMEASURABLE otherwise, under a green run.
+          where="$(./build/naab-lang version)"
+          echo "$where"
+          grep -q '^Python blocks: inside NAAb' <<<"$where"
 
       # "Governance only tightens", checked over generated config pairs (Bundle
       # 8): every accepted reload, startup overlay and CLI overlay must leave
@@ -215,7 +220,6 @@ jobs:
             pkg-config \
             python3-clang \
             valgrind
-          pip3 install pybind11
 
       - name: Build the binaries suites may legitimately use
         run: |
@@ -266,7 +270,6 @@ jobs:
             cmake ninja-build libsqlite3-dev python3-dev \
             libssl-dev libffi-dev libcurl4-openssl-dev pkg-config \
             python3-clang valgrind
-          pip3 install pybind11
           # tsx, pinned, so test_typescript_memory_ceiling.sh runs here: without
           # it every TM arm SKIPs, and A146 (node 24 refusing a flag the
           # executor passed to tsx) reached no CI job. The runner's node is
@@ -442,8 +445,7 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja ^
             -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
             -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake ^
-            -DENABLE_HARDENING=OFF ^
-            -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE || exit /b 1
+            -DENABLE_HARDENING=OFF || exit /b 1
           ninja -k 0 -C build naab-lang naab-gov -j%NUMBER_OF_PROCESSORS% || exit /b 1
           dumpbin /dependents build\naab-lang.exe > build\naab-lang.deps.txt || exit /b 1
           type build\naab-lang.deps.txt
@@ -490,7 +492,7 @@ jobs:
   # pthread_t cast. Same steps as the release, so a PR that breaks it is red here.
   build-macos:
     name: macOS Build Check
-    runs-on: macos-latest
+    runs-on: macos-15   # as release.yml's macOS job
 
     steps:
       - name: Checkout code
@@ -501,11 +503,13 @@ jobs:
       - name: Install dependencies
         run: brew install cmake ninja openssl@3 sqlite3 pkg-config curl
 
-      - name: Build
-        run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja \
-            -DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)
-          ninja -C build naab-lang naab-gov -j$(sysctl -n hw.ncpu)
+      # The same build, file and check as release.yml's macOS job.
+      - name: Build and package
+        run: bash .github/scripts/package_unix.sh naab-macos-arm64
+
+      - name: Run the download as a user's Mac would
+        timeout-minutes: 10
+        run: bash .github/scripts/check_macos_download.sh build/naab-macos-arm64.tar.gz
 
       - name: Smoke test
         timeout-minutes: 10
@@ -518,6 +522,32 @@ jobs:
           grep -q "HTTPS for naab-lang api: available" <<<"$(./build/naab-lang version)"
           # ...and answers one verified request (A248(c)).
           bash tests/api/https_smoke.sh build/naab-lang
+
+  # The Linux download, built and packed as release.yml does it, run on clean
+  # Ubuntu and Debian machines with the packages INSTALL.md names and nothing
+  # else (A364): v2.0.1 to v2.0.3 did not start without one exact Python
+  # version, and no job had ever run a finished download.
+  linux-download:
+    name: Linux Download Check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libsqlite3-dev \
+            libssl-dev libffi-dev libcurl4-openssl-dev pkg-config
+
+      - name: Build and package
+        run: bash .github/scripts/package_unix.sh naab-linux-x86_64
+
+      - name: Run it on clean machines
+        timeout-minutes: 15
+        run: bash .github/scripts/check_linux_download.sh build/naab-linux-x86_64.tar.gz
 
   vscode-extension:
     name: VS Code Extension Build

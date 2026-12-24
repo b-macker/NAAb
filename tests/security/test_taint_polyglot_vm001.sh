@@ -136,7 +136,7 @@ echo ""
 # AND the HARD exit code. C1 is the control that the source is admitted at all.
 # A missing Python executor is UNMEASURABLE, not a pass or a fail.
 # ---------------------------------------------------------------------------
-py_missing() { grep -qi "python.*not.*found\|no executor\|executor.*python\|python.*unavail\|Python support not available" <<<"$1"; }
+py_missing() { grep -qi "python.*not.*found\|no executor\|executor.*python\|python.*unavail" <<<"$1"; }
 
 echo "[T1x] T1 is refused by taint tracking itself (message + exit 3)"
 rc=0; out=$(timeout 15 "$NAAB" "$WORKDIR/test_t1.naab" --vm 2>&1) || rc=$?

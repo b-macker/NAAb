@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The Linux and macOS downloads start, whatever Python the machine has (A364).** `naab-lang` and `naab-gov` in v2.0.1 to v2.0.3 named one exact Python library as a library they cannot start without: Python 3.12 or 3.14's on Linux, Homebrew's 3.15 on macOS. Without it they did not start at all, with or without a Python block. No Python is linked now. NAAb loads the Python that `python3` names when it starts, 3.10 or later.
+- **A Python block returns its value in every download (A364).** In those files, and on Windows, a block that ended in an expression gave `null`. Where NAAb finds no Python library to load, and on Windows, the block still runs through `python3`, and now returns the same value as inside NAAb. `INSTALL.md` says how to tell which applies and how to change it.
+- **Each download is run on a clean machine before it is published (A364).** The release job unpacks every Linux file on fresh Ubuntu and Debian systems with only the packages `INSTALL.md` names, and the macOS file must use nothing but macOS's own libraries. A failure stops the release. The same checks run on every pull request.
+
+### Changed
+- **On Windows and in the Linux and macOS downloads, a Python block that only prints gives its text (A364).** `print(5)` gave the number 5 there; it now gives `"5"`, as the book says and as a source build always did. The text is no longer also shown where the program uses it; a block used as a statement still shows what it prints.
+- **The macOS download works on macOS 15 and later.** v2.0.3's was built for macOS 26.
+- Building NAAb needs neither Python's development files nor `pybind11`.
+- `naab-lang version` says where Python blocks run, and why. Python 3.9 and older run as a separate program.
+
 ## [2.0.3] - 2026-12-24
 
 Covers `v2.0.2..v2.0.3`: 55 merged pull requests (#389 to #444). The changelog's sections for this release are newest first; where two describe the same thing, the higher one is what ships.

@@ -90,12 +90,11 @@ LP=""
 cleanup() { touch "$W/stop"; [ -n "$LP" ] && wait "$LP" 2>/dev/null; teardown_isolated_trust; rm -rf "$W"; }
 trap cleanup EXIT
 
-# The audit hook belongs to the EMBEDDED executor; the subprocess fallback (a
-# build without pybind11) has none, so nothing here applies to it.
-mkdir -p "$W/probe"
-printf 'main { let v = <<python\n1+1\n>>\nprint("V=" + string(v)) }\n' > "$W/probe/p.naab"
-if [[ "$(cd "$W/probe" && "$NAAB" run --no-governance p.naab 2>/dev/null)" != *V=2* ]]; then
-    echo "  UNMEASURABLE [HL] the embedded Python executor is not built here"; exit 0
+# The audit hook is there only when Python runs inside NAAb; a block that runs
+# through python3 has none, so nothing here applies to it.
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
+if ! python_embedded "$NAAB"; then
+    echo "  UNMEASURABLE [HL] Python does not run inside NAAb here"; exit 0
 fi
 
 cat > "$W/listener.py" <<'PY'

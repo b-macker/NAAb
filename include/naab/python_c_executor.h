@@ -13,9 +13,7 @@
 #include <string>
 #include <vector>
 
-#ifdef HAVE_PYBIND11
 #include "naab/python_c_wrapper.h"
-#endif
 
 namespace naab {
 namespace runtime {
@@ -80,12 +78,10 @@ private:
     // executeWithReturn() hands it to naab::pyconf::runEmbeddedPython(), which
     // runs it here or on the caller's confined thread (Bundle 24 PR 4).
     interpreter::NaabVal executeWithReturnHere(const std::string& code);
-#ifdef HAVE_PYBIND11
     interpreter::NaabVal pyObjectToValue(PyObject* obj, int depth = 0);
     // V-RT-005: depth parameter prevents stack overflow on deeply-nested structures.
     // Same guard as V-VM-002 (serializeForLanguage): throws at depth > 64.
     PyObject* valueToPyObject(const interpreter::NaabVal& val, int depth = 0);
-#endif
 };
 
 } // namespace runtime

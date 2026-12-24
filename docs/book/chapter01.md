@@ -34,7 +34,7 @@ mkdir my-project && cd my-project
 naab-lang init
 ```
 
-The file it writes allows Python and shell blocks. To choose others, name them: `naab-lang init --languages python,javascript,sql`. Those three run inside NAAb's own process. Every other language runs as a separate program. The sandbox refuses the shell, Node and Ruby, and stops some others from working, until `govern.json` says `"security": {"sandbox_level": "elevated"}`.
+The file it writes allows Python and shell blocks. To choose others, name them: `naab-lang init --languages python,javascript,sql`. Those three run inside NAAb's own process (Python [not always](chapter06.md#61-python)). Every other language runs as a separate program. The sandbox refuses the shell, Node and Ruby, and stops some others from working, until `govern.json` says `"security": {"sandbox_level": "elevated"}`.
 
 ### 1.3.2 The NAAb REPL (Read-Eval-Print Loop)
 
@@ -103,7 +103,7 @@ An older engine, the tree-walker (`--tree-walk`), interprets the syntax tree dir
 
 ### 1.5.1 Where a Polyglot Block Runs
 
-*   **Inside NAAb's process**: Python (CPython), JavaScript (QuickJS) and SQL (an in-memory SQLite).
+*   **Inside NAAb's process**: Python (the CPython on your machine), JavaScript (QuickJS) and SQL (an in-memory SQLite).
 *   **In that language's own interpreter**: Shell, Ruby, PHP, TypeScript, Julia and Node.js. The first and last keep one process for the whole run.
 *   **Compiled, then run**: C++, Rust, Go, C#, Nim and Zig. NAAb writes the source to a temporary directory and runs the result.
 

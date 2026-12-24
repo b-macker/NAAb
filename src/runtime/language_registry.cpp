@@ -4,6 +4,7 @@
 #include "naab/language_registry.h"
 #include "naab/sandbox.h"
 #include "naab/language_descriptors.h"
+#include "naab/python_api.h"   // why Python is not in this process
 #include <fmt/core.h>
 #include <stdexcept>
 #include <algorithm>
@@ -97,6 +98,15 @@ Executor* LanguageRegistry::getExecutor(const std::string& tag) {
             sandbox->logViolation("polyglot:" + language, "<block>",
                                   "shell disabled by project policy");
         }
+        // Python is the one language that may run either way, so say why not here.
+        const std::string python_here = resolveTag(language) != "python" ? "" :
+            std::string("  - Python runs inside NAAb where NAAb can load it. Not on this machine:\n"
+                        "    ") + naabPythonLoadError() + ".\n"
+#ifndef _WIN32
+            "    Installing the shared library of that Python (on Debian and Ubuntu,\n"
+            "    the package libpython3.X for python3.X) lets the block run.\n"
+#endif
+            ;
         throw std::runtime_error(
             "Security: " + language + " execution denied by sandbox\n\n"
             "  This project's governance disables running commands, and " + language + "\n"
@@ -106,6 +116,7 @@ Executor* LanguageRegistry::getExecutor(const std::string& tag) {
             "  - Languages hosted inside the interpreter itself (embedded python,\n"
             "    javascript and sql, where this build includes them) still run,\n"
             "    under the same policy.\n"
+            + python_here +
             "  - The project owner decides whether commands are allowed, in the\n"
             "    project configuration.\n");
     }

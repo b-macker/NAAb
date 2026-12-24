@@ -30,7 +30,7 @@ PythonInterpreterManager::PythonInterpreterManager()
 {
     // Initialize global Python interpreter using pure C API
     // This approach:
-    // - Calls Py_Initialize() to create global interpreter
+    // - Loads the machine's libpython and creates the global interpreter
     // - Calls PyEval_SaveThread() to release GIL for worker threads
     // - Allows worker threads to use PyGILState_Ensure/Release
     //
@@ -52,7 +52,8 @@ PythonInterpreterManager::PythonInterpreterManager()
     // (main() has already recorded; the REPL and libnaab come through here).
     naab::childgroups::recordStartupDispositions();
     if (python_c_init() != 0) {
-        throw std::runtime_error("Failed to initialize Python interpreter");
+        throw std::runtime_error(std::string("Python cannot run inside this process: ") +
+                                 naabPythonLoadError());
     }
 
     // Let --timeout interrupt Python code: the timer thread queues a pending

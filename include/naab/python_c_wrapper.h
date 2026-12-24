@@ -6,13 +6,11 @@
  * Uses pre-created PyThreadState + PyEval_RestoreThread/SaveThread
  * to avoid PyGILState_Ensure which crashes on Android (bionic CFI).
  *
- * No pybind11 overhead - uses raw Python C API for 5x better performance.
+ * Uses the raw Python C API, through the table naab/python_api.h loads.
  */
 
 
-#ifdef HAVE_PYBIND11
-#include <Python.h>
-#endif
+#include "naab/python_api.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,22 +22,18 @@ extern "C" {
 typedef struct {
     int success;           // 1 = success, 0 = error
     char* error_message;   // Error message (NULL if success)
-#ifdef HAVE_PYBIND11
     PyObject* result;      // Python result object (NULL if error or void)
-#else
-    void* result;          // Opaque when Python is unavailable
-#endif
 } PythonCResult;
 
 /**
  * Initialize Python interpreter (call once from main thread)
  *
  * This function:
- * - Initializes Python via Py_Initialize()
+ * - Initializes Python via naabPythonStart()
  * - Releases the GIL via PyEval_SaveThread()
  * - Saves main thread state for later GIL re-acquisition
  *
- * Returns: 0 on success, -1 on error
+ * Returns: 0 on success, -1 when no Python could be loaded (python_api.h)
  */
 int python_c_init(void);
 
@@ -204,11 +198,7 @@ void python_c_free_result(PythonCResult* result);
  * @param obj PyObject to convert
  * @return String representation (caller must free with free())
  */
-#ifdef HAVE_PYBIND11
 char* python_c_object_to_string(PyObject* obj);
-#else
-char* python_c_object_to_string(void* obj);
-#endif
 
 /**
  * Warm up Python C API from worker thread.

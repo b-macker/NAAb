@@ -232,37 +232,6 @@ else()
     message(FATAL_ERROR "SQLite3 required for block loading")
 endif()
 
-# Python3 for Python block execution
-find_package(Python3 COMPONENTS Interpreter Development QUIET)
-if(Python3_FOUND)
-    message(STATUS "  ✓ Python ${Python3_VERSION} (Python block execution)")
-    include_directories(${Python3_INCLUDE_DIRS})
-
-    # Check for pybind11
-    execute_process(
-        COMMAND ${Python3_EXECUTABLE} -m pybind11 --includes
-        OUTPUT_VARIABLE PYBIND11_INCLUDES
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-        RESULT_VARIABLE PYBIND11_RESULT
-    )
-    if(PYBIND11_RESULT EQUAL 0)
-        message(STATUS "  ✓ pybind11 (C++/Python binding)")
-        # Parse include flags
-        string(REPLACE " " ";" PYBIND11_INCLUDE_LIST ${PYBIND11_INCLUDES})
-        foreach(INCLUDE_FLAG ${PYBIND11_INCLUDE_LIST})
-            string(REPLACE "-I" "" INCLUDE_DIR ${INCLUDE_FLAG})
-            include_directories(${INCLUDE_DIR})
-        endforeach()
-        set(HAVE_PYBIND11 TRUE)
-    else()
-        message(STATUS "  ⚠ pybind11 not found (Python executor disabled)")
-        set(HAVE_PYBIND11 FALSE)
-    endif()
-else()
-    message(STATUS "  ⚠ Python3 not found (Python blocks disabled)")
-    set(HAVE_PYBIND11 FALSE)
-endif()
-
 # OpenSSL for crypto functions
 find_package(CURL QUIET)
 if(CURL_FOUND)
@@ -505,9 +474,6 @@ target_link_libraries(naab_interpreter
     absl::flat_hash_map
     fmt::fmt
 )
-if(Python3_FOUND)
-    target_link_libraries(naab_interpreter ${Python3_LIBRARIES})
-endif()
 message(STATUS "  ✓ Interpreter")
 message(STATUS "  ✓ Runtime error enhancement (Phase 4.2)")
 
@@ -586,6 +552,7 @@ set(NAAB_RUNTIME_SOURCES
     src/runtime/js_executor_adapter.cpp
     src/runtime/shell_executor.cpp  # Polyglot: Shell executor
     src/runtime/generic_subprocess_executor.cpp  # Polyglot: Generic subprocess executor
+    src/runtime/python_block_runner.cpp  # the value of a <<python>> block run through python3
     src/runtime/subprocess_helpers.cpp  # Polyglot: Subprocess utility functions
     src/runtime/child_groups.cpp  # Bundle 24 PR 5: process groups for the program's children, run signal handlers
     # src/runtime/cross_language_bridge.cpp  # Dead code: 0 external references (audit round 2)
@@ -629,14 +596,16 @@ if(NOT HAVE_QUICKJS)
     )
 endif()
 
-# Add Python executor if pybind11 is available
-if(HAVE_PYBIND11)
-    list(APPEND NAAB_RUNTIME_SOURCES src/runtime/python_c_wrapper.c)  # Pure C API wrapper (5x faster, no CFI crashes)
-    list(APPEND NAAB_RUNTIME_SOURCES src/runtime/python_c_executor.cpp)  # C++ adapter for C wrapper
-    list(APPEND NAAB_RUNTIME_SOURCES src/runtime/python_confinement.cpp)  # the confined Python thread (Bundle 24 PR 4)
-    list(APPEND NAAB_RUNTIME_SOURCES src/runtime/python_interpreter_manager.cpp)  # Phase 2: Global Python interpreter
-    # list(APPEND NAAB_RUNTIME_SOURCES src/runtime/python_executor.cpp)  # REMOVED: Using pure C API now, no pybind11
-    list(APPEND NAAB_RUNTIME_SOURCES src/runtime/python_executor_adapter.cpp)
+# Embedded Python. No Python is needed to build it: naab_python_api loads the
+# machine's own when NAAb runs (naab/python_api.h, A364).
+if(NOT WIN32)
+    list(APPEND NAAB_RUNTIME_SOURCES
+        src/runtime/python_c_wrapper.c             # the C API, thread-safe
+        src/runtime/python_c_executor.cpp          # C++ adapter for the wrapper
+        src/runtime/python_confinement.cpp         # the confined Python thread (Bundle 24 PR 4)
+        src/runtime/python_interpreter_manager.cpp
+        src/runtime/python_executor_adapter.cpp
+    )
 endif()
 
 # POSIX-only executor sources (use fork/execvp/mkdtemp/dlfcn — no Windows equivalent)
@@ -672,7 +641,17 @@ else()
     message(STATUS "  ✓ Platform: POSIX (platform_posix.cpp)")
 endif()
 
+# Finds and loads the machine's Python. Its own library because the governance
+# engine asks it too (is a <<python>> block a separate process here?).
+add_library(naab_python_api STATIC src/runtime/python_api.c)
+if(NOT WIN32)
+    target_link_libraries(naab_python_api dl Threads::Threads)
+endif()
+target_link_libraries(naab_security naab_python_api)
+target_link_libraries(naab_interpreter naab_python_api)
+
 add_library(naab_runtime ${NAAB_RUNTIME_SOURCES})
+target_link_libraries(naab_runtime naab_python_api)
 target_link_libraries(naab_runtime
     absl::flat_hash_map
     absl::statusor
@@ -702,12 +681,6 @@ if(FFI_FOUND)
     target_compile_definitions(naab_runtime PRIVATE HAVE_LIBFFI=1)
 endif()
 
-# Add Python libraries if pybind11 is available
-if(HAVE_PYBIND11)
-    target_link_libraries(naab_runtime ${Python3_LIBRARIES})
-    target_compile_definitions(naab_runtime PUBLIC HAVE_PYBIND11=1)
-endif()
-
 # Add Rust support (Phase 3.1-3.3)
 if(HAVE_RUST)
     target_compile_definitions(naab_runtime PRIVATE HAVE_RUST=1)
@@ -726,11 +699,6 @@ target_include_directories(naab_runtime PRIVATE
 target_compile_definitions(naab_runtime PRIVATE
     NAAB_INCLUDE_DIR="${CMAKE_SOURCE_DIR}/include"
 )
-if(Python3_FOUND)
-    target_compile_definitions(naab_runtime PRIVATE
-        NAAB_PYTHON_INCLUDE_DIR="${Python3_INCLUDE_DIRS}"
-    )
-endif()
 # naab_block_enricher is defined later in CMakeLists.txt but linked here.
 # It is an implementation-only (private) dep — not needed by consumers of naab_runtime.
 # Wrapped in BUILD_INTERFACE to keep it out of the install export's INTERFACE_LINK_LIBRARIES.
@@ -948,9 +916,6 @@ target_link_libraries(naab-lang
 )
 if(HAVE_QUICKJS)
     target_compile_definitions(naab-lang PRIVATE HAVE_QUICKJS=1)
-endif()
-if(HAVE_PYBIND11)
-    target_compile_definitions(naab-lang PRIVATE HAVE_PYBIND11=1)
 endif()
 if(HAVE_RUST)
     target_compile_definitions(naab-lang PRIVATE HAVE_RUST=1)
@@ -1246,7 +1211,7 @@ install(DIRECTORY include/naab/
 set(_naab_export_targets
     naab_lexer naab_parser naab_semantic naab_analyzer
     naab_debugger naab_scanner naab_stdlib naab_security naab_interpreter
-    naab_runtime naab_rx)
+    naab_runtime naab_rx naab_python_api)
 foreach(_tgt ${_naab_export_targets})
     get_target_property(_iface ${_tgt} INTERFACE_LINK_LIBRARIES)
     if(_iface)
@@ -1272,7 +1237,7 @@ unset(_item)
 install(TARGETS
     naab_interpreter naab_security naab_stdlib naab_parser naab_lexer
     naab_semantic naab_debugger naab_scanner naab_analyzer naab_runtime
-    naab_rx
+    naab_rx naab_python_api
     EXPORT NaabLangTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
@@ -1548,6 +1513,7 @@ if(HAVE_GOOGLETEST)
         tests/unit/stdlib_modules_test.cpp      # one call into each of ten stdlib modules
         tests/unit/gc_engine_activity_test.cpp  # the collector runs only when its engine is alone (A92)
         tests/unit/thread_vm_test.cpp           # which VM a tool runs on; a lent VM entered one at a time (A93)
+        tests/unit/python_through_python3_test.cpp # a block through python3: whose printed text a thread gets (A364)
         tests/unit/report_snapshot_test.cpp     # a report written while other threads record (A86)
         tests/unit/refusal_phase_test.cpp       # what a refusal record says it stopped (A297)
         tests/unit/check_result_cap_test.cpp    # the check-result cap: compaction, tally, telemetry resume (A177, A107, A193)

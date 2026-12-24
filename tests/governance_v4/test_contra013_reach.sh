@@ -11,7 +11,7 @@
 # cannot be silenced by doing what it says is noise operators learn to ignore.
 # It now asks the gates' own rules: shell disabled refuses every
 # separate-process executor; otherwise a runtime runs when the language lists
-# admit it. In-process: QuickJS, SQLite, and Python where the build embeds it.
+# admit it. In-process: QuickJS, SQLite, and Python where NAAb can load it.
 #
 #   CT-00c  CONTROL a path rule and default languages: fires
 #   CT-01   shell disabled: does not fire
@@ -59,8 +59,8 @@
 #   reachability ignored (master's condition)    CT-01, CT-02, CT-03, CT-05
 #   node treated as in-process                   CT-04c
 #   python never in-process                      CT-05
-#   python always in-process                     CT-05 on a build without pybind11
-#                                                (not run: this build embeds it)
+#   python always in-process                     CT-05 where Python is a separate program
+#                                                (not run: it was loaded here)
 # Bundle 24 PR 2 (observed 2026-12-03, a build that embeds Python):
 #   CONTRA-015 block removed                     CF-01 CF-01b CF-02 CF-07
 #   CONTRA-015 ignores reachability              CF-03 CF-04 CF-05

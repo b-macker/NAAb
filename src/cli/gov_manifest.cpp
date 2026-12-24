@@ -35,6 +35,7 @@
 #include "naab/module_resolver.h"
 #include "naab/parser.h"
 #include "naab/stdlib.h"
+#include "naab/python_api.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -78,10 +79,7 @@ std::unique_ptr<ast::Program> parseText(const std::string& text, const std::stri
 // Languages that run inside naab-lang: never refused by the shell-off rule.
 bool runsInProcess(const std::string& runtime) {
     if (runtime == "javascript" || runtime == "sql") return true;
-#ifdef HAVE_PYBIND11
-    if (runtime == "python") return true;
-#endif
-    return false;
+    return runtime == "python" && naabPythonLoad();
 }
 
 // The host of a URL literal, lower-cased; "" when it names none.

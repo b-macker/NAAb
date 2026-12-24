@@ -464,7 +464,7 @@ Source Code (.naab)
   └─────────────────────────────────────────────┘
     |
   ├── Native execution (NAAb code)
-  ├── Python executor (embedded CPython; a subprocess when pybind11 is absent)
+  ├── Python executor (your machine's CPython, loaded in-process; else through python3)
   ├── JavaScript executor (QuickJS, in-process)
   ├── SQL executor (SQLite, in-process)
   ├── Go/Rust/C++/C#/Nim/Zig/Julia executors (compile & run)

@@ -45,80 +45,45 @@ source "tests/helpers/silent_failure.sh"
 # No naab-gov, or a table that cannot be read: the set is empty and that rule
 # never matches (the test stays a FAIL).
 KNOWN_LANGS=" "
-# PYTHON_TAGS: the block tags that name Python (its canonical name and its
-# aliases), from the same table, for missing_executor_reason()'s warning rule.
-PYTHON_TAGS="python py"
 for _gov in ./build/naab-gov ./build/naab-gov.exe; do
     if [ -x "$_gov" ]; then
         _names=$("$_gov" languages 2>/dev/null | python3 -c 'import sys, json
 names = []
-py = []
 for e in json.load(sys.stdin):
     names.append(e["canonical"]); names.extend(e.get("aliases", []))
-    if e["canonical"] == "python":
-        py = [e["canonical"]] + list(e.get("aliases", []))
-sys.stdout.write(" ".join(names) + "\n" + " ".join(py))' 2>/dev/null) || _names=""
-        _names="${_names//$'\r'/}"
-        KNOWN_LANGS=" ${_names%%$'\n'*} "
-        _py="${_names#*$'\n'}"
-        [ -n "$_py" ] && [ "$_py" != "$_names" ] && PYTHON_TAGS="$_py"
+sys.stdout.write(" ".join(names))' 2>/dev/null) || _names=""
+        KNOWN_LANGS=" ${_names//$'\r'/} "
         break
     fi
 done
-unset _gov _names _py
+unset _gov _names
 
-# missing_executor_reason OUTPUT [TEST] -- if OUTPUT (a test's output) shows
-# that the platform lacks what the test needs, print why and return 0; else
-# return 1. TEST is the test's source. One list for both of run_test()'s
+# missing_executor_reason OUTPUT -- if OUTPUT (a test's output) shows that the
+# platform lacks what the test needs, print why and return 0; else return 1.
+# One list for both of run_test()'s
 # branches: a test that exits non-zero, and a test that exits 0 but printed a
 # failure (A123: 27 build-windows tests catch the missing-executor error and
 # print FAIL).
 # fail_excerpt FILE -- what a FAIL line shows of a test's output: its first
-# line that is not the startup Python warning (a build without Python prints
-# that first on every run, so on build-windows the old first-line excerpt was
-# the warning for every failure and never the failure -- observed at
-# d0b1c20f), then up to 8 lines naming a failure.
+# line, then up to 8 lines naming a failure.
 fail_excerpt() {
     local f="$1"
     [ -f "$f" ] || return 0
-    grep -av '^\[WARN\] Python support not available (Python blocks disabled)' "$f" \
-        | head -1 | sed 's/^/       /'
+    head -1 "$f" | sed 's/^/       /'
     grep -aE '\[FAIL\]|FAIL:|FAILED:|Error|error:' "$f" | head -8 | sed 's/^/       | /'
     return 0
 }
 
 missing_executor_reason() {
-    local f="$1" src="${2:-}" lang=""
+    local f="$1" lang=""
     [ -f "$f" ] || return 1
-    if grep -q "Python support not available for expression values" "$f"; then
-        # The GenericSubprocessExecutor fallback on non-pybind11 builds, when
-        # an expression-position <<python>> block yields no output (bare
-        # expressions have no value channel without the embedded executor):
-        # a Python block needed a value.
-        echo "missing executor"; return 0
-    fi
-    if grep -q "Python support not available" "$f" && [ -n "$src" ] && [ -f "$src" ] && \
-       grep -qE "<<[[:space:]]*(${PYTHON_TAGS// /|})([^A-Za-z0-9_]|\$)" "$src"; then
-        # The Interpreter constructor prints "[WARN] Python support not
-        # available (Python blocks disabled)" on EVERY run of a build without
-        # <Python.h> -- every build-windows run -- so on its own it says
-        # nothing about the test. 0cf74009 meant it for "tests that use Python
-        # polyglot blocks"; matching it alone made every failing .naab test on
-        # such a build a missing-executor XFAIL, a plain `throw` included
-        # (observed on build-windows at dd8d81b7: every planted test of
-        # test_silent_failure_guard.sh; SG-08 reproduces it on Linux by
-        # printing the warning). It counts only for a test whose source has a
-        # Python block -- a tag the language table gives Python (PYTHON_TAGS).
-        echo "missing executor"; return 0
-    fi
     if grep -q "python execution denied by sandbox" "$f" && \
        grep -q "governance disables running commands" "$f"; then
         # Python refused by the shell-off gate. That happens ONLY where python
-        # is a separate process (no embedded Python: Windows, Linux without
-        # pybind11) -- embedded Python runs in-process and is never refused --
+        # is a separate process (Windows, or a python3 without its shared
+        # library) -- embedded Python runs in-process and is never refused --
         # and a project that disables shell refuses such runtimes by design.
-        # Platform absence of the in-process executor, the same class as the
-        # Python case above. Python ONLY: the same refusal for cpp/go/rust/...
+        # Platform absence of the in-process executor. Python ONLY: the same refusal for cpp/go/rust/...
         # happens on every build, so a .naab test hitting it is a real change
         # and must stay a FAIL.
         echo "missing executor: python is a subprocess here and the shell-off config refuses it"; return 0
@@ -130,7 +95,7 @@ missing_executor_reason() {
         # php, python3; CSharpExecutor: mcs, mono). Those blocks used to
         # evaluate to null under exit 0, so tests using them "passed" with
         # the language never run; failing loudly is the fix, and absence of
-        # the compiler is the same class as the Python case above.
+        # the compiler is an absence of the platform, not a defect.
         echo "missing executor: runtime not installed"; return 0
     fi
     # No executor is registered for a real language on this build -- the
@@ -257,11 +222,6 @@ LIVE_AGENT_TESTS["shape_pipeline.naab"]=1   # examples/shape_pipeline (test_shap
 
 declare -A MISSING_EXECUTOR_TESTS
 MISSING_EXECUTOR_TESTS["polyglot_optimization_test.naab"]=1   # needs numpy, Go, Nim, Ruby
-# feature_showcase pipes a Python value block into JavaScript; on non-pybind11
-# builds the block's print() output becomes the value (string), so the JS stage
-# fails without emitting the "Python support not available" marker. Passes on
-# builds with the embedded Python executor.
-MISSING_EXECUTOR_TESTS["feature_showcase.naab"]=1
 
 # Category 2b: Tests that use 'use BLOCK-...' syntax requiring --tree-walk mode.
 # VM mode rejects this syntax with "Compiler error: 'use BLOCK-...' block-loading
@@ -529,7 +489,7 @@ run_test() {
         if [ -n "$marker" ] && [ -n "$known" ]; then
             KNOWN_SILENT=$((KNOWN_SILENT + 1))
             echo "  XFAIL: $test_name (prints a failure under exit 0, pinned: $known)"
-        elif [ -n "$marker" ] && reason=$(missing_executor_reason "$output_file" "$test_file"); then
+        elif [ -n "$marker" ] && reason=$(missing_executor_reason "$output_file"); then
             # The failure it printed comes from what the platform lacks -- the
             # same signatures a non-zero exit is judged by. On build-windows 27
             # tests catch the "No executor found for language: shell" error and
@@ -562,7 +522,7 @@ run_test() {
         elif [ "${NEEDS_TREE_WALK_TESTS[$test_name]}" = "1" ]; then
             NEEDS_TREE_WALK=$((NEEDS_TREE_WALK + 1))
             echo "  XFAIL: $test_name (needs --tree-walk)"
-        elif reason=$(missing_executor_reason "$output_file" "$test_file"); then
+        elif reason=$(missing_executor_reason "$output_file"); then
             # The platform lacks what the test needs (missing_executor_reason
             # says which signature matched).
             MISSING_EXECUTOR=$((MISSING_EXECUTOR + 1))
@@ -2891,6 +2851,21 @@ if [ -f "$PYTHON_BLOCK_VALUE_SCRIPT" ]; then
     fi
 else
     echo "  test_python_block_value.sh: not found, skipping"
+fi
+
+# NAAb loads the machine's own Python when it starts and links none, and a
+# block that runs through python3 instead gives the same value (A364). PL-01 and
+# PL-02 RED on 78bf58cf; without pybind11 there, PL-03, PL-05 and PL-07 too.
+PYTHON_LOADING_SCRIPT="tests/vm/test_python_loading.sh"
+if [ -f "$PYTHON_LOADING_SCRIPT" ]; then
+    if run_shell_test "$PYTHON_LOADING_SCRIPT" 2>&1; then
+        echo "  test_python_loading.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_python_loading.sh")
+    fi
+else
+    echo "  test_python_loading.sh: not found, skipping"
 fi
 
 # A finally block runs on every way out of a try, on both engines (A351), and

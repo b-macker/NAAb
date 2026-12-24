@@ -778,13 +778,16 @@ int python_c_init(void) {
     if (python_initialized) {
         return 0;
     }
+    if (!naabPythonLoad()) {
+        return -1;
+    }
 
     // Install the sandbox audit hook BEFORE Py_Initialize so it observes
     // the interpreter from the start and cannot be displaced afterwards.
     PySys_AddAuditHook(naab_audit_hook, NULL);
 
     // Initialize Python
-    Py_Initialize();
+    naabPythonStart();
     main_ident = PyThread_get_thread_ident();
     // Read once, here, before any block runs: the module-search roots (a
     // block that changed sys.path before its first audited call used to have
@@ -793,11 +796,6 @@ int python_c_init(void) {
     resolve_native_roots();
     running_lock = PyThread_allocate_lock();
     naab_timeout_exc = PyErr_NewException("naab.ExecutionTimeout", PyExc_BaseException, NULL);
-
-    // Initialize threading support (deprecated in 3.9+, but harmless)
-    #if PY_VERSION_HEX < 0x03090000
-    PyEval_InitThreads();
-    #endif
 
     // Release the GIL and save the main thread state
     // This allows worker threads to create their own thread states

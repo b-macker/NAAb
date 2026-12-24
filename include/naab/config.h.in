@@ -17,7 +17,6 @@
 
 // Feature flags
 #cmakedefine HAVE_LIBFFI
-#cmakedefine HAVE_PYBIND11
 
 // API version (increment on breaking changes to block interface)
 #define NAAB_API_VERSION 1

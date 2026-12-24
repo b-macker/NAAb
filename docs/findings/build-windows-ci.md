@@ -284,13 +284,20 @@ hosted runner lost communication with the server". GitHub keeps no log of such a
   and a loss there should show as a shorter job (inference: how long GitHub waits before
   giving up is not known).
 
-**Not known:** which suite is running when it happens, and whether the machine is short
-of memory or disk. `.github/scripts/windows_machine_state.ps1` prints the peak memory,
-free memory, free disk and test processes before and after the test steps (report-only).
-- **What would point to memory or disk:** green runs whose peak comes near the limit, or
-  whose free disk runs low.
-- **What would rule them out:** green runs that stay far from both. The next step is then
-  to split the shell phase into several steps, so that GitHub's record names the part.
+**Memory and disk look unlikely** (added 2026-12-24, after two runs with
+`.github/scripts/windows_machine_state.ps1`, which prints the machine's state before and
+after the tests):
+- Committed memory peaked at 6.6 GB of a 19.3 GB limit, at least 25 GB of disk stayed
+  free, and no test process was left (observed, both runs). A lost machine writes
+  nothing, so what a lost one had is not known.
+- `master` at `78bf58cf` lost its first attempt as well (14:26 to 15:48 UTC, in the shell
+  step since 14:39) and passed the second.
+- Every lost job measured (15) ran 4 to 36 minutes longer than the median of the ten
+  green runs nearest to it. So the machine stops doing work, or slows, some time before
+  GitHub gives up, or GitHub waits that long. The records do not say which.
+
+**Not known:** which suite is running when it happens. The next step is to split the
+shell phase into several steps, so that GitHub's record names the part.
 
 ---
 

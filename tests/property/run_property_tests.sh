@@ -32,11 +32,8 @@ SUITES_PASSED=0
 SUITES_FAILED=0
 SUITES_SKIPPED=0
 
-# Probe: do <<python>> expression blocks return values on this build?
-# Only the embedded (pybind11) executor gives bare expressions a value
-# channel; the subprocess fallback evaluates them to null and warns
-# "Python support not available". Invariants 4 and 5 are entirely
-# NAAb→Python value roundtrips, so they can only run on embedded builds.
+# Probe: does a <<python>> block return its value here? Invariants 4 and 5 are
+# entirely NAAb→Python value roundtrips. It does wherever python3 is installed.
 # The probe must live under tests/ so the upward govern.json search succeeds
 # (the binary refuses to run without a governance config in scope).
 PYTHON_VALUES_OK=0
@@ -84,8 +81,7 @@ fi
 echo ""
 if [ "$PYTHON_VALUES_OK" -ne 1 ]; then
     echo "--- Invariant 4: Polyglot Differential (NAAb vs Python) ---"
-    echo "  SKIPPED: Python support not available for expression values"
-    echo "  (embedded Python executor not built — install pybind11 and rebuild)"
+    echo "  SKIPPED: a <<python>> block returns no value here"
     SUITES_SKIPPED=$((SUITES_SKIPPED + 1))
 elif bash "$SCRIPT_DIR/test_polyglot_differential.sh"; then
     SUITES_PASSED=$((SUITES_PASSED + 1))
@@ -97,8 +93,7 @@ fi
 echo ""
 if [ "$PYTHON_VALUES_OK" -ne 1 ]; then
     echo "--- Serialization Boundary Audit ---"
-    echo "  SKIPPED: Python support not available for expression values"
-    echo "  (embedded Python executor not built — install pybind11 and rebuild)"
+    echo "  SKIPPED: a <<python>> block returns no value here"
     SUITES_SKIPPED=$((SUITES_SKIPPED + 1))
 elif bash "$SCRIPT_DIR/test_serialization_audit.sh"; then
     SUITES_PASSED=$((SUITES_PASSED + 1))

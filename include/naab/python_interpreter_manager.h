@@ -14,7 +14,8 @@ namespace runtime {
  * @brief Singleton manager for the global Python interpreter.
  *
  * Uses pure Python C API (python_c_wrapper.c) for initialization.
- * Calls python_c_init() which does Py_Initialize() + PyEval_SaveThread().
+ * Calls python_c_init(), which loads the machine's Python (python_api.h),
+ * starts it and releases its lock.
  * Thread-safe - worker threads use PyGILState_Ensure/Release.
  */
 class PythonInterpreterManager {
@@ -23,7 +24,8 @@ public:
      * @brief Initialize the global Python interpreter.
      *
      * MUST be called from the main thread before any Python operations.
-     * Safe to call multiple times (subsequent calls are no-ops).
+     * Safe to call multiple times (subsequent calls are no-ops). Throws when
+     * no Python could be loaded: ask naabPythonLoad() first.
      */
     static void initialize();
 

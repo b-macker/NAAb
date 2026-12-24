@@ -46,6 +46,7 @@ abs() { printf '%s/%s' "$(cd "$(dirname "$1")" && pwd)" "$(basename "$1")"; }
 NAAB="$(abs "${1:-$ROOT/build/naab-lang}")"
 [ -x "$NAAB" ] || { echo "UNMEASURABLE: not built: $NAAB"; exit 1; }
 source "$ROOT/tests/helpers/config_swap.sh"
+source "$ROOT/tests/helpers/python_embedded.sh"
 unset NAAB_SIGNING_KEY NAAB_GOVERN_KEY NAAB_TRUST_STORE_DIR
 W="$(mktemp -d "${TMPDIR:-/tmp}/naab_kp_XXXXXX")"
 trap 'stop_swap_operators 2>/dev/null; rm -rf "$W"' EXIT
@@ -100,7 +101,7 @@ refused KP-01r "the same, the store named by a relative path" "$D/relstore/k.pub
 printf 'main {\n  let r = <<python\nout = "PYRAN"\ntry:\n    open("%s", "w").write("x")\n    out += " WROTE"\nexcept Exception as e:\n    out += " " + type(e).__name__\nout\n>>\n  print(r)\n}\n' "$(nat "$W/store1p/py.pub")" > "$D/py.naab"
 mkdir -p "$W/store1p"
 run "$D" py.naab NAAB_TRUST_STORE_DIR="$(nat "$W/store1p")"
-if grep -q "Python support not available" <<<"$OUT"; then unm KP-01p "no embedded Python here"
+if ! python_embedded "$NAAB"; then unm KP-01p "no embedded Python here"
 elif [ ! -e "$W/store1p/py.pub" ] && grep -q "PYRAN PermissionError" <<<"$OUT"; then pass KP-01p "embedded Python writing into the store: refused"
 else fail KP-01p "embedded Python wrote into the store" "$OUT"; fi
 
@@ -176,7 +177,7 @@ EOF
 }
 verdict() { # ID MSG
     if ! grep -qx SWAPPED <<<"$OUT"; then
-        grep -q "Python support not available" <<<"$OUT" || { fail "$1" "$2: the config was never swapped (rc=$RC)" "$OUT"; return; }
+        python_embedded "$NAAB" && { fail "$1" "$2: the config was never swapped (rc=$RC)" "$OUT"; return; }
         unm "$1" "no embedded Python here to ask for the swap"
     elif grep -q "Config reloaded mid-run" <<<"$OUT" && ! grep -q "Q2=visible" <<<"$OUT" && [ "$RC" = 3 ]; then pass "$1" "$2: the tightening applies"
     else fail "$1" "$2: the tightening did not apply (rc=$RC)" "$(grep -E 'Reload|reload|Q2=|INTEGRITY' <<<"$OUT")"; fi; }

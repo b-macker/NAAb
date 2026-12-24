@@ -31,6 +31,7 @@ public:
         const std::vector<interpreter::NaabVal>& args) override;
 
     std::string getCapturedOutput() override;
+    std::string takeTextGivenAsValue() override;
     bool isInitialized() const override { return true; } // Assumed always ready if binary exists
     std::string getLanguage() const override { return language_id_; }
     // runtime_versions pins: the version of the program named first in the command template (php, tsx, python3).
