@@ -170,9 +170,23 @@ jobs:
       # after that measurement timed out at 25 with no test failing. Re-measure
       # and raise again when the observed time comes within that margin.
       #
+      # Since then the losses have clustered in the shell phase (A363,
+      # docs/findings/build-windows-ci.md item 4): 14 of the 206 attempts from
+      # 2026-11-13 to 2026-12-23 ended in "The hosted runner lost communication
+      # with the server", four of them on master, none before minute 49 of the
+      # job. By the rule above that no longer points at the runner alone. A run
+      # that dies leaves no log, so the "Machine state" steps print memory and
+      # disk in every run that survives.
+      #
       # Both phases run through tools/testtiming/run_timed.sh (report-only, as
       # in ci.yml): it returns run-all-tests.sh's exit status unchanged and
       # records per-suite / per-test durations, one directory per phase.
+      - name: Machine state before the tests (report-only)
+        shell: pwsh
+        timeout-minutes: 2
+        continue-on-error: true
+        run: ./.github/scripts/windows_machine_state.ps1 -Label before
+
       - name: CLI tests — NAAb programs
         shell: msys2 {0}
         timeout-minutes: 15
@@ -182,6 +196,13 @@ jobs:
         shell: msys2 {0}
         timeout-minutes: 70
         run: NAAB_TEST_PHASE=shell NAAB_TIMING_DIR=test-timing/shell NAAB_SKIP_REPORT=test-timing/skips-windows.tsv bash tools/testtiming/run_timed.sh
+
+      - name: Machine state after the tests (report-only)
+        if: always()
+        shell: pwsh
+        timeout-minutes: 2
+        continue-on-error: true
+        run: ./.github/scripts/windows_machine_state.ps1 -Label after
 
       - name: Upload test timing
         if: always()
