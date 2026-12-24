@@ -70,6 +70,7 @@ NAAB="$(cd "$(dirname "$NAAB")" && pwd)/$(basename "$NAAB")"
 NAAB_GOV="$(dirname "$NAAB")/naab-gov"
 source "$SCRIPT_DIR/../helpers/stub_platform.sh" 2>/dev/null
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
 source "$SCRIPT_DIR/../helpers/stub_launch.sh"
 source "$SCRIPT_DIR/../helpers/config_swap.sh"
 
@@ -313,7 +314,7 @@ open("data/in.txt").read().strip()
     print("PY=" + string(s))
 }'
 mk mf07pv "$NOREQ" "$P_PY"; go
-if [ "$RC" -eq 0 ] && has "PY=seed"; then
+if [ "$RC" -eq 0 ] && has "PY=seed" && python_embedded "$NAAB"; then
     mk mf07pc "$BASE" "$P_PY"; infer; edit 'm["files"]["read"] = ["data/in.txt"]; m["actions"] = sorted(set(m["actions"]) | {"FS_READ"})'; sign; go
     if [ "$RC" -eq 0 ] && has "PY=seed"; then ok "MF-07pc" "an embedded Python read the manifest lists runs (control)"
     else bad "MF-07pc" "control: a listed Python read must run (rc=$RC)" "$OUT"; fi
@@ -321,8 +322,8 @@ if [ "$RC" -eq 0 ] && has "PY=seed"; then
     if applied && has "PermissionError" && has "open denied" && ! has "PY=seed"; then ok "MF-07p" "an embedded Python read the manifest does not list is refused"
     else bad "MF-07p" "a Python open() of an unlisted file must be refused (rc=$RC)" "$OUT"; fi
 else
-    skip "MF-07pc" "Python blocks do not read files here without a manifest (rc=$RC)"
-    skip "MF-07p" "Python blocks do not read files here without a manifest"
+    skip "MF-07pc" "Python blocks do not read files inside NAAb here without a manifest (rc=$RC)"
+    skip "MF-07p" "Python blocks do not read files inside NAAb here without a manifest"
 fi
 
 P_JS='main {

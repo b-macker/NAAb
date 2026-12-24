@@ -61,7 +61,7 @@ val(){ grep -aoE '^(V=.*|E)$' <<<"$1" | head -1; }
 
 block probe '1 + 1'
 if [ "$(val "$(run probe.naab --no-governance)")" != "V=2" ]; then
-    echo "  SKIP [all] no embedded Python in this build: a <<python>> block has no value here"
+    echo "  SKIP [all] a <<python>> block returns no value here"
     exit 0
 fi
 MARK='f = open("log", "a"); f.write("x"); f.close()'

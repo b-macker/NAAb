@@ -39,6 +39,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAAB="$SCRIPT_DIR/../../build/naab-lang"
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../helpers/tree_walk_refusal.sh"
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
 . "$SCRIPT_DIR/../helpers/landlock.sh"
 setup_isolated_trust
 
@@ -89,10 +90,8 @@ rm -f "$P/new1.txt"; naab_write new1.txt; out=$(run w.naab); rc=$?
 if [ $rc -eq 0 ] && [ -f "$P/new1.txt" ]; then ok "RN-01" "file.write(\"new1.txt\") under allowed_paths [\".\"] passes"
 else bad "RN-01" "bare new file refused (rc=$rc)" "$(grep -m1 -E 'rror' <<<"$out")"; fi
 
-printf 'main { let v = <<python\n1+1\n>>\nprint(string(v)) }\n' > "$P/probe.naab"
-probe_out=$(run probe.naab 2>/dev/null)
-if ! grep -qx 2 <<<"$probe_out"; then
-    skip "RN-02" "embedded Python executor unavailable (UNMEASURABLE)"
+if ! python_embedded "$NAAB"; then
+    skip "RN-02" "Python is not inside NAAb here (UNMEASURABLE)"
     PY=0
 else
     PY=1
@@ -142,7 +141,7 @@ if [ "$PY" = 1 ] && [ "$NOLL" = 1 ]; then
     else bad "RN-05" "python planted a signature file" "$(grep -m1 -E 'R=' <<<"$out")"; fi
     rm -f "$P/govern.json.sig"
 else
-    skip "RN-05" "embedded Python executor unavailable, or Landlock cannot be removed (UNMEASURABLE)"
+    skip "RN-05" "Python is not inside NAAb here, or Landlock cannot be removed (UNMEASURABLE)"
 fi
 
 cfg '{"mode":"write","allowed_paths":["."]}'

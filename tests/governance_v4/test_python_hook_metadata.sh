@@ -91,6 +91,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAAB="${NAAB_OVERRIDE:-$SCRIPT_DIR/../../build/naab-lang}"
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
 source "$SCRIPT_DIR/../helpers/landlock.sh"
 isolate_trust_store
 
@@ -104,11 +105,8 @@ trap 'rm -rf "${W:?}"' EXIT
 [ -x "$NAAB" ] || { echo "UNMEASURABLE: naab-lang not built at $NAAB"; exit 1; }
 
 # The embedded executor is the subject; without it there is nothing to judge.
-mkdir -p "$W/probe"
-printf '{"version":"5.0","mode":"off"}\n' > "$W/probe/govern.json"
-printf 'main { let v = <<python\n1+1\n>>\nprint(string(v)) }\n' > "$W/probe/p.naab"
-if [ "$(cd "$W/probe" && timeout 60 "$NAAB" p.naab 2>/dev/null | tail -1)" != "2" ]; then
-    echo "  UNMEASURABLE: embedded Python executor unavailable"
+if ! python_embedded "$NAAB"; then
+    echo "  UNMEASURABLE: Python is not inside NAAb here"
     echo "Results: 0 passed, 0 failed, 1 unmeasurable"
     exit 0
 fi

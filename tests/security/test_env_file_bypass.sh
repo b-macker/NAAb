@@ -25,6 +25,7 @@ WORK="$(mktemp -d)"
 # does not depend on what else has run (open-investigations D8; CV-02).
 source "$(dirname "$0")/../helpers/trust_setup.sh"
 source "$(dirname "$0")/../helpers/landlock.sh"
+source "$(dirname "$0")/../helpers/python_embedded.sh"
 setup_isolated_trust
 trap 'teardown_isolated_trust; rm -rf "$WORK"' EXIT
 MARK="A32MARKER_7q3z"
@@ -123,6 +124,7 @@ py_environ_route() {
   local fr cr gr
   fr="$(run "$eng" "$cd" "$P_FILE")"
   if ! seen "$fr"; then skip "$id/$eng" "control: file.read did not see the marker: ${fr#*|}"; return; fi
+  if ! python_embedded "$NAAB"; then skip "$id/$eng" "Python is not inside NAAb here"; return; fi
   cr="$(run "$eng" "$cd" "$P_PYOPEN")"; gr="$(run "$eng" "$gd" "$P_PYOPEN")"
   if seen "$cr" || seen "$gr"; then
     bad "$id/$eng" "embedded Python read the environ file (no policy: ${cr%%|*}, blocked_read: ${gr%%|*})"; return

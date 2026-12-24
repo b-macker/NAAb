@@ -73,6 +73,10 @@ examples/agent_harness_shape/run.sh --stub
 python3 examples/agent_harness_shape/tools/audit_run.py examples/agent_harness_shape/out/run-*/
 ```
 
+It needs Python inside NAAb (`build/naab-lang version` says whether it is;
+`INSTALL.md` how to change it): it turns the shell off, so a Python that
+runs as a separate program is refused.
+
 A green run prints:
 
 ```

@@ -93,6 +93,13 @@ if [ "$IS_WINDOWS" -eq 1 ] || ! command -v python3 >/dev/null 2>&1; then
     echo ""; echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed, $SKIP_COUNT skipped"; exit 0
 fi
 
+# The example allows no language but Python and JavaScript and switches the shell
+# off, so a Python that is a separate process is refused by design.
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
+if ! python_embedded "$NAAB"; then
+    for id in $ALL; do skip "$id" "Python is not inside NAAb here (UNMEASURABLE)"; done
+    echo ""; echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed, $SKIP_COUNT skipped"; exit 0
+fi
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
 setup_isolated_trust
 source "$SCRIPT_DIR/../helpers/stub_launch.sh"

@@ -17,8 +17,8 @@
 #include "naab/cpp_executor_adapter.h"
 #include "naab/js_executor_adapter.h"
 #include "naab/shell_executor.h"  // Polyglot: Issue #2 - Shell environment variables
-#endif
 #include "naab/python_executor_adapter.h"
+#endif
 #include "naab/stdlib_new_modules.h"  // For ArrayModule type
 #include "naab/struct_registry.h"
 #include "cycle_detector.h"  // Phase 3.2: Garbage collection
