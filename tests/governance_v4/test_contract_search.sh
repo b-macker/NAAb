@@ -31,6 +31,7 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../helpers/python_mode.sh"
 NAAB="${1:-${NAAB:-$SCRIPT_DIR/../../build/naab-lang}}"
 NAAB="$(cd "$(dirname "$NAAB")" && pwd)/$(basename "$NAAB")"
 GOV="$(dirname "$NAAB")/naab-gov"
@@ -196,10 +197,9 @@ if [ "$RC" -eq 3 ] && has "BLOCKED" && [ ! -e "$DIR/vault/x.txt" ]; then
 else fail "CS-08 governance must apply in the search (rc=$RC)" "$OUT"; fi
 
 # a forged report: a second "done" line makes the search UNMEASURABLE, not clean
-PYPROBE_DIR="$TMP/pyprobe"; mkdir -p "$PYPROBE_DIR"
-printf '{"version":"3.0","mode":"enforce","security":{"sandbox_level":"elevated"}}\n' > "$PYPROBE_DIR/govern.json"
-printf 'main {\n    let v = <<python\n1 + 1\n>>\n    print("PY=" + string(v))\n}\n' > "$PYPROBE_DIR/p.naab"
-if grep -q "PY=2" <<<"$(cd "$PYPROBE_DIR" && "$NAAB" run p.naab 2>&1)"; then
+# (a separate process does not get the report's descriptor, so only embedded
+# Python can write that line)
+if python_embedded "$NAAB"; then
     FORGE='fn absval(n) {
     <<python
 import os

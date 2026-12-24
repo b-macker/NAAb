@@ -47,13 +47,13 @@ W="$(mktemp -d "${TMPDIR:-/tmp}/naab-pyenv.XXXXXX")" || exit 1
 # which wins over HOME), and a scratch HOME for everything else.
 # shellcheck source=../helpers/trust_setup.sh
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_mode.sh"
 setup_isolated_trust
 trap 'teardown_isolated_trust; rm -rf "$W"' EXIT
 export HOME="$W/home"; mkdir -p "$HOME"
 
-printf 'main { let v = <<python\n1+1\n>>\nprint(string(v)) }\n' > "$W/probe.naab"
-if [ "$(cd "$W" && "$NAAB" --no-governance probe.naab </dev/null 2>/dev/null | tail -1)" != "2" ]; then
-    echo "  SKIP: embedded Python executor unavailable"; exit 0
+if ! python_embedded "$NAAB"; then
+    echo "  SKIP: Python is not embedded in this build"; exit 0
 fi
 
 PROBE_LD="/nonexistent-naab-pe-probe"

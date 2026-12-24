@@ -556,6 +556,15 @@ jobs:
           tar czf build/naab-linux-x86_64.tar.gz -C build naab-lang naab-gov
           .github/scripts/check_unix_archive.sh build/naab-linux-x86_64.tar.gz
 
+      # The only Linux build without pybind11: a <<python>> block is a separate
+      # python3 here, as in the archive (A365).
+      - name: Python blocks give their values
+        run: |
+          ./build/naab-lang version | grep -x 'Python blocks: a separate python3 process'
+          bash tests/vm/test_python_block_value.sh
+          bash tests/property/test_polyglot_differential.sh
+          bash tests/property/test_serialization_audit.sh
+
   vscode-extension:
     name: VS Code Extension Build
     runs-on: ubuntu-latest

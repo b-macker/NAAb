@@ -32,19 +32,12 @@
 #          only a name the language table knows is an absence
 #   SG-07  the non-zero path reads the same list: a test that throws after the
 #          same line counts as missing executor
-#   SG-07c CONTROL: an old signature on the non-zero path ("Python support not
-#          available for expression values") still counts as missing executor
-#   SG-08  the startup warning "Python support not available (Python blocks
-#          disabled)" -- printed on EVERY run of a build without Python, so
-#          every build-windows run -- does not excuse a test with no Python
-#          block: it stays a FAIL (matched alone, it made every failing test
-#          on such a build missing executor, a plain `throw` too: observed on
-#          build-windows, dd8d81b7)
-#   SG-08c CONTROL: the same warning for a test that has a Python block counts
-#          as missing executor (0cf74009's intent)
-#   SG-08e the FAIL line's excerpt is the failure, not the startup warning (the
-#          first-line excerpt showed only the warning for every build-windows
-#          failure, so the log never said why a test failed; observed d0b1c20f)
+#   SG-07c CONTROL: an old signature on the non-zero path (a runtime that
+#          "could not be run") still counts as missing executor
+#   SG-08  the two texts that used to mean "no Python here" excuse nothing, in
+#          a test with a Python block too: a Python block has a value on every
+#          build (A365). While they counted, a failing test with a Python block
+#          was an expected failure on every build-windows run.
 #
 # Red first (observed 2026-11-06): against run-all-tests.sh as of 01fb3552
 # (no guard), SG-01, SG-03, SG-03b and SG-04 fail -- SG-05 is that run.
@@ -54,15 +47,8 @@
 #   M64 the pin list ignored                 -> SG-03, SG-03b, SG-04
 #   M66 the exit-0 path skips missing_executor_reason -> SG-06, SG-03b
 #   M67 any language name counts, not only the table's -> SG-06c, SG-03b
-#   M68 the startup warning counts without a Python block -> SG-08, SG-03b
-#   M69 the startup-warning rule dropped                  -> SG-08c, SG-03b
-#   M70 run_test passes no test source to the classifier  -> SG-08c, SG-03b
-#   M71 the Python tags not read from the language table  -> SG-08c, SG-03b
-#   M72 the FAIL excerpt back to `head -1`                 -> SG-08e
-# Red first for SG-08 (observed 2026-11-06): HEAD bc63a462's runner reads
-# sg_warn_throw.naab as missing executor (SG-08, SG-03b fail). On build-windows,
-# where every run prints that warning, dd8d81b7's runner read every planted
-# test the same way (SG-01, SG-02, SG-03b, SG-06, SG-06c, SG-07; observed).
+#   M68 b4574b6b's two Python rules put back  -> SG-08, SG-03b (2026-12-24;
+#       M69..M72 went with those rules)
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -152,9 +138,8 @@ PY
     printf 'main {\n    print("No executor found for language: shell")\n    print("FAIL: clean value blocked")\n}\n' > "$d/tests/bugs/sg_noexec.naab"
     printf 'main {\n    print("No executor found for language: pyton")\n    print("FAIL: clean value blocked")\n}\n' > "$d/tests/bugs/sg_noexec_typo.naab"
     printf 'main {\n    print("No executor found for language: shell")\n    throw "planted"\n}\n' > "$d/tests/bugs/sg_noexec_throw.naab"
-    printf 'main {\n    print("Python support not available for expression values")\n    throw "planted"\n}\n' > "$d/tests/bugs/sg_nopy_throw.naab"
-    printf 'main {\n    print("[WARN] Python support not available (Python blocks disabled)")\n    throw "planted"\n}\n' > "$d/tests/bugs/sg_warn_throw.naab"
-    printf 'main {\n    print("[WARN] Python support not available (Python blocks disabled)")\n    if false {\n        let v = <<python\n1\n>>\n    }\n    throw "planted"\n}\n' > "$d/tests/bugs/sg_warn_py_throw.naab"
+    printf "main {\n    print(\"mono block failed (exit code 127): 'mono' could not be run\")\n    throw \"planted\"\n}\n" > "$d/tests/bugs/sg_noruntime_throw.naab"
+    printf 'main {\n    print("Python support not available for expression values")\n    print("[WARN] Python support not available (Python blocks disabled)")\n    if false {\n        let v = <<python\n1\n>>\n    }\n    throw "planted"\n}\n' > "$d/tests/bugs/sg_nopy_throw.naab"
     if [ "$pinned" = yes ]; then
         printf 'main {\n    print("FAIL: pinned")\n}\n' > "$d/tests/bugs/sg_pinned.naab"
     else
@@ -209,27 +194,14 @@ else
     bad SG-03 "the pinned test should be counted known silent" "$(line sg_pinned.naab)"
 fi
 if [ "$RC" -ne 0 ] && grep -qE '^  Unexpected fails: 4$' <<<"$OUT"; then
-    ok SG-03b "the run fails on exactly the four failures (sg_silent, sg_throw, sg_noexec_typo, sg_warn_throw)"
+    ok SG-03b "the run fails on exactly the four failures (sg_silent, sg_throw, sg_noexec_typo, sg_nopy_throw)"
 else
     bad SG-03b "expected rc!=0 and 4 unexpected fails (rc=$RC)" "$(grep -E 'Unexpected fails|Known silent' <<<"$OUT")"
 fi
-if grep -q '^  FAIL: sg_warn_throw.naab$' <<<"$OUT"; then
-    ok SG-08 "the build-wide Python warning does not excuse a test with no Python block"
+if grep -q '^  FAIL: sg_nopy_throw.naab$' <<<"$OUT"; then
+    ok SG-08 "the old no-Python texts do not excuse a failing test"
 else
-    bad SG-08 "sg_warn_throw.naab should be a FAIL" "$(line sg_warn_throw.naab)"
-fi
-# What the FAIL line shows: the old first-line excerpt was the warning itself
-# on every build-windows failure (observed at d0b1c20f), never the failure.
-EXC=$(grep -A1 '^  FAIL: sg_warn_throw.naab$' <<<"$OUT" | tail -1)
-if grep -q 'planted' <<<"$EXC" && ! grep -q 'Python support not available' <<<"$EXC"; then
-    ok SG-08e "the FAIL excerpt skips the startup warning and shows the failure"
-else
-    bad SG-08e "the FAIL excerpt should show the throw, not the warning" "$EXC"
-fi
-if grep -q '^  XFAIL: sg_warn_py_throw.naab (missing executor)$' <<<"$OUT"; then
-    ok SG-08c "CONTROL: the same warning excuses a test that has a Python block"
-else
-    bad SG-08c "sg_warn_py_throw.naab should be missing executor" "$(line sg_warn_py_throw.naab)"
+    bad SG-08 "sg_nopy_throw.naab should be a FAIL" "$(line sg_nopy_throw.naab)"
 fi
 if [ ! -e "$W/g/build/naab-gov" ]; then
     bad SG-06 "naab-gov not built: the language table is unreadable (UNMEASURABLE, not a pass)"
@@ -248,10 +220,10 @@ if grep -q '^  XFAIL: sg_noexec_throw.naab (missing executor: no shell executor 
 else
     bad SG-07 "sg_noexec_throw.naab should be missing executor" "$(line sg_noexec_throw.naab)"
 fi
-if grep -q '^  XFAIL: sg_nopy_throw.naab (missing executor)$' <<<"$OUT"; then
+if grep -q '^  XFAIL: sg_noruntime_throw.naab (missing executor: runtime not installed)$' <<<"$OUT"; then
     ok SG-07c "CONTROL: the non-zero path keeps its old signatures"
 else
-    bad SG-07c "sg_nopy_throw.naab should be missing executor" "$(line sg_nopy_throw.naab)"
+    bad SG-07c "sg_noruntime_throw.naab should be missing executor" "$(line sg_noruntime_throw.naab)"
 fi
 
 runner "$W/u" yes no

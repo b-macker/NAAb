@@ -177,7 +177,7 @@ AUDIT_CFG='{"version": "5.0", "mode": "audit"}'
 # The warnings that mean a setting in a config does nothing (the init suite's
 # Test 10 uses the same list).
 DEAD_SETTING_RE='has no effect|unknown enforcement level|not a setting the engine reads|not enforced|no check enforces'
-PY_MISSING_RE='Python support not available|Python executor disabled|python3: not found|No module named'
+PY_MISSING_RE='python3: not found|No module named'
 
 # ---- RC-00: the instrument ---------------------------------------------------
 D=$(newdir rc00)

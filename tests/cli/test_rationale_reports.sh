@@ -85,15 +85,8 @@ check "JUnit report contains rationale" \
 check "SARIF report contains rationale" \
     "grep -q '$MARKER' '$SARIF_OUT'"
 
-# Dashboard rationale requires the polyglot block to execute at runtime.
-# If naab-lang was built without Python support the block won't run and
-# the dashboard won't show rationale. Check stderr for the warning.
-if grep -qi "Python support not available\|Python blocks disabled" "$TEST_DIR/stderr.txt"; then
-    echo "  SKIP: Dashboard stderr contains rationale (Python blocks disabled)"
-else
-    check "Dashboard stderr contains rationale" \
-        "grep -q '$MARKER' '$TEST_DIR/stderr.txt'"
-fi
+check "Dashboard stderr contains rationale" \
+    "grep -q '$MARKER' '$TEST_DIR/stderr.txt'"
 
 # --- Test 2: Backward compat — no rationale fields ---
 echo ""

@@ -32,14 +32,10 @@ unm() {
 }
 
 # check_ran OUT PASS_TEXT FAIL_TEXT FAIL_DETAIL -- the test script's Python
-# block ran ("ok=4"). A build without embedded Python (every Windows build)
-# cannot run it, which says nothing about project context: UNMEASURABLE there,
-# never a pass. Any other way of not printing ok=4 is a failure.
+# block ran ("ok=4").
 check_ran() {
     if grep -q "ok=4" <<<"$1"; then
         pass "$2"
-    elif grep -q "Python support not available" <<<"$1"; then
-        unm "$2 (no embedded Python in this build)"
     else
         fail "$3" "$4"
     fi

@@ -84,6 +84,7 @@ if ! grep -qi naab <<<"$("$NAAB" --version 2>/dev/null)"; then
 fi
 
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_mode.sh"
 setup_isolated_trust
 W="$(mktemp -d "${TMPDIR:-/tmp}/naab-pyhosts-XXXXXX")"
 LP=""
@@ -92,10 +93,8 @@ trap cleanup EXIT
 
 # The audit hook belongs to the EMBEDDED executor; the subprocess fallback (a
 # build without pybind11) has none, so nothing here applies to it.
-mkdir -p "$W/probe"
-printf 'main { let v = <<python\n1+1\n>>\nprint("V=" + string(v)) }\n' > "$W/probe/p.naab"
-if [[ "$(cd "$W/probe" && "$NAAB" run --no-governance p.naab 2>/dev/null)" != *V=2* ]]; then
-    echo "  UNMEASURABLE [HL] the embedded Python executor is not built here"; exit 0
+if ! python_embedded "$NAAB"; then
+    echo "  UNMEASURABLE [HL] Python is not embedded in this build"; exit 0
 fi
 
 cat > "$W/listener.py" <<'PY'

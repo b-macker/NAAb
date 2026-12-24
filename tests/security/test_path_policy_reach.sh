@@ -71,6 +71,7 @@ fi
 # run is an INTEGRITY BLOCK before any of this is consulted, and every "silent"
 # assertion would pass for the wrong reason.
 source "$REPO/tests/helpers/trust_setup.sh"
+source "$REPO/tests/helpers/python_mode.sh"
 setup_isolated_trust
 
 W="$(mktemp -d)"
@@ -214,9 +215,7 @@ fi
 # with no audit hook -- i.e. as one of the subprocess languages PR-07 covers --
 # so a read there is CONTRA-013's documented boundary, not a regression. The
 # probe: an embedded block yields its value; the subprocess fallback yields null.
-printf 'main { let v = <<python\n1+1\n>>\nprint("PYVAL=" + string(v)) }\n' > "$W/pyprobe.naab"
-PY_PROBE=$( (cd "$W" && timeout 60s "$NAAB" --no-governance pyprobe.naab) 2>/dev/null )
-case "$PY_PROBE" in *PYVAL=2*) PY_EMBEDDED=1 ;; *) PY_EMBEDDED=0 ;; esac
+PY_EMBEDDED=0; python_embedded "$NAAB" && PY_EMBEDDED=1
 rm -f "$W/leaked.txt"
 cat > "$W/pybypass.naab" <<EOF
 main {

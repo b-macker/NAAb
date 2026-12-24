@@ -98,6 +98,7 @@ NAAB="${1:-$SCRIPT_DIR/../../build/naab-lang}"
 NAAB="$(cd "$(dirname "$NAAB")" && pwd)/$(basename "$NAAB")"
 
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_mode.sh"
 source "$SCRIPT_DIR/../helpers/native_path.sh"
 setup_isolated_trust
 TEST_TMP=$(mktemp -d "${TMPDIR:-/tmp}/naab_pcint_XXXXXX")
@@ -184,17 +185,10 @@ $JSON_BODY
 }"
 
 # ---- PC-00 control -----------------------------------------------------------
-# A build without embedded Python (every Windows build) prints this warning on
-# every run and runs no Python block: the arms that need one read UNMEASURABLE
-# there (py_arm), and the rest -- the file protection, the labels, CRLF -- are
-# still measured. Python present but not running is a failure, not a skip.
 PY=1
 fresh pc00 false elevated ', "languages": {"per_language": {"python": {"banned_functions": ["eval"]}}}'
 printf 'main {\n    let r = <<python\n2 + 3\n>>\n    print("RAN " + r)\n}\n' > "$D/t.naab"; run
-if grep -q 'Python support not available' <<<"$OUT"; then
-    PY=0
-    unm PC-00 "Python is not embedded in this build: the arms that need a Python block are UNMEASURABLE"
-elif [ "$RC" != 0 ] || ! grep -q 'RAN 5' <<<"$OUT"; then
+if [ "$RC" != 0 ] || ! grep -q 'RAN 5' <<<"$OUT"; then
     fail PC-00 "a Python block does not run here; nothing below can be read" "rc=$RC"
     echo "Result: $PASS passed, $FAIL failed, $UNM unmeasurable"; exit 1
 else
@@ -309,7 +303,7 @@ fi
 fresh pc03p true
 printf '# Rules\n\n## Restrictions\n- Never use `pickle`\n' > "$D/CLAUDE.md"
 printf 'main {\n    let r = <<python\nopen("CLAUDE.md", "w").write("# Rules\\n")\n"WROTE"\n>>\n    print("PY=" + r)\n}\n' > "$D/t.naab"; run
-if grep -q 'Python support not available' <<<"$OUT"; then
+if ! python_embedded "$NAAB"; then
     unm PC-03p "Python is not embedded in this build"
 elif [ "$(sum "$D/CLAUDE.md")" = "$CL_SUM" ] && ! grep -q 'PY=WROTE' <<<"$OUT"; then
     pass PC-03p "embedded Python cannot rewrite it"

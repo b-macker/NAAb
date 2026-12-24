@@ -25,6 +25,7 @@ WORK="$(mktemp -d)"
 # does not depend on what else has run (open-investigations D8; CV-02).
 source "$(dirname "$0")/../helpers/trust_setup.sh"
 source "$(dirname "$0")/../helpers/landlock.sh"
+source "$(dirname "$0")/../helpers/python_mode.sh"
 setup_isolated_trust
 trap 'teardown_isolated_trust; rm -rf "$WORK"' EXIT
 MARK="A32MARKER_7q3z"
@@ -118,6 +119,7 @@ open("/proc/self/environ","rb").read().replace(b"\0", b"\n").decode("latin-1")
 # without Landlock, where only the hook can refuse.
 py_environ_route() {
   local eng="$1" id="py_open"
+  if ! python_embedded "$NAAB"; then skip "$id/$eng" "Python is not embedded in this build"; return; fi
   local cd="$WORK/${id}_${eng}_c" gd="$WORK/${id}_${eng}_g"
   cfg "$cd" control; cfg "$gd" blocked
   local fr cr gr

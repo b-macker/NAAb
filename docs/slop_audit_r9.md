@@ -24,7 +24,7 @@ pre-existing environmental failures documented below).
 | F2 | L1 | LOW | HIGH | src/debugger/debugger.cpp:251 | FIXED | `inspectVariable()` always returns null (stale TODO); REPL `:var` always says "not found" |
 | F6 | L7 | LOW | MEDIUM | src/runtime/governance_reports.cpp:607 | FIXED | Windows hook `quoteArg` mishandles trailing backslashes — arg splitting/merging |
 | C1 | L33 | LOW | HIGH | expressions.cpp:1065, compiler.cpp:535,644 | FIXED | Out-of-range float literal leaks raw "stod" as the error message |
-| F7 | L7/L10 | LOW | MEDIUM | src/cli/main.cpp:172 | DEFERRED | Subprocess-fallback Python executor silently returns null in expression position |
+| F7 | L7/L10 | LOW | MEDIUM | src/cli/main.cpp:172 | FIXED 2026-12-24 (A365) | Subprocess-fallback Python executor silently returns null in expression position |
 
 ---
 
@@ -77,7 +77,7 @@ pre-existing environmental failures documented below).
 **Verification:** Reproduced `Error: stod` on both VM and tree-walker before the fix; both now report `Invalid float literal: <value>`.
 **Fix:** Wrapped all three `stod` sites with a clear message, mirroring the existing integer-literal handling.
 
-### F7 — Subprocess-fallback Python silently returns null — LOW, DEFERRED (L7/L10)
+### F7 — Subprocess-fallback Python silently returns null — LOW, DEFERRED, then FIXED 2026-12-24 (A365) (L7/L10)
 **Location:** `src/cli/main.cpp:172` (`GenericSubprocessExecutor` registered when pybind11 absent)
 **Finding:** When built without pybind11, expression-position `<<python ... >>` blocks return null with no warning (the subprocess executor yields a value only via stdout), whereas the embedded pybind11 executor returns the expression value. This is a silent semantic divergence between build configurations. It also caused ~10 baseline test "failures" that were actually a missing build dependency, misclassified because the runner's "Python support not available" grep never matches VM-mode output.
 **Why deferred:** A correct fix (making the subprocess executor capture expression values, or emitting a clear diagnostic) is a design change to the executor contract, larger than this audit's scope. Recommended follow-up: emit a one-time stderr warning when an expression-position polyglot block yields no value under the subprocess fallback. In this environment the immediate cause was resolved by installing pybind11 (rebuild enabled the embedded executor; those 10 failures disappeared).

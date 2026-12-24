@@ -108,6 +108,7 @@ NAAB="$(cd "$(dirname "$NAAB")" && pwd)/$(basename "$NAAB")"
 GOV="${NAAB_GOV:-$(dirname "$NAAB")/naab-gov}"
 case "$GOV" in /*) ;; *) GOV="$(cd "$(dirname "$GOV")" && pwd)/$(basename "$GOV")" ;; esac
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_mode.sh"
 setup_isolated_trust
 W=$(mktemp -d "${TMPDIR:-/tmp}/naab_efg_XXXXXX")
 trap 'teardown_isolated_trust; rm -rf "$W"' EXIT
@@ -137,7 +138,7 @@ APP='"meta":{"inheritance":{"merge_arrays":"append"}}'
 TOKPROG='main {\n    let r = <<sh\necho FORBIDDEN_SECRET_TOK\n>>\n    print("R=" + r)\n}\n'
 
 # Viability (build-windows): MSYS2's `ln -s` makes a copy unless native symlinks
-# are on, and a build without embedded Python returns no <<python>> block value.
+# are on, and a <<python>> block needs a python3 to run.
 # Each probe asks with the action allowed; an arm whose control cannot run here
 # is UNMEASURABLE, never PASS or FAIL. EF_SIMULATE_UNVIABLE=symlink,python makes
 # a probe fail, so the gating is checked on Linux.
@@ -172,7 +173,7 @@ run "$W/c2" o.naab; expect EF-C2 "the child's own rule still refuses" 3 'custom_
 # EF-04: a reload in a running program. The python block announces itself on
 # fd 2 (block output is captured) and waits for a go-file; the edit lands only
 # after the announcement, then a tick block runs the reload check.
-if [ $PY_OK = 0 ]; then unm EF-04 "the reload harness needs a <<python>> block's value, which this build does not return"; else
+if ! python_embedded "$NAAB"; then unm EF-04 "a separate python3's stderr is not shown while it runs, so nothing says when to swap"; else
 d="$W/r4"; cr r4 "{$E,\"extends\":\"./policies/base.json\",$APP,\"custom_rules\":[$(RULE child child_rule OTHER_TOK hard)]}"
 printf '{%s,"extends":"./policies/base.json",%s,"custom_rules":[%s,%s]}\n' "$E" "$APP" "$(RULE child child_rule OTHER_TOK hard)" "$(RULE override no_tok HARMLESS_TOK advisory)" > "$d/new.json"
 touch -d '-100 seconds' "$d/govern.json" "$d/policies/base.json"

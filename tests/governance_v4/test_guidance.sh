@@ -213,6 +213,7 @@ fi
 # refuse the source write too, so G-09en repeats the arm under
 # tools/oscage/no_landlock.py, where only the hook can refuse it.
 source "$SCRIPT_DIR/../helpers/landlock.sh"
+source "$SCRIPT_DIR/../helpers/python_mode.sh"
 PY_CTRL='main {
     let x = <<python
 open("out/py_ok.txt", "w").write("ok")
@@ -233,8 +234,10 @@ r
 }'
 d="$TEST_TMP/wp_py"; mkdir -p "$d/out"; wp_cfg "$d" on
 pyc="$(run "$d" vm "$PY_CTRL")"
-if [[ "$pyc" != *PYRAN* ]] || [ ! -f "$d/out/py_ok.txt" ]; then
-    skip "G-09e" "embedded Python not usable here: ${pyc:0:120}"
+if ! python_embedded "$NAAB"; then
+    skip "G-09e" "Python is not embedded in this build"
+elif [[ "$pyc" != *PYRAN* ]] || [ ! -f "$d/out/py_ok.txt" ]; then
+    fail "G-09e" "the control write under out/ did not happen" "$pyc"
 else
     r="$(run "$d" vm "$PY_SRC")"
     if [[ "$r" == *PYDENIED* ]] && ! grep -q OVERWRITTEN "$d/docs/playbook.md"; then
@@ -243,7 +246,9 @@ else
         fail "G-09e" "embedded Python wrote the source" "$r"
     fi
 fi
-if ! ll_control_usable "$NAAB"; then
+if ! python_embedded "$NAAB"; then
+    skip "G-09en" "Python is not embedded in this build"
+elif ! ll_control_usable "$NAAB"; then
     skip "G-09en" "no_landlock.py cannot remove Landlock for naab-lang here"
 else
     d="$TEST_TMP/wp_py_noll"; mkdir -p "$d/out"; wp_cfg "$d" on

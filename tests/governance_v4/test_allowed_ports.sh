@@ -30,6 +30,7 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 NAAB="${NAAB:-$REPO/build/naab-lang}"
 W="$(mktemp -d)"
 source "$REPO/tests/helpers/trust_setup.sh"
+source "$REPO/tests/helpers/python_mode.sh"
 setup_isolated_trust
 LP=""
 trap '[ -n "$LP" ] && { touch "$W/stop"; kill "$LP" 2>/dev/null; }; teardown_isolated_trust; rm -rf "$W"' EXIT
@@ -80,11 +81,9 @@ py() {
 }
 
 # AP-00..AP-02 measure EMBEDDED Python's sockets. A build without it (every
-# Windows build) runs <<python>> as a separate process, whose block value is
-# null and whose sockets no host or port policy reaches (CONTRA-013).
-mkdir -p "$W/pyprobe"; printf '{"version":"5.0","mode":"off"}\n' > "$W/pyprobe/govern.json"
-printf 'main {\n    let x = <<python\n1 + 1\n>>\n    print("PY=" + string(x))\n}\n' > "$W/pyprobe/p.naab"
-EMBEDDED_PY=0; grep -q '^PY=2$' <<<"$(cd "$W/pyprobe" && "$NAAB" run p.naab 2>&1)" && EMBEDDED_PY=1
+# Windows build) runs <<python>> as a separate process, whose sockets no host
+# or port policy reaches (CONTRA-013).
+EMBEDDED_PY=0; python_embedded "$NAAB" && EMBEDDED_PY=1
 py AP-00 '{"enabled": true}' "$P2"
 if [ "$EMBEDDED_PY" -ne 1 ]; then skip AP-00 "this build has no embedded Python"; live=0
 elif [[ "$OUT" == *R=OK* ]] && [ "$LANDED" = 1 ]; then ok AP-00 "no port list: a connect to the second listener lands"; live=1

@@ -37,10 +37,9 @@ cat > "$WORKDIR/govern.json" << 'EOF'
 }
 EOF
 
-# The taint source is a <<python>> block's value. Where a python block returns
-# no value (no embedded Python: every Windows build), no tainted value exists
-# and no arm below can tell propagation from its absence -- T4, which expects
-# NO block, would pass for nothing. Probe it under mode off first.
+# The taint source is a <<python>> block's value. Without one no arm below can
+# tell propagation from its absence -- T4, which expects NO block, would pass
+# for nothing. Probe it under mode off first.
 mkdir -p "$WORKDIR/probe"; echo '{ "mode": "off" }' > "$WORKDIR/probe/govern.json"
 printf 'main {\n  let r = <<python\n"PYVAL"\n>>\n  print("PY=" + string(r))\n}\n' > "$WORKDIR/probe/p.naab"
 probe=$(cd "$WORKDIR/probe" && "$NAAB_ABS" p.naab 2>&1) || true

@@ -199,11 +199,9 @@ PY_OK=$CTL_OK
 pair UL-06 "languages.per_language.javascript.max_lines is a HARD block on a longer block" \
     '' ',"languages":{"per_language":{"javascript":{"max_lines":2}}}' "$JS" 3 "javascript block has"
 # A167 re-sweep (2026-12-17): a survivor that refuses and defaults to no limit.
-# The control must show the block's VALUE reached the program (LEN=100): a
-# build without embedded Python runs the block as a subprocess, whose
-# expression value is null (build-windows), and the cap then has nothing to
-# measure -- UL-14 read FAIL there at 517c1e61 with a control that checked
-# only DONE. UNMEASURABLE, not a pass, where the value does not arrive.
+# The control must show the block's VALUE reached the program (LEN=100), or the
+# cap has nothing to measure -- UL-14 read FAIL on build-windows at 517c1e61,
+# where a block then had no value, with a control that checked only DONE.
 PYOUT='main {
   let v = <<python
 "x" * 100

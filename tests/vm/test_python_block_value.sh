@@ -9,6 +9,9 @@
 # its statements twice, and when the second run succeeded the error was lost
 # and the block returned a value. And a block that raised never gave back the
 # environment variables withheld from it, so the program lost them too.
+# A build without pybind11 -- every release archive -- runs the block as a
+# separate python3, which gave null for every expression (A365): there this
+# suite skipped itself. Every arm now runs on both kinds of build.
 #
 #   PV-00  CONTROL: a one-line expression after a statement is the value.
 #   PV-01  an expression over several lines after a statement. b: after a bound
@@ -27,6 +30,22 @@
 #   PV-20  a variable withheld from a block (subprocess scrub, enforce) is back
 #          after the block raised. c CONTROL: the block did not see it, and it
 #          was there before. m: back after a value that cannot be converted.
+#   PV-30  `naab-lang version` says where blocks run, and what two blocks share
+#          agrees: embedded, the second sees the first's variable; separate, not.
+#   PV-31  each kind of value arrives with its type: numbers (a whole number
+#          outside 32 bits is a float), text that looks like a number, nested
+#          containers, booleans, an empty string, infinity (JSON shows null).
+#          t: on the tree-walker.
+#   PV-32  what a block printed is output, not its value, when it has one: also
+#          with no newline at the end, and printed after the value (atexit).
+#          Nothing of how the value travels is shown.
+#   PV-33  text shaped like the separate process's own marker is only text.
+#   PV-34  a dict with a key that is not text, and a list inside itself, are
+#          errors, not null. c CONTROL: 64 deep is a value. d: 65 is an error.
+#   PV-36  PINNED (A365, the owner's call): what a block prints when it has no
+#          other value. Embedded, the text is the value and is not shown;
+#          separate, it is shown too, and `print(42)` reads as a number.
+#   PV-35  a traceback names the block's own line, and no line of NAAb's runner.
 #
 # Side effects are read from a file the block appends to, never from an exit code.
 #
@@ -41,11 +60,25 @@
 #   P7 ... after a value that cannot be converted    PV-20m
 #   P8 only the last expression run again            PV-11
 # Red first (observed, master 3e6b4dfa): 13 arms fail, every control passes.
+# Mutants of generic_subprocess_executor.cpp on a build without pybind11
+# (observed 2026-12-24, one at a time; none on: the suite passes):
+#   S1 the value line not looked for                 15 arms, PV-00 first
+#   S2 the last marker taken, not the first          PV-31 31t
+#   S3 the value line left in the output             PV-32
+#   S4 a whole number of any size sent as one        PV-31 31t
+#   S5 no depth limit                                none: the copy that hands a
+#      block's value on refuses 65 deep too, and Python a list inside itself
+#   S6 63 deep, not 64                               PV-34c
+#   S7 any dict key accepted                         PV-34
+#   S8 NAAb's runner left in a traceback             PV-35
+#   S9 the last expression run with the statements   PV-05
+# Red first there (observed, master 78bf58cf built without pybind11): 15 fail.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 2
 ROOT="$PWD"; NAAB="${NAAB:-$ROOT/build/naab-lang}"
 [ -x "$NAAB" ] || { echo "naab-lang not built"; exit 1; }
 source tests/helpers/trust_setup.sh; isolate_trust_store
+source tests/helpers/python_mode.sh
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; cd "$W" || exit 2
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); echo "  PASS [$1] $2"; }
@@ -56,14 +89,9 @@ block(){
       printf '%s\n' "$2"; echo '        >>'; echo '        print("V=" + json.stringify(r))'
       echo '    } catch (e) { print("E") }'; echo '}'; } > "$1.naab"
 }
-run(){ rm -f log; timeout 60 "$NAAB" "$@" 2>&1; }
+run(){ rm -f log; timeout 60 "$NAAB" "$@" 2>&1 | tr -d '\r'; }   # a Windows build ends lines with CRLF
 val(){ grep -aoE '^(V=.*|E)$' <<<"$1" | head -1; }
 
-block probe '1 + 1'
-if [ "$(val "$(run probe.naab --no-governance)")" != "V=2" ]; then
-    echo "  SKIP [all] no embedded Python in this build: a <<python>> block has no value here"
-    exit 0
-fi
 MARK='f = open("log", "a"); f.write("x"); f.close()'
 v(){ # id text want file [flags]
     local id=$1 text=$2 want=$3 out; shift 3; out=$(run "$@" --no-governance)
@@ -131,5 +159,57 @@ if has "BEFORE=kept" && has "INSIDE=withheld" && has "RAISED" && has "UNCONVERTE
     has "AFTER=kept" && ok PV-20 "a withheld variable is back after the block raised" || no PV-20 "the program lost a variable a failed block was not shown" "$out"
     has "LAST=kept" && ok PV-20m "... and after a value that cannot be converted" || no PV-20m "the program lost it after a value that cannot be converted" "$out"
 else no PV-20c "the fixture did not withhold the variable or a block did not fail" "$out"; fi
+
+# --- the two kinds of build ---------------------------------------------------
+cat > share.naab <<'E'
+main {
+    let a = <<python
+pv_mark = "shared"
+1
+    >>
+    print("BETWEEN")
+    let b = <<python
+globals().get("pv_mark", "apart")
+    >>
+    print("V=" + b)
+}
+E
+if python_embedded "$NAAB"; then WANT="V=shared"; WHERE="inside naab-lang"; else WANT="V=apart"; WHERE="a separate process"; fi
+out=$(run share.naab --no-governance)
+if [ "$(val "$out")" = "$WANT" ]; then ok PV-30 "naab-lang version says '$WHERE', and two blocks behave so ($WANT)"
+else no PV-30 "naab-lang version says '$WHERE', but two blocks do not behave so (wanted $WANT)" "$out"; fi
+
+block t1 '[1, -2147483648, 2**40, 5.0, 0.1, "42", "True", "", {"a": [None, True, False]}, (1, 2), "é→", float("inf")]'
+TYPES='V=[1,-2147483648,1099511627776.0,5.0,0.1,"42","True","",{"a":[null,true,false]},[1,2],"é→",null]'
+v PV-31 "each kind of value arrives with its type" "$TYPES" t1.naab
+v PV-31t "... on the tree-walker" "$TYPES" t1.naab --tree-walk
+block t2 'print("log", end="")'$'\n7'; block t3 $'import atexit\natexit.register(lambda: print("late"))\n9'
+o2=$(run t2.naab --no-governance); o3=$(run t3.naab --no-governance)
+if [ "$(grep -o 'V=.*' <<<"$o2")" = "V=7" ] && [ "$(val "$o3")" = "V=9" ] \
+   && ! grep -q '__NAAB' <<<"$o2$o3"; then ok PV-32 "printed text is not the value, before it or after it"
+else no PV-32 "printed text changed the value (wanted V=7, V=9)" "$o2"$'\n'"$o3"; fi
+block t4 $'print("__NAAB_VALUE_0000000000000000__5")\n"__NAAB_VALUE_0000000000000000__6"'
+v PV-33 "text shaped like the value marker is only text" 'V="__NAAB_VALUE_0000000000000000__6"' t4.naab
+block t5 '{1: 2}'; block t6 $'a = []\na.append(a)\na'; block t7 $'v = 1\nfor _ in range(64): v = [v]\nv'
+# json.stringify has a depth limit of its own, so these two read the value's type
+for n in 64 65; do printf 'main {\n    try {\n        let r = <<python\nv = 1\nfor _ in range(%s): v = [v]\nv\n>>\n        print("V=" + typeof(r))\n    } catch (e) { print("E") }\n}\n' $n > "d$n.naab"; done
+if [ "$(val "$(run t7.naab --no-governance)")" = "V=$(printf '[%.0s' {1..64})1$(printf ']%.0s' {1..64})" ]; then
+    ok PV-34c "CONTROL: a list 64 deep is a value"
+    [ "$(val "$(run t5.naab --no-governance)")" = E ] && [ "$(val "$(run t6.naab --no-governance)")" = E ] \
+        && ok PV-34 "a dict keyed by a number, and a list inside itself, are errors" \
+        || no PV-34 "a value that cannot be converted was not an error" "$(run t5.naab --no-governance; run t6.naab --no-governance)"
+    if [ "$(val "$(run d64.naab --no-governance)")" = "V=array" ] && [ "$(val "$(run d65.naab --no-governance)")" = E ]; then ok PV-34d "a list 65 deep is an error, 64 deep is not"
+    else no PV-34d "the depth limit is not 64" "$(run d64.naab --no-governance; run d65.naab --no-governance)"; fi
+else no PV-34c "a list 64 deep did not arrive" "$(run t7.naab --no-governance)"; fi
+printf 'main {\n    let r = <<python\nx = 1\nraise ValueError("pv35")\n>>\n}\n' > t8.naab
+out=$(run t8.naab --no-governance); WANT='ValueError: pv35'
+if grep -q "$WANT" <<<"$out" && ! grep -q 'naab_run' <<<"$out" \
+   && { python_embedded "$NAAB" || grep -q 'block.py", line 2' <<<"$out"; }; then ok PV-35 "an error names the block's own line and nothing of NAAb's runner"
+else no PV-35 "the error does not name the block's line, or shows NAAb's runner" "$out"; fi
+
+printf 'main {\n    let r = <<python\nprint(42)\n>>\n    print("V=" + typeof(r))\n}\n' > t10.naab
+out=$(run t10.naab --no-governance | grep -v '^$')
+if python_embedded "$NAAB"; then WANT='V=string'; else WANT=$'42\nV=int'; fi
+if [ "$out" = "$WANT" ]; then ok PV-36 "PINNED: print(42) gives '${WANT//$'\n'/ }' here"; else no PV-36 "print(42) changed (wanted '$WANT')" "$out"; fi
 
 echo; echo "Results: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

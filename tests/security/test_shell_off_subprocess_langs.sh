@@ -61,6 +61,7 @@ fi
 # Unsigned fixtures: isolate trust, or a key in the real store turns every
 # probe into an INTEGRITY BLOCK and every "refused" arm passes for free.
 source "$REPO/tests/helpers/trust_setup.sh"
+source "$REPO/tests/helpers/python_mode.sh"
 setup_isolated_trust
 source "$REPO/tests/helpers/config_swap.sh"
 
@@ -121,10 +122,7 @@ snippet_for() {  # $1 = language, $2 = marker path
 
 # Is python the EMBEDDED interpreter here? Only then is it in-process. Without
 # pybind11 the build registers a subprocess python, which the gate must refuse.
-cfg "$WDIR/pyprobe" audit elevated "$ON"
-printf 'main {\n    let x = <<python\n40 + 2\n>>\n    print(x)\n}\n' > "$WDIR/pyprobe/p.naab"
-PY_OUT="$(cd "$WDIR/pyprobe" && timeout 60 "$NAAB" p.naab 2>/dev/null)"
-case "$PY_OUT" in *42*) PY_EMBEDDED=1 ;; *) PY_EMBEDDED=0 ;; esac
+PY_EMBEDDED=0; python_embedded "$NAAB" && PY_EMBEDDED=1
 
 in_process() {  # the executors that override runsInProcess() to true
     case "$1" in

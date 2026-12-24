@@ -11,6 +11,8 @@
 set -e
 
 NAAB_BIN="${NAAB_BIN:-./build/naab-lang}"
+source "$(dirname "${BASH_SOURCE[0]}")/../helpers/python_mode.sh"
+PY_EMBEDDED=0; python_embedded "$NAAB_BIN" && PY_EMBEDDED=1
 TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/naab_diff_XXXXXX")
 # A failed mktemp leaves $TMPDIR EMPTY, and every "$TMPDIR/x" write below then
 # rebases onto the filesystem ROOT. That is how a stray govern.json reached /
@@ -28,15 +30,6 @@ if ! command -v python3 &>/dev/null; then
     exit 0
 fi
 
-# Check if naab-lang has Python block support (disabled when built without pybind11)
-_py_probe="$TMPDIR/py_probe.naab"
-printf 'main { let r = <<python\nprint(42)\n>>\nprint(r) }\n' > "$_py_probe"
-if "$NAAB_BIN" --no-governance run "$_py_probe" 2>&1 | grep -q "Python support not available"; then
-    echo "--- Invariant 4: Polyglot Differential (SKIPPED — Python blocks disabled in naab-lang) ---"
-    exit 0
-fi
-rm -f "$_py_probe"
-
 # check_differential NAME NAAB_PROGRAM PYTHON_PROGRAM
 check_differential() {
     local name="$1"
@@ -47,6 +40,12 @@ check_differential() {
     local naab_src="$TMPDIR/diff_${name}.naab"
     local py_src="$TMPDIR/diff_${name}.py"
 
+    # Every block ends in print(x), and the program prints the block's value.
+    # A separate python3's printed text is shown as well as returned, and read
+    # as a number or true/false where it looks like one (A365, open; pinned by
+    # test_python_block_value.sh PV-36). There the block ends in the
+    # text print() would write, as its value.
+    if [ "$PY_EMBEDDED" = 0 ]; then naab_program=$(sed -z 's/print(\([^\n]*\))\n>>/" ".join(map(str, (\1,)))\n>>/g' <<<"$naab_program"); fi
     echo "$naab_program" > "$naab_src"
     echo "$python_program" > "$py_src"
 

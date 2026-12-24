@@ -3,8 +3,8 @@
 # Installs the build dependencies that base images commonly lack:
 #   - git submodules (external/abseil-cpp, fmt, spdlog, tomlplusplus, ...)
 #   - libcurl dev headers (package manager + http stdlib)
-#   - pybind11 (embedded Python executor — without it <<python>> expression
-#     blocks evaluate to null and ~10 tests XFAIL as missing-executor)
+#   - pybind11 (embedded Python executor — without it each <<python>> block is
+#     a separate python3 and the suites about embedded Python measure nothing)
 # Idempotent: every step checks before acting, so cached containers skip fast.
 #
 # Then, in every session (local too), one line saying whether the code map

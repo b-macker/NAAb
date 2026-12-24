@@ -92,8 +92,7 @@ grep -q '^sent: not sent' <<<"$OUT" && pass "WP-04c: control: without the rule a
 mkdir "$W/two"; cp "$W/pre2" "$W/two/app.naab"
 WANT=$(tail -n +2 "$W/pre3")
 OUT=$(cd "$W/two" && timeout 60 "$NAAB" app.naab --no-governance 2>/dev/null </dev/null)
-if grep -qi "python support not available" <<<"$OUT"; then skip "WP-04p UNMEASURABLE: no embedded Python in this build"
-elif [ -n "$WANT" ] && [ "$OUT" = "$WANT" ]; then pass "WP-04p: the three-language program prints what the page shows"
+if [ -n "$WANT" ] && [ "$OUT" = "$WANT" ]; then pass "WP-04p: the three-language program prints what the page shows"
 else fail "WP-04p" "page: $WANT"$'\n'"run:  $OUT"; fi
 
 CHROME=""

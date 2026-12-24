@@ -43,9 +43,10 @@ On Windows, unpack the whole zip into one folder and add that folder to `PATH`: 
 - SQLite3 development libraries
 - OpenSSL development libraries
 - libcurl development libraries
-- Python 3 development libraries and `pybind11` (optional; without pybind11,
-  `<<python>>` blocks run in a separate `python3` process, a block's value is
-  null, and a project that disables the shell cannot run them)
+- Python 3 development libraries and `pybind11` (optional; without pybind11, as
+  in the release downloads, each `<<python>>` block runs in a separate `python3`:
+  it starts without the variables of the block before it, and a project that
+  disables the shell cannot run it. `naab-lang version` says which you have)
 
 ### Linux (Ubuntu/Debian)
 

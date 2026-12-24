@@ -9,7 +9,6 @@
 #include "naab/sandbox.h" // For security sandbox
 #include "naab/resource_limits.h" // Enterprise security: Resource limits
 #include "naab/audit_logger.h" // For security audit logging
-#include <atomic>       // For one-time warning flag
 #include <climits>      // For INT_MIN, INT_MAX
 #include <cstdio>       // For popen, pclose
 #include <array>        // For std::array
@@ -17,7 +16,10 @@
 #include <fmt/core.h>   // For fmt::print
 #include <fstream>      // For temporary file I/O
 #include <sstream>
-#include <random>      // For string stream
+#include <random>
+#include <unordered_map>
+#include <vector>
+#include <nlohmann/json.hpp>
 #include <string_view>  // For string_view
 #include <filesystem>   // For std::filesystem::path and temp_directory_path
 
@@ -150,6 +152,104 @@ std::string withPrelude(const std::string& language, const std::string& code) {
     return d->prelude + code;
 }
 
+// How a Python block that runs as a separate process hands back its value
+// (A365). Python's own parser finds the last statement; when it is an
+// expression, the rest runs first and then the expression, once each, as the
+// embedded executor does (splitStatementsAndLastExpr()). The value is written
+// after a marker, as one line of JSON, by pyObjectToValue()'s rules: a whole
+// number outside 32 bits is a float, a tuple is a list, any other object its
+// text. JSON has no nan or infinity, so those travel as {marker: name}. A
+// value of None writes nothing: what the block printed stands in for it.
+//
+// The block's code is in block.py unchanged, and __file__, sys.argv[0] and a
+// traceback name that file, so its errors point at its own lines.
+const char* const kPythonRunner = R"PY(def _naab_run(marker):
+    import os, sys
+    g = globals()
+    del g["_naab_run"]
+    runner = g["__file__"]
+    path = os.path.join(os.path.dirname(os.path.abspath(runner)), "block.py")
+    g["__file__"] = sys.argv[0] = path
+    show = sys.excepthook
+
+    def hook(kind, error, tb):
+        while tb is not None and tb.tb_frame.f_code.co_filename == runner:
+            tb = tb.tb_next
+        show(kind, error.with_traceback(tb), tb)
+
+    sys.excepthook = hook
+    with open(path, "rb") as f:
+        tree = compile(f.read(), path, "exec", 0x400, True)  # PyCF_ONLY_AST
+    last = tree.body.pop() if tree.body and type(tree.body[-1]).__name__ == "Expr" else None
+    exec(compile(tree, path, "exec", 0, True), g)
+    if last is None:
+        return
+    expression = compile("0", path, "eval", 0x400, True)
+    expression.body = last.value
+    value = eval(compile(expression, path, "eval", 0, True), g)
+    if value is None:
+        return
+
+    def plain(v, depth):
+        if depth > 64:
+            raise ValueError("a block's value cannot nest more than 64 deep, or contain itself")
+        if v is None or v is True or v is False:
+            return v
+        if isinstance(v, int) and -2147483648 <= v <= 2147483647:
+            return int(v)
+        if isinstance(v, (int, float)):
+            v = float(v)
+            return v if v - v == 0 else {marker: repr(v)}
+        if isinstance(v, str):
+            return str.__str__(v).encode("utf-8", "replace").decode("utf-8")
+        if isinstance(v, (list, tuple)):
+            return [plain(x, depth + 1) for x in v]
+        if isinstance(v, dict):
+            if not all(isinstance(k, str) for k in v):
+                raise TypeError("Dictionary keys must be strings")
+            return {plain(k, depth): plain(x, depth + 1) for k, x in v.items()}
+        return plain(str(v), depth)
+
+    import json
+    line = (marker + json.dumps(plain(value, 0)) + "\n").encode("ascii")
+    sys.stdout.flush()
+    if sys.__stdout__ is not None:
+        sys.__stdout__.flush()
+    while line:
+        line = line[os.write(1, line):]
+
+
+)PY";
+
+interpreter::NaabVal fromPythonValue(const nlohmann::json& j, const std::string& marker) {
+    using interpreter::NaabVal;
+    if (j.is_boolean()) return NaabVal::makeBool(j.get<bool>());
+    if (j.is_number_integer()) return NaabVal::makeInt(j.get<int>());
+    if (j.is_number_float()) return NaabVal::makeDouble(j.get<double>());
+    if (j.is_string()) return NaabVal::makeString(j.get<std::string>());
+    if (j.is_array()) {
+        std::vector<NaabVal> items;
+        items.reserve(j.size());
+        for (const auto& item : j) items.push_back(fromPythonValue(item, marker));
+        return NaabVal::makeList(std::move(items));
+    }
+    if (j.is_object()) {
+        if (j.size() == 1 && j.begin().key() == marker) {
+            return NaabVal::makeDouble(std::stod(j.begin().value().get<std::string>()));
+        }
+        std::unordered_map<std::string, NaabVal> fields;
+        for (auto it = j.begin(); it != j.end(); ++it) fields[it.key()] = fromPythonValue(it.value(), marker);
+        return NaabVal::makeDict(std::move(fields));
+    }
+    return NaabVal::makeNull();
+}
+
+// A line no block can print by accident: the marker before a printed value.
+std::string newValueMarker() {
+    std::random_device rd;
+    return fmt::format("__NAAB_VALUE_{:08x}{:08x}__", rd(), rd());
+}
+
 }  // namespace
 
 // Helper to unescape string literals (e.g. convert "\\n" to actual newline)
@@ -266,6 +366,7 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
     // is forwarded. Before, the wrapper's line was the value AND was printed:
     // `print("TS=" + string(r))` printed "5TS=5".
     std::string value_marker;
+    std::string python_marker;  // the same for Python's runner (kPythonRunner)
 
     if (file_extension_.empty()) {
         // Run directly from code string
@@ -350,11 +451,7 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
 
         // TypeScript-specific wrapping: wrap expressions in console.log()
         if ((language_id_ == "typescript" || language_id_ == "ts")) {
-            std::string marker;
-            {
-                std::random_device rd;
-                marker = fmt::format("__NAAB_VALUE_{:08x}{:08x}__", rd(), rd());
-            }
+            const std::string marker = newValueMarker();
             // The expression is evaluated BEFORE the marker is printed, so
             // anything it prints is the block's output, not the value. Set
             // only when the wrapper prints the value: a block whose last line
@@ -457,6 +554,14 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
         ofs << withPrelude(language_id_, wrapped_code);
         ofs.close();
 
+        if (language_id_ == "python") {
+            python_marker = newValueMarker();
+            temp_file_path = block_dir.path() / "naab_run.py";
+            std::ofstream runner(temp_file_path);
+            runner << kPythonRunner << "_naab_run(\"" << python_marker << "\")\n";
+            if (!runner.flush()) throw std::runtime_error("Failed to create temp file");
+        }
+
         std::string command_line = format_command(command_template_, temp_file_path.string());
 
         // Parse command for subprocess execution
@@ -494,6 +599,20 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
         }
     }
 
+    // A Python value is the one line after the marker. What comes later -- an
+    // atexit handler, a thread still printing -- is the block's output too. The
+    // first marker: the value holds it again where a number is nan or infinite.
+    std::string python_value;
+    if (!python_marker.empty()) {
+        const size_t at = stdout_output.find(python_marker);
+        const size_t end = at == std::string::npos ? at : stdout_output.find('\n', at);
+        if (end != std::string::npos) {
+            const size_t from = at + python_marker.size();
+            python_value = stdout_output.substr(from, end - from);
+            stdout_output.erase(at, end + 1 - at);
+        }
+    }
+
     // Buffer output for flushExecutorOutput (don't print raw)
     if (!stdout_output.empty()) {
         stdout_buffer_.append(stdout_output);
@@ -505,6 +624,9 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
     if (!stderr_output.empty()) {
         stderr_buffer_.append(stderr_output);
     }
+    if (!python_value.empty()) {
+        return fromPythonValue(nlohmann::json::parse(python_value), python_marker);
+    }
 
     // Trim trailing whitespace/newlines
     std::string result = value_output;
@@ -514,20 +636,6 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
 
     // Empty result → null
     if (result.empty()) {
-        // Python expression blocks only yield values through the embedded
-        // executor (pybind11 build). Under this subprocess fallback a bare
-        // expression prints nothing, so the block silently becomes null —
-        // warn once so the missing build dependency is visible (the test
-        // runner also keys its missing-executor classification on this text).
-        if (language_id_ == "python") {
-            static std::atomic<bool> warned{false};
-            if (!warned.exchange(true)) {
-                fmt::print(stderr,
-                    "[polyglot] Python support not available for expression values: "
-                    "the block produced no output, so it evaluates to null. "
-                    "Install pybind11 and rebuild to enable the embedded Python executor.\n");
-            }
-        }
         return naab::interpreter::NaabVal::makeNull();
     }
 

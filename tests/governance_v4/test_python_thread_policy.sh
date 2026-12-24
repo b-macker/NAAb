@@ -41,6 +41,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAAB="${NAAB:-$SCRIPT_DIR/../../build/naab-lang}"
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_mode.sh"
 setup_isolated_trust
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; CYAN='\033[0;36m'; NC='\033[0m'
@@ -66,9 +67,8 @@ echo "DATA_CONTENT"  > "$W/data/ok.txt"
 # The embedded executor is what this is about; skip where Python is absent
 # (a subprocess Python fallback has no in-process audit hook, so the bypass and
 # its fix do not apply there).
-printf 'main { let v = <<python\n1+1\n>>\nprint(string(v)) }\n' > "$W/probe.naab"
-if [ "$(cd "$W" && "$NAAB" --no-governance probe.naab 2>/dev/null | tail -1)" != "2" ]; then
-    echo "  SKIP: embedded Python executor unavailable"; exit 0
+if ! python_embedded "$NAAB"; then
+    echo "  SKIP: Python is not embedded in this build"; exit 0
 fi
 
 run() { ( cd "$W" && timeout 60 "$NAAB" ${2:-} "$1" 2>&1 ); }

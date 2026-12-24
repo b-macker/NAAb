@@ -141,6 +141,7 @@ REPO="$SCRIPT_DIR/../.."
 NAAB="${NAAB_OVERRIDE:-$REPO/build/naab-lang}"
 NOLL="$REPO/tools/oscage/no_landlock.py"
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_mode.sh"
 isolate_trust_store
 
 PASS=0; FAIL=0; UNM=0
@@ -430,9 +431,8 @@ cat > "$D/govern.json" <<'EOF'
  "capabilities": {"shell": {"enabled": false}}}
 EOF
 printf 'main {\n    print("RAN-o9p")\n}\n' > "$D/p.naab"
-PYPROBE="$(cd "$D" && printf 'main {\n  let v = <<python\n1+1\n>>\n  print("PY=" + string(v))\n}\n' > py.naab && timeout 60 "$NAAB" py.naab 2>&1)"
 if [ "$HAVE_CTL" != 1 ]; then unm "OC-09p" "no_landlock.py unusable"
-elif ! grep -q '^PY=2' <<<"$PYPROBE"; then unm "OC-09p" "no embedded Python in this build: required has no Python block to count (the subprocess fallback is refused with shell off)"
+elif ! python_embedded "$NAAB"; then unm "OC-09p" "no embedded Python in this build: required has no Python block to count (the subprocess fallback is refused with shell off)"
 else
     runnl "$D" p.naab
     if [ "$RC" -eq 4 ] && ! has "RAN-o9p" && has "requires OS confinement for embedded Python blocks"; then

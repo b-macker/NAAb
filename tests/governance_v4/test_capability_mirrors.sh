@@ -91,7 +91,7 @@ fs_wrote() {
     OUT="$(cd "$d" && timeout 60 "$NAAB" f.naab 2>&1)"
     [ -f "$d/out.txt" ]
 }
-# Network probe: embedded python connects to a local listener. Returns 0 if
+# Network probe: a python block connects to a local listener. Returns 0 if
 # the LISTENER saw the connection -- observed at the far end, not inferred.
 cat > "$W/listen.py" <<'EOF'
 import socket, sys
@@ -140,7 +140,7 @@ if net_reached "$W/c3c"; then
     if net_reached "$W/c3"; then bad "CM-03" "connection REACHED the listener although the extends parent disables network" "$OUT"
     else ok "CM-03" "network disabled by an extends parent is enforced"; fi
 else
-    skip "CM-03c" "network probe never reaches the listener (no embedded python?) -- UNMEASURABLE"
+    skip "CM-03c" "network probe never reaches the listener -- UNMEASURABLE"
     skip "CM-03" "control failed -- UNMEASURABLE"
 fi
 

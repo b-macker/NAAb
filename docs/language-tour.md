@@ -195,15 +195,17 @@ A block runs code in another language. `<<python[x, y]` passes NAAb variables in
 
 > Zig and Julia executors ship with the runtime but are disabled by default in `naab.toml` — flip `zig = true` / `julia = true` under `[polyglot]` to enable them.
 
+Python runs inside `naab-lang` in a build with pybind11, where a variable one block sets is there for the next. In the release downloads each Python block is a separate `python3` that starts empty. `naab-lang version` says which yours is.
+
 ### Passing values in and out
 
 ```naab
 main {
     // A persistent runtime keeps its state between calls
-    runtime py = python.start()
-    py.exec("total = 0")
-    py.exec("total = total + 40")
-    print(py.exec("total + 2"))  // 42
+    runtime js = javascript.start()
+    js.exec("var total = 0")
+    js.exec("total = total + 40")
+    print(js.exec("total + 2"))  // 42
 
     // naab_return() hands a structured value back to NAAb
     let info = <<python

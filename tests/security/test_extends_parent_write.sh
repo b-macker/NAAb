@@ -47,6 +47,7 @@ abs() { printf '%s/%s' "$(cd "$(dirname "$1")" && pwd)" "$(basename "$1")"; }
 NAAB="$(abs "${1:-$ROOT/build/naab-lang}")"; GOV="$(abs "${2:-$ROOT/build/naab-gov}")"
 [ -x "$NAAB" ] && [ -x "$GOV" ] || { echo "UNMEASURABLE: naab-lang or naab-gov not built"; exit 1; }
 source "$ROOT/tests/helpers/config_swap.sh"
+source "$ROOT/tests/helpers/python_mode.sh"
 source "$ROOT/tests/helpers/trust_setup.sh"
 unset NAAB_SIGNING_KEY NAAB_GOVERN_KEY
 W="$(mktemp -d "${TMPDIR:-/tmp}/naab_pw_XXXXXX")"
@@ -90,7 +91,7 @@ refused PW-01g "writing the parent's own parent, outside the project" "$W/a/shar
 refused PW-01d "deleting the parent" "$P/base.json" 'file.delete("base.json")'
 printf 'main {\n  let r = <<python\nout = "PYRAN"\ntry:\n    open("base.json", "w").write("{}")\n    out += " WROTE"\nexcept Exception as e:\n    out += " " + type(e).__name__\nout\n>>\n  print(r)\n}\n' > "$P/py.naab"
 before="$(cat "$P/base.json")"; run "$P" py.naab
-if grep -q "Python support not available" <<<"$OUT"; then unm PW-01p "no embedded Python here"
+if ! python_embedded "$NAAB"; then unm PW-01p "no embedded Python here"
 elif [ "$(cat "$P/base.json")" = "$before" ] && grep -q "PYRAN PermissionError" <<<"$OUT"; then pass PW-01p "embedded Python writing the parent: refused"
 else fail PW-01p "embedded Python wrote the parent" "$OUT"; mk "$W/a"; fi
 

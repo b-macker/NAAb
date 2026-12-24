@@ -45,6 +45,7 @@ NAAB="${1:-$SCRIPT_DIR/../../build/naab-lang}"
 NAAB="$(cd "$(dirname "$NAAB")" && pwd)/$(basename "$NAAB")"
 
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_mode.sh"
 source "$SCRIPT_DIR/../helpers/native_path.sh"
 setup_isolated_trust
 TEST_TMP=$(mktemp -d "${TMPDIR:-/tmp}/naab_baseprot_XXXXXX")
@@ -149,7 +150,7 @@ fi
 # ---- BP-06 embedded Python ---------------------------------------------------------
 fresh bp06 true
 printf 'main {\n    let r = <<python\nopen("%s", "w").write("{}")\n"WROTE"\n>>\n    print("PY=" + r)\n}\n' "$BL" > "$D/t.naab"; run
-if grep -q 'Python support not available' <<<"$OUT"; then
+if ! python_embedded "$NAAB"; then
     unm BP-06 "Python is not embedded in this build"
 elif [ "$(cksum < "$D/$BL")" = "$BASE_SUM" ] && ! grep -q 'PY=WROTE' <<<"$OUT"; then
     pass BP-06 "embedded Python cannot write the baseline"

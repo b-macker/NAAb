@@ -16,7 +16,7 @@
 #           in-process path it ran and wrote the file)
 #   RW-02   CONTROL: a program without the first step runs and writes
 #   RW-03   nothing one request leaves in Python is there for the next
-#           (UNMEASURABLE without the embedded Python executor)
+#           (UNMEASURABLE where the block does not run)
 #   RW-04   a failing request: "output" keeps what the program printed,
 #           "error" carries the error, exit_code 1
 #   RW-05   no program file is left in the server's directory
@@ -163,7 +163,7 @@ builtins.naab_rw_left = "LEFT-BEHIND"
     print("SET=" + r)
 }'
 if ! grep -q 'SET=set' <<<"$(field output)"; then
-    unm "RW-03" "the first request did not run its Python block (no embedded Python here?)"
+    unm "RW-03" "the first request did not run its Python block"
 else
     execute "$SRV_PORT" 'main {
     let r = <<python

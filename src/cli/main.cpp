@@ -4991,6 +4991,14 @@ int main(int argc, char** argv) {
             fmt::print("{}", languages[i]);
         }
         fmt::print("\n");
+        // Where a <<python>> block runs decides what applies to it (the shell
+        // switch, variables kept between blocks); the test suites read this
+        // line too (tests/helpers/python_mode.sh, A365).
+#ifdef HAVE_PYBIND11
+        fmt::print("Python blocks: inside naab-lang\n");
+#else
+        fmt::print("Python blocks: a separate python3 process\n");
+#endif
         // CI asserts this on every platform's build (decision 28).
         fmt::print("HTTPS for naab-lang api: {}\n",
                    naab::api::tlsSupported() ? "available" : "not built (needs OpenSSL 3)");

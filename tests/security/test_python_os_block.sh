@@ -54,9 +54,9 @@ W="$(mktemp -d "${TMPDIR:-/tmp}/naab-pyos.XXXXXX")" || exit 1
 [ -n "$W" ] && [ -d "$W" ] || { echo "FATAL: no work dir" >&2; exit 1; }
 trap 'rm -rf "$W"' EXIT
 
-printf 'main { let v = <<python\n1+1\n>>\nprint(string(v)) }\n' > "$W/probe.naab"
-if [ "$(cd "$W" && "$NAAB" --no-governance probe.naab </dev/null 2>/dev/null | tail -1)" != "2" ]; then
-    echo "  SKIP: embedded Python executor unavailable"; exit 0
+source "$SCRIPT_DIR/../helpers/python_mode.sh"
+if ! python_embedded "$NAAB"; then
+    echo "  SKIP: Python is not embedded in this build"; exit 0
 fi
 
 # prog NAME PYTHON-LINE: a program running one Python line in a try, then a

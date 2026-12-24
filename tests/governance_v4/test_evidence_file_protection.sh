@@ -77,6 +77,7 @@ skip() { SKIP_COUNT=$((SKIP_COUNT + 1)); echo "  SKIP [$1] UNMEASURABLE: $2"; }
 # store holds any key — which the blocked-write arms would misread as the gate
 # firing. Isolate the store so exit 3 can only mean the path policy refused.
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_mode.sh"
 setup_isolated_trust
 cleanup() { teardown_isolated_trust; [ -n "${KEEP_TMP:-}" ] || rm -rf "$TEST_TMP"; }
 trap cleanup EXIT
@@ -104,14 +105,7 @@ seed()    { echo "SEED_MARK" > "$1"; }           # a line we expect to survive
 intact()  { [ "$(head -c 9 "$1" 2>/dev/null)" = "SEED_MARK" ]; }  # seed still first
 
 # ---- embedded Python present? (the audit hook lives there only) ----
-PYPROBE="$TEST_TMP/pyprobe"; mkdir -p "$PYPROBE"
-printf '{"version":"5.0","mode":"off"}\n' > "$PYPROBE/govern.json"
-run "$PYPROBE" vm 'main { let x = <<python
-1 + 1
->>
-  print(x) }'
-EMBEDDED_PY=0
-[ "$RC" = 0 ] && grep -q '^2$' <<<"$OUT" && EMBEDDED_PY=1
+EMBEDDED_PY=0; python_embedded "$NAAB" && EMBEDDED_PY=1
 
 # ---- shell executor usable here? (the documented-limit arm) ----
 SHPROBE="$TEST_TMP/shprobe"; mkdir -p "$SHPROBE"

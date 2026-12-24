@@ -32,13 +32,12 @@ ok()  { echo "  PASS [$1] $2"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL [$1] $2"; echo "        $3"; FAIL=$((FAIL+1)); }
 
 if [ ! -x "$NAAB" ]; then echo "naab-lang not built: $NAAB"; exit 1; fi
-# Requires the embedded Python executor (a python block must return a value,
-# not null). Skip cleanly where Python support is absent.
-PVROBE=$(printf 'main { let v = <<python\n1+1\n>>\nprint(string(v)) }\n' > /tmp/_ah_probe.naab; "$NAAB" --no-governance /tmp/_ah_probe.naab 2>/dev/null | tail -1)
-if [ "$PVROBE" != "2" ]; then echo "  SKIP: embedded Python executor unavailable (block returned '$PVROBE')"; exit 0; fi
+# The embedded executor is the subject: a separate process has no audit hook.
+source "$HERE/../helpers/python_mode.sh"
+if ! python_embedded "$NAAB"; then echo "  SKIP: Python is not embedded in this build"; exit 0; fi
 
 W=$(mktemp -d)
-trap 'rm -rf "$W"; rm -f /tmp/_ah_probe.naab' EXIT
+trap 'rm -rf "$W"' EXIT
 echo "audit-hook-allowed-content" > "$W/ok.txt"
 
 # filesystem mode:none — the block's own imports are allowed by the runtime-path

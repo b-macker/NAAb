@@ -596,8 +596,6 @@ Interpreter::Interpreter()
         LOG_DEBUG("[INFO] Python interpreter initialized\n");
     }
 #endif
-#else
-    fmt::print(stderr, "[WARN] Python support not available (Python blocks disabled)\n");
 #endif
 
 #ifndef _WIN32
