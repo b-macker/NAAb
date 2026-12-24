@@ -505,7 +505,10 @@ target_link_libraries(naab_interpreter
     absl::flat_hash_map
     fmt::fmt
 )
-if(Python3_FOUND)
+# libpython only where Python is embedded (A364). A build with the Python
+# headers and no pybind11 -- each release archive but the Windows zip -- linked
+# it too, so naab-lang started only where that exact version was installed.
+if(HAVE_PYBIND11)
     target_link_libraries(naab_interpreter ${Python3_LIBRARIES})
 endif()
 message(STATUS "  ✓ Interpreter")

@@ -584,13 +584,18 @@ Interpreter::Interpreter()
     // BlockLoader is only used by CLI commands (blocks list/search/info) via BlockSearchIndex
     block_loader_ = nullptr;
 
-    // Initialize Python interpreter
+    // Initialize Python interpreter, where this build embeds one. With the
+    // headers and no pybind11 a <<python>> block is a separate process, so an
+    // interpreter in this one ran nothing, had no audit hook, and made the
+    // program need libpython to start (A364).
 #ifdef NAAB_HAS_PYTHON
+#ifdef HAVE_PYBIND11
     if (!Py_IsInitialized()) {
         naab::childgroups::recordStartupDispositions();   // A277: before Python ignores SIGPIPE
         Py_Initialize();
         LOG_DEBUG("[INFO] Python interpreter initialized\n");
     }
+#endif
 #else
     fmt::print(stderr, "[WARN] Python support not available (Python blocks disabled)\n");
 #endif

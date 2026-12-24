@@ -20,6 +20,18 @@ sudo mv naab-lang naab-gov /usr/local/bin/
 naab-lang --version
 ```
 
+**Linux:** the programs need glibc 2.38 or later (Ubuntu 24.04, Debian 13, Fedora 39 and later) and four system libraries. Most desktops have them; a minimal server or container image may not:
+
+```bash
+sudo apt-get install -y libcurl4 libffi8 libsqlite3-0 libssl3
+```
+
+On an older system, build from source.
+
+**macOS:** Apple silicon only, and the programs need Homebrew's OpenSSL: `brew install openssl@3`.
+
+**2.0.3 only:** its Linux and macOS programs also stop at startup unless one exact Python library is installed: Python 3.14's on Linux x86_64 (`libpython3.14.so.1.0`), 3.12's on Linux aarch64, and Homebrew's `python@3.15` on macOS. Later releases need no Python to start.
+
 On Windows, unpack the whole zip into one folder and add that folder to `PATH`: the programs need the DLLs beside them. Each file has a `.sha256` beside it on the release page.
 
 ## Build from Source

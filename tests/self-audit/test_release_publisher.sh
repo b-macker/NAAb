@@ -33,6 +33,14 @@
 #          and one without upgrade notes refuses
 #   RL-09  the same step refuses a tag the tree does not declare, and a version
 #          with no section
+#   RL-10  every job that packs a .tar.gz runs check_unix_archive.sh on it
+#          before uploading it (A364: 2.0.3's archives needed the exact
+#          libpython of the machine that built them, and nothing started one)
+#   RL-11  that check refuses an archive whose programs need a library
+#          INSTALL.md does not name. c CONTROL: it passes the same programs
+#          without that library. (Linux with a C compiler; the start in a clean
+#          container is the workflows' own step and is not run here.)
+#   RL-C7  CONTROL: an archive uploaded unchecked is reported
 #   RL-C1..C5  CONTROLS: each check above, run on a planted copy of the
 #          workflows, reports the planted fault
 #   RL-C6  CONTROL: the size check reports notes that would be cut
@@ -127,6 +135,15 @@ for path in sorted(glob.glob(os.path.join(wf, "*.yml")) + glob.glob(os.path.join
 rel_path = os.path.join(wf, "release.yml")
 rel = load(rel_path) if os.path.exists(rel_path) else {}
 jobs = rel.get("jobs") or {}
+for jn, j in jobs.items():
+    checked = set()
+    for s in (j or {}).get("steps") or []:
+        checked |= set(re.findall(r"check_unix_archive\.sh\s+(\S+\.tar\.gz)", str(s.get("run") or "")))
+        if str(s.get("uses") or "").startswith("actions/upload-artifact"):
+            for p in str((s.get("with") or {}).get("path", "")).split("\n"):
+                p = p.strip().rstrip("*")
+                if p.endswith(".tar.gz"):
+                    out.append(("CHECKED " if p in checked else "UNCHECKED ") + f"{jn} {p}")
 cr = jobs.get("create-release")
 if cr is None:
     out.append("NO-CREATE-RELEASE")
@@ -199,6 +216,29 @@ fi
 IDT=$(grep '^IDTOKEN release.yml:' <<<"$OUT" || true)
 if [ "$IDT" = "IDTOKEN release.yml:sign" ]; then pass RL-06 "in release.yml only the signing job gets an OIDC token"
 else fail RL-06 "release.yml's OIDC token is not limited to the signing job" "${IDT:-(no job has one)}"; fi
+
+BAD=$(grep '^UNCHECKED ' <<<"$OUT" || true); N=$(grep -c '^CHECKED ' <<<"$OUT" || true)
+if [ -z "$BAD" ] && [ "$N" -eq 3 ]; then pass RL-10 "each of the 3 .tar.gz archives is checked before it is uploaded"
+else fail RL-10 "an archive is uploaded without check_unix_archive.sh (checked: $N of 3)" "$BAD"; fi
+
+# --- the archive check, on planted archives ---------------------------------
+if [ "$(uname -s)" != Linux ] || ! command -v cc >/dev/null || ! command -v readelf >/dev/null; then
+    echo "  SKIP [RL-11] needs Linux, a C compiler and readelf"
+else
+    mkdir -p "$W/lib" "$W/with" "$W/without"
+    echo 'int planted(void) { return 0; }' > "$W/lib/p.c"; echo 'int planted(void); int main(void) { return planted(); }' > "$W/lib/m.c"
+    echo 'int main(void) { return 0; }' > "$W/lib/n.c"
+    cc -shared -fPIC -Wl,-soname,libpython9.99.so.1.0 -o "$W/lib/libplanted.so" "$W/lib/p.c" \
+        && cc -o "$W/with/naab-lang" "$W/lib/m.c" -L"$W/lib" -lplanted && cc -o "$W/without/naab-lang" "$W/lib/n.c"
+    for d in with without; do cp "$W/$d/naab-lang" "$W/$d/naab-gov"; tar czf "$W/$d.tar.gz" -C "$W/$d" naab-lang naab-gov; done
+    CHK="$REPO/.github/scripts/check_unix_archive.sh"
+    O=$(bash "$CHK" --libraries "$W/without.tar.gz" 2>&1); R=$?
+    if [ "$R" -eq 0 ] && grep -q '^ok: naab-lang' <<<"$O"; then pass RL-11c "CONTROL: an archive needing only the C library passes"
+    else fail RL-11c "CONTROL: an archive needing only the C library is refused (rc=$R)" "$O"; fi
+    O=$(bash "$CHK" --libraries "$W/with.tar.gz" 2>&1); R=$?
+    if [ "$R" -eq 1 ] && grep -q '^libpython9.99.so.1.0$' <<<"$O"; then pass RL-11 "an archive whose programs need libpython is refused, by name"
+    else fail RL-11 "an archive whose programs need libpython passes (rc=$R)" "$O"; fi
+fi
 
 # --- the notes: the workflow's own step, run on a tree ------------------------
 # GitHub keeps 125,000 characters; the action adds its list of merged pull
@@ -329,6 +369,11 @@ save("release.yml", y)'
 control RL-C5 '^(UNSET windows.yml:|WRITE ci.yml:)' "a workflow with no permissions block, or a job that may write" c5 '
 y = load("windows.yml"); y.pop("permissions", None); save("windows.yml", y)
 y = load("ci.yml"); y["permissions"] = {"contents": "write"}; save("ci.yml", y)'
+
+control RL-C7 '^UNCHECKED build-macos ' "an archive uploaded without the check" c7 '
+y = load("release.yml"); j = y["jobs"]["build-macos"]
+j["steps"] = [s for s in j["steps"] if "check_unix_archive" not in str(s.get("run", ""))]
+save("release.yml", y)'
 
 echo ""
 echo "=== Results: $PASS passed, $FAIL failed, $UNM unmeasurable ==="

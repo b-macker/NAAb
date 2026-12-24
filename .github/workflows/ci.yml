@@ -519,6 +519,43 @@ jobs:
           # ...and answers one verified request (A248(c)).
           bash tests/api/https_smoke.sh build/naab-lang
 
+      # As release.yml packs and checks it (A364).
+      - name: The release archive needs only what INSTALL.md names
+        run: |
+          tar czf build/naab-macos-arm64.tar.gz -C build naab-lang naab-gov
+          .github/scripts/check_unix_archive.sh build/naab-macos-arm64.tar.gz
+
+  # The Linux archive as release.yml builds it: every other Linux job installs
+  # pybind11, so none built what is released, and 2.0.3's needed a library its
+  # users did not have (A364). Same steps as the release, so a PR that breaks
+  # the archive is red here and not at the tag.
+  release-archive-linux:
+    name: Linux Release Archive
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libsqlite3-dev python3-dev \
+            libssl-dev libffi-dev libcurl4-openssl-dev pkg-config
+
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja
+          ninja -C build naab-lang naab-gov -j$(nproc)
+          strip build/naab-lang build/naab-gov
+
+      - name: The release archive starts with only what INSTALL.md names
+        run: |
+          tar czf build/naab-linux-x86_64.tar.gz -C build naab-lang naab-gov
+          .github/scripts/check_unix_archive.sh build/naab-linux-x86_64.tar.gz
+
   vscode-extension:
     name: VS Code Extension Build
     runs-on: ubuntu-latest

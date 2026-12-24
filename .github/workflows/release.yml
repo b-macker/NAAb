@@ -17,7 +17,9 @@ permissions:
 jobs:
   build-linux-x86_64:
     name: Linux x86_64
-    runs-on: ubuntu-latest
+    # Named, as the aarch64 job's is: the image decides the oldest glibc the
+    # archive starts on, which INSTALL.md states (ubuntu-latest had moved on).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,6 +39,8 @@ jobs:
           cd build
           tar czf naab-linux-x86_64.tar.gz naab-lang naab-gov
           sha256sum naab-linux-x86_64.tar.gz > naab-linux-x86_64.tar.gz.sha256
+      - name: The archive starts with only what INSTALL.md names (A364)
+        run: .github/scripts/check_unix_archive.sh build/naab-linux-x86_64.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x86_64
@@ -64,6 +68,8 @@ jobs:
           cd build
           tar czf naab-linux-aarch64.tar.gz naab-lang naab-gov
           sha256sum naab-linux-aarch64.tar.gz > naab-linux-aarch64.tar.gz.sha256
+      - name: The archive starts with only what INSTALL.md names (A364)
+        run: .github/scripts/check_unix_archive.sh build/naab-linux-aarch64.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: linux-aarch64
@@ -89,6 +95,8 @@ jobs:
           cd build
           tar czf naab-macos-arm64.tar.gz naab-lang naab-gov
           shasum -a 256 naab-macos-arm64.tar.gz > naab-macos-arm64.tar.gz.sha256
+      - name: The archive needs only what INSTALL.md names (A364)
+        run: .github/scripts/check_unix_archive.sh build/naab-macos-arm64.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: macos-arm64

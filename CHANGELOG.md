@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The Linux and macOS downloads start without Python (A364).** 2.0.3's programs needed one exact Python library, the one on the machine that built them: Python 3.14's on Linux x86_64, 3.12's on Linux aarch64, Homebrew's `python@3.15` on macOS. Without it they stopped before running anything. They never used it for a `<<python>>` block, which runs in a separate `python3`. `INSTALL.md` now names what each download does need, and a release is not published unless its archives pass a check of that: on Linux, by starting in a clean container.
+
 ## [2.0.3] - 2026-12-24
 
 Covers `v2.0.2..v2.0.3`: 55 merged pull requests (#389 to #444). The changelog's sections for this release are newest first; where two describe the same thing, the higher one is what ships.
