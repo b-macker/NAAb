@@ -50,8 +50,8 @@
 #          block runs, and a blocked path is refused by the system. PL-17i
 #          CONTROL: inside NAAb the block runs under each rule
 #   PL-18  every way to run a block is refused: inline, a runtime's .exec() used
-#          as a value and as a statement, codegen.run(), an async function. PL-18c CONTROL: each runs with no
-#          such rule
+#          as a value and as a statement, codegen.run(), an async function.
+#          PL-18c CONTROL: each runs with no such rule
 #   PL-19  catchable by default; under os_confinement "required" it ends the
 #          program (exit 3)
 #
@@ -83,6 +83,20 @@
 #                                                        show the first only by
 #                                                        chance)
 #   the contradiction check takes Python as in-process   PL-10
+#   The refusal (PL-16 to PL-19 are also red on 0c80b063, the build before it):
+#   a machine without Landlock is not counted as a gap   PL-16
+#   not asked: the sandbox's file limits; its command limits; the network
+#   switch; allowed_hosts; allowed_ports; blocked imports PL-17 (each)
+#   not asked: blocked_hosts                             PL-17 PL-18 PL-19
+#   a block used as a value does not ask                 PL-16 to PL-19
+#   a statement .exec() does not ask                     PL-18
+#   audit mode refuses too                               PL-16a
+#   refused at DETECT always, or at HARD always          PL-19 (each)
+#   every separate Python is refused                     PL-17c PL-17 PL-18c
+#   the message does not say why Python is separate      PL-16
+#   a plain error that records nothing                   PL-16 to PL-19
+#   a thread with no engine of its own is not held       PythonThroughPython3
+#                                                        in the unit tests
 # PL-01 has no mutant: it is red on every build that links libpython, as
 # 78bf58cf's does.
 set -uo pipefail
@@ -539,9 +553,11 @@ elif [ -z "$badin" ]; then pass PL-17i "CONTROL: inside NAAb the block runs unde
 else fail PL-17i "inside NAAb the block did not run:$badin"; fi
 
 routes() { # DIR: write one program per way to run a block
+    # "statement" starts with a keyword: only such text runs through the
+    # executor's other entry point, execute() (vm.cpp).
     printf 'use codegen\nmain {\n    let r = codegen.run("python", "open(\\"sub/ran\\", \\"w\\").close()\\nprint(40 + 2)")\n    print("V=" + r["output"])\n    print(r.get("stderr") ?? "")\n}\n' > "$1/codegen.naab"
     printf 'main {\n    runtime py = python.start()\n    print("V=" + string(py.exec("open(\\"sub/ran\\", \\"w\\").close()\\n40 + 2")))\n}\n' > "$1/exec.naab"
-    printf 'main {\n    runtime py = python.start()\n    py.exec("open(\\"sub/ran\\", \\"w\\").close()")\n    print("V=42")\n}\n' > "$1/statement.naab"
+    printf 'main {\n    runtime py = python.start()\n    py.exec("import os\\nopen(\\"sub/ran\\", \\"w\\").close()")\n    print("V=42")\n}\n' > "$1/statement.naab"
     printf 'async fn f() {\n    return <<python\nopen("sub/ran", "w").close()\n40 + 2\n>>\n}\nmain {\n    print("V=" + string(await f()))\n}\n' > "$1/async.naab"
     cp "$1/v.naab" "$1/inline.naab"
 }

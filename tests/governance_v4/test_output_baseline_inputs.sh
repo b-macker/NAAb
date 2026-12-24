@@ -83,6 +83,7 @@ PY="$(command -v python3 || command -v python)"
 
 echo "=== Output baselines judge what they recorded (A143, A290) ==="
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/native_path.sh"
 isolate_trust_store                 # unsigned configs; no key installed here
 W=$(mktemp -d "${TMPDIR:-/tmp}/naab_obinputs_XXXXXX")
 trap 'rm -rf "$W"' EXIT
@@ -204,7 +205,7 @@ else fail OB-06 "expected exit 3, governance.state_files, the file unchanged (rc
 
 proj OB-06a ', "baselines": {"enabled": true}' "use file
 main {
-    file.write(\"$W/OB-06a/.naab/baselines.json\", \"{}\")
+    file.write(\"$(native_path "$W/OB-06a")/.naab/baselines.json\", \"{}\")
     print(\"END\")
 }"; seed_baselines; before=$(sum "$D/.naab/baselines.json"); run
 if [ "$RC" -eq 3 ] && grep -q 'governance.state_files' <<<"$OUT" && [ "$before" = "$(sum "$D/.naab/baselines.json")" ]; then

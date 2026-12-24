@@ -464,7 +464,7 @@ _swap(\"$n/govern.json\", \"$T/$name/govern.json\")
     OUT="$(cd "$D" && timeout 120 "$NAAB" run p.naab 2>&1)"; RC=$?
 }
 reload_arm mf13c 1
-if has "SWAP=swapped" && ! has "Config reloaded mid-run"; then
+if has "SWAP=swapped" && ! has "Config reloaded mid-run" && ! swap_unread "$OUT"; then
     # The swap happened and the reload was not accepted: an engine that
     # refuses every reload under a manifest fails here (mutant K13: the
     # reloaded rules come out un-narrowed, looser, and the ratchet refuses).

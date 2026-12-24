@@ -276,6 +276,13 @@ if [ ! -f "$NAAB_BIN" ]; then
     echo "Run 'cd build && make naab-lang' first"
     exit 1
 fi
+# A364: where Python is a separate program, Linux and macOS refuse its blocks
+# under enforce at the default sandbox level. Suites that need one to run fail
+# there, each with NAAb's own message; say why once, before them.
+if ! $IS_WINDOWS && ! grep -q '^Python blocks: inside NAAb' <<<"$("$NAAB_BIN" version 2>/dev/null)"; then
+    echo "NOTE: Python blocks do not run inside NAAb on this machine ('naab-lang version' says why)," >&2
+    echo "  so suites that need one to run under enforce will fail. INSTALL.md, 'Python blocks', has the fix." >&2
+fi
 
 # --- Bounded shell-suite execution -------------------------------------------
 #

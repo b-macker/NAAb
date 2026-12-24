@@ -15,6 +15,7 @@
 
 #include "naab/generic_subprocess_executor.h"
 #include "naab/governance.h"
+#include "naab/sandbox.h"
 
 namespace {
 
@@ -81,6 +82,12 @@ TEST(PythonThroughPython3, AThreadWithoutAnEngineAnswersToTheRuns) {
     auto askElsewhere = [] {
         std::string said = "ran";
         std::thread other([&] {
+            // A sandbox of the thread's own: other tests in this process set
+            // the shared one, and the refusal reads the rules from it.
+            auto config = naab::security::SandboxConfig::fromPermissionLevel(
+                naab::security::PermissionLevel::ELEVATED);
+            config.blocked_hosts.push_back("example.com");
+            naab::security::ScopedSandbox sandbox(config);
             if (naab::governance::GovernanceEngine::getCurrent()) { said = "has an engine"; return; }
             auto ex = pythonExecutor();
             try { ex.executeWithReturn("40 + 2"); }
@@ -92,8 +99,7 @@ TEST(PythonThroughPython3, AThreadWithoutAnEngineAnswersToTheRuns) {
     EXPECT_EQ(askElsewhere(), "ran");   // control: no engine in the process
     naab::governance::GovernanceEngine engine;
     ASSERT_TRUE(engine.loadFromString(
-        R"({"version": "5.0", "mode": "enforce",
-            "capabilities": {"network": {"enabled": true, "blocked_hosts": ["example.com"]}}})"));
+        R"({"version": "5.0", "mode": "enforce"})"));
     naab::governance::GovernanceEngine::setCurrent(&engine);
     const std::string said = askElsewhere();
     naab::governance::GovernanceEngine::setCurrent(nullptr);

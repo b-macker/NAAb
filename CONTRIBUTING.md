@@ -4,7 +4,7 @@ Bug reports, fixes, documentation and ideas are all welcome.
 
 ## Build
 
-You need a C++17 compiler (GCC 9 or Clang 10 or later), CMake 3.15 or later, and the development headers for SQLite, OpenSSL, libcurl and libffi. Python is not needed to build; NAAb loads the one on your machine when it runs. [INSTALL.md](INSTALL.md) has the exact packages per platform.
+You need a C++17 compiler (GCC 9 or Clang 10 or later), CMake 3.15 or later, and the development headers for SQLite, OpenSSL, libcurl and libffi. Python is not needed to build; NAAb loads the one on your machine when it runs. To run the tests on Linux or macOS, `naab-lang version` must say `Python blocks: inside NAAb`; [INSTALL.md](INSTALL.md#python-blocks) says how. [INSTALL.md](INSTALL.md) has the exact packages per platform.
 
 ```bash
 git clone --recursive https://github.com/b-macker/NAAb.git

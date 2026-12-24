@@ -174,7 +174,9 @@ prun BS-Q1 'echo SAME_NAME'; prun BS-Q2 'echo  SAME_NAME'; prun BS-Q3 'e\\cho SA
 # Behind `env` the code is not recognised as a shell's, so only the check of the
 # command line can refuse it; Q2 and Q3 are refused by the check of the code.
 prun BS-Q5 'e\\cho SAME_NAME' '"env", ["sh", '
-refuse BS-Q4 python '"python":{"banned_commands":["echo SAME_NAME"]}' $'import os\nos.popen("echo\\tSAME_NAME").read().strip()' "a command inside another language's string"
+# os.popen() is cmd.exe on Windows, where a tab does not end `echo`.
+if case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) true ;; *) false ;; esac; then unm BS-Q4 "os.popen() does not start sh here"
+else refuse BS-Q4 python '"python":{"banned_commands":["echo SAME_NAME"]}' $'import os\nos.popen("echo\\tSAME_NAME").read().strip()' "a command inside another language's string"; fi
 
 lim() { prog "$(block sh "$2")"; if ! free; then unm "$1" "sh does not run it"; return; fi; run "$SH"
         if [ "$RC" = 0 ] && ran; then pass "$1" "LIMIT $2 runs: what it is depends on a value"; else fail "$1" "the documented limit changed: $2 (rc=$RC)" "$OUT"; fi; }

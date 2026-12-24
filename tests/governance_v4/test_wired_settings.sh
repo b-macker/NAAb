@@ -533,8 +533,8 @@ EOF
 if [ "$RL_LIVE" != 1 ]; then skip RL-01c "could not make a signing key"; skip RL-01 "could not make a signing key"
 else
     rl_run RL01c 1000
-    if has swapped && [ $RC -eq 0 ] && has "B=two"; then RL_OK=1; ok RL-01c "CONTROL: a reload to a generous limit runs the last block"
-    elif ! has swapped; then RL_OK=0; skip RL-01c "the config swap did not happen ($(show 'rror|swap'))"
+    if has swapped && has "Config reloaded mid-run" && [ $RC -eq 0 ] && has "B=two"; then RL_OK=1; ok RL-01c "CONTROL: a reload to a generous limit runs the last block"
+    elif ! has swapped || swap_unread "$OUT"; then RL_OK=0; skip RL-01c "the config swap did not happen ($(show 'rror|swap'))"
     else RL_OK=0; bad RL-01c "rc=$RC" "$(show 'rror|Reload|BLOCK')"; fi
     # 6 lines: the last block alone fits, and so do the two JavaScript blocks
     # together (PL-01c: 3 lines each); with the swap block counted, they do not.

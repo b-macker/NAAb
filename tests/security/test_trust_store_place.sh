@@ -176,7 +176,8 @@ EOF
     run "$d" p.naab NAAB_TRUST_STORE_DIR="$3" KP_Q2=visible
 }
 verdict() { # ID MSG
-    if ! grep -qx SWAPPED <<<"$OUT"; then
+    if swap_unread "$OUT"; then unm "$1" "the swapped config did not reach the program here"
+    elif ! grep -qx SWAPPED <<<"$OUT"; then
         python_embedded "$NAAB" && { fail "$1" "$2: the config was never swapped (rc=$RC)" "$OUT"; return; }
         unm "$1" "no embedded Python here to ask for the swap"
     elif grep -q "Config reloaded mid-run" <<<"$OUT" && ! grep -q "Q2=visible" <<<"$OUT" && [ "$RC" = 3 ]; then pass "$1" "$2: the tightening applies"

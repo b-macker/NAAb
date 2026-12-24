@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **On Windows and in the Linux and macOS downloads, a Python block that only prints gives its text (A364).** `print(5)` gave the number 5 there; it now gives `"5"`, as the book says and as a source build always did. The text is no longer also shown where the program uses it; a block used as a statement still shows what it prints.
+- **Under `enforce` on Linux and macOS, a Python block is refused where Python is a separate program and the system cannot hold it to all of the project's rules (A364).** Inside NAAb a block answers to every rule; a separate `python3` answers only to what Linux Landlock can express. It runs with Landlock, at sandbox level `elevated` or `unrestricted`, when the project sets no network rules and no blocked imports; there it can still change a protected file's permissions and times. Anywhere else, the default level `standard` and macOS included, the message names the rule and the library to install. Nothing changes where NAAb loads your Python, or on Windows.
 - **The macOS download works on macOS 15 and later.** v2.0.3's was built for macOS 26.
 - Building NAAb needs neither Python's development files nor `pybind11`.
 - `naab-lang version` says where Python blocks run, and why. Python 3.9 and older run as a separate program.

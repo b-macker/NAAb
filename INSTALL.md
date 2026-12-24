@@ -40,13 +40,13 @@ On Windows, unpack the whole zip into one folder and add that folder to `PATH`: 
 Python blocks: inside NAAb (Python 3.13.18, /usr/lib/x86_64-linux-gnu/libpython3.13.so.1.0)
 ```
 
-If it says `through python3`, NAAb found no shared library for that Python and starts `python3` for each block. Blocks still return their values, but variables do not last from one block to the next, and a project that disables the shell, as `naab-lang init` sets up, refuses them. To run them inside NAAb, install the library of your Python version:
+If it says `through python3`, NAAb found no shared library for that Python and starts `python3` for each block. Blocks still return their values, but variables do not last from one block to the next. A project whose `govern.json` says `"mode": "enforce"` may refuse them. With the shell disabled, as `naab-lang init` sets up, it always does. Otherwise it does on Linux and macOS, where the system cannot hold a separate program to all of the project's rules; the message says which rule. To run them inside NAAb, install the library of your Python version:
 
 ```bash
 sudo apt-get install libpython3.13    # for Python 3.13; Debian and Ubuntu leave it out of python3
 ```
 
-On Fedora, Homebrew and python.org installs, and in conda, it is already there. On Windows, Python blocks always go through `python3`.
+On Fedora, Homebrew and python.org installs, and in conda, it is already there. Apple's own `python3` cannot be loaded; `brew install python3` gives one that can. On Windows, Python blocks always go through `python3`.
 
 ## Build from Source
 

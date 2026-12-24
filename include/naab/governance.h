@@ -4141,7 +4141,9 @@ public:
     // rule; a separate program is held only to what the operating system can
     // express. separatePythonGap() names the rules of this project that would
     // not hold ("" when all do, outside enforce, and on Windows, where Python
-    // is always separate and nothing changes); refuseSeparatePython() refuses a
+    // is always separate and nothing changes). It leaves out one thing the hook
+    // refuses and Landlock has no rule for: chmod, chown and utime of a
+    // protected file (CONTRA-013 names it). refuseSeparatePython() refuses a
     // block for that gap, at refuseConfinement()'s rule and level.
     std::string separatePythonGap() const;
     std::string refuseSeparatePython(const std::string& gap);

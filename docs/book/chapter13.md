@@ -8,7 +8,7 @@ A NAAb program often runs code its owner has not read: a script a model wrote, o
 2.  **The sandbox.** `security.sandbox_level` sets what the runtime allows at all. With an enforced `govern.json` that does not name a level, it is `standard`: files in the project directory only, no environment writes, no starting other programs.
 3.  **The operating system.** On Linux with Landlock, the kernel applies the file rules, and the network switch for TCP, to every program NAAb starts and to the thread Python runs on.
 
-The first two are NAAb's own checks. The third holds even where a block finds a way around them. On macOS and Windows, and on a kernel without Landlock, a block in a language that runs as a separate program is held back by the first two only. A project that disables the shell does not run those languages at all.
+The first two are NAAb's own checks. The third holds even where a block finds a way around them. On macOS and Windows, and on a kernel without Landlock, a block in a language that runs as a separate program is held back by the first two only. Python is the exception: where it is a separate program on macOS or Linux, NAAb refuses its blocks instead ([chapter 6](chapter06.md#61-python)). A project that disables the shell does not run those languages at all.
 
 ## 13.2 Levels
 

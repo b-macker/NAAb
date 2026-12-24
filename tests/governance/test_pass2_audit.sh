@@ -11,6 +11,7 @@ NAAB="$(cd "$(dirname "$NAAB")" && pwd)/$(basename "$NAAB")"
 
 # Skip on platforms without working polyglot executors (Windows CI)
 # Check if naab-lang can actually execute a python block (python3 must be installed)
+# and a shell block, which build-windows has no executor for
 PROBE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pass2_probe_XXXXXX")
 # A failed mktemp leaves $PROBE_DIR EMPTY, and every "$PROBE_DIR/x" write below then
 # rebases onto the filesystem ROOT. That is how a stray govern.json reached /
@@ -23,7 +24,11 @@ cat > "$PROBE_DIR/probe.naab" <<'EOF'
 main { let x = <<python
 print("ok")
 >>
-print(x) }
+print(x)
+let y = <<shell
+echo ok
+>>
+print(y) }
 EOF
 PROBE_OUT=$("$NAAB" --no-governance "$PROBE_DIR/probe.naab" 2>&1 || true)
 rm -rf "$PROBE_DIR"

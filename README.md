@@ -375,7 +375,7 @@ const data = "Stats: mean=30, stdev=15.81";
 }
 ```
 
-A language runs only if `govern.json` allows it and its compiler or interpreter is installed (`init` allows Python and Shell unless `--languages` names others; a shell block also needs `security.sandbox_level: "elevated"`). More, including SQL blocks and persistent runtimes: the [language tour](docs/language-tour.md#polyglot-blocks).
+A language runs only if `govern.json` allows it and its compiler or interpreter is installed (`init` allows Python and Shell unless `--languages` names others; a shell block also needs `security.sandbox_level: "elevated"`). Python blocks run inside NAAb, which on Debian and Ubuntu takes one package more than `python3` ([INSTALL.md](INSTALL.md#python-blocks)). More, including SQL blocks and persistent runtimes: the [language tour](docs/language-tour.md#polyglot-blocks).
 
 ### Tooling
 

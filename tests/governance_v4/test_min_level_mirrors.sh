@@ -379,7 +379,7 @@ EOF
     start_swap_operator "$d"
     OUT="$(cd "$d" && timeout 120 "$NAAB" "$@" r.naab 2>&1)"; RC=$?
 }
-swapped() { case "$OUT" in *swapped*) return 0 ;; *) return 1 ;; esac; }
+swapped() { case "$OUT" in *swapped*) ! swap_unread "$OUT" ;; *) return 1 ;; esac; }
 
 # refused ID DESC KEYTEXT HELD -- PASS iff the reload was refused naming
 # KEYTEXT, the probe did not run (CG_RAN absent), and HELD (the check's own
