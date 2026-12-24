@@ -4136,6 +4136,15 @@ public:
     // process"); `why` is the reason, never a path from the policy.
     std::string refuseConfinement(const std::string& what, const std::string& why);
     EnforcementLevel confinementRefusalLevel() const;
+    // A364 (the owner's decision, 2026-12-24): a <<python>> block that would run
+    // as a separate program. Inside NAAb an audit hook holds a block to every
+    // rule; a separate program is held only to what the operating system can
+    // express. separatePythonGap() names the rules of this project that would
+    // not hold ("" when all do, outside enforce, and on Windows, where Python
+    // is always separate and nothing changes); refuseSeparatePython() refuses a
+    // block for that gap, at refuseConfinement()'s rule and level.
+    std::string separatePythonGap() const;
+    std::string refuseSeparatePython(const std::string& gap);
     // A finished run of a shape, by status; the end-of-run block prints the
     // counts once (flushGroupedAdvisories(), every exit path) and clears them.
     void noteShapeRun(const std::string& shape, const std::string& status);

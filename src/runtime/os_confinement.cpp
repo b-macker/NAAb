@@ -19,6 +19,7 @@
 #include "naab/governance.h"
 #include "naab/landlock.h"
 #include "naab/path_policy.h"
+#include "naab/sandbox.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -642,6 +643,42 @@ std::string GovernanceEngine::osConfinementRequiredRefusal() {
         return "Landlock ABI " + std::to_string(sup.abi) +
                " cannot refuse TCP connections; this project's network policy needs ABI 4 or later";
     return "";
+}
+
+std::string GovernanceEngine::separatePythonGap() const {
+#ifdef _WIN32
+    return "";
+#else
+    if (!isActive() || rules().mode != GovernanceMode::ENFORCE) return "";
+    // What naabPythonAuditPolicy(), naabPythonNetPolicy() and the import hook
+    // (python_c_executor.cpp) ask, against what childConfinementPlan() turns
+    // into Landlock rules. The sandbox is read as they read it, so a rule one
+    // of them would apply is a rule listed here.
+    const auto cfg = security::ScopedSandbox::effectiveConfig();
+    std::vector<std::string> gaps;
+    const auto& sup = ol::support();
+    if (sup.abi < 3) {
+        // Below ABI 3 a truncate() is not checked, so a blocked file can be emptied.
+        gaps.push_back("the rules on which files it may use (" +
+                       (sup.abi < 1 ? sup.reason : "Landlock ABI " + std::to_string(sup.abi) +
+                                                       ", and 3 is needed") + ")");
+    } else if (!cfg.allowed_read_paths.empty() || !cfg.allowed_write_paths.empty()) {
+        gaps.push_back("the sandbox's limits on files outside the project");
+    }
+    if (!cfg.allow_exec || !cfg.hasCapability(security::Capability::SYS_EXEC) ||
+        !cfg.allowed_commands.empty())
+        gaps.push_back("the sandbox's limits on running commands");
+    // Landlock can refuse TCP, and by port only: no host lists, no UDP.
+    if (!cfg.hasCapability(security::Capability::NET_CONNECT) || !cfg.allowed_hosts.empty() ||
+        !cfg.blocked_hosts.empty() || !cfg.allowed_ports.empty())
+        gaps.push_back("the network rules");
+    const auto* python = getLanguageConfig("python");
+    if (python && !python->imports.blocked.empty()) gaps.push_back("the list of blocked imports");
+    std::string out;
+    for (size_t i = 0; i < gaps.size(); ++i)
+        out += (i == 0 ? "" : i + 1 == gaps.size() ? " and " : ", ") + gaps[i];
+    return out;
+#endif
 }
 
 }  // namespace governance

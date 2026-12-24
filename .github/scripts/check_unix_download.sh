@@ -61,4 +61,12 @@ printf 'use env\nmain { print("READ_" + env.get("DL_SECRET")) }\n' > governed/re
 cp governed/read.naab plain/read.naab
 expect "a blocked variable is refused" 3 'DL_SECRET' env DL_SECRET=x1 ./naab-lang run governed/read.naab
 expect "the same read is allowed without the rule" 0 '^READ_x1$' env DL_SECRET=x1 ./naab-lang run plain/read.naab
+
+# Under enforce a Python block runs where it is held to every rule: inside NAAb.
+# A separate python3 at the default sandbox level is not, so its block is refused.
+cp plain/py.naab governed/py.naab
+case "$where" in
+    inside)  expect "under enforce a Python block runs" 0 '^PY_42$' ./naab-lang run governed/py.naab ;;
+    python3) expect "under enforce a separate Python block is refused" 1 'This Python block was not run' ./naab-lang run governed/py.naab ;;
+esac
 exit $failed

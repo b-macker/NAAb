@@ -38,6 +38,23 @@
 #   PL-12  with no python3 a program without a Python block runs, and a Python
 #          block raises an error that names python3
 #
+# A separate Python is held only to what the operating system can express, so
+# under enforce a block is refused where that is less than this project's rules
+# (the owner's decision, 2026-12-24; not on Windows, where it is always separate).
+#   PL-16  without Landlock: refused, never run, and the refusal is recorded and
+#          says how to get Python inside NAAb. PL-16i CONTROL: inside NAAb the
+#          block runs there. PL-16a CONTROL: so does a separate one under audit
+#   PL-17  with Landlock: refused for each rule Landlock cannot hold -- the
+#          sandbox's own limits (standard), the network switch, each host and
+#          port list, the blocked imports. PL-17c CONTROL: with none of them the
+#          block runs, and a blocked path is refused by the system. PL-17i
+#          CONTROL: inside NAAb the block runs under each rule
+#   PL-18  every way to run a block is refused: inline, a runtime's .exec() used
+#          as a value and as a statement, codegen.run(), an async function. PL-18c CONTROL: each runs with no
+#          such rule
+#   PL-19  catchable by default; under os_confinement "required" it ends the
+#          program (exit 3)
+#
 # "Through python3" is forced by a python3 on PATH that does not say its
 # version, as a pyenv shim does not: NAAb then loads no library.
 #
@@ -440,5 +457,113 @@ else
     else fail PL-12 "with no python3 (rc=$RC, block rc=$RC2)" "$OUT
 $OUT2"; fi
 fi
+
+# ---- PL-16 to PL-19
+source "$ROOT/tests/helpers/landlock.sh"
+ABI="$(ll_abi "$NAAB")"
+if [ -z "$SHIM" ]; then
+    for t in PL-16 PL-17 PL-18 PL-19; do unm "$t" "Windows: Python is always a separate program, and nothing is refused for it"; done
+    finish
+fi
+# proj NAME MODE [LEVEL] [CAPABILITIES-JSON] [LANGUAGES-JSON] [SECURITY-JSON]:
+# a project whose block leaves sub/ran behind when it runs.
+proj() {
+    local d="$W/$1"; mkdir -p "$d/sub" "$d/vault"; printf 'SECRET\n' > "$d/vault/s.txt"
+    printf '{"version":"5.0","mode":"%s","security":{"sandbox_level":"%s"%s},"capabilities":{"filesystem":{"mode":"write","blocked_paths":["vault/"]}%s},"languages":{"allowed":["python"]%s},"codegen":{"enabled":true},"telemetry":{"enabled":true,"output_file":"t.jsonl"}}\n' \
+        "$2" "${3:-elevated}" "${6:-}" "${4:-}" "${5:-}" > "$d/govern.json"
+    python3 -c 'import json,sys; json.load(sys.stdin.buffer)' < "$d/govern.json" || fail "$1" "the fixture is not JSON"
+    printf 'main {\n    print("V=" + string(<<python\nopen("sub/ran", "w").close()\n40 + 2\n>>\n))\n}\n' > "$d/v.naab"
+    D="$d"
+}
+# go VIA PATH-DIR [FILE]: run in $D as is, or (VIA=none) with Landlock removed
+go() {
+    rm -f "$D/sub/ran" "$D/t.jsonl"; rm -rf "$D/.naab_cache"
+    local via=(); [ "$1" = none ] && [ -n "$ABI" ] && via=(python3 "$LL_NOLL")
+    OUT="$(cd "$D" && PATH="${2:+$2:}$PATH" timeout 60 "${via[@]}" "$NAAB" run "${3:-v.naab}" 2>"$W/err")"; RC=$?
+    ERR="$(cat "$W/err")"
+}
+ran()     { [ "$RC" = 0 ] && [ -e "$D/sub/ran" ] && grep -qx 'V=42' <<<"$OUT"; }
+refused() { [ "$RC" != 0 ] && [ ! -e "$D/sub/ran" ] && ! grep -q 'V=' <<<"$OUT" \
+            && grep -q 'This Python block was not run: Python is a separate program' <<<"$OUT$ERR"; }
+NOLL_OK=1; [ -n "$ABI" ] && ! ll_control_usable "$NAAB" && NOLL_OK=0
+
+if [ "$NOLL_OK" = 0 ]; then unm PL-16 "Landlock cannot be removed for a control here"
+else
+    proj p16 enforce; go none "$SHIM"
+    if refused && grep -q 'the rules on which files it may use' <<<"$OUT$ERR" && grep -q 'does not name its version' <<<"$OUT$ERR" \
+       && grep -q 'libpython3' <<<"$OUT$ERR" && grep -q '"rule_name":"security.os_confinement"' <<<"$(grep '"event_type":"RuleViolation"' "$D/t.jsonl")"; then
+        pass PL-16 "without Landlock a separate Python block is refused, recorded, and told how to run inside NAAb"
+    else fail PL-16 "a separate Python block without Landlock (rc=$RC)" "$OUT$ERR
+$(grep -o '"rule_name":"[^"]*"' "$D/t.jsonl" | sort | uniq -c)"; fi
+    if [ "$EMBEDDED" = 1 ]; then
+        go none ""
+        if ran; then pass PL-16i "CONTROL: inside NAAb the same block runs there"
+        else fail PL-16i "Python inside NAAb without Landlock (rc=$RC)" "$OUT$ERR"; fi
+    else unm PL-16i "Python is not inside NAAb here"; fi
+    proj p16a audit; go none "$SHIM"
+    if ran; then pass PL-16a "CONTROL: under audit a separate Python block runs there"
+    else fail PL-16a "audit mode without Landlock (rc=$RC)" "$OUT$ERR"; fi
+fi
+
+if [ -z "$ABI" ] || [ "$ABI" -lt 3 ]; then
+    for t in PL-17 PL-18 PL-19; do unm "$t" "needs Landlock ABI 3, to tell a rule it cannot hold from none being held"; done
+    finish
+fi
+proj p17c enforce; go ll "$SHIM"
+if ran; then
+    printf 'main {\n    print("V=" + string(<<python\nopen("vau" + "lt/s.txt").read()\n>>\n))\n}\n' > "$D/r.naab"
+    go ll "$SHIM" r.naab
+    if [ "$RC" != 0 ] && ! grep -q SECRET <<<"$OUT$ERR" && grep -q PermissionError <<<"$OUT$ERR"; then pass PL-17c "CONTROL: with no such rule the block runs, and the system refuses a blocked path"
+    else fail PL-17c "a blocked path from a confined separate Python (rc=$RC)" "$OUT$ERR"; fi
+else fail PL-17c "a separate Python block with nothing Landlock cannot hold (rc=$RC)" "$OUT$ERR"; fi
+bad=""; badin=""
+rule() { # NAME WORDS LEVEL CAPS LANGS
+    proj "r-$1" enforce "$3" "$4" "$5"; go ll "$SHIM"
+    if ! { refused && grep -q "cannot hold a separate program to $2" <<<"$OUT$ERR"; }; then bad="$bad [$1 rc=$RC: $(grep -m2 -E 'V=|not run|rror' <<<"$OUT$ERR")]"; fi
+    [ "$EMBEDDED" = 1 ] || return 0
+    go ll ""
+    # At standard the block's own file is outside what the sandbox lets it write
+    # only when the project is outside the temporary directory; it is inside here.
+    ran || badin="$badin [$1 rc=$RC: $(grep -m2 -E 'V=|not run|rror' <<<"$OUT$ERR")]"
+}
+rule standard "the sandbox's limits on files outside the project and the sandbox's limits on running commands" standard "" ""
+rule net-off  "the network rules" elevated ',"network":{"enabled":false}' ""
+rule allowed  "the network rules" elevated ',"network":{"enabled":true,"allowed_hosts":["example.com"]}' ""
+rule blocked  "the network rules" elevated ',"network":{"enabled":true,"blocked_hosts":["example.com"]}' ""
+rule ports    "the network rules" elevated ',"network":{"enabled":true,"allowed_ports":[443]}' ""
+rule imports  "the list of blocked imports" elevated "" ',"per_language":{"python":{"imports":{"blocked":["colorsys"]}}}'
+if [ -z "$bad" ]; then pass PL-17 "a separate Python block is refused for each rule the system cannot hold it to, by name"
+else fail PL-17 "not refused, or not named:$bad"; fi
+if [ "$EMBEDDED" != 1 ]; then unm PL-17i "Python is not inside NAAb here"
+elif [ -z "$badin" ]; then pass PL-17i "CONTROL: inside NAAb the block runs under each of them"
+else fail PL-17i "inside NAAb the block did not run:$badin"; fi
+
+routes() { # DIR: write one program per way to run a block
+    printf 'use codegen\nmain {\n    let r = codegen.run("python", "open(\\"sub/ran\\", \\"w\\").close()\\nprint(40 + 2)")\n    print("V=" + r["output"])\n    print(r.get("stderr") ?? "")\n}\n' > "$1/codegen.naab"
+    printf 'main {\n    runtime py = python.start()\n    print("V=" + string(py.exec("open(\\"sub/ran\\", \\"w\\").close()\\n40 + 2")))\n}\n' > "$1/exec.naab"
+    printf 'main {\n    runtime py = python.start()\n    py.exec("open(\\"sub/ran\\", \\"w\\").close()")\n    print("V=42")\n}\n' > "$1/statement.naab"
+    printf 'async fn f() {\n    return <<python\nopen("sub/ran", "w").close()\n40 + 2\n>>\n}\nmain {\n    print("V=" + string(await f()))\n}\n' > "$1/async.naab"
+    cp "$1/v.naab" "$1/inline.naab"
+}
+bad=""; badc=""
+for r in inline exec statement codegen async; do
+    proj p18c enforce; routes "$D"; go ll "$SHIM" $r.naab
+    ran || badc="$badc [$r rc=$RC: $(head -5 <<<"$OUT$ERR")]"
+    proj p18 enforce elevated ',"network":{"enabled":true,"blocked_hosts":["example.com"]}'; routes "$D"; go ll "$SHIM" $r.naab
+    if [ -e "$D/sub/ran" ] || grep -q 'V=42' <<<"$OUT" || ! grep -q 'This Python block was not run' <<<"$OUT$ERR"; then bad="$bad [$r rc=$RC: $(head -5 <<<"$OUT$ERR")]"; fi
+done
+if [ -z "$bad" ]; then pass PL-18 "inline, both forms of .exec(), codegen.run() and an async function are all refused"
+else fail PL-18 "a route ran the block, or did not say why not:$bad"; fi
+if [ -z "$badc" ]; then pass PL-18c "CONTROL: each of the five runs with no such rule"
+else fail PL-18c "a route does not run at all:$badc"; fi
+
+catching() { printf 'main {\n    try {\n        let v = <<python\nopen("sub/ran", "w").close()\n40 + 2\n>>\n        print("V=" + string(v))\n    } catch (e) {\n        print("CAUGHT")\n    }\n    print("ON")\n}\n' > "$1/c.naab"; }
+NET=',"network":{"enabled":true,"blocked_hosts":["example.com"]}'
+proj p19 enforce elevated "$NET"; catching "$D"; go ll "$SHIM" c.naab
+if [ "$RC" = 0 ] && [ "$(tr '\n' ' ' <<<"$OUT" | grep -o 'CAUGHT ON')" = "CAUGHT ON" ] && [ ! -e "$D/sub/ran" ]; then
+    proj p19r enforce elevated "$NET" "" ',"os_confinement":"required"'; catching "$D"; go ll "$SHIM" c.naab
+    if [ "$RC" = 3 ] && ! grep -qE '^(CAUGHT|ON)$' <<<"$OUT" && [ ! -e "$D/sub/ran" ] && grep -q 'This Python block was not run' <<<"$OUT$ERR"; then pass PL-19 "a program can catch the refusal, except under \"required\""
+    else fail PL-19 "under required (rc=$RC)" "$OUT$ERR"; fi
+else fail PL-19 "the refusal could not be caught, or the block ran (rc=$RC)" "$OUT$ERR"; fi
 
 finish

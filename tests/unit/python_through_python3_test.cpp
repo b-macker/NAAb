@@ -14,6 +14,7 @@
 #include <thread>
 
 #include "naab/generic_subprocess_executor.h"
+#include "naab/governance.h"
 
 namespace {
 
@@ -69,3 +70,33 @@ TEST(PythonThroughPython3, AnotherThreadsBlockDoesNotTakeThisOnesText) {
     EXPECT_EQ(theirs, "theirs\n");
     EXPECT_EQ(ex.takeTextGivenAsValue(), "mine\n");
 }
+
+#ifndef _WIN32
+// A block that would be held to less as a separate program is refused under
+// enforce. A thread that holds no engine of its own answers to the run's, as
+// it does for Python inside NAAb (A281); every route in naab-lang carries the
+// engine, so only this shows it.
+TEST(PythonThroughPython3, AThreadWithoutAnEngineAnswersToTheRuns) {
+    if (!havePython3()) GTEST_SKIP() << "UNMEASURABLE: no python3 on PATH";
+    auto askElsewhere = [] {
+        std::string said = "ran";
+        std::thread other([&] {
+            if (naab::governance::GovernanceEngine::getCurrent()) { said = "has an engine"; return; }
+            auto ex = pythonExecutor();
+            try { ex.executeWithReturn("40 + 2"); }
+            catch (const std::exception& e) { said = e.what(); }
+        });
+        other.join();
+        return said;
+    };
+    EXPECT_EQ(askElsewhere(), "ran");   // control: no engine in the process
+    naab::governance::GovernanceEngine engine;
+    ASSERT_TRUE(engine.loadFromString(
+        R"({"version": "5.0", "mode": "enforce",
+            "capabilities": {"network": {"enabled": true, "blocked_hosts": ["example.com"]}}})"));
+    naab::governance::GovernanceEngine::setCurrent(&engine);
+    const std::string said = askElsewhere();
+    naab::governance::GovernanceEngine::setCurrent(nullptr);
+    EXPECT_NE(said.find("Python is a separate program"), std::string::npos) << said;
+}
+#endif

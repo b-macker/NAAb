@@ -3018,6 +3018,26 @@ std::string GovernanceEngine::refuseConfinement(const std::string& what,
             "", ""));
 }
 
+std::string GovernanceEngine::refuseSeparatePython(const std::string& gap) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
+    clearTrace();
+    addTrace("security.os_confinement: python is a separate program, not held to " + gap +
+             " -> refused");
+    const EnforcementLevel level = confinementRefusalLevel();
+    const std::string rule = "security.os_confinement";
+    return enforce(rule, level,
+        formatError(level,
+            "This Python block was not run: Python is a separate program on this machine, "
+            "and the system cannot hold a separate program to " + gap,
+            "", rule,
+            "Python runs inside NAAb, held to every rule, where NAAb can load it. Here it "
+            "cannot: " + std::string(naabPythonLoadError()) + ". Install the shared library of "
+            "a Python 3.10 or later that `python3` names (on Debian and Ubuntu the package "
+            "libpython3.X for python3.X, on macOS `brew install python3`); "
+            "`naab-lang version` says where Python blocks run",
+            "", ""));
+}
+
 std::string GovernanceEngine::checkLanguageAllowed(
     const std::string& language, int line) {
     ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297

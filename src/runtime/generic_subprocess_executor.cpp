@@ -163,6 +163,22 @@ std::string withPrelude(const std::string& language, const std::string& code) {
     return d->prelude + code;
 }
 
+// A364: the refusal of a block that would be held to less as a separate program
+// than it is inside NAAb. Every way a python block reaches a separate python3
+// comes through this executor's two entry points.
+void refusePythonHeldToLess(const std::string& language) {
+    if (language != "python") return;
+    auto* engine = governance::GovernanceEngine::getCurrent();
+    if (!engine) engine = governance::GovernanceEngine::getProcessCurrent();
+    if (!engine) return;
+    const std::string gap = engine->separatePythonGap();
+    if (gap.empty()) return;
+    engine->refuseSeparatePython(gap);
+    // Where enforce() returns: the block is still not run.
+    throw std::runtime_error("Python error: the block was not run, because Python is a separate "
+                             "program here and cannot be held to " + gap);
+}
+
 }  // namespace
 
 // Helper to unescape string literals (e.g. convert "\\n" to actual newline)
@@ -218,6 +234,8 @@ bool naab::runtime::GenericSubprocessExecutor::execute(const std::string& code) 
         throw std::runtime_error(fmt::format("{} execution denied by sandbox", language_id_));
     }
 
+    refusePythonHeldToLess(language_id_);
+
     // Don't unescape for inline polyglot code - preserve raw text with escape sequences
     std::string processed_code = code;
 
@@ -270,6 +288,7 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
     // Enterprise Security: Apply timeout for subprocess execution
     security::ScopedTimeout scoped_timeout(timeout);
 
+    refusePythonHeldToLess(language_id_);
     t_text_given_as_value.clear();
     std::string stdout_output;
     std::string stderr_output;
