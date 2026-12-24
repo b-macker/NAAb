@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.0.3] - 2026-12-23
+## [2.0.3] - 2026-12-24
 
-Covers `v2.0.2..v2.0.3`: 53 merged pull requests (#389 to #442). The changelog's sections for this release are newest first; where two describe the same thing, the higher one is what ships.
+Covers `v2.0.2..v2.0.3`: 55 merged pull requests (#389 to #444). The changelog's sections for this release are newest first; where two describe the same thing, the higher one is what ships.
 
 ### Highlights
 - **On Linux with Landlock, the operating system limits what a block can reach.** Under `mode: enforce`, polyglot blocks, `process.run` and embedded Python run under Landlock rules made from the project's own file and network settings. `security.os_confinement: "required"` refuses to run without them.
@@ -27,11 +27,18 @@ Most changes only make governance refuse more. These are the ones an existing pr
 - **Keys and approvals:** reissue every approval granted before this release (A296), and reinstall a key that signs approvals with `--trust-key KEY.pub --purpose approval` (A298). A check of the release signature must accept `release.yml` as the signing workflow; `SECURITY.md` shows it.
 - **On Linux under enforce,** a block that runs as a separate process, or embedded Python, cannot create, delete or rename a file directly in the directory that holds `govern.json`: write into a subdirectory. `sudo` and setuid programs gain nothing inside a block, embedded Python cannot load `ctypes`, and Go and Zig blocks take some seconds longer because each builds in its own cache.
 - **Programs that ran may now stop:** a failing Go, Rust, Nim, Zig or Ruby block raises where it gave `null` (A348); a value of the wrong declared type (A310); assigning to a `const` or to a declared function's name (A246, A244); calling a function its module does not export (A216); arithmetic between a float and a non-number (A215). `await f() + 1` now means `(await f()) + 1` (A230).
-- **More is refused at run time:** a model's reply passed to `codegen.run()` needs `codegen.allow_tainted_code` (A161); the checks read the text inside a block's strings (A331) and every fixed spelling of a banned name (A336); an `extends` child can no longer loosen its parent (A315, A324, A327); an agent that makes the same tool calls with the same results three turns running pays for it (B7); `agent.pipeline` stops at a reply output admissibility held (A265).
+- **More is refused at run time:** code given to a runtime's `.exec()` meets the checks an inline block meets, and what it returns counts as untrusted (A358); a model's reply passed to `codegen.run()` needs `codegen.allow_tainted_code` (A161); the checks read the text inside a block's strings (A331) and every fixed spelling of a banned name (A336); an `extends` child can no longer loosen its parent (A315, A324, A327); an agent that makes the same tool calls with the same results three turns running pays for it (B7); `agent.pipeline` stops at a reply output admissibility held (A265).
 - **One rule is narrower:** a `capabilities.shell.blocked_commands` entry matches a whole command, so `kill` no longer refuses `pkill`; list each command (A331).
 - **Files:** a project keeps its run history in its telemetry file or in `.naab_cache/`; add `.naab_cache/` to `.gitignore`. In a project with no `guidance` key, `CLAUDE.md`, `AGENTS.md`, `gemini.md`, `.github/copilot-instructions.md` and `README.md` beside `govern.json` are read as guidance, and the program may read but not write them.
 - **Exit codes and signals:** `--verify-telemetry-chain` exits 2, and `naab-verify-audit` 3, when there is nothing to verify (A333); `naab-lang init` exits 1 on an argument it does not know (A176); Ctrl-C ends a run and its blocks, and Python code no longer sees `KeyboardInterrupt` (A251).
 - **HTTP:** `http.post`, `put` and `patch` send a list or dictionary as JSON (A352). `api.tls_cert` and `api.tls_key` now give HTTPS; they were read and did nothing.
+
+### Fixed -- code given to a runtime's `.exec()` meets every check an inline block meets (A358, A360)
+- **`py.exec(text)` can no longer be used to go round three rules (A358).** After `runtime py = python.start()`, text given to `py.exec()` was checked for banned words, but not for the rest. Untrusted data now stops at the language's sink (`python_exec`, `shell_exec` and so on), each call counts against `limits.rate.max_polyglot_per_second`, and each call is a step that sequence detection sees.
+- **A `govern.json` tightened during a run holds for the next `.exec()` (A358).** Only an inline block, or an agent or `env` call, used to look for the change. A shell, ruby, node or php runtime started earlier is refused once shell is switched off.
+- **What `.exec()` returns counts as untrusted data (A358)**, as an inline block's result does.
+- **Migration:** a program that gives untrusted text to `.exec()`, or passes on what it returns, may now be refused where its `govern.json` names those sinks. Clean the value with one of the project's sanitizers first.
+- **Tests:** `tests/governance_v4/test_runtime_exec_gates.sh`. `test_queue_cap_async002.sh` starts its 2,000 async calls 100 at a time, so a machine that pauses no longer fails it (A360).
 
 ### Fixed -- a failing block raises in every language; `finally` always runs; a dictionary body is JSON; two Nim blocks at once keep their own results (A342, A348, A351, A352, A355, A356)
 - **A Go, Rust, Nim, Zig or Ruby block that fails raises (A348).** Its error was printed and the program went on, with `null` as the block's value -- or, when the block had printed a line first, that line. `catch` now sees it, as in every other language, and `codegen.run()` reports `exit_code` 1 instead of 0. What the block printed before it failed is shown at that point.

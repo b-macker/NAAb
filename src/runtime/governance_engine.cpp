@@ -10462,6 +10462,14 @@ std::string GovernanceEngine::emitEvent(RuntimeEventType type, const std::string
     return "";
 }
 
+std::string GovernanceEngine::emitPolyglotEvent(const std::string& language,
+                                                const std::string& file, int line) {
+    if (!rules().behavioral_sequences.enabled) return "";
+    if (language == "shell" || language == "sh" || language == "bash")
+        return emitEvent(RuntimeEventType::SHELL_EXEC, "shell_exec", file, line);
+    return emitEvent(RuntimeEventType::PROCESS_EXEC, "polyglot." + language, file, line);
+}
+
 void GovernanceEngine::setAgentTurn(int handle_id, int turn) {
     t_event_agent_handle = handle_id;
     t_event_agent_turn = turn;

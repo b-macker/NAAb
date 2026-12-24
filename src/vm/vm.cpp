@@ -2150,16 +2150,24 @@ interpreter::NaabVal VM::run() {
                         if (code_val.isString()) {
                             code = code_val.asString();
                         } else {
-                            // Result of an already-executed polyglot block — use directly
+                            // Result of an already-executed polyglot block — use directly,
+                            // with the mark it carries (A358).
+                            const bool code_tainted = peekTaint(0);
                             for (int si = 0; si < argc + 1; si++)
                                 *(stack_top_ - 1 - si) = interpreter::NaabVal();
                             stack_top_ -= (argc + 1);
                             syncTaintTop();
                             push(std::move(code_val));
+                            peekTaint(0) = code_tainted;
                             goto done_call_method;
                         }
 
                         auto& rt = rit->second;
+
+                        // A358: this route makes the calls the inline route
+                        // (OP_POLYGLOT_CALL) makes, in its order. First the mid-run
+                        // reload, so a tightened govern.json holds for this text.
+                        if (governance_) governance_->reloadIfChanged();
 
                         // Governance checks
                         if (governance_ && governance_->isActive()) {
@@ -2192,6 +2200,31 @@ interpreter::NaabVal VM::run() {
                             std::string count_err = governance_->incrementAndCheckPolyglotBlockCount(
                                 rt.language, code, gov_line);
                             if (!count_err.empty()) runtimeError("%s", count_err.c_str());
+                            std::string rate_err = governance_->checkPolyglotRate();
+                            if (!rate_err.empty()) runtimeError("%s", rate_err.c_str());
+                            // The text is what an inline block binds: untrusted data
+                            // that reaches the language runs as its code.
+                            if (peekTaint(0)) {
+                                std::string origin_func, origin_arg;
+                                auto lit = taint_lineage_map_.find(
+                                    static_cast<size_t>(stack_top_ - 1 - stack_.get()));
+                                if (lit != taint_lineage_map_.end()) {
+                                    origin_func = lit->second.source_func;
+                                    origin_arg = lit->second.source_arg;
+                                }
+                                std::string terr = governance_->checkTaintedValueAtSink(
+                                    "the code given to '" + runtime_name + ".exec()'",
+                                    taint::polyglotSinkType(rt.language), current_file_, gov_line,
+                                    origin_func, origin_arg);
+                                if (!terr.empty()) runtimeError("%s", terr.c_str());
+                            }
+                            std::string bsd_block = governance_->emitPolyglotEvent(
+                                rt.language, current_file_, gov_line);
+                            if (!bsd_block.empty()) runtimeError("%s", bsd_block.c_str());
+                            // The language gate again: the executor was looked up when
+                            // the runtime started, and a reload can refuse the language
+                            // since (shell switched off). It throws when it refuses.
+                            runtime::LanguageRegistry::instance().getExecutor(rt.language);
                             governance_->logPolyglotExecution(rt.language, {}, 0, current_file_,
                                                               gov_line,
                                                               rt.executor ? rt.executor->getRuntimeVersion()
@@ -2264,6 +2297,9 @@ interpreter::NaabVal VM::run() {
                             stack_top_ -= (argc + 1);
                             syncTaintTop();
                             push(std::move(result));
+                            // What foreign code hands back is untrusted, as an inline
+                            // block's result is (V-GOV-006).
+                            if (governance_ && governance_->isActive()) peekTaint(0) = true;
                         } catch (const governance::GovernanceHardError&) {
                             throw;  // uncatchable — propagate to main
                         } catch (const std::exception& e) {
@@ -3306,15 +3342,9 @@ interpreter::NaabVal VM::run() {
 
                 // Behavioral sequence: emit shell/polyglot exec event
                 // Check return: if BSD fires here the action must abort before the shell runs
-                if (governance_ && governance_->getRules().behavioral_sequences.enabled) {
-                    std::string bsd_block;
-                    if (language == "shell" || language == "sh" || language == "bash") {
-                        bsd_block = governance_->emitEvent(governance::RuntimeEventType::SHELL_EXEC,
-                            "shell_exec", current_file_, polyglot_gov_line);
-                    } else {
-                        bsd_block = governance_->emitEvent(governance::RuntimeEventType::PROCESS_EXEC,
-                            "polyglot." + language, current_file_, polyglot_gov_line);
-                    }
+                if (governance_) {
+                    std::string bsd_block = governance_->emitPolyglotEvent(
+                        language, current_file_, polyglot_gov_line);
                     if (!bsd_block.empty()) runtimeError("%s", bsd_block.c_str());
                 }
 

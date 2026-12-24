@@ -1,6 +1,6 @@
 # Findings: build-windows CI — skipped canary suite, orphan naab-lang, slow leak suite
 
-Investigation of three symptoms on the `build-windows` job (`.github/workflows/windows.yml`).
+Investigation of four symptoms on the `build-windows` job (`.github/workflows/windows.yml`).
 Investigation only: nothing here changes code. Proposed fixes are listed per item; any
 that are implemented live in a separate PR.
 
@@ -255,6 +255,42 @@ measured; it is not what shipped.
   - `grep -v '^\s*//'` can never match: it is applied to `grep -n` output, whose lines
     begin with the line number. So comment lines are not excluded.
   - That errs toward false alarms, never toward missed leaks.
+
+---
+
+## 4. The runner is lost during the shell suites (A363, 2026-12-24, open)
+
+**Finding (observed, GitHub's own records):** build-windows sometimes ends with "The
+hosted runner lost communication with the server". GitHub keeps no log of such a run.
+
+- **How often.** The 199 runs of `windows.yml` before PR #444's (2026-11-13 to
+  2026-12-23) made 206 attempts; 14 were lost this way. Four were on `master` and one was
+  a pull request that only raised an npm package's version. By period: 4 of 118 attempts
+  before 2026-12-06, 10 of 88 after (one-sided Fisher p = 0.025).
+- **PR #444.** Its first attempt passed the shell step's 70-minute limit without being
+  stopped and did not answer a cancel, and its re-run was lost. Two in a row is a 1.3%
+  event at the later rate, so the pull request is not cleared by the rate alone.
+- **When.** The lost jobs were 49 to 89 minutes old when GitHub gave up; none was lost
+  early. Green jobs of the same weeks took 35 to 66. Where GitHub recorded the step, it
+  was always "CLI tests -- shell suites" (6 of 6, PR #444's two included), which is also
+  most of the job.
+
+**Not the cause, or unlikely:**
+- Processes a suite left running: the five surviving logs read list none in the job's own
+  "Cleaning up orphan processes". `run-all-tests.sh`'s leftover list is Linux only, so it
+  says nothing on Windows.
+- A failed allocation or fork that a suite could report: none of the five logs has one.
+- The two suites PR #444 changed: they sit about 7 and 17 minutes into a 47-minute step,
+  and a loss there should show as a shorter job (inference: how long GitHub waits before
+  giving up is not known).
+
+**Not known:** which suite is running when it happens, and whether the machine is short
+of memory or disk. `.github/scripts/windows_machine_state.ps1` prints the peak memory,
+free memory, free disk and test processes before and after the test steps (report-only).
+- **What would point to memory or disk:** green runs whose peak comes near the limit, or
+  whose free disk runs low.
+- **What would rule them out:** green runs that stay far from both. The next step is then
+  to split the shell phase into several steps, so that GitHub's record names the part.
 
 ---
 

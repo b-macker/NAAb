@@ -112,26 +112,37 @@ else
     pass "T3: completed without crash"
 fi
 
-# C1: 2000 un-awaited async fn calls must run to completion. Each call used to
-# take a fresh 64K-handle range that was never returned, so from about the
-# 256th call the VM wrote past its handle table and crashed (exit 139 at 600
-# calls, even when each call was awaited). The marker proves the loop ran.
+# C1: 2000 async fn calls must run to completion. Each call used to take a
+# fresh 64K-handle range that was never returned, so from about the 256th call
+# the VM wrote past its handle table and crashed (exit 139 at 600 calls, even
+# when each call was awaited). The marker proves the loop ran.
+#
+# The calls start 100 at a time, each hundred awaited before the next. All 2000
+# used to start first, and were then awaited: when the machine paused for a
+# quarter of a second, more than 256 calls were alive at once and C1 met the
+# error C2 is about (A360; observed once in CI, 2026-12-23, and here with a
+# pause put in by hand). What C1 is for does not depend on how many are alive
+# together: ranges that never come back run out after 256 calls in any grouping.
 cat > "$WORK_DIR/c1.naab" <<'EOF'
 async fn noop() {
     return 0
 }
 
 main {
-    let fs = []
-    let i = 0
-    while i < 2000 {
-        fs.push(noop())
-        i = i + 1
-    }
     let n = 0
-    for f in fs {
-        n = n + await f
-        n = n + 1
+    let group = 0
+    while group < 20 {
+        let fs = []
+        let i = 0
+        while i < 100 {
+            fs.push(noop())
+            i = i + 1
+        }
+        for f in fs {
+            n = n + await f
+            n = n + 1
+        }
+        group = group + 1
     }
     print("C1_DONE:" + string(n))
 }
@@ -141,7 +152,7 @@ exit_code=$?
 if [ $exit_code -eq 0 ] && echo "$output" | grep -q "C1_DONE:2000"; then
     pass "C1: 2000 async fn calls completed and were awaited"
 else
-    fail "C1: 2000 async fn calls did not complete (exit $exit_code): $(echo "$output" | tail -2)"
+    fail "C1: 2000 async fn calls did not complete (exit $exit_code): $(echo "$output" | tail -8)"
 fi
 
 # C2: more workers alive at once than the handle table has ranges must fail

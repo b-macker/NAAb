@@ -11,9 +11,9 @@ Two pages go deeper: [which layer stops what](protection-map.md), measured per l
 Taint follows data through assignments, joins, lists, dictionaries, function calls, callbacks, `async` functions and imported modules.
 
 - **It trusts your sanitizers.** A function whose name matches `sanitizers` clears the mark, whatever it does inside. `sanitize_name(x) { return x }` clears it too, unless a check for empty functions catches it.
-- **It needs its sources named.** A block's result is marked only when `polyglot_output` is in `sources`.
+- **It needs its sources named.** Only what a block or a runtime's `.exec()` hands back is marked without being listed.
 - **It does not refuse on control.** `if secret == "a" { send("a") }` tells the outside something about the secret without passing it. `naab-gov taint FILE` reports such flows. A run does not refuse them.
-- **It ends at another language.** What a block does with a value inside itself is not followed. Name the language as a sink (`python_exec`, `shell_exec` and so on) to keep marked data out of blocks.
+- **It ends at another language.** What a block does with a value inside itself is not followed. Name the language as a sink (`python_exec`, `shell_exec` and so on) to keep marked data out of its blocks and out of the code given to `.exec()`.
 
 **Test:** `tests/governance_v4/test_taint_semantics.sh`
 

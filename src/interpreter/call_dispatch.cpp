@@ -21,6 +21,7 @@
 #include "naab/governance.h"
 #include "naab/array_growth.h"
 #include "naab/bsd_stdlib_call.h"
+#include "naab/taint_rule.h"
 #include <fmt/core.h>
 #include <iostream>
 #include <sstream>
@@ -441,7 +442,10 @@ void Interpreter::visit(ast::CallExpr& node) {
 
                     auto& rt = it->second;
 
-                    // BUG-AA: Governance checks for persistent runtime execution
+                    // BUG-AA: Governance checks for persistent runtime execution.
+                    // A358: the calls the inline route (visit(InlineCodeExpr)) makes,
+                    // the mid-run reload first.
+                    if (governance_ && governance_->isActive()) governance_->reloadIfChanged();
                     if (governance_ && governance_->isActive()) {
                         std::string gov_err = governance_->checkPolyglotBlock(
                             rt.language, code, current_file_, node.getLocation().line, 0);
@@ -451,6 +455,20 @@ void Interpreter::visit(ast::CallExpr& node) {
                             rt.language, code, node.getLocation().line);
                         if (!count_err.empty()) throw std::runtime_error(count_err);
 
+                        std::string rate_err = governance_->checkPolyglotRate();
+                        if (!rate_err.empty()) throw std::runtime_error(rate_err);
+                        // The text is what an inline block binds: untrusted data
+                        // that reaches the language runs as its code.
+                        std::string terr = checkExpressionTaintedSink(
+                            node.getArgs()[0].get(), taint::polyglotSinkType(rt.language),
+                            current_file_, node.getLocation().line);
+                        if (!terr.empty()) throw std::runtime_error(terr);
+                        std::string bsd_err = governance_->emitPolyglotEvent(
+                            rt.language, current_file_, node.getLocation().line);
+                        if (!bsd_err.empty()) throw std::runtime_error(bsd_err);
+
+                        // getExecutor() is the language gate too: it throws when a
+                        // reload has refused the language since the runtime started.
                         std::string runtime_ver;
                         auto* executor = naab::runtime::LanguageRegistry::instance().getExecutor(rt.language);
                         if (executor) runtime_ver = executor->getRuntimeVersion();
@@ -565,6 +583,8 @@ void Interpreter::visit(ast::CallExpr& node) {
                     if (governance_ && governance_->isActive()) {
                         std::string out_err = governance_->checkForeignResult(rt.language, result_);
                         if (!out_err.empty()) throw std::runtime_error(out_err);
+                        // Untrusted, as an inline block's result is.
+                        governance_->setLastReturnTainted(true, "polyglot." + rt.language);
                     }
                     return;
                 }

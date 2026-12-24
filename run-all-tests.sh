@@ -4259,6 +4259,19 @@ else
     echo "  test_statement_exec_failure.sh: not found, skipping"
 fi
 
+# Code given to a runtime's .exec() meets an inline block's checks (A358)
+RTEXECGATE_SCRIPT="tests/governance_v4/test_runtime_exec_gates.sh"
+if [ -f "$RTEXECGATE_SCRIPT" ]; then
+    if run_shell_test "$RTEXECGATE_SCRIPT" 2>&1; then
+        echo "  test_runtime_exec_gates.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_runtime_exec_gates.sh")
+    fi
+else
+    echo "  test_runtime_exec_gates.sh: not found, skipping"
+fi
+
 # Embedded Python blocks run one at a time, so concurrent async fns cannot
 # overwrite each other's bound variables (A273, decision 32, Bundle 24 PR 6).
 PYTURNS_SCRIPT="tests/vm/test_python_block_turns.sh"
