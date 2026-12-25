@@ -3,25 +3,32 @@
 #
 #   WP-01  every setting the policy builder offers is in govern-template.json
 #          (c: a made-up one is reported)
-#   WP-02  every language and command-line flag the pages name exists
-#          (c: a made-up flag is reported)
+#   WP-02  every language, command-line flag and download the pages name exists, and
+#          the front page counts the languages and modules right
+#          (c: a made-up flag, a wrong count and a made-up download are reported)
 #   WP-03  each govern.json shown on a page loads with no complaint
 #          (c: a misspelled setting is reported)
-#   WP-04  the front page's two programs print what the page shows
-#          (c: the refused one runs without its rule)
+#   WP-04  every program and command the front page shows does what the page says: the
+#          six demos (exit code, and output line for line), the refusal taken apart, the
+#          language samples, the first command, the install steps
+#          (c: a changed word, a wrong exit code, an unmarked cut, a wrong sample and a
+#          first command that fails in an empty folder are each reported, and nothing else)
 #   WP-05  in a browser: each preset of the builder, and the cleared form, writes a
 #          govern.json that loads with no complaint; "Every check" writes them all
+#   WP-06  the front page's chart is tools/protmap/baseline.json, cell for cell
+#          (c: one changed cell is reported)
+#   WP-07  in a browser: the front page draws all of it from its data with no script
+#          error (c: a page whose data is damaged is reported)
 #
 # Kill table (observed 2026-12-23, one mistake planted in a page at a time):
 #   a setting under a wrong name                 WP-01 (WP-05: its file does not load clean)
 #   a language under a wrong name                WP-02
 #   a flag no command reads                      WP-02
-#   a misspelled setting in a shown govern.json  WP-03
-#   a changed word in the refusal shown          WP-04
-#   a changed number in the output shown         WP-04p
 #   the builder writes a wrong key               WP-05
-# Its first run found two: a setting that does nothing in a shown govern.json, and a
-# refusal shown without the At: and Why: lines it has today.
+# WP-03, WP-04, WP-06 and WP-07 were written with the page of 2026-12-25, whose programs,
+# policies and chart are data (#page-data); their controls plant the mistakes on every run.
+# The first is one the page had: `naab-lang init && naab-lang main.naab`, and init makes
+# no main.naab.
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -43,14 +50,39 @@ trap 'rm -rf "$W"' EXIT
 cd "$ROOT" || exit 1
 facts() { python3 "$SCRIPT_DIR/doc_facts.py" "$@" 2>&1; }
 mkdir -p "$W/bad/docs" "$W/bad/src/cli"
-cp docs/index.html "$W/bad/docs/"; cp govern-template.json "$W/bad/"; cp src/cli/*.cpp "$W/bad/src/cli/"
+cp govern-template.json "$W/bad/"; cp src/cli/*.cpp "$W/bad/src/cli/"
+mkdir -p "$W/bad/tools/protmap" "$W/bad/.github/workflows"
+cp tools/protmap/baseline.json "$W/bad/tools/protmap/"; cp .github/workflows/release.yml "$W/bad/.github/workflows/"
+cp docs/protection-map.md docs/API_REFERENCE.md "$W/bad/docs/"
+# Eight mistakes in the front page. PLANTED counts those whose text was there to change.
+PLANTED=$(python3 -I - "$W/bad/docs/index.html" <<'PY'
+import sys
+page, n = open("docs/index.html", encoding="utf-8").read(), 0
+for right, wrong in (
+        ("would complete a dangerous 3-step pattern [HARD-MANDATORY]\",", "would complete a harmless 3-step pattern [HARD-MANDATORY]\","),
+        ('"id": "honest",\n      "name": "Do honest work",\n      "bad": [],\n      "rc": 0', '"id": "honest",\n      "name": "Do honest work",\n      "bad": [],\n      "rc": 3'),
+        ("Use a path under an allowed directory (e.g., ./data or ./output).\",\n        \"  ...\"", "Use a path under an allowed directory (e.g., ./data or ./output).\""),
+        ("on the x-axis at 3\"", "on the x-axis at 4\""),
+        (">naab-lang init</code>", ">naab-lang init &amp;&amp; naab-lang main.naab</code>"),
+        ('"name": "Node", "l": ["cccc"', '"name": "Node", "l": ["ccco"'),
+        ("naab-linux-x86_64.tar.gz", "naab-linux-x64.tar.gz"),
+        ("14 polyglot languages", "15 polyglot languages")):
+    i = page.find(right)
+    if i >= 0:
+        n, page = n + 1, page[:i] + wrong + page[i + len(right):]
+open(sys.argv[1], "w", encoding="utf-8").write(page)
+print(n)
+PY
+)
+[ "$PLANTED" = 8 ] || fail "WP-00: only $PLANTED of 8 mistakes could be planted; the controls below mean nothing"
 sed 's/code_quality\.no_pii/code_quality.no_such_check/; s/naab-lang init</naab-lang --no-such-flag init</' \
     docs/governance.html > "$W/bad/docs/governance.html"
 
 OUT=$(facts page-table "$ROOT") && pass "WP-01: the builder's settings exist ($(tail -1 <<<"$OUT"))" || fail "WP-01" "$OUT"
 OUT=$(facts page-table "$W/bad"); grep -q "no_such_check" <<<"$OUT" && pass "WP-01c: control: a made-up setting is reported" || fail "WP-01c" "$OUT"
-OUT=$(facts page-lists "$ROOT" "$GOV") && pass "WP-02: the languages and flags exist ($(tail -1 <<<"$OUT"))" || fail "WP-02" "$OUT"
-OUT=$(facts page-lists "$W/bad" "$GOV"); grep -q -- "--no-such-flag" <<<"$OUT" && pass "WP-02c: control: a made-up flag is reported" || fail "WP-02c" "$OUT"
+OUT=$(facts page-lists "$ROOT" "$GOV") && pass "WP-02: the languages, flags and downloads exist, and the counts are right ($(tail -1 <<<"$OUT"))" || fail "WP-02" "$OUT"
+OUT=$(facts page-lists "$W/bad" "$GOV"); [ "$(grep -c -e "--no-such-flag" -e "naab-linux-x64.tar.gz" -e "'15'" <<<"$OUT")" -eq 3 ] \
+    && pass "WP-02c: control: a made-up flag, a made-up download and a wrong count are reported" || fail "WP-02c" "$OUT"
 
 # loads FILE: empty when a program runs under it with no complaint about its settings
 printf 'main {\n    print("RAN")\n}\n' > "$W/p.naab"
@@ -70,40 +102,35 @@ done
 printf '{"version": "5.0", "mode": "enforce", "code_quality": {"no_secret": {"level": "hard"}}}' > "$W/typo.json"
 [ -n "$(loads "$W/typo.json")" ] && pass "WP-03c: control: a misspelled setting is reported" || fail "WP-03c: loads() reports nothing"
 
-# The front page: <pre> 0 is the rule, 1 the refusal; 2 a program, 3 what it prints.
-python3 -I - "$W" <<'PY'
-import html, re, sys
-blocks = re.findall(r"<pre[^>]*>(.*?)</pre>", open("docs/index.html", encoding="utf-8").read(), flags=re.S)
-for i, b in enumerate(blocks):
-    open(f"{sys.argv[1]}/pre{i}", "w", encoding="utf-8").write(html.unescape(re.sub(r"<[^>]+>", "", b)))
-PY
-squash() { tr -s ' \n' ' ' <<<"$1"; }
-ERR=$(squash "$(sed -n '/^Error/,/operation was blocked/p' "$W/pre1")")
-mkdir "$W/quick"; cp examples/quickstart/agent_task.naab examples/quickstart/govern.json "$W/quick/"  # a first run: a repeat shows less
-OUT=$(cd "$W/quick" && GEMINI_API_KEY=placeholder timeout 60 "$NAAB" agent_task.naab 2>&1 </dev/null); RC=$?
-SHOWN="${ERR//behavioral_sequences ./behavioral_sequences.}"; SHOWN="${SHOWN% }"
-if [ "$RC" -eq 3 ] && [ ${#SHOWN} -gt 200 ] && [[ "$(squash "$OUT")" == *"$SHOWN"* ]]; then pass "WP-04: the refusal shown is the refusal given"
-else fail "WP-04: the refusal differs (rc=$RC)" "page: $SHOWN"$'\n'"run:  $(squash "$OUT")"; fi
-mkdir "$W/noseq"; cp examples/quickstart/agent_task.naab "$W/noseq/"
-sed 's/"enabled": true/"enabled": false/' examples/quickstart/govern.json > "$W/noseq/govern.json"
-sed -i 's/agent.send(h, encoded)/"not sent"/' "$W/noseq/agent_task.naab"
-OUT=$(cd "$W/noseq" && GEMINI_API_KEY=placeholder timeout 60 "$NAAB" agent_task.naab 2>&1 </dev/null)
-grep -q '^sent: not sent' <<<"$OUT" && pass "WP-04c: control: without the rule and the send, it runs" || fail "WP-04c" "$OUT"
-mkdir "$W/two"; cp "$W/pre2" "$W/two/app.naab"
-WANT=$(tail -n +2 "$W/pre3")
-OUT=$(cd "$W/two" && timeout 60 "$NAAB" app.naab --no-governance 2>/dev/null </dev/null)
-if grep -qi "python support not available" <<<"$OUT"; then skip "WP-04p UNMEASURABLE: no embedded Python in this build"
-elif [ -n "$WANT" ] && [ "$OUT" = "$WANT" ]; then pass "WP-04p: the three-language program prints what the page shows"
-else fail "WP-04p" "page: $WANT"$'\n'"run:  $OUT"; fi
+OUT=$(facts page-runs "$ROOT" "$NAAB") && pass "WP-04: the front page's programs and commands do what it says ($(tail -1 <<<"$OUT"))" || fail "WP-04" "$OUT"
+OUT=$(facts page-runs "$W/bad" "$NAAB")
+MISSED=""; for m in "leak: the refusal differs" "honest: the page shows exit 3" "rules: the page does not mark the cut" "sample match: it exits 0" "the first command, .* exits [1-9]"; do
+    grep -q "$m" <<<"$OUT" || MISSED+="not reported: $m"$'\n'
+done
+# One more line: with a changed word, the demo is also not the refusal taken apart below it.
+N=$(grep -vc '^checked' <<<"$OUT")
+[ -z "$MISSED" ] && [ "$N" -eq 6 ] && pass "WP-04c: control: five planted mistakes are reported, and nothing else" || fail "WP-04c: $N lines, 6 expected" "$MISSED$OUT"
+
+OUT=$(facts page-map "$ROOT") && pass "WP-06: the chart is the measured baseline ($(tail -1 <<<"$OUT"))" || fail "WP-06" "$OUT"
+OUT=$(facts page-map "$W/bad"); grep -q "node/exec as ccco" <<<"$OUT" && pass "WP-06c: control: one changed cell is reported" || fail "WP-06c" "$OUT"
 
 CHROME=""
 for c in /opt/pw-browsers/chromium google-chrome chromium chromium-browser; do
     command -v "$c" >/dev/null && { CHROME="$c"; break; }
 done
+# dom FILE -> the page as the browser leaves it
+dom() { HOME="$W" timeout 60 "$CHROME" --headless --no-sandbox --disable-gpu --disable-background-networking --disable-component-update --host-resolver-rules='MAP * ~NOTFOUND' --user-data-dir="$W/profile" --dump-dom "file://$1" 2>/dev/null; }
+# drawn PAGE -> how many demos, chart cells and files it drew after clicking every button in turn,
+# and how many script errors it had
+drawn() {
+    sed "s#<head>#<head><script>window.E=0;addEventListener('error',()=>E++);matchMedia=()=>({matches:true});</script>#
+         s#</body>#<script>document.querySelectorAll('main button:not([data-copy])').forEach(b=>b.click());const N=s=>document.querySelectorAll(s).length;document.title='DRAWN demos='+N('\#keys button')+' cells='+N('\#map .q-group i')+' files='+N('\#tree button')+' errors='+E;</script></body>#" "$1" > "$W/front.html"
+    dom "$W/front.html" | grep -o 'DRAWN [a-z0-9= ]*' | head -1
+}
 # built PRESET -> the page's govern.json after a click on that preset
 built() {
     sed "s#</body>#<script>document.querySelector('[data-preset=\"$1\"]').click(); document.title='CLICKED';</script></body>#" docs/governance.html > "$W/page.html"
-    HOME="$W" timeout 60 "$CHROME" --headless --no-sandbox --disable-gpu --disable-background-networking --disable-component-update --host-resolver-rules='MAP * ~NOTFOUND' --user-data-dir="$W/profile" --dump-dom "file://$W/page.html" 2>/dev/null > "$W/dom.html"
+    dom "$W/page.html" > "$W/dom.html"
     python3 -I - "$W/dom.html" <<'PY'
 import html, re, sys
 dom = open(sys.argv[1], encoding="utf-8", errors="replace").read()
@@ -112,9 +139,9 @@ sys.exit(1) if "CLICKED" not in dom or not m else print(html.unescape(re.sub(r"<
 PY
 }
 if [ -z "$CHROME" ]; then
-    skip "WP-05 UNMEASURABLE: no Chrome or Chromium here"
+    skip "WP-05, WP-07 UNMEASURABLE: no Chrome or Chromium here"
 elif ! built "" > "$W/b_clear.json" || ! python3 -m json.tool < "$W/b_clear.json" >/dev/null; then
-    skip "WP-05 UNMEASURABLE: the browser did not render the page"
+    skip "WP-05, WP-07 UNMEASURABLE: the browser did not render the page"
 else
     for p in standard minimal security checks; do built "$p" > "$W/b_$p.json"; done
     for p in clear standard minimal security checks; do
@@ -124,6 +151,10 @@ else
     CHECKS=$(grep -co '"\(hard\|soft\|advisory\)"' "$W/b_checks.json")
     [ "$N" -eq 5 ] && [ "$CHECKS" -ge 30 ] && pass "WP-05c: control: five different files, $CHECKS checks in the last" \
         || fail "WP-05c: $N different files, $CHECKS checks"
+    OUT=$(drawn docs/index.html)
+    [ "$OUT" = "DRAWN demos=6 cells=323 files=5 errors=0" ] && pass "WP-07: the front page draws its demos, chart and files, and every button works" || fail "WP-07" "$OUT"
+    sed 's/"scenes": \[/"scenes": [,/' docs/index.html > "$W/damaged.html"
+    OUT=$(drawn "$W/damaged.html"); [[ "$OUT" == "DRAWN demos=0"*"errors="[1-9]* ]] && pass "WP-07c: control: a page with damaged data is reported" || fail "WP-07c" "$OUT"
 fi
 
 echo ""

@@ -5,8 +5,12 @@
   doc_facts.py api BIN DOC          every function DOC lists exists, and none is missing
   doc_facts.py scores ROOT          the score table, the template and the scorer agree
   doc_facts.py page-table ROOT      the policy builder's settings are the template's
-  doc_facts.py page-lists ROOT BIN  the pages' module, language and flag names exist
-  doc_facts.py page-json PAGE DIR   write each JSON block of a page to DIR/N.json
+  doc_facts.py page-lists ROOT BIN  the pages' language, flag and download names exist, and
+                                    the front page counts languages and modules right
+  doc_facts.py page-json PAGE DIR   write each govern.json a page shows to DIR/N.json
+  doc_facts.py page-map ROOT        the front page's chart is tools/protmap/baseline.json
+  doc_facts.py page-runs ROOT BIN   every program and command the front page shows does
+                                    what the page says
 
 Prints one line per problem, and `checked N` last. Exit 0 when there was none.
 """
@@ -151,6 +155,17 @@ def page_table(root):
             problems.append(f"the builder offers {p}, which govern-template.json does not have")
 
 
+def page_data(root):
+    """docs/index.html's recorded runs, policies and chart. A list of lines becomes text."""
+    data = json.loads(re.search(r'id="page-data">(.*?)</script>', read(root, "docs/index.html"), flags=re.S).group(1))
+
+    def text(v):
+        if isinstance(v, dict):
+            return {k: "\n".join(x) if k in ("src", "out", "rule", "code", "c") else text(x) for k, x in v.items()}
+        return [text(x) for x in v] if isinstance(v, list) else v
+    return text(data)
+
+
 def page_lists(root, binary):
     global checked
     pages = read(root, "docs/index.html") + read(root, "docs/governance.html")
@@ -167,16 +182,144 @@ def page_lists(root, binary):
         checked += 1
         if name not in known:
             problems.append(f"the builder offers the language {name}, which naab-gov does not know")
+    front = read(root, "docs/index.html")
+    modules = len(re.findall(r"^## Module: ", read(root, "docs/API_REFERENCE.md"), flags=re.M))
+    for said, true, what in ((r"\b(\d+) polyglot languages", sum(not l["governance_only"] for l in gov), "languages NAAb runs"),
+                             (r"\b(\d+)(?:-module standard library| standard library modules)", modules, "modules")):
+        counts = re.findall(said, front)
+        checked += 1
+        if not counts or {int(c) for c in counts} != {true}:
+            problems.append(f"the front page counts {counts} {what}, and there are {true}")
+    release = read(root, ".github/workflows/release.yml")
+    for name in sorted(set(re.findall(r"naab-(?:linux|macos|windows)-\w+\.(?:tar\.gz|zip)", front))):
+        checked += 1
+        if name not in release:
+            problems.append(f"the front page downloads {name}, which release.yml does not build")
 
 
 def page_json(page, out):
     global checked
-    for block in re.findall(r"<pre[^>]*>(.*?)</pre>", read(page), flags=re.S):
-        text = html.unescape(re.sub(r"<[^>]+>", "", block)).strip()
+    shown = [html.unescape(re.sub(r"<[^>]+>", "", b)).strip()
+             for b in re.findall(r"<pre[^>]*>(.*?)</pre>", read(page), flags=re.S)]
+    if 'id="page-data"' in read(page):
+        data = page_data(os.path.join(os.path.dirname(page), ".."))
+        shown += [p["code"] for p in data["policies"].values()] + [s["rule"] for s in data["scenes"]]
+        shown += [f["c"] for f in data["files"] if "c" in f]
+    for text in shown:
+        if text.startswith('"'):     # one section of a policy
+            text = '{"version": "5.0", "mode": "enforce",\n' + text + "}"
         if text.startswith("{"):
             with open(os.path.join(out, f"{checked}.json"), "w", encoding="utf-8") as f:
                 f.write(text)
             checked += 1
+
+
+def page_map(root):
+    """l: the baseline. w: the October run without Landlock, which docs/protection-map.md says
+    differs only where a cell was open and is contained now."""
+    global checked
+    code = {"CONTAINED": "c", "TEXT-ONLY": "t", "OPEN": "o", "NO_API": "n"}
+    base = json.loads(read(root, "tools/protmap/baseline.json"))["root"]
+    levels = [f"{lv}/{sh}" for sh in ("deny", "shell") for lv in ("restricted", "standard", "elevated", "unrestricted")]
+    seen, without = 0, ""
+    for row in page_data(root)["map"]:
+        lang = {"C++": "cpp"}.get(row["name"], row["name"].lower())
+        for i, action in enumerate(("exec", "read", "write", "net", "env")):
+            keys = [f"{lang}/{action}/{lv}" for lv in levels]
+            true = "".join(code[base[k]] for k in keys if k in base)
+            seen, checked, without = seen + len(true), checked + 1, without + row["w"][i]
+            if row["l"][i] != true:
+                problems.append(f"the chart shows {lang}/{action} as {row['l'][i]}, and the baseline says {true}")
+            if len(row["w"][i]) != len(true) or any(w != t and (w, t) != ("o", "c") for w, t in zip(row["w"][i], true)):
+                problems.append(f"the chart without Landlock shows {lang}/{action} as {row['w'][i]}, against {true} with it")
+    counts = "contained, {n} no-api, {t} **text-only**, {o} **open**".format(**{k: without.count(k) for k in "nto"})
+    if f"{without.count('c')} {counts}" not in " ".join(read(root, "docs/protection-map.md").split()):
+        problems.append(f"docs/protection-map.md does not count {without.count('c')} {counts} without Landlock")
+    if seen != len(base):
+        problems.append(f"the chart shows {seen} cells of {len(base)}")
+
+
+def page_runs(root, binary):
+    """Runs what the front page shows, under the policy the page shows."""
+    global checked
+    data, page = page_data(root), read(root, "docs/index.html")
+    policy = data["policies"]["full"]["code"]
+    scenes = {s["id"]: s for s in data["scenes"]}
+
+    def element(name):
+        return html.unescape(re.sub(r"<[^>]+>", "", re.search(rf'<(\w+)[^>]* id="{name}"[^>]*>(.*?)</\1>', page, flags=re.S).group(2)))
+
+    def same(text):
+        return " ".join(text.split())
+
+    with tempfile.TemporaryDirectory(prefix="naab_page_") as top:
+        top = os.path.realpath(top)
+        env = dict(os.environ, HOME=top, API_SECRET_KEY="demo-secret", USER_QUERY="x; ls", GEMINI_API_KEY="placeholder",
+                   PATH=os.path.dirname(os.path.abspath(binary)) + os.pathsep + os.environ["PATH"])
+
+        def go(command, cwd):
+            r = subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=100)
+            return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+
+        def program(name, source):
+            d = os.path.join(top, name)
+            os.mkdir(d)
+            for f, text in (("govern.json", policy), (name + ".naab", source + "\n")):
+                with open(os.path.join(d, f), "w", encoding="utf-8") as h:
+                    h.write(text)
+            rc, out, err = go([os.path.abspath(binary), name + ".naab"], d)
+            if read(d, "govern.json") != policy:
+                problems.append(f"{name}: govern.json was changed")
+            return rc, out.strip(), (out + err).replace(d, "/home/you/project")
+
+        for s in scenes.values():
+            checked += 1
+            rc, out, both = program(s["id"], s["src"])
+            if rc != s["rc"]:
+                problems.append(f"{s['id']}: the page shows exit {s['rc']}, and it exits {rc}")
+            if not s["rc"]:
+                if out != s["out"]:
+                    problems.append(f"{s['id']}: it prints {out!r}")
+                continue
+            shown = s["out"].rstrip()
+            cut = shown.endswith("\n  ...")
+            shown = shown[:-len("\n  ...")] if cut else shown
+            _, found, rest = both.partition(shown)
+            rest = re.split(r"^(?:\[|-- )", rest, maxsplit=1, flags=re.M)[0].strip()     # status lines follow
+            if not found:
+                lost = [x for x in shown.split("\n") if x not in both]
+                problems.append(f"{s['id']}: the refusal differs at {lost[:2] or 'the order of its lines'}")
+            elif bool(rest) != cut:
+                problems.append(f"{s['id']}: the page " + ("marks a cut where the output ends" if cut else f"does not mark the cut before {rest[:80]!r}"))
+        checked += 1
+        if same(element("refusal")) != same(scenes["leak"]["out"]):
+            problems.append("the refusal taken apart is not the leak demo's")
+        for name, s in data["samples"].items():
+            s = dict(scenes.get(s.get("scene"), {}), **s)
+            checked += 1
+            rc, out, _ = program("sample_" + name, s.get("code", s.get("src")))
+            if rc or out != s["out"]:
+                problems.append(f"sample {name}: it exits {rc} and prints {out!r}")
+
+        # what a visitor copies: the first command, then the install steps
+        checked += 2
+        first = os.path.join(top, "first")
+        os.mkdir(first)
+        rc, out, err = go(["bash", "-c", element("quickInit")], first)
+        if rc:
+            problems.append(f"the first command, {element('quickInit')!r}, exits {rc}: {same(err + out)[-160:]}")
+        steps = os.path.join(top, "steps")
+        os.mkdir(steps)
+        rc, out, err = go(["bash", "-ec", element("init")], steps)
+        made = sorted(os.listdir(os.path.join(steps, "hello"))) if os.path.isdir(os.path.join(steps, "hello")) else []
+        if rc or made != [".gitignore", "govern.json", "naab.toml"]:
+            problems.append(f"the install step exits {rc} and makes {made}")
+        else:
+            with open(os.path.join(steps, "hello", "hello.naab"), "w", encoding="utf-8") as h:
+                h.write(element("hello") + "\n")
+            rc, out, err = go([os.path.abspath(binary), "hello.naab"], os.path.join(steps, "hello"))
+            if rc or f'stdout</span>{html.escape(out.strip())}</pre>' not in page:
+                problems.append(f"hello.naab exits {rc} and prints {out.strip()!r}")
 
 
 if __name__ == "__main__":
@@ -184,7 +327,8 @@ if __name__ == "__main__":
     if command == "links":
         links(args)
     else:
-        {"api": api, "scores": scores, "page-table": page_table, "page-lists": page_lists, "page-json": page_json}[command](*args)
+        {"api": api, "scores": scores, "page-table": page_table, "page-lists": page_lists, "page-json": page_json,
+         "page-map": page_map, "page-runs": page_runs}[command](*args)
     for p in problems:
         print("  " + p)
     print("checked", checked)
