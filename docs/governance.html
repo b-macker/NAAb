@@ -218,7 +218,7 @@ html[data-theme="dark"] .site-header { background: rgba(11, 13, 18, 0.84); }
 .logo svg { display: block; flex: none; }
 .logo .n { fill: var(--n); stroke: var(--n); }
 .nav-links { display: flex; align-items: center; gap: clamp(14px, 1.8vw, 24px); }
-.nav-links a { font-size: 14px; font-weight: 500; color: var(--muted); transition: color 0.15s; display: inline-flex; align-items: center; gap: 6px; }
+.nav-links a { font-size: 14px; font-weight: 500; color: var(--muted); transition: color 0.15s; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .nav-links a:hover { color: var(--ink); }
 .nav-actions { display: flex; align-items: center; gap: 8px; }
 .icon-btn {
@@ -227,7 +227,8 @@ html[data-theme="dark"] .site-header { background: rgba(11, 13, 18, 0.84); }
 }
 .icon-btn:hover { color: var(--ink); border-color: var(--border-strong); background: var(--surface); }
 .nav-mobile { display: none; }
-@media (max-width: 1040px) {
+/* Below 968px the full menu does not fit in DejaVu Sans, the widest font tried (WP-10). */
+@media (max-width: 1000px) {
   .nav-links, .nav-desktop-cta { display: none; }
   .nav-mobile { display: block; }
   .nav-mobile summary {
@@ -363,7 +364,7 @@ html[data-theme="dark"] .site-header { background: rgba(11, 13, 18, 0.84); }
 /* The builder: rules on the left, the file they write on the right */
 .nav-links a[aria-current] { color: var(--ink); }
 .quick-cmd code { font-size: 1em; }
-.nav-links a, .quick-cmd > * { white-space: nowrap; }
+.quick-cmd > * { white-space: nowrap; }
 .builder-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 14px 28px; margin: clamp(26px, 3vw, 36px) 0 16px; }
 .builder-head h2 { font-size: 21px; letter-spacing: -0.02em; }
 .builder-head p { font-size: 14px; color: var(--muted); max-width: 60ch; margin-top: 4px; }
