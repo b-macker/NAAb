@@ -129,7 +129,7 @@ setup() {
     local d="$W/$name" n="$W/$name.next"
     mkdir -p "$d" "$n"
     printf '{ %s,\n  %s }\n' "$HDR" "$start" > "$d/govern.json"
-    rm -f "$d/.do_swap"
+    rm -f "$d/.do_swap" "$d/.do_swap_sig"
     if [ -n "$next" ]; then
         [ "$next" = "=" ] && next="$start"
         printf '{ %s,\n  %s,\n  "update_reason": "a37 reload" }\n' "$HDR" "$next" > "$n/govern.json"
@@ -138,6 +138,11 @@ setup() {
     if [ "${SIGN:-0}" = 1 ]; then
         sign_dir "$d"; [ -n "$next" ] && sign_dir "$n"
     fi
+    # The shell says whether there is a signature to swap, by a name relative to
+    # the run's directory: "$n/..." is an MSYS path, which a native Windows
+    # python reads as missing, so it left the old signature in place and the
+    # signed reload was refused (A366).
+    [ -f "$n/govern.json.sig" ] && touch "$d/.do_swap_sig"
     cat > "$d/r.naab" <<EOF
 use process
 use file
@@ -161,7 +166,7 @@ if os.path.exists(".do_swap"):
         for _ln in open(".extra_swap").read().splitlines():
             _s, _t = _ln.split("\t")
             _swap(_s, _t)
-    if os.path.exists("$n/govern.json.sig"):
+    if os.path.exists(".do_swap_sig"):
         _swap("$n/govern.json.sig", "$d/govern.json.sig")
     _swap("$n/govern.json", "$d/govern.json")
 "step1"
@@ -230,11 +235,9 @@ IS_WINDOWS=0
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;; esac
 [ -n "${WINDIR:-}" ] && IS_WINDOWS=1
 # Two platform limits make the harness itself unrunnable, and each is
-# UNMEASURABLE, never a pass or a failure: the swap block is a <<python>>
-# expression, which evaluates to null without the embedded Python executor
-# (the subprocess fallback has no expression values -- build-windows prints
-# STEP1:null); and on Windows a config cannot be replaced under a running
-# program (0304af3a; every reload suite since skips there).
+# UNMEASURABLE, never a pass or a failure: a <<python>> block with no value (a
+# build before A364 gave none through python3); and, on Windows only, a swap
+# that does not reach the running program. build-windows does swap since A366.
 if [[ "$OUT" == *REACHED_END* ]] && ! ran; then
     skip "R-00" "the <<python>> harness block has no value here (no embedded Python executor) -- every arm is UNMEASURABLE"
     report; exit 0
@@ -325,6 +328,8 @@ ROLE_S='"mode": "enforce", "agents": { "worker": { "shell_allowed": false } }'
 setup rs_c "$ROLE_S" "" "$SH_TAIL"
 go rs_c
 if [[ "$OUT" == *SH:SHELL_RAN* ]]; then ok "RS-c" "no --agent-id: shell runs"
+elif [ "$IS_WINDOWS" = 1 ] && [[ "$OUT" == *"No executor found for language: shell"* ]]; then
+    skip "RS-c" "no shell executor in the Windows build -- this control is UNMEASURABLE"
 else bad "RS-c" "no --agent-id: shell did not run" "$OUT"; fi
 
 setup rs_n "$ROLE_S" "" "$SH_TAIL"
