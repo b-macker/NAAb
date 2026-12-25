@@ -94,6 +94,7 @@ fi
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 source "$SCRIPT_DIR/../helpers/landlock.sh"
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
 LL_ABI="$(ll_abi "$NAAB")"
 JOBS="$(nproc 2>/dev/null || echo 4)"
 # The baseline has a section per privilege (RLIMIT_NPROC does not bind root);
@@ -163,6 +164,8 @@ cout="$(python3 "$TOOL" --cells "$W/cells.json" --baseline "$BASE" 2>&1)"; crc=$
 summary="$(printf '%s\n' "$cout" | grep '^BASELINE' || true)"
 if [ -z "$LL_ABI" ] || [ "$LL_ABI" -lt 4 ]; then
     skip PM-02 "UNMEASURABLE: the baseline is the map with Landlock ABI 4+ confining children; naab-lang reports ${LL_ABI:+ABI }${LL_ABI:-no Landlock} here"
+elif ! python_embedded "$NAAB"; then
+    skip PM-02 "UNMEASURABLE: the baseline's python row was measured with Python inside NAAb, which it is not here"
 elif [ $crc -eq 0 ] && [ -n "$summary" ]; then
     ok PM-02 "map equals the committed $PROFILE baseline: ${summary#BASELINE }"
 else

@@ -56,6 +56,7 @@ NAAB="$REPO/build/naab-lang"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/naab_tmo.XXXXXX")"
 [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "FATAL: could not create work dir" >&2; exit 1; }
 source "$REPO/tests/helpers/trust_setup.sh"
+source "$REPO/tests/helpers/python_embedded.sh"
 setup_isolated_trust
 trap 'rm -rf "$WORK"; teardown_isolated_trust' EXIT
 
@@ -95,9 +96,9 @@ len("abc")
 }
 EOF
 run "$WORK/p" ctl.naab --timeout 5
-if [[ "$OUT" != *"CTL:499500,3"* ]]; then
+if [[ "$OUT" != *"CTL:499500,3"* ]] || ! python_embedded "$NAAB"; then
     for id in P-01/vm P-01/tree-walk P-03 P-04 W-01/vm W-01/tree-walk W-02/vm W-02/tree-walk; do
-        skip "$id" "embedded Python executor not available in this build"
+        skip "$id" "Python is not inside NAAb here"
     done
 else
     pass P-04 "control: Python blocks still complete under --timeout (${ELAPSED}s)"

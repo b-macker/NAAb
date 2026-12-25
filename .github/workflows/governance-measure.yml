@@ -50,7 +50,6 @@ jobs:
             libffi-dev \
             libcurl4-openssl-dev \
             pkg-config
-          pip3 install pybind11
 
       - name: Build naab-gov and naab-lang
         run: |

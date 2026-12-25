@@ -429,8 +429,7 @@ System Dependencies (Optional)
 ----------------------------------------
 
 - SQLite3 (≥3.35.0) - Block registry database
-- Python3 (≥3.8.0) - Python polyglot execution
-- pybind11 (≥2.10.0) - C++/Python FFI binding
+- Python3 (≥3.10) - Python blocks (found when NAAb runs, never linked)
 - OpenSSL (≥1.1.1) - Cryptographic functions
 - libffi (≥3.3) - Dynamic function calling
 - libcurl (≥7.68.0) - HTTP requests

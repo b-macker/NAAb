@@ -13,6 +13,7 @@ comment on the line before the block says otherwise:
   <!-- example: error -->        it must fail
   <!-- example: needs THING -->  not run: it needs something no CI machine has
   <!-- example: not run: WHY --> the same, for any other reason
+  <!-- example: Python inside NAAb --> run where NAAb loads the machine's Python
 
 A block in a language this machine cannot run is skipped, by a probe per language.
 
@@ -31,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 
+PYTHON_INSIDE = False       # set in main(), from `naab-lang version`
 TOP = re.compile(r"^\s*(use|import|export|struct|enum|interface|fn|function|func|def|async\s+fn|main)\b")
 MARK = re.compile(r"^\s*<!--\s*example:\s*(.*?)\s*-->\s*$")
 PRINTS = re.compile(r"(prints|output)\W*:\W*$", re.I)
@@ -159,6 +161,10 @@ def judge(naab, usable, files, job):
     path, line, marker, source, whole = job
     if marker.startswith(("needs", "not run")):
         return "skip", path, line, marker
+    if marker == "Python inside NAAb":
+        if not PYTHON_INSIDE:
+            return "skip", path, line, "Python is a separate program here"
+        marker = ""
     missing = sorted(l for l in languages(source) if usable.get(l) is False)
     if missing:
         return "skip", path, line, "cannot run here: " + ", ".join(missing)
@@ -196,6 +202,9 @@ def main():
     if code != 0 or "ready" not in out:
         print("UNMEASURABLE: the interpreter does not run a one-line program")
         return 2
+    global PYTHON_INSIDE
+    where = subprocess.run([naab, "version"], capture_output=True, timeout=60, stdin=subprocess.DEVNULL).stdout
+    PYTHON_INSIDE = b"Python blocks: inside NAAb" in where
     jobs = [(d, line, marker, src, whole) for d in a.docs for line, marker, src, whole in blocks(d)]
     template = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "govern-template.json")
     with open(template, encoding="utf-8") as f:

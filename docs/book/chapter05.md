@@ -23,7 +23,7 @@ The opening `<<python` ends its line, the code follows, and the closing `>>` sta
 | In its own interpreter | `shell` (`sh`, `bash`), `ruby` (`rb`), `php`, `node`, `typescript` (`ts`), `julia` |
 | Compiled, then run | `cpp`, `rust`, `go`, `csharp` (`cs`), `nim`, `zig` |
 
-A language outside the first row must be installed. `naab-lang version` lists the ones NAAb knows, and `naab-lang calibrate` tries the ones on your machine.
+JavaScript and SQL are part of NAAb. Every other language must be installed. Python runs inside NAAb where its shared library is there to load, and as a separate program elsewhere ([chapter 6](chapter06.md#61-python)). `naab-lang version` lists the ones NAAb knows, and `naab-lang calibrate` tries the ones on your machine.
 
 Which of them your project may use is decided by its `govern.json`: `languages.allowed` names them, and every language outside the first row also needs `capabilities.shell.enabled`, because a separate program can start others.
 

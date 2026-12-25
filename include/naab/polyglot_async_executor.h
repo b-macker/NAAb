@@ -27,7 +27,7 @@ namespace polyglot {
 // Python Async Executor
 // ============================================================================
 
-#ifdef HAVE_PYBIND11
+#ifndef _WIN32
 /**
  * @brief Executes Python code asynchronously with proper GIL handling.
  *
@@ -80,7 +80,7 @@ private:
         const std::vector<interpreter::NaabVal>& args
     );
 };
-#endif // HAVE_PYBIND11
+#endif // !_WIN32
 
 // ============================================================================
 // JavaScript Async Executor
@@ -406,7 +406,7 @@ public:
     );
 
 private:
-#ifdef HAVE_PYBIND11
+#ifndef _WIN32
     PythonAsyncExecutor python_executor_;
 #endif
     JavaScriptAsyncExecutor js_executor_;
@@ -435,7 +435,7 @@ void initializePolyglotThreadPool();
 // Helper Functions
 // ============================================================================
 
-#ifdef HAVE_PYBIND11
+#ifndef _WIN32
 /**
  * @brief Execute Python code asynchronously (convenience function).
  */
@@ -447,7 +447,7 @@ inline std::future<ffi::AsyncCallbackResult> executePythonAsync(
     PythonAsyncExecutor executor;
     return executor.executeAsync(code, args, timeout);
 }
-#endif // HAVE_PYBIND11
+#endif // !_WIN32
 
 /**
  * @brief Execute JavaScript code asynchronously (convenience function).

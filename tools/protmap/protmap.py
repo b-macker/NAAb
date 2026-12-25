@@ -327,6 +327,7 @@ REFUSALS = (
     "[SANDBOX VIOLATION]",                  # the sandbox (sandbox.cpp logViolation)
     "PermissionError",                      # embedded Python's audit hook (path policy)
     "Import blocked by governance policy",  # embedded Python's import hook
+    "This Python block was not run: Python is a separate program",  # A364, enforce
     "failed to create new OS thread",       # Go under RLIMIT_NPROC=0 (non-root)
     "pthread_create failed: Resource temporarily unavailable",  # the same, via
                                             # cgo: Go's net package (non-root)

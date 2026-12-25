@@ -83,15 +83,6 @@ x * 10
 }
 EOF
 
-# A build without the embedded Python executor says so, and its blocks return
-# no value -- every arm would be unobservable. Only that self-declared
-# limitation skips; any other failure of the plain case is PG-03's FAIL.
-probe="$(cd "$W" && timeout 60 "$NAAB" adjacent.naab 2>&1)"
-case "$probe" in
-    *"ADJ=1,2"*) ;;
-    *"Python support not available"*) skip_all "this build has no embedded Python executor (UNMEASURABLE)" ;;
-esac
-
 # check <id> <file> <expected line> <description>
 check() {
     local why="" out flag

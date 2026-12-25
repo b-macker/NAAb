@@ -4,8 +4,9 @@
 
 ## 6.1 Python
 
-Python runs inside NAAb's process. The value of a block is its last expression, and all blocks share one namespace, so a name set in one block is there in the next:
+NAAb runs the Python that `python3` names on your machine inside its own process. The value of a block is its last expression, and all blocks share one namespace, so a name set in one block is there in the next:
 
+<!-- example: Python inside NAAb -->
 ```naab
 main {
     <<python
@@ -23,6 +24,10 @@ def spread(values):
 ```
 
 Python blocks run one at a time, also when several `async` functions start them.
+
+Where NAAb finds no shared library for your Python, and on Windows, each block runs in its own `python3` program. Its value comes back the same way, but a name set in one block is gone in the next. `naab-lang version` says which applies, and [INSTALL.md](../../INSTALL.md#python-blocks) how to change it.
+
+A separate `python3` is outside NAAb's own checks. In a project that enforces its rules, on Linux and macOS, NAAb refuses the block unless the operating system can stand in for those checks. It can only on Linux with Landlock, at sandbox level `elevated` or `unrestricted`, with no network rules and no blocked imports.
 
 ## 6.2 JavaScript
 

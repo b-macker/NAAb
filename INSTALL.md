@@ -20,7 +20,33 @@ sudo mv naab-lang naab-gov /usr/local/bin/
 naab-lang --version
 ```
 
+On Linux the programs use a few common libraries. Most desktops have them; a server or a container may not. The downloads need Ubuntu 24.04, Debian 13, or another system at least as new:
+
+<!-- download-packages -->
+```bash
+sudo apt-get install libcurl4 libffi8 libsqlite3-0 libssl3
+```
+<!-- end -->
+
+The macOS download needs macOS 15 or newer, and nothing else.
+
 On Windows, unpack the whole zip into one folder and add that folder to `PATH`: the programs need the DLLs beside them. Each file has a `.sha256` beside it on the release page.
+
+### Python blocks
+
+`<<python>>` blocks use the Python that `python3` names on your machine, version 3.10 or later. No version is built in, and a program without Python blocks does not need one. `naab-lang version` says what it found:
+
+```
+Python blocks: inside NAAb (Python 3.13.18, /usr/lib/x86_64-linux-gnu/libpython3.13.so.1.0)
+```
+
+If it says `through python3`, NAAb found no shared library for that Python and starts `python3` for each block. Blocks still return their values, but variables do not last from one block to the next. A project whose `govern.json` says `"mode": "enforce"` may refuse them. With the shell disabled, as `naab-lang init` sets up, it always does. Otherwise it does on Linux and macOS, where the system cannot hold a separate program to all of the project's rules; the message says which rule. To run them inside NAAb, install the library of your Python version:
+
+```bash
+sudo apt-get install libpython3.13    # for Python 3.13; Debian and Ubuntu leave it out of python3
+```
+
+On Fedora, Homebrew and python.org installs, and in conda, it is already there. Apple's own `python3` cannot be loaded; `brew install python3` gives one that can. On Windows, Python blocks always go through `python3`.
 
 ## Build from Source
 
@@ -31,16 +57,14 @@ On Windows, unpack the whole zip into one folder and add that folder to `PATH`: 
 - SQLite3 development libraries
 - OpenSSL development libraries
 - libcurl development libraries
-- Python 3 development libraries and `pybind11` (optional; without pybind11,
-  `<<python>>` blocks run in a separate `python3` process, a block's value is
-  null, and a project that disables the shell cannot run them)
+
+No Python is needed to build. NAAb looks for the one on your machine when it runs (see [Python blocks](#python-blocks)).
 
 ### Linux (Ubuntu/Debian)
 
 ```bash
-sudo apt-get install cmake ninja-build libsqlite3-dev python3-dev \
+sudo apt-get install cmake ninja-build libsqlite3-dev \
   libssl-dev libffi-dev libcurl4-openssl-dev pkg-config
-python3 -m pip install pybind11   # enables the embedded Python executor
 
 git clone --recursive https://github.com/b-macker/NAAb.git
 cd NAAb
@@ -53,7 +77,6 @@ sudo cp build/naab-lang build/naab-gov /usr/local/bin/
 
 ```bash
 brew install cmake ninja openssl@3 sqlite3 pkg-config curl
-python3 -m pip install pybind11   # enables the embedded Python executor
 
 git clone --recursive https://github.com/b-macker/NAAb.git
 cd NAAb
@@ -78,8 +101,7 @@ cmake --build build --config Release
 ### Termux (Android)
 
 ```bash
-pkg install cmake ninja clang libsqlite python openssl libcurl pkg-config
-pip install pybind11   # enables the embedded Python executor
+pkg install cmake ninja clang libsqlite openssl libcurl pkg-config
 
 git clone --recursive https://github.com/b-macker/NAAb.git
 cd NAAb
@@ -92,7 +114,7 @@ cp build/naab-lang build/naab-gov $PREFIX/bin/
 
 ```bash
 naab-lang --version    # the version, e.g. "naab-lang 2.0.3"
-naab-lang version      # the version, the build, and the languages this machine can run
+naab-lang version      # the version, the build, the languages this machine can run, and its Python
 naab-gov --version
 ```
 

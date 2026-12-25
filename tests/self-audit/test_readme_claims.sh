@@ -96,6 +96,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/readme-claims-XXXXXX")"
 # a second store, so that key never reaches the arms after it.
 # shellcheck source=../helpers/trust_setup.sh
 source "$REPO/tests/helpers/trust_setup.sh"
+source "$REPO/tests/helpers/python_embedded.sh"
 setup_isolated_trust
 trap 'teardown_isolated_trust; [ -n "${KEEP_TMP:-}" ] || rm -rf "$WORK"' EXIT
 
@@ -177,7 +178,7 @@ AUDIT_CFG='{"version": "5.0", "mode": "audit"}'
 # The warnings that mean a setting in a config does nothing (the init suite's
 # Test 10 uses the same list).
 DEAD_SETTING_RE='has no effect|unknown enforcement level|not a setting the engine reads|not enforced|no check enforces'
-PY_MISSING_RE='Python support not available|Python executor disabled|python3: not found|No module named'
+PY_MISSING_RE="'python3' could not be run|No module named"
 
 # ---- RC-00: the instrument ---------------------------------------------------
 D=$(newdir rc00)
@@ -496,6 +497,9 @@ for DOCF in "$README" "$TOUR"; do
         STDOUT_LINES=$(lines "$OUT")
         if grep -qE "$PY_MISSING_RE" <<<"$OUT" && grep -qF '<<python' <<<"$BLOCK"; then
             unm "RC-07" "$DOCN block $i ($FIRST): no Python executor here"; continue
+        fi
+        if [ "$RC" -ne 0 ] && grep -qF 'python.start()' <<<"$BLOCK" && ! python_embedded "$NAAB"; then
+            unm "RC-07" "$DOCN block $i ($FIRST): it needs Python inside NAAb, as the text above it says"; continue
         fi
         if grep -qF 'http.' <<<"$BLOCK" && grep -qE 'HTTP request failed|Could not resolve|Couldn.t connect' <<<"$OUT"; then
             # The HTTP part cannot be measured here; the rest of the block still

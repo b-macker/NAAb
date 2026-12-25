@@ -41,8 +41,8 @@ A refusal goes through `GovernanceEngine::enforce()`, which records it and appli
 
 `src/runtime/language_registry.cpp` holds one executor per language, and is the one place that decides whether a language may run.
 
-- **Inside NAAb's process:** Python (CPython, when NAAb was built with `pybind11`), JavaScript (QuickJS) and SQL (SQLite, in memory).
-- **As separate programs:** shell, Node, Ruby, PHP, TypeScript, Go, Rust, C++, C#, Nim, Zig and Julia, through `src/runtime/subprocess_helpers.cpp`, which sets their environment, limits and confinement.
+- **Inside NAAb's process:** Python (the CPython that `python3` names, loaded when NAAb starts by `src/runtime/python_api.c`), JavaScript (QuickJS) and SQL (SQLite, in memory).
+- **As separate programs:** Python where NAAb finds no shared library for it (always on Windows), shell, Node, Ruby, PHP, TypeScript, Go, Rust, C++, C#, Nim, Zig and Julia, through `src/runtime/subprocess_helpers.cpp`, which sets their environment, limits and confinement.
 
 `include/naab/polyglot_literal.h` is the one place that writes a NAAb value into another language's source.
 

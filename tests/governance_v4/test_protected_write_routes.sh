@@ -86,6 +86,7 @@ skip() { SKIP_COUNT=$((SKIP_COUNT + 1)); echo "  SKIP [$1] UNMEASURABLE: $2"; }
 # can only mean the path policy refused the write (CV-02 in
 # test_coverage_visibility.sh enforces this for every new suite).
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
 setup_isolated_trust
 cleanup() {
     teardown_isolated_trust
@@ -116,14 +117,7 @@ run() {  # $1 dir, $2 engine(vm|tw), $3 program -> prints output, sets RC
 content() { cat "$1" 2>/dev/null | tr -d '\n'; }
 
 # ---- embedded Python present? (the audit hook lives there only) ----
-PYPROBE="$TEST_TMP/pyprobe"; mkdir -p "$PYPROBE"
-printf '{"version":"5.0","mode":"off"}\n' > "$PYPROBE/govern.json"
-run "$PYPROBE" vm 'main { let x = <<python
-1 + 1
->>
-  print(x) }'
-EMBEDDED_PY=0
-[ "$RC" = 0 ] && grep -q '^2$' <<<"$OUT" && EMBEDDED_PY=1
+EMBEDDED_PY=0; python_embedded "$NAAB" && EMBEDDED_PY=1
 
 echo "== calibration"
 d="$TEST_TMP/cal"; mk "$d"
@@ -194,7 +188,7 @@ else fail "PW-07" "a plain copy was blocked" "rc=$RC out=${OUT:0:100}"; fi
 echo ""
 echo "== embedded Python rename / link / move routes"
 if [ "$EMBEDDED_PY" != 1 ]; then
-    skip "PW-08..12" "embedded Python not available in this build (audit hook lives there only)"
+    skip "PW-08..12" "Python is not inside NAAb here (the audit hook lives there only)"
 else
     d="$TEST_TMP/pyren"; mk "$d"
     run "$d" vm 'main { let x = <<python

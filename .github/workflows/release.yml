@@ -17,7 +17,9 @@ permissions:
 jobs:
   build-linux-x86_64:
     name: Linux x86_64
-    runs-on: ubuntu-latest
+    # The oldest Ubuntu INSTALL.md promises: a binary built on a newer one may
+    # need a newer C library than that Ubuntu has.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,18 +27,13 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build libsqlite3-dev python3-dev \
+          sudo apt-get install -y cmake ninja-build libsqlite3-dev \
             libssl-dev libffi-dev libcurl4-openssl-dev pkg-config
-      - name: Build
-        run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja
-          ninja -C build naab-lang naab-gov -j$(nproc)
-          strip build/naab-lang build/naab-gov
-      - name: Package
-        run: |
-          cd build
-          tar czf naab-linux-x86_64.tar.gz naab-lang naab-gov
-          sha256sum naab-linux-x86_64.tar.gz > naab-linux-x86_64.tar.gz.sha256
+      - name: Build and package
+        run: bash .github/scripts/package_unix.sh naab-linux-x86_64
+      - name: Run it on clean machines
+        timeout-minutes: 15
+        run: bash .github/scripts/check_linux_download.sh build/naab-linux-x86_64.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x86_64
@@ -52,18 +49,13 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build libsqlite3-dev python3-dev \
+          sudo apt-get install -y cmake ninja-build libsqlite3-dev \
             libssl-dev libffi-dev libcurl4-openssl-dev pkg-config
-      - name: Build
-        run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja
-          ninja -C build naab-lang naab-gov -j$(nproc)
-          strip build/naab-lang build/naab-gov
-      - name: Package
-        run: |
-          cd build
-          tar czf naab-linux-aarch64.tar.gz naab-lang naab-gov
-          sha256sum naab-linux-aarch64.tar.gz > naab-linux-aarch64.tar.gz.sha256
+      - name: Build and package
+        run: bash .github/scripts/package_unix.sh naab-linux-aarch64
+      - name: Run it on clean machines
+        timeout-minutes: 15
+        run: bash .github/scripts/check_linux_download.sh build/naab-linux-aarch64.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: linux-aarch64
@@ -71,24 +63,20 @@ jobs:
 
   build-macos:
     name: macOS arm64
-    runs-on: macos-latest
+    # The oldest arm64 macOS GitHub offers: a binary built on macOS N is for N
+    # and newer (v2.0.3's, built on macos-latest, was for macOS 26 only).
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - name: Install dependencies
         run: brew install cmake ninja openssl@3 sqlite3 pkg-config curl
-      - name: Build
-        run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja \
-            -DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3)
-          ninja -C build naab-lang naab-gov -j$(sysctl -n hw.ncpu)
-          strip build/naab-lang build/naab-gov
-      - name: Package
-        run: |
-          cd build
-          tar czf naab-macos-arm64.tar.gz naab-lang naab-gov
-          shasum -a 256 naab-macos-arm64.tar.gz > naab-macos-arm64.tar.gz.sha256
+      - name: Build and package
+        run: bash .github/scripts/package_unix.sh naab-macos-arm64
+      - name: Run it as a user's Mac would
+        timeout-minutes: 10
+        run: bash .github/scripts/check_macos_download.sh build/naab-macos-arm64.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: macos-arm64
@@ -109,10 +97,8 @@ jobs:
       # Studio found by vswhere (the VS 2022 path this named is gone from the
       # runner image, and the build fell back to C:\mingw64's GCC), cl named to
       # CMake, every line stopping the step, the binary's runtime checked. The
-      # same CMake flags too (A279), so the zip CI checks is the zip released:
-      # without Python found, the binary imports no pythonXY.dll the zip lacks
-      # (no pybind11 here, so no embedded Python either way); hardening flags
-      # apply to GCC and Clang only.
+      # same CMake flags too (A279), so the zip CI checks is the zip released;
+      # hardening flags apply to GCC and Clang only.
       - name: Build
         shell: cmd
         run: |
@@ -124,8 +110,7 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja ^
             -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
             -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake ^
-            -DENABLE_HARDENING=OFF ^
-            -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE || exit /b 1
+            -DENABLE_HARDENING=OFF || exit /b 1
           ninja -C build naab-lang naab-gov -j%NUMBER_OF_PROCESSORS% || exit /b 1
           dumpbin /dependents build\naab-lang.exe > build\naab-lang.deps.txt || exit /b 1
           type build\naab-lang.deps.txt
@@ -174,7 +159,7 @@ jobs:
   # (v2.0.2 and earlier: supply-chain.yml). SECURITY.md shows the check.
   sign:
     name: Build and Sign Artifacts
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04   # as build-linux-x86_64
     permissions:
       contents: read
       id-token: write
@@ -189,8 +174,6 @@ jobs:
             cmake \
             ninja-build \
             libsqlite3-dev \
-            python3-dev \
-            python3-pybind11 \
             libssl-dev \
             libffi-dev \
             libcurl4-openssl-dev \
@@ -200,6 +183,9 @@ jobs:
           cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja
           ninja -C build naab-lang
           strip build/naab-lang
+      - name: Run it on clean machines
+        timeout-minutes: 15
+        run: bash .github/scripts/check_linux_download.sh build/naab-lang
       - name: Install cosign
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
       - name: Generate checksums

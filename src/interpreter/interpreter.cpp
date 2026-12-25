@@ -17,8 +17,8 @@
 #include "naab/cpp_executor_adapter.h"
 #include "naab/js_executor_adapter.h"
 #include "naab/shell_executor.h"  // Polyglot: Issue #2 - Shell environment variables
-#endif
 #include "naab/python_executor_adapter.h"
+#endif
 #include "naab/stdlib_new_modules.h"  // For ArrayModule type
 #include "naab/struct_registry.h"
 #include "cycle_detector.h"  // Phase 3.2: Garbage collection
@@ -55,14 +55,6 @@
 #include <windows.h>  // GetCurrentThreadStackLimits — native stack guard (#96)
 #else
 #include <pthread.h>  // pthread stack bounds — native stack guard (#96)
-#endif
-
-// Python embedding support
-#ifdef __has_include
-#  if __has_include(<Python.h>)
-#    define NAAB_HAS_PYTHON 1
-#    include <Python.h>
-#  endif
 #endif
 
 namespace naab {
@@ -583,17 +575,6 @@ Interpreter::Interpreter()
     // BlockLoader (database) disabled - using filesystem-based BlockRegistry instead
     // BlockLoader is only used by CLI commands (blocks list/search/info) via BlockSearchIndex
     block_loader_ = nullptr;
-
-    // Initialize Python interpreter
-#ifdef NAAB_HAS_PYTHON
-    if (!Py_IsInitialized()) {
-        naab::childgroups::recordStartupDispositions();   // A277: before Python ignores SIGPIPE
-        Py_Initialize();
-        LOG_DEBUG("[INFO] Python interpreter initialized\n");
-    }
-#else
-    fmt::print(stderr, "[WARN] Python support not available (Python blocks disabled)\n");
-#endif
 
 #ifndef _WIN32
     // Initialize C++ executor
@@ -1703,6 +1684,7 @@ void Interpreter::visit(ast::ExprStmt& node) {
             ":" + std::to_string(loc.line) + ":" + std::to_string(loc.column);
         debugger_->shouldBreak(loc_str);
     }
+    statement_expr_ = node.getExpr();
     eval(*node.getExpr());
 
     // V-GOV-013: file-local duplicate of findRootIdentifier (defined in expressions.cpp).

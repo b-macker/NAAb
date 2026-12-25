@@ -532,30 +532,30 @@ void Interpreter::visit(ast::InlineCodeExpr& node) {
             final_code += "\n";
         }
 
-#ifdef HAVE_PYBIND11
-        // Embedded Python (pybind11): redirect stdout to buffer, parse JSON, return via C API
-        std::string preamble =
-            "import sys as __naab_sys, io as __naab_io, json as __naab_json\n"
-            "__naab_buf = __naab_io.StringIO()\n"
-            "__naab_orig = __naab_sys.stdout\n"
-            "__naab_sys.stdout = __naab_buf\n";
-        std::string postamble =
-            "\n__naab_sys.stdout = __naab_orig\n"
-            "__naab_captured = __naab_buf.getvalue().strip().split('\\n')\n"
-            "__naab_result = None\n"
-            "for __naab_l in reversed(__naab_captured):\n"
-            "    __naab_l = __naab_l.strip()\n"
-            "    if not __naab_l:\n"
-            "        continue\n"
-            "    try:\n"
-            "        __naab_result = __naab_json.loads(__naab_l)\n"
-            "        break\n"
-            "    except:\n"
-            "        __naab_sys.stdout.write(__naab_l + '\\n')\n"
-            "__naab_result\n";
-        final_code = preamble + final_code + postamble;
-#endif
-        // Subprocess Python (no pybind11): auto-wrap above added print() to last expression,
+        // Python inside this process: redirect stdout to buffer, parse JSON, return via C API
+        if (naabPythonLoad()) {
+            std::string preamble =
+                "import sys as __naab_sys, io as __naab_io, json as __naab_json\n"
+                "__naab_buf = __naab_io.StringIO()\n"
+                "__naab_orig = __naab_sys.stdout\n"
+                "__naab_sys.stdout = __naab_buf\n";
+            std::string postamble =
+                "\n__naab_sys.stdout = __naab_orig\n"
+                "__naab_captured = __naab_buf.getvalue().strip().split('\\n')\n"
+                "__naab_result = None\n"
+                "for __naab_l in reversed(__naab_captured):\n"
+                "    __naab_l = __naab_l.strip()\n"
+                "    if not __naab_l:\n"
+                "        continue\n"
+                "    try:\n"
+                "        __naab_result = __naab_json.loads(__naab_l)\n"
+                "        break\n"
+                "    except:\n"
+                "        __naab_sys.stdout.write(__naab_l + '\\n')\n"
+                "__naab_result\n";
+            final_code = preamble + final_code + postamble;
+        }
+        // Through python3: the auto-wrap above added print() to last expression,
         // which writes directly to subprocess stdout. No preamble/postamble needed.
     }
 
@@ -857,6 +857,13 @@ void Interpreter::visit(ast::InlineCodeExpr& node) {
                 // a structured result — counts as valid JSON.
                 json_parsed = true;
             }
+        }
+
+        // The block's text is its value: a statement shows it, an expression
+        // only hands it over (A364).
+        if (const std::string text = executor->takeTextGivenAsValue();
+            !text.empty() && !json_parsed && &node == statement_expr_) {
+            std::cout << runtime::endedLines(text) << std::flush;
         }
 
         // Phase 12: BLOCK_CONTRACT_VIOLATION — -> JSON declared but no JSON produced

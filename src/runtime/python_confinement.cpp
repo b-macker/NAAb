@@ -195,8 +195,13 @@ DirStamp stampOf(const std::string& dir) {
     d.present = true;
     d.dev = st.st_dev;
     d.ino = st.st_ino;
+#ifdef __APPLE__
+    d.mtime = st.st_mtimespec;
+    d.ctime = st.st_ctimespec;
+#else
     d.mtime = st.st_mtim;
     d.ctime = st.st_ctim;
+#endif
     return d;
 }
 
@@ -444,7 +449,8 @@ void submitTo(Partner& partner, gov::GovernanceEngine* engine, const std::functi
     GE::exchangeInAgentTurn(job.in_agent_turn);
     // The caller's deadline fires with the caller's key (pthread_self, the
     // key python_c_interrupt matches): the confined thread registers under it.
-    job.owner = static_cast<unsigned long>(pthread_self());
+    // A C cast: pthread_t is an integer on Linux and a pointer on macOS.
+    job.owner = (unsigned long)pthread_self();
     partner.submit(job);
     if (job.error) std::rethrow_exception(job.error);
 }

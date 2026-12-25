@@ -1,5 +1,6 @@
 #include "naab/generic_subprocess_executor.h"
 #include "naab/interpreter.h" // For Value definition
+#include "naab/python_block_runner.h" // the value of a python3 block
 #include "naab/subprocess_helpers.h" // For execute_subprocess_with_pipes
 #include "naab/language_descriptors.h" // withPrelude(): php opener
 #include "naab/governance.h"
@@ -9,10 +10,10 @@
 #include "naab/sandbox.h" // For security sandbox
 #include "naab/resource_limits.h" // Enterprise security: Resource limits
 #include "naab/audit_logger.h" // For security audit logging
-#include <atomic>       // For one-time warning flag
 #include <climits>      // For INT_MIN, INT_MAX
 #include <cstdio>       // For popen, pclose
 #include <array>        // For std::array
+#include <exception>    // For std::exception_ptr
 #include <stdexcept>    // For std::runtime_error
 #include <fmt/core.h>   // For fmt::print
 #include <fstream>      // For temporary file I/O
@@ -141,6 +142,18 @@ void dropJitlessWasmNotice(std::string& err) {
     err.swap(kept);
 }
 
+// Printed before a value this executor prints itself. Random, so a block's own
+// output cannot be mistaken for it.
+std::string newValueMarker() {
+    std::random_device rd;
+    return fmt::format("__NAAB_VALUE_{:08x}{:08x}__", rd(), rd());
+}
+
+// takeTextGivenAsValue()'s answer for this thread's last block. Per thread: one
+// executor serves every async function, and the thread that ran a block is the
+// one that asks.
+thread_local std::string t_text_given_as_value;
+
 std::string withPrelude(const std::string& language, const std::string& code) {
     const auto* d = naab::lang::findLanguage(language);
     if (!d || d->prelude.empty()) return code;
@@ -148,6 +161,22 @@ std::string withPrelude(const std::string& language, const std::string& code) {
     while (!marker.empty() && (marker.back() == '\n' || marker.back() == ' ')) marker.pop_back();
     if (marker.empty() || code.find(marker) != std::string::npos) return code;
     return d->prelude + code;
+}
+
+// A364: the refusal of a block that would be held to less as a separate program
+// than it is inside NAAb. Every way a python block reaches a separate python3
+// comes through this executor's two entry points.
+void refusePythonHeldToLess(const std::string& language) {
+    if (language != "python") return;
+    auto* engine = governance::GovernanceEngine::getCurrent();
+    if (!engine) engine = governance::GovernanceEngine::getProcessCurrent();
+    if (!engine) return;
+    const std::string gap = engine->separatePythonGap();
+    if (gap.empty()) return;
+    engine->refuseSeparatePython(gap);
+    // Where enforce() returns: the block is still not run.
+    throw std::runtime_error("Python error: the block was not run, because Python is a separate "
+                             "program here and cannot be held to " + gap);
 }
 
 }  // namespace
@@ -205,6 +234,8 @@ bool naab::runtime::GenericSubprocessExecutor::execute(const std::string& code) 
         throw std::runtime_error(fmt::format("{} execution denied by sandbox", language_id_));
     }
 
+    refusePythonHeldToLess(language_id_);
+
     // Don't unescape for inline polyglot code - preserve raw text with escape sequences
     std::string processed_code = code;
 
@@ -257,6 +288,8 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
     // Enterprise Security: Apply timeout for subprocess execution
     security::ScopedTimeout scoped_timeout(timeout);
 
+    refusePythonHeldToLess(language_id_);
+    t_text_given_as_value.clear();
     std::string stdout_output;
     std::string stderr_output;
     int exit_code;
@@ -266,6 +299,8 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
     // is forwarded. Before, the wrapper's line was the value AND was printed:
     // `print("TS=" + string(r))` printed "5TS=5".
     std::string value_marker;
+    // The same for python3, whose runner sends the value typed.
+    const std::string python_marker = language_id_ == "python" ? newValueMarker() : "";
 
     if (file_extension_.empty()) {
         // Run directly from code string
@@ -350,11 +385,7 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
 
         // TypeScript-specific wrapping: wrap expressions in console.log()
         if ((language_id_ == "typescript" || language_id_ == "ts")) {
-            std::string marker;
-            {
-                std::random_device rd;
-                marker = fmt::format("__NAAB_VALUE_{:08x}{:08x}__", rd(), rd());
-            }
+            const std::string marker = newValueMarker();
             // The expression is evaluated BEFORE the marker is printed, so
             // anything it prints is the block's output, not the value. Set
             // only when the wrapper prints the value: a block whose last line
@@ -457,7 +488,12 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
         ofs << withPrelude(language_id_, wrapped_code);
         ofs.close();
 
-        std::string command_line = format_command(command_template_, temp_file_path.string());
+        std::filesystem::path script = temp_file_path;
+        if (!python_marker.empty()) {
+            script = block_dir.path() / "naab_block_runner.py";
+            std::ofstream(script) << kPythonBlockRunner;
+        }
+        std::string command_line = format_command(command_template_, script.string());
 
         // Parse command for subprocess execution
         std::istringstream iss(command_line);
@@ -467,6 +503,10 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
         std::string arg;
         while (iss >> arg) {
             args.push_back(arg);
+        }
+        if (!python_marker.empty()) {
+            args.push_back(temp_file_path.string());
+            args.push_back(python_marker);
         }
 
         auto containment = SubprocessContainment::fromCurrentSandbox(cmd);
@@ -494,9 +534,22 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
         }
     }
 
+    interpreter::NaabVal python_value;
+    std::exception_ptr python_refusal;   // thrown once the block's output is kept
+    if (!python_marker.empty()) {
+        try {
+            python_value = takePythonBlockValue(stdout_output, python_marker);
+        } catch (...) {
+            python_refusal = std::current_exception();
+        }
+    }
+
     // Buffer output for flushExecutorOutput (don't print raw)
+    const bool text_is_value = !python_marker.empty() && exit_code == 0 &&
+                               !python_refusal && python_value.isNull();
     if (!stdout_output.empty()) {
-        stdout_buffer_.append(stdout_output);
+        if (text_is_value) t_text_given_as_value = stdout_output;
+        else stdout_buffer_.append(stdout_output);
     }
     if (exit_code != 0) {  // its stderr is in the message
         std::string cmd = command_template_.substr(0, command_template_.find(' '));
@@ -504,6 +557,17 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
     }
     if (!stderr_output.empty()) {
         stderr_buffer_.append(stderr_output);
+    }
+
+    if (!python_marker.empty()) {
+        if (python_refusal) std::rethrow_exception(python_refusal);
+        if (!text_is_value) return python_value;
+        while (!stdout_output.empty() &&
+               (stdout_output.back() == '\n' || stdout_output.back() == '\r')) {
+            stdout_output.pop_back();
+        }
+        return stdout_output.empty() ? interpreter::NaabVal::makeNull()
+                                     : interpreter::NaabVal::makeString(stdout_output);
     }
 
     // Trim trailing whitespace/newlines
@@ -514,20 +578,6 @@ interpreter::NaabVal GenericSubprocessExecutor::executeWithReturn(
 
     // Empty result → null
     if (result.empty()) {
-        // Python expression blocks only yield values through the embedded
-        // executor (pybind11 build). Under this subprocess fallback a bare
-        // expression prints nothing, so the block silently becomes null —
-        // warn once so the missing build dependency is visible (the test
-        // runner also keys its missing-executor classification on this text).
-        if (language_id_ == "python") {
-            static std::atomic<bool> warned{false};
-            if (!warned.exchange(true)) {
-                fmt::print(stderr,
-                    "[polyglot] Python support not available for expression values: "
-                    "the block produced no output, so it evaluates to null. "
-                    "Install pybind11 and rebuild to enable the embedded Python executor.\n");
-            }
-        }
         return naab::interpreter::NaabVal::makeNull();
     }
 
@@ -589,6 +639,10 @@ interpreter::NaabVal GenericSubprocessExecutor::callFunction(
     throw std::runtime_error(fmt::format(
         "GenericSubprocessExecutor for {} only supports 'exec(code_string)'",
         language_id_));
+}
+
+std::string naab::runtime::GenericSubprocessExecutor::takeTextGivenAsValue() {
+    return std::exchange(t_text_given_as_value, {});
 }
 
 std::string naab::runtime::GenericSubprocessExecutor::getCapturedOutput() {

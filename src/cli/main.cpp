@@ -41,10 +41,8 @@
 // POSIX-only executor headers
 #ifndef _WIN32
 #include "naab/cpp_executor_adapter.h"
-#ifdef HAVE_PYBIND11
 #include "naab/python_executor_adapter.h"
 #include "naab/python_interpreter_manager.h"
-#endif
 #include "naab/polyglot_async_executor.h"
 #include "naab/rust_executor.h"
 #include "naab/csharp_executor.h"
@@ -405,13 +403,13 @@ void initialize_executors() {
     registry.registerExecutor("sql", std::make_unique<naab::runtime::SqlExecutor>());
     registry.registerExecutor("sqlite", std::make_unique<naab::runtime::SqlExecutor>());
 
-    // Subprocess Python (when embedded Python/pybind11 not available)
-    // GenericSubprocessExecutor delegates to subprocess_helpers which has
-    // a Windows CreateProcess implementation — works on all platforms.
-#ifndef HAVE_PYBIND11
-    registry.registerExecutor("python",
-        std::make_unique<naab::runtime::GenericSubprocessExecutor>("python", "python3 {}", ".py"));
-#endif
+    // Python inside this process where the machine's can be loaded
+    // (python_api.h), else through python3: always on Windows, and on a
+    // machine whose python3 has no shared library.
+    if (!naabPythonLoad()) {
+        registry.registerExecutor("python",
+            std::make_unique<naab::runtime::GenericSubprocessExecutor>("python", "python3 {}", ".py"));
+    }
 
     // === POSIX-only executors (use fork/execvp/mkdtemp/dlfcn) ===
 #ifndef _WIN32
@@ -420,13 +418,13 @@ void initialize_executors() {
     registry.registerExecutor("cpp",
         std::make_unique<naab::runtime::CppExecutorAdapter>());
 
-    // Embedded Python (pybind11 — uses POSIX resource limits for containment)
-#ifdef HAVE_PYBIND11
-    naab::runtime::PythonInterpreterManager::initialize();
-    registry.registerExecutor("python",
-        std::make_unique<naab::runtime::PyExecutorAdapter>());
-    naab::polyglot::initializePolyglotThreadPool();
-#endif
+    // Embedded Python (uses POSIX resource limits for containment)
+    if (naabPythonLoad()) {
+        naab::runtime::PythonInterpreterManager::initialize();
+        registry.registerExecutor("python",
+            std::make_unique<naab::runtime::PyExecutorAdapter>());
+        naab::polyglot::initializePolyglotThreadPool();
+    }
 
     // Rust executor (Phase 3.1-3.3)
 #ifdef HAVE_RUST
@@ -4991,6 +4989,14 @@ int main(int argc, char** argv) {
             fmt::print("{}", languages[i]);
         }
         fmt::print("\n");
+        // Where a <<python>> block runs, and why not in this process. The
+        // checks of a download and the test suites read this line.
+        if (naabPythonLoad()) {
+            fmt::print("Python blocks: inside NAAb ({}, {})\n",
+                       registry.runtimeVersion("python"), naabPythonLibrary());
+        } else {
+            fmt::print("Python blocks: through python3 ({})\n", naabPythonLoadError());
+        }
         // CI asserts this on every platform's build (decision 28).
         fmt::print("HTTPS for naab-lang api: {}\n",
                    naab::api::tlsSupported() ? "available" : "not built (needs OpenSSL 3)");

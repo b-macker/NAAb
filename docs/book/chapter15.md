@@ -51,7 +51,7 @@ item * 2
 
 | Language | What happens |
 |---|---|
-| Python, JavaScript, SQL | Runs inside NAAb's process. Nothing to start. |
+| Python, JavaScript, SQL | Runs inside NAAb's process. Nothing to start. Where Python is a [separate program](chapter06.md#61-python), a new process for each block. |
 | Shell, Node, Ruby | One process per language, started at the first block and kept. |
 | PHP, TypeScript, Julia | A new process for each block. |
 | C++, Rust, Go, C#, Nim, Zig | Compiled, then run. A C++ block that runs again in the same program is not compiled again. |

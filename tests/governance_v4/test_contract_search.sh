@@ -33,6 +33,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAAB="${1:-${NAAB:-$SCRIPT_DIR/../../build/naab-lang}}"
 NAAB="$(cd "$(dirname "$NAAB")" && pwd)/$(basename "$NAAB")"
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
 GOV="$(dirname "$NAAB")/naab-gov"
 
 PASS=0; FAIL=0; SKIP=0
@@ -196,10 +197,8 @@ if [ "$RC" -eq 3 ] && has "BLOCKED" && [ ! -e "$DIR/vault/x.txt" ]; then
 else fail "CS-08 governance must apply in the search (rc=$RC)" "$OUT"; fi
 
 # a forged report: a second "done" line makes the search UNMEASURABLE, not clean
-PYPROBE_DIR="$TMP/pyprobe"; mkdir -p "$PYPROBE_DIR"
-printf '{"version":"3.0","mode":"enforce","security":{"sandbox_level":"elevated"}}\n' > "$PYPROBE_DIR/govern.json"
-printf 'main {\n    let v = <<python\n1 + 1\n>>\n    print("PY=" + string(v))\n}\n' > "$PYPROBE_DIR/p.naab"
-if grep -q "PY=2" <<<"$(cd "$PYPROBE_DIR" && "$NAAB" run p.naab 2>&1)"; then
+# (only a block inside NAAb has the report's file descriptor to write to)
+if python_embedded "$NAAB"; then
     FORGE='fn absval(n) {
     <<python
 import os
@@ -213,7 +212,7 @@ main { print(absval(1)) }'
     if [ "$RC" -eq 2 ] && has "UNMEASURABLE"; then pass "CS-09 a program that writes its own report is UNMEASURABLE"
     else fail "CS-09 a forged report must not read as clean (rc=$RC)" "$OUT"; fi
 else
-    skip "CS-09 embedded Python is not available to write the forged line"
+    skip "CS-09 Python is not inside NAAb here, so no block can write the forged line"
 fi
 
 # usage and config errors

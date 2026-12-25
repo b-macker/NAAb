@@ -95,6 +95,12 @@ Verdicts: **runtime**: the action is stopped while the language runs.
 CONTAINED). **TEXT**: only a text check stops the plain form. **OPEN**:
 nothing stops it. **no-api**: the runtime has no such API.
 
+The python row was measured with Python inside NAAb. Where it runs as a separate
+program (A364) four cells read differently (observed 2026-12-24, root, ABI 7):
+connecting with the shell on is **TEXT** at `standard` and `elevated`, as for PHP,
+and two TEXT cells at `unrestricted` with nothing configured read runtime. PM-02
+does not compare the map there.
+
 Regenerate: `python3 tools/protmap/protmap.py --md OUT.md --write-baseline tools/protmap/baseline.json`.
 This writes the section for the uid it runs as. Run it once as root and once
 as an ordinary user (for example `runuser -u nobody -- env HOME=/tmp/h ...`),

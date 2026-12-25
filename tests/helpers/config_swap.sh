@@ -97,10 +97,15 @@ start_swap_operator() {  # $1 = directory the program runs in
                 # valid .sig is retried), so the order is not load-bearing -- it
                 # only avoids a spurious "Reload rejected" line. govern.json
                 # lands last, by rename (atomic within a directory).
+                # A native Windows python ends each line \r\n. Without this the
+                # config was copied to a file named "govern.json\r", the program
+                # was told the swap was done, and no reload arm there ever had one.
                 while IFS=$'\t' read -r s t; do
+                    t="${t%$'\r'}"
                     case "$t" in */govern.json|govern.json) ;; *) [ -n "$s" ] && cp "$s" "$t" ;; esac
                 done < "$q/.swap_req"
                 while IFS=$'\t' read -r s t; do
+                    t="${t%$'\r'}"
                     case "$t" in */govern.json|govern.json) cp "$s" "$t.swaptmp" && mv -f "$t.swaptmp" "$t" ;; esac
                 done < "$q/.swap_req"
                 rm -f "$q/.swap_req" "$q/.swap_req.ready"
@@ -112,6 +117,15 @@ start_swap_operator() {  # $1 = directory the program runs in
     ) >/dev/null 2>&1 &
     echo "$!" > "$d/.swap_operator.pid"
     echo "$!" >> "$(_swap_registry)"
+}
+
+# swap_unread OUTPUT -- 0 when this is Windows and the run shows no sign of
+# having read a swapped config (neither accepted nor rejected). Such an arm has
+# measured nothing there. Never 0 elsewhere: a swap that is not read on Linux or
+# macOS is a failure.
+swap_unread() {
+    case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) return 1 ;; esac
+    ! grep -qE 'Config reloaded mid-run|Reload rejected' <<<"$1"
 }
 
 # The shell side of the .swapq/ protocol (see the header). DST is made absolute

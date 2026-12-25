@@ -77,6 +77,10 @@ examples/agent_harness/run.sh --stub     # deterministic, no key
 examples/agent_harness/run.sh --live     # real Gemini; needs GEMINI_API_KEY
 ```
 
+Both runs need Python inside NAAb (`build/naab-lang version` says whether it is;
+`INSTALL.md` how to change it): the example turns the shell off, so a Python that
+runs as a separate program is refused.
+
 A green run prints:
 
 ```

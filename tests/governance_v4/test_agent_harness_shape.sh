@@ -119,6 +119,13 @@ if [ "$IS_WINDOWS" -eq 1 ] || ! command -v python3 >/dev/null 2>&1 || [ ! -x "$N
     finish
 fi
 
+# The example allows no language but Python and JavaScript and switches the shell
+# off, so a Python that is a separate process is refused by design.
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
+if ! python_embedded "$NAAB"; then
+    for id in $ALL; do skip "$id" "Python is not inside NAAb here (UNMEASURABLE)"; done
+    finish
+fi
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
 setup_isolated_trust
 source "$SCRIPT_DIR/../helpers/stub_launch.sh"

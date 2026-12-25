@@ -22,7 +22,7 @@
 #   PE-03  CONTROL: a process.run child under the same config does not see the
 #          probe value either -- the two routes agree
 #
-# Skipped (exit 0, SKIP printed) where embedded Python is unavailable.
+# Skipped (exit 0, SKIP printed) where Python is not inside NAAb.
 # Red first (observed 2026-11-06, 01fb3552): PE-01 fails (os.environ holds the
 # probe value); the controls pass.
 # Kill table: M60, LD_LIBRARY_PATH added back to the generated list -> PE-01.
@@ -47,13 +47,13 @@ W="$(mktemp -d "${TMPDIR:-/tmp}/naab-pyenv.XXXXXX")" || exit 1
 # which wins over HOME), and a scratch HOME for everything else.
 # shellcheck source=../helpers/trust_setup.sh
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
 setup_isolated_trust
 trap 'teardown_isolated_trust; rm -rf "$W"' EXIT
 export HOME="$W/home"; mkdir -p "$HOME"
 
-printf 'main { let v = <<python\n1+1\n>>\nprint(string(v)) }\n' > "$W/probe.naab"
-if [ "$(cd "$W" && "$NAAB" --no-governance probe.naab </dev/null 2>/dev/null | tail -1)" != "2" ]; then
-    echo "  SKIP: embedded Python executor unavailable"; exit 0
+if ! python_embedded "$NAAB"; then
+    echo "  SKIP: Python is not inside NAAb here"; exit 0
 fi
 
 PROBE_LD="/nonexistent-naab-pe-probe"

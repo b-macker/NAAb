@@ -68,7 +68,7 @@ sum(n * n for n in numbers)
 
 What usually matters more than the language:
 
-- **Starting a block costs time.** Python, JavaScript and SQL run inside NAAb. PHP and TypeScript start a program each time. Go, Rust, C++, C#, Nim and Zig are compiled first.
+- **Starting a block costs time.** Python (where NAAb can load it), JavaScript and SQL run inside NAAb. PHP and TypeScript start a program each time. Go, Rust, C++, C#, Nim and Zig are compiled first.
 - **Passing data costs time.** A bound value is written into the block as text. Pass a file path rather than a million rows.
 - **One block that loops is far cheaper than a loop of blocks.**
 

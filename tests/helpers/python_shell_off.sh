@@ -4,9 +4,9 @@
 #
 # A project that disables shell refuses every language whose runtime is a
 # separate process (LanguageRegistry::getExecutor(), shell_disabled_by_policy).
-# Embedded Python (pybind11) runs in-process and is NOT refused. Without
-# pybind11 -- every Windows build, and Linux built without it -- python is a
-# subprocess executor and IS refused. That was decided deliberately (fail
+# Python inside NAAb runs in-process and is NOT refused. Where NAAb can load
+# none -- every Windows build, a python3 without its shared library -- python is
+# a subprocess executor and IS refused. That was decided deliberately (fail
 # closed): the separate python3 has no in-process hook and can start commands
 # the engine never sees.
 #
@@ -50,4 +50,4 @@ python_refused_under_shell_off() {
 }
 
 # The skip reason, worded once so every suite says the same thing.
-PYTHON_SHELL_OFF_REASON="UNMEASURABLE - python is a separate process in this build and a shell-off config refuses it by design (embedded Python is not refused)"
+PYTHON_SHELL_OFF_REASON="UNMEASURABLE - python is a separate process here and a shell-off config refuses it by design (Python inside NAAb is not refused)"

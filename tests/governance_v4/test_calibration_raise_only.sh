@@ -49,6 +49,7 @@ NAAB="$SCRIPT_DIR/../../build/naab-lang"
 # Every govern.json below is unsigned; with a key in the ambient trust store an
 # unsigned config is an INTEGRITY BLOCK at exit 3, the code a refusal arm reads.
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
 setup_isolated_trust
 
 _SYSTMP="${TMPDIR:-/tmp}"
@@ -201,9 +202,8 @@ fi
 
 # ---- CR-10 embedded Python reaches the same decision point ----------------------
 rm -rf "$W"; mkdir -p "$W"
-printf 'main { let v = <<python\n1+1\n>>\nprint(string(v)) }\n' > "$W/probe.naab"
-if [ "$(cd "$W" && "$NAAB" --no-governance probe.naab 2>/dev/null | tail -1)" != "2" ]; then
-    skip "CR-10" "Python is not embedded in this build (a separate process does not reach path policy, CONTRA-013)"
+if ! python_embedded "$NAAB"; then
+    skip "CR-10" "Python is not inside NAAb here (a separate process does not reach path policy, CONTRA-013)"
 else
     run "$(cfg)" "    let r = <<python
 try:

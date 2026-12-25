@@ -136,7 +136,7 @@ prog() {  # $1 = shape -> program text on stdout
             printf 'main {\n    let p = <<julia\nPROGRAM_FILE\n>>\n    print(p)\n}\n' ;;
         zig-ret)
             printf 'main {\n    let p = <<zig\nconst x: i32 = 1;\n>>\n    print(p)\n}\n' ;;
-        sub-ret)    # GenericSubprocessExecutor::executeWithReturn (php, ts, python without pybind11)
+        sub-ret)    # GenericSubprocessExecutor::executeWithReturn (php, ts, python through python3)
             printf 'main {\n    let p = <<php\necho 1;\n>>\n    print(p)\n}\n' ;;
         sub-exec)   # GenericSubprocessExecutor::execute()
             printf 'main {\n    runtime p = php.start()\n    p.exec(<<php\necho 1;\n>>)\n}\n' ;;
@@ -298,7 +298,7 @@ done
 # GenericSubprocessExecutor named its script by taking the first free
 # naab_temp_<lang>.<ext> in the shared temp directory. Concurrent VM async fns
 # took the same name, and one block's cleanup deleted the script another was
-# about to run: with python on a build without pybind11, 6 of 10 runs of 16
+# about to run: with python through python3, 6 of 10 runs of 16
 # concurrent async fns failed with "can't open file ... naab_temp_python_4.py".
 # The stub php reads its script after a pause of 0-90 ms (set from its pid, so
 # blocks finish at different times -- the window is authored, to make the race

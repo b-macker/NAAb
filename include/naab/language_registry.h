@@ -44,6 +44,11 @@ public:
     // out with the language's next block.
     virtual std::string takeOutputOfFailedBlock() { return getCapturedOutput(); }
 
+    // What the last block printed, when that text became its value. An engine
+    // shows it for a block whose value the program does not use; beside a value
+    // that is used it would appear twice.
+    virtual std::string takeTextGivenAsValue() { return ""; }
+
     // Get runtime version string (e.g., "Python 3.11.2")
     // Default returns empty string. Override in concrete executors.
     virtual std::string getRuntimeVersion() const { return ""; }

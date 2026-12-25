@@ -72,6 +72,7 @@ NAAB="$REPO/build/naab-lang"
 GOV="$REPO/build/naab-gov"
 
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
 setup_isolated_trust
 
 PASS=0; FAIL=0; SKIP=0
@@ -270,7 +271,9 @@ PROG_PYV=$'main {\n    let v = <<python\nimport sys\nsys.version.split()[0]\n>>\
 mk p_ver '[]' "$PROG_PYV"
 run p_ver ""
 pyv="$(printf '%s\n' "$OUT" | tr -d '\r' | sed -n 's/^PYV=//p' | head -1)"
-if [ -z "$pyv" ] || [ "$pyv" = "null" ]; then
+if ! python_embedded "$NAAB"; then
+    skip RP-10 "Python is a separate program here, so python3 on PATH is its runtime -- UNMEASURABLE"
+elif [ -z "$pyv" ] || [ "$pyv" = "null" ]; then
     skip RP-10 "the python executor did not return its version -- UNMEASURABLE"
 else
     mk p_pin "$(pin python '>=99999' hard)" $'main {\n    let r = <<python\n1\n>>\n    print("RAN")\n}'

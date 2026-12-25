@@ -182,8 +182,7 @@ else
     # (may have been scrubbed or Python error)". A Python error produces no
     # output containing the secret for exactly the same reason a missing
     # interpreter does: the code that would have read the environment never
-    # ran. That is not evidence of scrubbing, and it is the documented degraded
-    # state of this repo — without pybind11 the Python executor is disabled.
+    # ran. That is not evidence of scrubbing.
     # The absent SCRUBBED sentinel is the tell: on a working run the script
     # prints either the key or the literal default.
     skip "NAAb secret scrub not exercised — python produced neither the key nor the SCRUBBED sentinel"

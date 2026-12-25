@@ -20,9 +20,7 @@
 #include "naab/governance.h"        // Governance engine for govern.json enforcement
 #include "naab/scanner.h"           // Code quality scanner for govern.json scanner section
 #include "naab/declaration_source.h" // Parsed text the governance checks read (A45)
-#ifdef HAVE_PYBIND11
-#include <Python.h>
-#endif
+#include "naab/python_api.h"
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -119,12 +117,13 @@ struct FunctionValue {
 };
 
 // Python object wrapper for method chaining
-#ifdef HAVE_PYBIND11
+#ifndef _WIN32
 struct PythonObjectValue {
     PyObject* obj;       // Owned reference
     std::string repr;    // String representation for display
 
-    explicit PythonObjectValue(PyObject* o) : obj(o), repr("<python-object>") {
+    // Without an object: only the text is kept (a value from python3).
+    explicit PythonObjectValue(PyObject* o = nullptr) : obj(o), repr("<python-object>") {
         if (obj) {
             Py_INCREF(obj);  // Take ownership
             // Get string representation
@@ -178,7 +177,7 @@ struct PythonObjectValue {
     std::string repr{"<python-unavailable>"};
     PythonObjectValue() = default;
 };
-#endif // HAVE_PYBIND11
+#endif // !_WIN32
 
 // ============================================================================
 // Error Handling - Phase 4.1
@@ -708,6 +707,7 @@ private:
     // Phase 3.2: Garbage collection
     std::unique_ptr<CycleDetector> cycle_detector_;
     bool gc_enabled_ = true;  // GC enabled by default
+    const ast::Expr* statement_expr_ = nullptr;  // the expression whose value no one uses
     bool gc_suspended_ = false;  // Temporarily suspend GC (e.g., during polyglot execution)
     size_t gc_threshold_ = 5000;  // Run GC every N allocations
     size_t allocation_count_ = 0;

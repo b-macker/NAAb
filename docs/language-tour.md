@@ -197,14 +197,20 @@ A block runs code in another language. `<<python[x, y]` passes NAAb variables in
 
 ### Passing values in and out
 
+A persistent runtime keeps its state between calls. For Python that needs Python inside NAAb, which `naab-lang version` shows ([INSTALL.md](../INSTALL.md#python-blocks)):
+
+<!-- example: Python inside NAAb -->
 ```naab
 main {
-    // A persistent runtime keeps its state between calls
     runtime py = python.start()
     py.exec("total = 0")
     py.exec("total = total + 40")
     print(py.exec("total + 2"))  // 42
+}
+```
 
+```naab
+main {
     // naab_return() hands a structured value back to NAAb
     let info = <<python
 naab_return({"lang": "python", "ok": True})

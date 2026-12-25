@@ -34,9 +34,11 @@ This applies under `"mode": "enforce"`. `audit` and `off` hold nothing.
 
 The checks inside Python can be avoided by a block that sets out to, for example through `ctypes`. On Linux, the operating system still holds it.
 
+The Python row is for Python inside NAAb. Where it is a separate program ([INSTALL.md](../INSTALL.md#python-blocks) says when), its blocks are refused on Linux and macOS, except on Linux with Landlock at sandbox level `elevated` or `unrestricted` with no network rules and no blocked imports. There the operating system holds the files, but such a block can still change a protected file's permissions, owner and times. On Windows Python is in the last row.
+
 The last row is the largest gap on this page. Where it applies, turn the shell off: that refuses every language that runs as a separate program. `"security": {"os_confinement": "required"}` refuses to run at all where the operating system cannot help.
 
-**Test:** `tests/self-audit/test_protection_map.sh`, `tests/security/test_os_confinement.sh`
+**Test:** `tests/self-audit/test_protection_map.sh`, `tests/security/test_os_confinement.sh`, `tests/vm/test_python_loading.sh`
 
 ### 2.2 What Remains on Linux
 

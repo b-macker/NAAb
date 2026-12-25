@@ -147,6 +147,7 @@ fail() { FAIL=$((FAIL+1)); echo "  FAIL [$1] $2"; [ -n "${3:-}" ] && echo "     
 unm()  { UNM=$((UNM+1));  echo "  UNMEASURABLE [$1] $2"; }
 
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
 source "$SCRIPT_DIR/../helpers/native_path.sh"   # PW-04 hands the binary an absolute path
 source "$SCRIPT_DIR/../helpers/landlock.sh"      # PW-11 is measured with and without Landlock
 setup_isolated_trust          # unsigned configs; exit 3 must mean the gate
@@ -216,12 +217,7 @@ refused() {  # ID WHAT DIR
 }
 
 # Embedded Python present? (the audit hook lives there only)
-PYD="$TEST_TMP/pyprobe"; mkdir -p "$PYD"; printf '{"version":"5.0","mode":"off"}\n' > "$PYD/govern.json"
-run "$PYD" 'main { let x = <<python
-1 + 1
->>
-  print(x) }'
-EMBEDDED_PY=0; [ "$RC" = 0 ] && grep -q '^2$' <<<"$OUT" && EMBEDDED_PY=1
+EMBEDDED_PY=0; python_embedded "$NAAB" && EMBEDDED_PY=1
 # Shell executor usable here? (the pinned arm)
 SHD="$TEST_TMP/shprobe"; mkdir -p "$SHD"; printf '{"version":"5.0","mode":"off"}\n' > "$SHD/govern.json"
 run "$SHD" 'main { <<sh
@@ -422,7 +418,7 @@ with open("plugin.naab", "w") as f:
     if [ "$RC" != 0 ] && intact "$d"; then pass PW-08 "embedded Python open(w) over the plugin refused (rc=$RC)"
     else fail PW-08 "embedded Python wrote the plugin" "rc=$RC intact=$(intact "$d" && echo yes || echo no)"; fi
 else
-    unm PW-08 "embedded Python not available in this build"
+    unm PW-08 "Python is not inside NAAb here"
 fi
 
 d="$TEST_TMP/w09"; mk "$d"

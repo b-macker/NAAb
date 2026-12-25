@@ -60,14 +60,9 @@ std::string include_dir() {
 }
 
 std::string python_include_dir() {
-#ifdef NAAB_PYTHON_INCLUDE_DIR
-    return NAAB_PYTHON_INCLUDE_DIR;
-#else
-    // Python was not found at configure time. This used to return a hardcoded
-    // python3.12 path, which is wrong on every machine with another minor
-    // version -- the C++ executor then compiled with a nonexistent -I and any
-    // block including <Python.h> failed. Scan the usual roots for the highest
-    // python3.N that actually holds Python.h; no subprocess, filesystem only.
+    // For a C++ block that includes <Python.h>: the highest python3.N under the
+    // usual roots that actually holds it. No subprocess, filesystem only. The
+    // build machine's path is not used: a download runs somewhere else.
     std::vector<std::string> roots;
     const char* prefix = std::getenv("PREFIX");
     if (prefix && prefix[0]) roots.push_back(std::string(prefix) + "/include");
@@ -94,7 +89,6 @@ std::string python_include_dir() {
         return std::string(prefix) + "/include/python3.12";
     }
     return "/usr/include/python3.12";
-#endif
 }
 
 } // namespace paths

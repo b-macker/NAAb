@@ -34,6 +34,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAAB="${NAAB_OVERRIDE:-$SCRIPT_DIR/../../build/naab-lang}"
 NAAB="$(cd "$(dirname "$NAAB")" && pwd)/$(basename "$NAAB")"
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
 isolate_trust_store
 
 PASS=0; FAIL=0; UNM=0
@@ -78,8 +79,8 @@ main {
 EOF
 T0=$(now_ms); OUT=$(cd "$D" && timeout 60 "$NAAB" p.naab 2>&1); RC=$?; T1=$(now_ms)
 MS=$((T1 - T0))
-if ! has "SUM="; then
-    unm "SB-01" "embedded Python did not run the probe here (rc=$RC)"; printf '%s\n' "$OUT" | head -5 | sed 's/^/       -> /'
+if ! has "SUM=" || ! python_embedded "$NAAB"; then
+    unm "SB-01" "Python did not run the probe inside NAAb here (rc=$RC)"; printf '%s\n' "$OUT" | head -5 | sed 's/^/       -> /'
 else
     if has "SUM=10" && ! has "NameError"; then ok "SB-01" "four concurrent async fns' bound blocks sum to 10, no traceback"
     else bad "SB-01" "concurrent blocks read each other's bound values ($(grep -o 'SUM=[0-9]*' <<<"$OUT"), $(grep -c NameError <<<"$OUT") NameError lines)" "$OUT"; fi

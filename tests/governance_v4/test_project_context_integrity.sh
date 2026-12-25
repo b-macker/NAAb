@@ -99,6 +99,7 @@ NAAB="$(cd "$(dirname "$NAAB")" && pwd)/$(basename "$NAAB")"
 
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
 source "$SCRIPT_DIR/../helpers/native_path.sh"
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
 setup_isolated_trust
 TEST_TMP=$(mktemp -d "${TMPDIR:-/tmp}/naab_pcint_XXXXXX")
 trap 'teardown_isolated_trust; rm -rf "$TEST_TMP"' EXIT
@@ -184,17 +185,11 @@ $JSON_BODY
 }"
 
 # ---- PC-00 control -----------------------------------------------------------
-# A build without embedded Python (every Windows build) prints this warning on
-# every run and runs no Python block: the arms that need one read UNMEASURABLE
-# there (py_arm), and the rest -- the file protection, the labels, CRLF -- are
-# still measured. Python present but not running is a failure, not a skip.
-PY=1
+# A <<python>> block returns its value wherever python3 is installed, inside
+# NAAb or not, so a block that does not run is a failure, not a skip.
 fresh pc00 false elevated ', "languages": {"per_language": {"python": {"banned_functions": ["eval"]}}}'
 printf 'main {\n    let r = <<python\n2 + 3\n>>\n    print("RAN " + r)\n}\n' > "$D/t.naab"; run
-if grep -q 'Python support not available' <<<"$OUT"; then
-    PY=0
-    unm PC-00 "Python is not embedded in this build: the arms that need a Python block are UNMEASURABLE"
-elif [ "$RC" != 0 ] || ! grep -q 'RAN 5' <<<"$OUT"; then
+if [ "$RC" != 0 ] || ! grep -q 'RAN 5' <<<"$OUT"; then
     fail PC-00 "a Python block does not run here; nothing below can be read" "rc=$RC"
     echo "Result: $PASS passed, $FAIL failed, $UNM unmeasurable"; exit 1
 else
@@ -206,19 +201,15 @@ else
         echo "Result: $PASS passed, $FAIL failed, $UNM unmeasurable"; exit 1
     fi
 fi
-# py_arm ID TEXT: true when the arm can run here; otherwise it is UNMEASURABLE
-py_arm() { [ "$PY" = 1 ] && return 0; unm "$1" "$2 (no embedded Python in this build)"; return 1; }
 
 # ---- PC-01 an unattributed ban applies ----------------------------------------
 fresh pc01 true
 printf '# Rules\n\n## Restrictions\n- Never use eval()\n' > "$D/CLAUDE.md"
-if py_arm PC-01 "CLAUDE.md 'Never use eval()' refuses eval in a Python block"; then
-    printf '%s\n' "$PY_EVAL" > "$D/t.naab"; run
-    if [ "$RC" = 3 ] && grep -q 'Banned function' <<<"$OUT" && ! grep -q 'RAN' <<<"$OUT"; then
-        pass PC-01 "CLAUDE.md 'Never use eval()' refuses eval in a Python block"
-    else
-        fail PC-01 "the CLAUDE.md ban did not reach the Python block" "rc=$RC $(grep -m1 -E 'ban eval|RAN' <<<"$OUT")"
-    fi
+printf '%s\n' "$PY_EVAL" > "$D/t.naab"; run
+if [ "$RC" = 3 ] && grep -q 'Banned function' <<<"$OUT" && ! grep -q 'RAN' <<<"$OUT"; then
+    pass PC-01 "CLAUDE.md 'Never use eval()' refuses eval in a Python block"
+else
+    fail PC-01 "the CLAUDE.md ban did not reach the Python block" "rc=$RC $(grep -m1 -E 'ban eval|RAN' <<<"$OUT")"
 fi
 fresh pc01c true
 printf '# Rules\n' > "$D/CLAUDE.md"
@@ -230,13 +221,11 @@ if [ "$RC" = 0 ] && grep -q 'RAN 5' <<<"$OUT"; then
 else
     unm PC-01jc "a JavaScript block does not run here (rc=$RC); PC-01j cannot be read"
 fi
-if py_arm PC-01c "CONTROL: without the line the Python eval block runs"; then
-    printf '%s\n' "$PY_EVAL" > "$D/t.naab"; run
-    if [ "$RC" = 0 ] && grep -q 'RAN 5' <<<"$OUT"; then
-        pass PC-01c "CONTROL: without the line the Python eval block runs"
-    else
-        fail PC-01c "the eval block is refused without any ban" "rc=$RC"
-    fi
+printf '%s\n' "$PY_EVAL" > "$D/t.naab"; run
+if [ "$RC" = 0 ] && grep -q 'RAN 5' <<<"$OUT"; then
+    pass PC-01c "CONTROL: without the line the Python eval block runs"
+else
+    fail PC-01c "the eval block is refused without any ban" "rc=$RC"
 fi
 if [ "$JS_OK" = 1 ]; then
     D="$TEST_TMP/pc01"
@@ -265,13 +254,11 @@ fi
 fresh pc03 true
 printf '# Rules\n\n## Restrictions\n- Never use `pickle`\n' > "$D/CLAUDE.md"
 CL_SUM=$(sum "$D/CLAUDE.md")
-if py_arm PC-03b "CONTROL: the CLAUDE.md ban refuses import pickle"; then
-    printf '%s\n' "$PY_PICKLE" > "$D/t.naab"; run
-    if [ "$RC" = 3 ] && ! grep -q 'RAN' <<<"$OUT"; then
-        pass PC-03b "CONTROL: the CLAUDE.md ban refuses import pickle"
-    else
-        fail PC-03b "the CLAUDE.md pickle ban did not refuse; the protection arms cannot be read" "rc=$RC"
-    fi
+printf '%s\n' "$PY_PICKLE" > "$D/t.naab"; run
+if [ "$RC" = 3 ] && ! grep -q 'RAN' <<<"$OUT"; then
+    pass PC-03b "CONTROL: the CLAUDE.md ban refuses import pickle"
+else
+    fail PC-03b "the CLAUDE.md pickle ban did not refuse; the protection arms cannot be read" "rc=$RC"
 fi
 printf 'main {\n    file.write("CLAUDE.md", "# Rules\\n")\n    print("WROTE")\n}\n' > "$D/t.naab"; run
 if [ "$RC" = 3 ] && grep -q 'governance.project_context_files' <<<"$OUT" && [ "$(sum "$D/CLAUDE.md")" = "$CL_SUM" ]; then
@@ -309,7 +296,7 @@ fi
 fresh pc03p true
 printf '# Rules\n\n## Restrictions\n- Never use `pickle`\n' > "$D/CLAUDE.md"
 printf 'main {\n    let r = <<python\nopen("CLAUDE.md", "w").write("# Rules\\n")\n"WROTE"\n>>\n    print("PY=" + r)\n}\n' > "$D/t.naab"; run
-if grep -q 'Python support not available' <<<"$OUT"; then
+if ! python_embedded "$NAAB"; then
     unm PC-03p "Python is not embedded in this build"
 elif [ "$(sum "$D/CLAUDE.md")" = "$CL_SUM" ] && ! grep -q 'PY=WROTE' <<<"$OUT"; then
     pass PC-03p "embedded Python cannot rewrite it"
@@ -388,7 +375,6 @@ else
     fail PC-09c "the CRLF CLAUDE.md was not read; PC-09r cannot be read" "rc=$RC"
 fi
 
-if [ "$PY" = 1 ]; then
 # ---- PC-07 project preferences cannot lift a language-choice refusal ----------
 fresh pc07c true elevated "$(po hard 72 100)"
 printf '%s\n' "$PY_JSON" > "$D/t.naab"; run
@@ -469,11 +455,6 @@ if [ "$RC" = 3 ] && ! grep -q 'RAN' <<<"$OUT"; then
     pass PC-08h "with helper_errors off the HARD refusal still happens"
 else
     fail PC-08h "turning the hint text off removed the HARD refusal" "rc=$RC"
-fi
-else
-    for a in PC-07c PC-07 PC-07p PC-07t PC-09p PC-08 PC-08t PC-08s PC-08h; do
-        unm "$a" "needs a Python block (no embedded Python in this build)"
-    done
 fi
 
 echo "Result: $PASS passed, $FAIL failed, $UNM unmeasurable"

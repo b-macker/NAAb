@@ -50,7 +50,7 @@ jobs:
 
       - name: Configure CMake
         shell: msys2 {0}
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_HARDENING=OFF -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_HARDENING=OFF
 
       - name: Build naab-lang, naab-gov, and libnaab
         shell: msys2 {0}
@@ -225,7 +225,6 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y libsqlite3-dev libcurl4-openssl-dev pkg-config python3-dev
-          pip3 install pybind11
 
       - name: Configure CMake
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release

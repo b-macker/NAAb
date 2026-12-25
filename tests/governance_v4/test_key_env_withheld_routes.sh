@@ -154,12 +154,10 @@ str(os.environ.get("EVK_A")) + "|" + str(os.environ.get("EVK_OTHER"))
 >>
     print("PY=" + v)
 }'
-if grep -q 'Python support not available' <<<"$OUT"; then
-    unm KE-06 "Python is not embedded in this build"
-elif [ "$RC" = 0 ] && grep -q "PY=None|$OTHERVAL" <<<"$OUT"; then
-    pass KE-06 "embedded Python's os.environ lacks the key and has the unnamed variable"
+if [ "$RC" = 0 ] && grep -q "PY=None|$OTHERVAL" <<<"$OUT"; then
+    pass KE-06 "a Python block's os.environ lacks the key and has the unnamed variable"
 else
-    fail KE-06 "embedded Python saw the key, or the block did not run" "rc=$RC $(grep -E 'PY=|rror' <<<"$OUT" | head -2 | tr '\n' ' ')"
+    fail KE-06 "a Python block saw the key, or the block did not run" "rc=$RC $(grep -E 'PY=|rror' <<<"$OUT" | head -2 | tr '\n' ' ')"
 fi
 
 # ---- KE-07 the engine still seals with the key ------------------------------

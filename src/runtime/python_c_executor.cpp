@@ -7,6 +7,7 @@
  */
 
 #include "naab/python_c_executor.h"
+#include "naab/python_block_runner.h"  // kPolyglotValueTooDeep
 #include "naab/interpreter.h"
 #include "naab/sandbox.h"
 #include "naab/subprocess_helpers.h"  // V-SC-006-ext: env scrub policy
@@ -873,15 +874,7 @@ interpreter::NaabVal PythonCExecutor::pyObjectToValue(PyObject* obj, int depth) 
     // structure cannot cross the boundary either way. Depth also catches
     // legitimately-too-deep acyclic nesting, which a cycle detector would not.
     if (depth > 64) {
-        throw std::runtime_error(
-            "Polyglot marshalling error: nested structure exceeds maximum depth (64)\n\n"
-            "  Help:\n"
-            "  - A self-referential structure (a list or dict containing itself) has no\n"
-            "    finite depth and cannot cross the language boundary.\n"
-            "  - Flatten or break the cycle before returning the value.\n\n"
-            "  Example:\n"
-            "    x Wrong: a = []; a.append(a); a\n"
-            "    v Right: a = []; a.append(1); a\n");
+        throw std::runtime_error(kPolyglotValueTooDeep);
     }
     if (!obj || obj == Py_None) {
         return interpreter::NaabVal::makeNull();

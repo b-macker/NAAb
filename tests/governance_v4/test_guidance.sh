@@ -44,6 +44,7 @@ fail() { FAIL_COUNT=$((FAIL_COUNT + 1)); echo "  FAIL [$1] $2"; [ -n "${3:-}" ] 
 skip() { SKIP_COUNT=$((SKIP_COUNT + 1)); echo "  SKIP [$1] UNMEASURABLE: $2"; }
 
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"
+source "$SCRIPT_DIR/../helpers/python_embedded.sh"
 setup_isolated_trust
 STUB_STARTED=0
 cleanup() {
@@ -233,7 +234,7 @@ r
 }'
 d="$TEST_TMP/wp_py"; mkdir -p "$d/out"; wp_cfg "$d" on
 pyc="$(run "$d" vm "$PY_CTRL")"
-if [[ "$pyc" != *PYRAN* ]] || [ ! -f "$d/out/py_ok.txt" ]; then
+if ! python_embedded "$NAAB" || [[ "$pyc" != *PYRAN* ]] || [ ! -f "$d/out/py_ok.txt" ]; then
     skip "G-09e" "embedded Python not usable here: ${pyc:0:120}"
 else
     r="$(run "$d" vm "$PY_SRC")"
@@ -249,7 +250,7 @@ else
     d="$TEST_TMP/wp_py_noll"; mkdir -p "$d/out"; wp_cfg "$d" on
     printf '%s\n' "$PY_CTRL" > "$d/p.naab"
     pyc="$(cd "$d" && python3 "$LL_NOLL" "$NAAB" p.naab 2>&1)"
-    if [[ "$pyc" != *PYRAN* ]] || [ ! -f "$d/out/py_ok.txt" ]; then
+    if ! python_embedded "$NAAB" || [[ "$pyc" != *PYRAN* ]] || [ ! -f "$d/out/py_ok.txt" ]; then
         skip "G-09en" "embedded Python not usable without Landlock: ${pyc:0:120}"
     else
         printf '%s\n' "$PY_SRC" > "$d/p.naab"
