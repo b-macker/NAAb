@@ -1,1195 +1,2405 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>NAAb — Stop AI Agents Before They Do Damage</title>
-    <meta name="description" content="NAAb blocks dangerous AI agent behavior before the network call fires. Credential exfiltration, config harvesting, secret leakage — stopped by the runtime, not by prompts.">
-    <meta name="keywords" content="AI agent security, agent governance, credential exfiltration, behavioral sequence detection, LLM security, AI safety, agent sandboxing, polyglot programming language, govern.json, taint tracking, runtime enforcement">
-    <meta name="author" content="Brandon Mackert">
-    <link rel="canonical" href="https://b-macker.github.io/NAAb/">
-    <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <meta name="google-site-verification" content="Kk_M0y4J--TlKqyGB6rQmunZK2Fu4bPQv1f1bbH4P_c" />
-    <meta name="msvalidate.01" content="D2CF5F3B85FF5E7EEF83759F03CA2807" />
-    <meta name="yandex-verification" content="84af87a37b679873" />
-
-    <meta property="og:title" content="NAAb — Stop AI Agents Before They Do Damage">
-    <meta property="og:description" content="Blocks credential exfiltration, config harvesting, and secret leakage before the network call fires. Behavioral sequence detection at the runtime level — not prompts.">
-    <meta property="og:type" content="website">
-    <meta property="og:url" content="https://b-macker.github.io/NAAb/">
-    <meta property="og:image" content="https://b-macker.github.io/NAAb/og-image.svg">
-    <meta property="og:image:width" content="1200">
-    <meta property="og:image:height" content="630">
-    <meta property="og:site_name" content="NAAb">
-    <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="NAAb — Stop AI Agents Before They Do Damage">
-    <meta name="twitter:description" content="Blocks credential exfiltration and config harvesting before the network call fires. Behavioral sequence detection — not prompts. Open source, MIT licensed.">
-    <meta name="twitter:image" content="https://b-macker.github.io/NAAb/og-image.svg">
-
-    <script type="application/ld+json">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NAAb — The Agent Harness Language</title>
+<meta name="description" content="NAAb is an agent harness language with a governance engine built into its runtime. Write your rules in govern.json, and NAAb refuses bad steps before they happen.">
+<meta name="author" content="Brandon Mackert">
+<meta name="keywords" content="AI agent security, agent governance, credential exfiltration, behavioral sequence detection, LLM security, AI safety, agent sandboxing, polyglot programming language, govern.json, taint tracking, runtime enforcement">
+<meta name="google-site-verification" content="Kk_M0y4J--TlKqyGB6rQmunZK2Fu4bPQv1f1bbH4P_c">
+<meta name="msvalidate.01" content="D2CF5F3B85FF5E7EEF83759F03CA2807">
+<meta name="yandex-verification" content="84af87a37b679873">
+<link rel="canonical" href="https://b-macker.github.io/NAAb/">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 46'%3E%3Cdefs%3E%3Cmask id='p' maskUnits='userSpaceOnUse' x='-2' y='0' width='70' height='46'%3E%3Crect x='-2' width='70' height='46' fill='%23fff'/%3E%3Cg fill='none' stroke='%23000' stroke-width='2.2'%3E%3Ccircle cx='79' cy='38' r='32'/%3E%3Ccircle cx='79' cy='38' r='41.5'/%3E%3Ccircle cx='79' cy='38' r='51'/%3E%3Ccircle cx='79' cy='38' r='61'/%3E%3C/g%3E%3Ccircle cx='53.6' cy='30' r='1.8' fill='%23000'/%3E%3C/mask%3E%3C/defs%3E%3Cg mask='url(%23p)'%3E%3Cpath fill='%230b0d12' d='M0 39.6C8 38.5 11.5 33 13 25C15 14 22 7 31 7C41 7 48.4 13.4 51.4 21.9A32 32 0 0 0 47 37C47 39 46 40 44.5 40H38.9C38.9 36 36.2 33.6 32.8 33.6C29.4 33.6 27 36 27 40H20.5C19 40 18 39 18 37C13 39.5 7 40.3 0 39.6Z'/%3E%3Cpath fill='%230b57d9' d='M51.4 21.9C56 23 57 31 63 36C58 38.3 52 37.5 47.2 35A32 32 0 0 1 51.4 21.9Z'/%3E%3C/g%3E%3C/svg%3E">
+<meta property="og:title" content="NAAb — The Agent Harness Language">
+<meta property="og:description" content="Write your rules in govern.json, and NAAb refuses dangerous agent steps before they happen. Runtime governance, taint tracking, behavioral sequences, and 14 polyglot languages.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://b-macker.github.io/NAAb/">
+<meta property="og:image" content="https://b-macker.github.io/NAAb/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="NAAb, the agent harness language that refuses bad steps before they happen">
+<meta property="og:site_name" content="NAAb">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="NAAb — The Agent Harness Language">
+<meta name="twitter:description" content="A programming language with a governance engine in its runtime. Refuses bad agent steps before execution. Open source, MIT licensed.">
+<meta name="twitter:image" content="https://b-macker.github.io/NAAb/og-image.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600;700&display=swap">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "NAAb",
+  "softwareVersion": "2.0.3",
+  "description": "NAAb is an agent harness language with a governance engine in its runtime. Put your rules in govern.json, and NAAb refuses bad steps before they happen.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, macOS, Windows, Android",
+  "license": "https://opensource.org/licenses/MIT",
+  "url": "https://b-macker.github.io/NAAb/",
+  "codeRepository": "https://github.com/b-macker/NAAb",
+  "author": { "@type": "Person", "name": "Brandon Mackert", "url": "https://github.com/b-macker" },
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
     {
-        "@context": "https://schema.org",
-        "@type": "SoftwareApplication",
-        "name": "NAAb",
-        "description": "NAAb stops AI agents from exfiltrating credentials, harvesting config files, and leaking secrets — before the network call fires. Behavioral sequence detection follows a run step by step and refuses the step that would complete a dangerous pattern.",
-        "applicationCategory": "DeveloperApplication",
-        "operatingSystem": "Linux, macOS, Windows, Android",
-        "keywords": "AI agent security, agent governance, credential exfiltration prevention, behavioral sequence detection, LLM security, runtime enforcement",
-        "license": "https://opensource.org/licenses/MIT",
-        "url": "https://github.com/b-macker/NAAb",
-        "codeRepository": "https://github.com/b-macker/NAAb",
-        "author": { "@type": "Person", "name": "Brandon Mackert", "url": "https://github.com/b-macker" },
-        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
-    }
-    </script>
-
-    <script type="application/ld+json">
+      "@type": "Question",
+      "name": "How does NAAb stop AI agents from exfiltrating credentials?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "NAAb uses Behavioral Sequence Detection (BSD) to track multi-step attack patterns at runtime. When an AI agent reads a secret (env.get), encodes it (base64), and attempts to send it (agent.send or http.post), NAAb blocks the final step before the network call fires. The pattern is defined in govern.json — no code changes required."
+      }
+    },
     {
-        "@context": "https://schema.org",
-        "@type": "FAQPage",
-        "mainEntity": [
-            {
-                "@type": "Question",
-                "name": "How does NAAb stop AI agents from exfiltrating credentials?",
-                "acceptedAnswer": {
-                    "@type": "Answer",
-                    "text": "NAAb uses Behavioral Sequence Detection (BSD) to track multi-step attack patterns at runtime. When an AI agent reads a secret (env.get), encodes it (base64), and attempts to send it (agent.send or http.post), NAAb blocks the final step before the network call fires. The pattern is defined in govern.json — no code changes required."
-                }
-            },
-            {
-                "@type": "Question",
-                "name": "What is Behavioral Sequence Detection?",
-                "acceptedAnswer": {
-                    "@type": "Answer",
-                    "text": "Behavioral Sequence Detection (BSD) is a finite state machine built into NAAb's runtime that tracks sequences of operations across an entire script execution. You define dangerous patterns in govern.json — for example, reading a credential then encoding it then sending it externally. BSD watches for these sequences and blocks the final step pre-execution, before any network call is made."
-                }
-            },
-            {
-                "@type": "Question",
-                "name": "How is NAAb different from prompt engineering for AI safety?",
-                "acceptedAnswer": {
-                    "@type": "Answer",
-                    "text": "Prompt engineering is a suggestion — the AI can ignore it or be manipulated into bypassing it. NAAb enforces rules at the runtime level in the language itself. govern.json policies are enforced before code executes, can be signed with Ed25519 so agents cannot modify them, and use a one-way ratchet so mid-run reloads can only tighten restrictions, never loosen them."
-                }
-            },
-            {
-                "@type": "Question",
-                "name": "What attack patterns does NAAb block?",
-                "acceptedAnswer": {
-                    "@type": "Answer",
-                    "text": "NAAb blocks: credential exfiltration (env.get secret → encode → send), config harvesting (reading a config file, then sending it to a model), secrets in what a model writes (API keys, tokens, private keys), tainted data reaching a shell, and any file, network or shell access the policy does not grant. The rules are set in govern.json."
-                }
-            }
-        ]
+      "@type": "Question",
+      "name": "What is Behavioral Sequence Detection?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Behavioral Sequence Detection (BSD) is a finite state machine built into NAAb's runtime that tracks sequences of operations across an entire script execution. You define dangerous patterns in govern.json — for example, reading a credential then encoding it then sending it externally. BSD watches for these sequences and blocks the final step pre-execution, before any network call is made."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How is NAAb different from prompt engineering for AI safety?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Prompt engineering is a suggestion — the AI can ignore it or be manipulated into bypassing it. NAAb enforces rules at the runtime level in the language itself. govern.json policies are enforced before code executes, can be signed with Ed25519 so agents cannot modify them, and use a one-way ratchet so mid-run reloads can only tighten restrictions, never loosen them."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What attack patterns does NAAb block?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "NAAb blocks: credential exfiltration (env.get secret → encode → send), config harvesting (reading a config file, then sending it to a model), secrets in what a model writes (API keys, tokens, private keys), tainted data reaching a shell, and any file, network or shell access the policy does not grant. The rules are set in govern.json."
+      }
     }
-    </script>
-
-    <style>
-        :root {
-            --bg: #0a0e17;
-            --surface: #111827;
-            --surface-raised: #1a2332;
-            --border: #1e2d3d;
-            --border-highlight: #2a3f55;
-            --text: #e2e8f0;
-            --text-secondary: #94a3b8;
-            --text-muted: #64748b;
-            --accent: #3b82f6;
-            --accent-glow: rgba(59, 130, 246, 0.15);
-            --green: #10b981;
-            --red: #ef4444;
-            --orange: #f59e0b;
-            --purple: #8b5cf6;
-            --cyan: #06b6d4;
-        }
-
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        html { scroll-behavior: smooth; }
-
-        body {
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            background: var(--bg);
-            color: var(--text);
-            line-height: 1.7;
-            overflow-x: hidden;
-            -webkit-font-smoothing: antialiased;
-        }
-
-        .container { max-width: 1100px; margin: 0 auto; padding: 0 32px; }
-        .container-narrow { max-width: 800px; margin: 0 auto; padding: 0 32px; }
-
-        /* ─── Navigation ─── */
-        nav {
-            position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            z-index: 100;
-            background: rgba(10, 14, 23, 0.85);
-            backdrop-filter: blur(20px);
-            border-bottom: 1px solid var(--border);
-        }
-
-        nav .inner {
-            max-width: 1100px;
-            margin: 0 auto;
-            padding: 0 32px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            height: 64px;
-        }
-
-        nav .logo {
-            font-size: 1.3rem;
-            font-weight: 800;
-            color: var(--text);
-            text-decoration: none;
-            letter-spacing: -0.5px;
-        }
-
-        nav .logo span { color: var(--accent); }
-
-        nav .links {
-            display: flex;
-            gap: 32px;
-            list-style: none;
-        }
-
-        nav .links a {
-            color: var(--text-secondary);
-            text-decoration: none;
-            font-size: 0.9rem;
-            font-weight: 500;
-            transition: color 0.15s;
-        }
-
-        nav .links a:hover { color: var(--text); }
-
-        .nav-cta {
-            background: var(--accent);
-            color: #fff !important;
-            padding: 8px 20px;
-            border-radius: 6px;
-            font-weight: 600;
-            transition: opacity 0.15s;
-        }
-
-        .nav-cta:hover { opacity: 0.85; }
-
-        /* ─── Hero ─── */
-        .hero {
-            text-align: center;
-            padding: 140px 0 80px;
-            position: relative;
-        }
-
-        .hero::before {
-            content: '';
-            position: absolute;
-            top: 60px;
-            left: 50%;
-            transform: translateX(-50%);
-            width: min(600px, 100%);
-            height: 400px;
-            background: radial-gradient(ellipse, var(--accent-glow), transparent 70%);
-            pointer-events: none;
-        }
-
-        .badge {
-            display: inline-block;
-            padding: 6px 16px;
-            border-radius: 20px;
-            font-size: 0.8rem;
-            font-weight: 600;
-            color: var(--accent);
-            background: var(--accent-glow);
-            border: 1px solid rgba(59, 130, 246, 0.25);
-            margin-bottom: 24px;
-            letter-spacing: 0.5px;
-            text-transform: uppercase;
-        }
-
-        .hero h1 {
-            font-size: 3.5rem;
-            font-weight: 800;
-            letter-spacing: -2px;
-            line-height: 1.1;
-            margin-bottom: 20px;
-        }
-
-        .hero h1 .gradient {
-            background: linear-gradient(135deg, var(--accent), var(--purple), var(--cyan));
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            background-clip: text;
-        }
-
-        .hero .subtitle {
-            font-size: 1.2rem;
-            color: var(--text-secondary);
-            max-width: 620px;
-            margin: 0 auto 40px;
-            line-height: 1.8;
-        }
-
-        .hero .cta {
-            display: inline-flex;
-            gap: 16px;
-            flex-wrap: wrap;
-            justify-content: center;
-        }
-
-        .btn {
-            display: inline-block;
-            padding: 14px 32px;
-            border-radius: 8px;
-            font-size: 1rem;
-            font-weight: 600;
-            text-decoration: none;
-            transition: all 0.2s;
-            border: none;
-            cursor: pointer;
-        }
-
-        .btn-primary {
-            background: var(--accent);
-            color: #fff;
-            box-shadow: 0 4px 14px rgba(59, 130, 246, 0.4);
-        }
-
-        .btn-primary:hover { box-shadow: 0 6px 20px rgba(59, 130, 246, 0.5); transform: translateY(-1px); }
-
-        .btn-secondary {
-            background: var(--surface);
-            color: var(--text);
-            border: 1px solid var(--border-highlight);
-        }
-
-        .btn-secondary:hover { border-color: var(--text-muted); }
-
-        .hero .install-cmd {
-            margin-top: 32px;
-            display: inline-block;
-            background: var(--surface);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 12px 24px;
-            font-family: 'SF Mono', 'Fira Code', monospace;
-            font-size: 0.9rem;
-            color: var(--text-secondary);
-        }
-
-        .hero .install-cmd span { color: var(--green); }
-
-        /* ─── Stats Bar ─── */
-        .stats-bar {
-            display: flex;
-            justify-content: center;
-            gap: 1px;
-            background: var(--border);
-            border-radius: 12px;
-            overflow: hidden;
-            margin: 0 auto;
-            max-width: 700px;
-        }
-
-        .stats-bar .stat {
-            flex: 1;
-            text-align: center;
-            padding: 24px 16px;
-            background: var(--surface);
-        }
-
-        .stats-bar .stat:first-child { border-radius: 12px 0 0 12px; }
-        .stats-bar .stat:last-child { border-radius: 0 12px 12px 0; }
-
-        .stats-bar .num {
-            font-size: 1.8rem;
-            font-weight: 800;
-            color: var(--text);
-        }
-
-        .stats-bar .label {
-            font-size: 0.8rem;
-            color: var(--text-muted);
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            margin-top: 2px;
-        }
-
-        /* ─── Section Headers ─── */
-        .section {
-            padding: 80px 0;
-        }
-
-        .section-divider {
-            border: none;
-            border-top: 1px solid var(--border);
-            margin: 0;
-        }
-
-        .section-header {
-            text-align: center;
-            margin-bottom: 48px;
-        }
-
-        .section-header .label {
-            font-size: 0.8rem;
-            font-weight: 700;
-            color: var(--accent);
-            text-transform: uppercase;
-            letter-spacing: 1.5px;
-            margin-bottom: 12px;
-        }
-
-        .section-header h2 {
-            font-size: 2.2rem;
-            font-weight: 800;
-            letter-spacing: -1px;
-            margin-bottom: 12px;
-        }
-
-        .section-header p {
-            color: var(--text-secondary);
-            font-size: 1.05rem;
-            max-width: 560px;
-            margin: 0 auto;
-        }
-
-        /* ─── Languages Grid ─── */
-        .lang-grid {
-            display: flex;
-            justify-content: center;
-            flex-wrap: wrap;
-            gap: 12px;
-            margin-bottom: 48px;
-        }
-
-        .lang-pill {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            padding: 10px 20px;
-            border-radius: 40px;
-            background: var(--surface);
-            border: 1px solid var(--border);
-            font-size: 0.9rem;
-            font-weight: 500;
-            color: var(--text-secondary);
-        }
-
-        .lang-pill .dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-        }
-
-        .dot-python { background: #3572A5; }
-        .dot-js { background: #f1e05a; }
-        .dot-rust { background: #dea584; }
-        .dot-cpp { background: #f34b7d; }
-        .dot-go { background: #00ADD8; }
-        .dot-ruby { background: #701516; }
-        .dot-php { background: #4F5D95; }
-        .dot-csharp { background: #178600; }
-        .dot-shell { background: #89e051; }
-        .dot-nim { background: #ffc200; }
-        .dot-zig { background: #f7a41d; }
-        .dot-julia { background: #9558b2; }
-
-        /* ─── Feature Cards ─── */
-        .features-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr 1fr;
-            gap: 20px;
-        }
-
-        .f-card {
-            background: var(--surface);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 28px;
-            transition: all 0.3s ease;
-        }
-
-        .f-card:hover { border-color: var(--border-highlight); transform: translateY(-4px); }
-
-        .reveal { opacity: 0; transform: translateY(40px); transition: opacity 0.8s ease, transform 0.8s ease; }
-        .reveal.visible { opacity: 1; transform: translateY(0); }
-        .reveal-delay-1 { transition-delay: 0.1s; }
-        .reveal-delay-2 { transition-delay: 0.2s; }
-        .reveal-delay-3 { transition-delay: 0.3s; }
-        .reveal-delay-4 { transition-delay: 0.4s; }
-
-        .f-card .icon {
-            width: 40px;
-            height: 40px;
-            border-radius: 10px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 1.2rem;
-            margin-bottom: 16px;
-        }
-
-        .f-card h3 {
-            font-size: 1rem;
-            font-weight: 700;
-            margin-bottom: 8px;
-        }
-
-        .f-card p {
-            color: var(--text-muted);
-            font-size: 0.88rem;
-            line-height: 1.6;
-        }
-
-        .icon-blue { background: rgba(59, 130, 246, 0.12); color: var(--accent); }
-        .icon-green { background: rgba(16, 185, 129, 0.12); color: var(--green); }
-        .icon-purple { background: rgba(139, 92, 246, 0.12); color: var(--purple); }
-        .icon-orange { background: rgba(245, 158, 11, 0.12); color: var(--orange); }
-        .icon-cyan { background: rgba(6, 182, 212, 0.12); color: var(--cyan); }
-        .icon-red { background: rgba(239, 68, 68, 0.12); color: var(--red); }
-
-        /* ─── Code Section ─── */
-        .code-showcase {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 24px;
-            align-items: start;
-        }
-
-        .code-panel {
-            background: var(--surface);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            overflow: hidden;
-        }
-
-        .code-panel .tab-bar {
-            display: flex;
-            background: var(--surface-raised);
-            border-bottom: 1px solid var(--border);
-            padding: 0 16px;
-        }
-
-        .code-panel .tab {
-            padding: 10px 16px;
-            font-size: 0.8rem;
-            font-weight: 600;
-            color: var(--text-muted);
-            border-bottom: 2px solid transparent;
-        }
-
-        .code-panel .tab.active {
-            color: var(--accent);
-            border-bottom-color: var(--accent);
-        }
-
-        pre {
-            padding: 20px 24px;
-            overflow-x: auto;
-            font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', 'Cascadia Code', monospace;
-            font-size: 0.85rem;
-            line-height: 1.8;
-            background: transparent;
-            border: none;
-            margin: 0;
-        }
-
-        .kw { color: var(--purple); }
-        .str { color: #7dd3fc; }
-        .cm { color: var(--text-muted); }
-        .fn { color: #c4b5fd; }
-        .err { color: var(--red); }
-        .ok { color: var(--green); }
-        .warn { color: var(--orange); }
-        .num { color: var(--cyan); }
-        .type { color: var(--orange); }
-
-        /* ─── Governance Section ─── */
-        .gov-cards {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 20px;
-        }
-
-        .gov-card {
-            background: var(--surface);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 24px;
-            transition: all 0.3s ease;
-        }
-        .gov-card:hover { border-color: var(--border-highlight); transform: translateY(-4px); }
-
-        .gov-card h4 {
-            font-size: 0.95rem;
-            font-weight: 700;
-            margin-bottom: 8px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .gov-card p {
-            color: var(--text-muted);
-            font-size: 0.88rem;
-        }
-
-        .gov-card .tag {
-            display: inline-block;
-            padding: 2px 8px;
-            border-radius: 4px;
-            font-size: 0.7rem;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-
-        .tag-hard { background: rgba(239, 68, 68, 0.15); color: var(--red); }
-        .tag-soft { background: rgba(245, 158, 11, 0.15); color: var(--orange); }
-        .tag-advisory { background: rgba(59, 130, 246, 0.15); color: var(--accent); }
-
-        /* ─── Architecture ─── */
-        .arch-flow {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 8px;
-            flex-wrap: wrap;
-            padding: 32px 0;
-        }
-
-        .arch-node {
-            background: var(--surface);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 12px 20px;
-            font-size: 0.85rem;
-            font-weight: 600;
-        }
-
-        .arch-arrow {
-            color: var(--text-muted);
-            font-size: 1.2rem;
-        }
-
-        .arch-node.highlight {
-            border-color: var(--accent);
-            background: var(--accent-glow);
-        }
-
-        /* ─── Stdlib ─── */
-        .stdlib-grid {
-            display: grid;
-            grid-template-columns: repeat(4, 1fr);
-            gap: 12px;
-        }
-
-        .stdlib-item {
-            background: var(--surface);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 16px;
-            text-align: center;
-        }
-
-        .stdlib-item .name {
-            font-family: 'SF Mono', monospace;
-            font-size: 0.9rem;
-            font-weight: 600;
-            color: var(--text);
-            margin-bottom: 4px;
-        }
-
-        .stdlib-item .desc {
-            font-size: 0.75rem;
-            color: var(--text-muted);
-        }
-
-        /* ─── CTA Section ─── */
-        .cta-section {
-            text-align: center;
-            padding: 80px 0;
-        }
-
-        .cta-section h2 {
-            font-size: 2.2rem;
-            font-weight: 800;
-            letter-spacing: -1px;
-            margin-bottom: 16px;
-        }
-
-        .cta-section p {
-            color: var(--text-secondary);
-            margin-bottom: 32px;
-            font-size: 1.05rem;
-        }
-
-        /* ─── Footer ─── */
-        footer {
-            border-top: 1px solid var(--border);
-            padding: 40px 0;
-        }
-
-        footer .inner {
-            max-width: 1100px;
-            margin: 0 auto;
-            padding: 0 32px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            flex-wrap: wrap;
-            gap: 16px;
-        }
-
-        footer .left {
-            color: var(--text-muted);
-            font-size: 0.85rem;
-        }
-
-        footer .left strong {
-            color: var(--text-secondary);
-        }
-
-        footer .right {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 12px 24px;
-        }
-
-        footer a {
-            color: var(--text-muted);
-            text-decoration: none;
-            font-size: 0.85rem;
-            transition: color 0.15s;
-        }
-
-        footer a:hover { color: var(--text); }
-
-        /* ─── Responsive ─── */
-        @media (max-width: 768px) {
-            .hero h1 { font-size: 2.2rem; }
-            .features-grid { grid-template-columns: 1fr; }
-            .code-showcase { grid-template-columns: 1fr; }
-            .gov-cards { grid-template-columns: 1fr; }
-            .stdlib-grid { grid-template-columns: repeat(2, 1fr); }
-            .stats-bar { flex-direction: column; border-radius: 12px; }
-            .stats-bar .stat:first-child { border-radius: 12px 12px 0 0; }
-            .stats-bar .stat:last-child { border-radius: 0 0 12px 12px; }
-            nav .links { display: none; }
-            [style*="grid-template-columns: 1fr 1fr"] { grid-template-columns: 1fr !important; }
-            .stdlib-grid { grid-template-columns: 1fr 1fr; }
-        }
-        .code-panel { min-width: 0; }
-        .code-panel pre { overflow-x: auto; }
-        a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-        @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; transition: none; } html { scroll-behavior: auto; } }
-    </style>
+  ]
+}
+</script>
+<script>try { const t = localStorage.getItem("naab-theme"); if (t === "dark" || t === "light") document.documentElement.dataset.theme = t; } catch {}</script>
+<style>
+:root {
+  color-scheme: light;
+  /* Light-first architectural editorial palette */
+  --bg: #ffffff;
+  --surface: #f7f8fa;
+  --surface-2: #eff1f5;
+  --card: #ffffff;
+  --ink: #0c0e14;
+  --ink-2: #363b47;
+  --muted: #5d6475;
+  --subtle: #666e80;
+  --border: #e2e5ec;
+  --border-strong: #c8cdd8;
+
+  /* Brand & semantic tokens */
+  --accent: #0b57d9;
+  --accent-hover: #0847b5;
+  --accent-soft: #edf3ff;
+  --accent-border: #c5d9fc;
+  --on-accent: #ffffff;
+
+  --stop: #b42318;
+  --stop-soft: #fef3f2;
+  --stop-border: #fecdca;
+
+  --ok: #067647;
+  --ok-soft: #ecfdf3;
+  --ok-border: #abefc6;
+
+  --warn: #b54708;
+  --warn-soft: #fffaeb;
+  --warn-border: #fedf89;
+
+  /* Elevated dark code surfaces */
+  --code-bg: #11131a;
+  --code-bar: #181b24;
+  --code-border: #262b38;
+  --code-ink: #e8ecf4;
+  --code-muted: #8b95ab;
+  --code-line: #545e73;
+  --code-hl-at: rgba(56, 139, 253, 0.16);
+  --code-hl-bad: rgba(217, 45, 32, 0.24);
+  --code-hl-part: rgba(56, 139, 253, 0.18);
+
+  /* Syntax colors */
+  --syn-kw: #ff7b72;
+  --syn-key: #79c0ff;
+  --syn-str: #8ee5a1;
+  --syn-num: #f2cc60;
+  --syn-fn: #d2a8ff;
+  --syn-com: #76839b;
+  --syn-ok: #56d364;
+  --syn-err: #ffa198;
+
+  /* Elevation */
+  --shadow-sm: 0 1px 2px rgba(12, 14, 20, 0.04), 0 1px 1px rgba(12, 14, 20, 0.02);
+  --shadow-md: 0 4px 12px -2px rgba(12, 14, 20, 0.06), 0 2px 4px -2px rgba(12, 14, 20, 0.04);
+  --shadow-lg: 0 2px 6px rgba(12, 14, 20, 0.04), 0 18px 40px -12px rgba(12, 14, 20, 0.11), 0 40px 80px -32px rgba(12, 14, 20, 0.16);
+  --shadow-code: 0 12px 28px -10px rgba(12, 14, 20, 0.32), 0 0 0 1px var(--code-border);
+
+  --sans: "Geist", -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --max: 1200px;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b0d12;
+  --surface: #11141c;
+  --surface-2: #171b26;
+  --card: #131722;
+  --ink: #f2f4f8;
+  --ink-2: #cfd5e2;
+  --muted: #98a2b3;
+  --subtle: #8690a5;
+  --border: #232836;
+  --border-strong: #343c50;
+
+  --accent: #4d8eff;
+  --accent-hover: #70a5ff;
+  --accent-soft: rgba(77, 142, 255, 0.12);
+  --accent-border: rgba(77, 142, 255, 0.3);
+  --on-accent: #071224;
+
+  --stop: #f97066;
+  --stop-soft: rgba(240, 68, 56, 0.13);
+  --stop-border: rgba(240, 68, 56, 0.34);
+
+  --ok: #32d583;
+  --ok-soft: rgba(18, 183, 106, 0.12);
+  --ok-border: rgba(18, 183, 106, 0.3);
+
+  --warn: #fdb022;
+  --warn-soft: rgba(247, 144, 9, 0.12);
+  --warn-border: rgba(247, 144, 9, 0.32);
+
+  --code-bg: #080a0f;
+  --code-bar: #10131c;
+  --code-border: #222736;
+  --shadow-lg: 0 20px 50px -15px rgba(0, 0, 0, 0.65);
+}
+
+*, *::before, *::after { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html { scroll-padding-top: 76px; overflow-x: clip; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 15.5px/1.6 var(--sans);
+  overflow-x: clip;
+}
+h1, h2, h3, h4, p, ul, ol, dl, dd, pre, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; }
+pre, code { font-family: var(--mono); }
+code { font-size: 0.88em; }
+pre { overflow-x: auto; font-size: 13px; line-height: 1.62; tab-size: 4; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+.in { max-width: var(--max); margin-inline: auto; padding-inline: clamp(18px, 4vw, 36px); }
+.band { padding-block: clamp(56px, 6.5vw, 88px); border-top: 1px solid var(--border); }
+.band.alt { background: var(--surface); }
+.band.hero-band { border-top: 0; padding-top: clamp(22px, 2.8vw, 36px); padding-bottom: clamp(44px, 4.5vw, 68px);
+  background: radial-gradient(900px 420px at 50% -80px, rgba(11, 87, 217, 0.055), transparent 70%), var(--bg); }
+html[data-theme="dark"] .band.hero-band {
+  background: radial-gradient(900px 420px at 50% -80px, rgba(77, 142, 255, 0.11), transparent 70%), var(--bg);
+}
+
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 8px;
+  font: 600 12px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--accent); margin-bottom: 10px;
+}
+.eyebrow span.sep { color: var(--border-strong); }
+h1 {
+  font-size: clamp(30px, 3.9vw, 48px); font-weight: 700;
+  line-height: 1.08; letter-spacing: -0.036em; text-wrap: balance; color: var(--ink);
+  max-width: 24ch;
+}
+h2 {
+  font-size: clamp(26px, 3.1vw, 38px); font-weight: 700;
+  line-height: 1.14; letter-spacing: -0.03em; text-wrap: balance; color: var(--ink);
+}
+h3 { font-size: 18px; font-weight: 600; line-height: 1.3; letter-spacing: -0.015em; color: var(--ink); }
+.lead { color: var(--muted); font-size: clamp(15.5px, 1.25vw, 17px); line-height: 1.56; max-width: 62ch; margin-top: 10px; }
+.section-head { margin-bottom: clamp(28px, 3.2vw, 40px); }
+.section-head.row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 18px 32px; }
+
+/* Buttons */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 40px; padding: 0 18px; border-radius: var(--r-sm);
+  font-size: 14px; font-weight: 500; white-space: nowrap;
+  border: 1px solid var(--border-strong); background: var(--card); color: var(--ink);
+  box-shadow: var(--shadow-sm); transition: background 0.15s, border-color 0.15s, transform 0.12s, box-shadow 0.15s;
+}
+.btn:hover { background: var(--surface); border-color: var(--subtle); }
+.btn.primary {
+  background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+  box-shadow: 0 1px 2px rgba(11, 87, 217, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+.btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.sm { height: 34px; padding: 0 13px; font-size: 13.5px; }
+.btn.ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--muted); }
+.btn.ghost:hover { background: var(--surface-2); color: var(--ink); }
+.inline-code {
+  padding: 2px 6px; border-radius: 5px; background: var(--surface-2);
+  border: 1px solid var(--border); font-size: 0.85em; color: var(--ink); white-space: nowrap;
+}
+
+/* Header */
+.site-header {
+  position: sticky; top: 0; z-index: 40;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: saturate(180%) blur(14px); -webkit-backdrop-filter: saturate(180%) blur(14px);
+  border-bottom: 1px solid var(--border);
+}
+html[data-theme="dark"] .site-header { background: rgba(11, 13, 18, 0.84); }
+.site-header .in { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 60px; position: relative; }
+.brand-wrap { display: inline-flex; align-items: center; gap: 10px; }
+.logo { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); --n: var(--accent); }
+.logo svg { display: block; flex: none; }
+.logo .n { fill: var(--n); stroke: var(--n); }
+.ver-tag {
+  font: 500 11.5px/1 var(--mono); color: var(--muted);
+  padding: 4px 7px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border);
+}
+.nav-links { display: flex; align-items: center; gap: clamp(14px, 1.8vw, 24px); }
+.nav-links a { font-size: 14px; font-weight: 500; color: var(--muted); transition: color 0.15s; display: inline-flex; align-items: center; gap: 6px; }
+.nav-links a:hover { color: var(--ink); }
+.nav-actions { display: flex; align-items: center; gap: 8px; }
+.icon-btn {
+  width: 34px; height: 34px; border-radius: var(--r-sm); display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border); color: var(--muted); background: var(--card); transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.icon-btn:hover { color: var(--ink); border-color: var(--border-strong); background: var(--surface); }
+.nav-mobile { display: none; }
+@media (max-width: 920px) {
+  .nav-links, .nav-desktop-cta { display: none; }
+  .nav-mobile { display: block; }
+  .nav-mobile summary {
+    list-style: none; height: 34px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--border-strong); border-radius: var(--r-sm); font-size: 13.5px; font-weight: 500; cursor: pointer; background: var(--card);
+  }
+  .nav-mobile summary::-webkit-details-marker { display: none; }
+  .nav-mobile ul {
+    position: absolute; right: clamp(18px, 4vw, 36px); top: 56px; width: min(260px, calc(100vw - 36px));
+    background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--r-md);
+    box-shadow: var(--shadow-lg); padding: 8px; display: grid; gap: 2px;
+  }
+  .nav-mobile a { display: block; padding: 9px 12px; border-radius: var(--r-sm); font-size: 14px; font-weight: 500; color: var(--ink-2); }
+  .nav-mobile a:hover { background: var(--surface); color: var(--ink); }
+}
+
+/* Hero */
+.hero-top { margin-bottom: 14px; }
+.hero-subrow {
+  display: grid; grid-template-columns: minmax(0, 1.35fr) auto; gap: 16px 36px; align-items: end;
+  margin-top: 10px;
+}
+.hero-subrow .lead { margin-top: 0; }
+.hero-side { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+.hero-ctas { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
+.quick-cmd {
+  display: inline-flex; align-items: center; gap: 10px; height: 34px; padding: 0 6px 0 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm);
+  font: 500 12px/1 var(--mono); color: var(--ink-2);
+}
+.quick-cmd .prompt { color: var(--subtle); user-select: none; }
+.quick-cmd button {
+  height: 22px; padding: 0 8px; border-radius: 4px; font-size: 11.5px; font-weight: 500;
+  color: var(--muted); display: inline-flex; align-items: center; gap: 4px; transition: background 0.15s, color 0.15s;
+}
+.quick-cmd button:hover { background: var(--surface-2); color: var(--ink); }
+
+.proof-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px;
+  padding: 6px 0 18px; font-size: 12.8px; color: var(--muted);
+}
+.proof-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.proof-item svg { color: var(--accent); flex: none; }
+.proof-item strong { color: var(--ink); font-weight: 600; }
+@media (max-width: 960px) {
+  .hero-subrow { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .hero-side { align-items: flex-start; }
+  .hero-ctas { justify-content: flex-start; }
+}
+
+/* Interactive Console */
+.console-shell {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lg); overflow: hidden;
+}
+.console-tabs-wrap {
+  position: relative; background: var(--surface); border-bottom: 1px solid var(--border); padding: 10px 14px;
+}
+.console-tabs {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px;
+}
+.console-tab {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 40px; padding: 7px 10px; border-radius: var(--r-sm);
+  font-size: 13px; font-weight: 500; line-height: 1.25; text-align: center;
+  color: var(--muted); border: 1px solid transparent; transition: all 0.15s;
+}
+.console-tab:hover { color: var(--ink); background: var(--surface-2); }
+.console-tab[aria-selected="true"] {
+  background: var(--card); color: var(--ink); border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm); font-weight: 600;
+}
+.tab-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--stop); opacity: 0.72; }
+.tab-dot.ok { background: var(--ok); }
+.console-tab[aria-selected="true"] .tab-dot { opacity: 1; }
+
+.console-body { padding: clamp(16px, 2vw, 24px); }
+
+/* Timeline inside Console */
+.pipeline {
+  display: flex; align-items: flex-start; gap: 0; margin: 4px 0 18px; counter-reset: pstep;
+}
+.pstep { flex: 1; position: relative; padding-right: 16px; counter-increment: pstep; }
+.pstep::before {
+  content: ""; position: absolute; top: 13px; left: calc(-100% + 14px); right: calc(100% - 14px);
+  height: 2px; background: var(--border);
+}
+.pstep.off::before { background: repeating-linear-gradient(90deg, var(--border-strong) 0 5px, transparent 5px 10px); }
+.pstep::after {
+  content: ""; position: absolute; top: 13px; left: calc(-100% + 14px); right: calc(100% - 14px);
+  height: 2px; background: var(--ink); transform: scaleX(0); transform-origin: left; transition: transform 0.42s cubic-bezier(.22, 1, .36, 1);
+}
+.pstep.stop::after { background: var(--stop); }
+.pstep:first-child::before, .pstep:first-child::after { display: none; }
+.pstep.on::after, .pstep.stop::after { transform: scaleX(1); }
+
+.pnode {
+  position: relative; z-index: 1; width: 28px; height: 28px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--card); border: 1.5px solid var(--border-strong);
+  color: var(--subtle); font: 600 11.5px/1 var(--mono); transition: all 0.2s;
+}
+.pstep.on .pnode { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.pstep.on.ok-end .pnode { background: var(--ok); border-color: var(--ok); color: #fff; }
+.pstep.stop .pnode {
+  background: var(--stop); border-color: var(--stop); color: #fff;
+  box-shadow: 0 0 0 4px var(--stop-soft);
+}
+.pstep.off .pnode { border-style: dashed; opacity: 0.65; }
+.pmeta { margin-top: 8px; }
+.pmeta b { display: block; font: 600 13.5px/1.3 var(--mono); color: var(--ink); }
+.pstep.off .pmeta b { color: var(--subtle); }
+.pmeta small { display: block; font-size: 13px; color: var(--muted); min-height: 1.3em; margin-top: 1px; }
+.pstep.stop .pmeta small { color: var(--stop); font-weight: 600; }
+
+/* Verdict + Readout bar */
+.verdict-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px;
+  padding: 12px 16px; border-radius: var(--r-md); margin-bottom: 16px;
+  background: var(--surface); border: 1px solid var(--border); transition: background 0.2s, border-color 0.2s;
+}
+.verdict-bar.is-stop { background: var(--stop-soft); border-color: var(--stop-border); }
+.verdict-bar.is-ok { background: var(--ok-soft); border-color: var(--ok-border); }
+.verdict-left { display: flex; align-items: center; gap: 10px; }
+.verdict-icon {
+  width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none;
+  background: var(--surface-2); color: var(--muted);
+}
+.verdict-bar.is-stop .verdict-icon { background: var(--stop); color: #fff; }
+.verdict-bar.is-ok .verdict-icon { background: var(--ok); color: #fff; }
+.verdict-text { font-size: 15.5px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
+.verdict-meta { display: flex; flex-wrap: wrap; gap: 14px 22px; font-size: 12.5px; }
+.verdict-meta div { display: flex; flex-direction: column; }
+.verdict-meta dt { color: var(--muted); font-weight: 500; font-size: 11.5px; }
+.verdict-meta dd { font: 600 12.5px/1.3 var(--mono); color: var(--ink); overflow-wrap: anywhere; }
+
+/* View switch inside Console (Code & Output vs Triggering Rule) */
+.console-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  margin-bottom: 12px;
+}
+.seg {
+  display: inline-flex; max-width: 100%; overflow-x: auto; padding: 3px; border-radius: var(--r-sm);
+  background: var(--surface-2); border: 1px solid var(--border); gap: 2px; scrollbar-width: none;
+}
+.seg button {
+  flex: none; height: 30px; padding: 0 12px; border-radius: 4px; font-size: 13px; font-weight: 500;
+  color: var(--muted); transition: all 0.15s; white-space: nowrap;
+}
+.seg button:hover { color: var(--ink); }
+.seg button[aria-pressed="true"], .seg button[aria-selected="true"] {
+  background: var(--card); color: var(--ink); box-shadow: var(--shadow-sm); font-weight: 600;
+}
+
+/* Code Windows */
+.panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+.code-win {
+  background: var(--code-bg); color: var(--code-ink); border-radius: var(--r-md);
+  box-shadow: var(--shadow-code); overflow: hidden; display: flex; flex-direction: column;
+}
+.code-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 14px; min-height: 40px; background: var(--code-bar);
+  border-bottom: 1px solid var(--code-border); font-size: 12.5px; color: var(--code-muted);
+}
+.code-bar-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.win-dots { display: inline-flex; gap: 5px; margin-right: 4px; }
+.win-dots i { width: 8px; height: 8px; border-radius: 50%; background: #303647; display: block; }
+.file-label { font-family: var(--mono); font-weight: 500; color: var(--code-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lang-pill {
+  font: 500 11px/1 var(--mono); padding: 3px 7px; border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06); color: var(--code-muted);
+}
+.exit-pill {
+  flex: none; font: 600 11.5px/1 var(--mono); padding: 4px 8px; border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08); color: var(--code-ink);
+}
+.exit-pill.bad { background: rgba(217, 45, 32, 0.22); color: #fda29b; border: 1px solid rgba(240, 68, 56, 0.4); }
+.exit-pill.ok { background: rgba(18, 183, 106, 0.18); color: #6ce9a6; border: 1px solid rgba(18, 183, 106, 0.35); }
+.copy-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px;
+  border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--code-muted);
+  border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.03);
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.copy-btn:hover { color: var(--code-ink); background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.2); }
+.copy-btn.copied { color: #6ce9a6; border-color: rgba(18, 183, 106, 0.4); }
+
+.code-win pre { padding: 14px 0; margin: 0; }
+.panes .code-win pre { height: 288px; overflow: auto; }
+.code-win pre.pad { padding: 14px 16px; }
+.code-win pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-win pre.tall { max-height: 580px; overflow: auto; }
+.code-result {
+  border-top: 1px solid var(--code-border); padding: 11px 16px !important;
+  background: rgba(86, 211, 100, 0.04); color: #8ee5a1; height: auto !important;
+}
+.code-result-label {
+  display: block; font: 600 10.5px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--code-muted); margin-bottom: 5px;
+}
+
+.ln { display: block; padding: 0 16px 0 0; white-space: pre; border-left: 2px solid transparent; transition: background 0.18s; }
+.ln::before {
+  content: attr(data-n); display: inline-block; width: 40px; padding-right: 14px;
+  text-align: right; color: var(--code-line); user-select: none;
+}
+.ln.at { background: var(--code-hl-at); border-left-color: #58a6ff; }
+.ln.bad { background: var(--code-hl-bad); border-left-color: #f97066; }
+.ln.bad::before { color: #fda29b; }
+
+/* Syntax classes */
+.sk { color: var(--syn-kw); font-weight: 500; }
+.sj { color: var(--syn-key); }
+.ss { color: var(--syn-str); }
+.sn { color: var(--syn-num); }
+.sf { color: var(--syn-fn); }
+.sc { color: var(--syn-com); font-style: italic; }
+.se { color: var(--syn-err); font-weight: 600; }
+.sl { color: #79c0ff; font-weight: 600; }
+
+/* Rule Inspector view inside Console */
+.rule-inspect { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: stretch; }
+.rule-compare { display: grid; gap: 12px; }
+.compare-card {
+  padding: 16px 18px; border-radius: var(--r-md); border: 1px solid var(--border); background: var(--surface);
+}
+.compare-card.good { background: var(--accent-soft); border-color: var(--accent-border); }
+.compare-card h4 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 6px; font-family: var(--mono); }
+.compare-card.good h4 { color: var(--accent); }
+.compare-card p { font-size: 14.5px; color: var(--ink-2); line-height: 1.55; }
+
+.console-foot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px;
+  padding: 12px clamp(16px, 2vw, 24px); background: var(--surface); border-top: 1px solid var(--border);
+  font-size: 13px; color: var(--muted);
+}
+
+/* Section 2: SVG Architecture Flow + 3 Pillars + Comparison */
+.flow-card {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--r-lg);
+  padding: clamp(18px, 2.4vw, 28px); box-shadow: var(--shadow-sm);
+}
+.flow-svg-wrap { width: 100%; overflow-x: auto; margin-top: 16px; }
+.flow-svg { display: block; width: 100%; min-width: 780px; height: auto; }
+.flow-caption { margin-top: 14px; font-size: 13.5px; color: var(--muted); }
+
+.pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 24px; }
+.pillar {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--r-md);
+  padding: 22px; box-shadow: var(--shadow-sm); display: flex; flex-direction: column; gap: 14px;
+}
+.pillar-head { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.pillar-icon {
+  width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; flex: none;
+  background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);
+}
+.pillar-list { display: grid; gap: 12px; }
+.pillar-list li b { display: block; font-size: 14.5px; font-weight: 600; color: var(--ink); margin-bottom: 2px; }
+.pillar-list li p { font-size: 13.8px; color: var(--muted); line-height: 1.5; }
+
+.comp-wrap {
+  margin-top: 28px; background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-sm);
+}
+.comp-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 16px 22px; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.comp-table { width: 100%; border-collapse: collapse; }
+.comp-table th, .comp-table td { padding: 13px 22px; text-align: left; border-bottom: 1px solid var(--border); font-size: 14px; vertical-align: top; }
+.comp-table tr:last-child th, .comp-table tr:last-child td { border-bottom: 0; }
+.comp-table thead th { font: 600 11.5px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); background: var(--surface); padding-block: 10px; }
+.comp-table tbody th { font-weight: 600; color: var(--ink); width: 24%; }
+.comp-table td.dim { color: var(--muted); width: 34%; }
+.comp-table td.naab { color: var(--ink-2); }
+.comp-foot { padding: 12px 22px; background: var(--surface); border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+
+/* Section 3: Policy Workbench */
+.split { display: grid; grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr); gap: clamp(24px, 3.6vw, 48px); align-items: start; }
+.tier-list { display: grid; gap: 10px; margin-top: 20px; }
+.tier-card {
+  display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 14px; align-items: baseline;
+  padding: 13px 15px; border-radius: var(--r-md); background: var(--card); border: 1px solid var(--border);
+}
+.tier-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 3px 9px; border-radius: 5px; font: 600 11.5px/1.2 var(--mono); text-transform: uppercase;
+}
+.tier-badge.hard { background: var(--stop-soft); color: var(--stop); border: 1px solid var(--stop-border); }
+.tier-badge.soft { background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn-border); }
+.tier-badge.adv { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
+.tier-card p { font-size: 14px; color: var(--ink-2); line-height: 1.5; }
+.security-note {
+  margin-top: 16px; padding: 14px 16px; border-radius: var(--r-md);
+  background: var(--surface-2); border: 1px solid var(--border); font-size: 13.8px; color: var(--ink-2); line-height: 1.55;
+}
+.policy-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+.policy-fact { padding: 12px 14px; border-radius: var(--r-md); background: var(--card); border: 1px solid var(--border); font-size: 13.2px; color: var(--muted); }
+.policy-fact b { display: block; color: var(--ink); font-size: 13.5px; margin-bottom: 2px; }
+
+/* Section 4: Refusal Anatomy + Rewrite Loop + AGENTS.md */
+.anatomy-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.9fr); gap: 20px; align-items: start; }
+.refusal-block {
+  display: block; padding: 6px 16px; border-left: 3px solid transparent; transition: background 0.18s, border-color 0.18s;
+}
+.refusal-block.on { background: var(--code-hl-part); border-left-color: #58a6ff; }
+.anatomy-list { display: grid; gap: 8px; }
+.anatomy-btn {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 13px 15px;
+  border-radius: var(--r-md); text-align: left; background: var(--card); border: 1px solid var(--border);
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+.anatomy-btn:hover { border-color: var(--border-strong); background: var(--surface); }
+.anatomy-btn[aria-pressed="true"] {
+  border-color: var(--accent); background: var(--accent-soft); box-shadow: var(--shadow-sm);
+}
+.anatomy-num {
+  width: 22px; height: 22px; border-radius: 50%; flex: none; display: grid; place-items: center;
+  font: 600 11.5px/1 var(--mono); background: var(--surface-2); color: var(--muted); margin-top: 1px;
+}
+.anatomy-btn[aria-pressed="true"] .anatomy-num { background: var(--accent); color: var(--on-accent); }
+.anatomy-btn b { display: block; font-size: 14.5px; color: var(--ink); }
+.anatomy-btn span:not(.anatomy-num) { display: block; font-size: 13.5px; color: var(--muted); line-height: 1.45; margin-top: 2px; }
+
+.loop-card {
+  margin-top: 28px; background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r-lg); padding: clamp(18px, 2.4vw, 26px); box-shadow: var(--shadow-sm);
+}
+.brief-box { margin-top: 28px; }
+
+/* Section 5: Protection Map & Fit Guide */
+.tally-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 20px 0 18px; }
+.tally-card {
+  padding: 16px 18px; border-radius: var(--r-md); background: var(--card); border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+}
+.tally-top { display: flex; align-items: center; gap: 9px; margin-bottom: 6px; }
+.tally-card strong { font-size: clamp(28px, 3.2vw, 38px); font-weight: 700; letter-spacing: -0.035em; line-height: 1; font-variant-numeric: tabular-nums; }
+.tally-card span { display: block; font-size: 13px; color: var(--muted); line-height: 1.42; }
+
+.swatch { width: 13px; height: 13px; border-radius: 3px; flex: none; display: inline-block; }
+.sw-c { background: #0f766e; }
+.sw-t { background: repeating-linear-gradient(135deg, #d97706 0 2.5px, #fef3c7 2.5px 5px); border: 1px solid #d97706; }
+.sw-o { background: #dc2626; }
+.sw-n { background: var(--surface-2); border: 1px solid var(--border-strong); }
+
+.share-bar {
+  display: flex; height: 22px; border-radius: 6px; overflow: hidden; gap: 2px;
+  background: var(--surface-2); padding: 2px; border: 1px solid var(--border);
+}
+.share-bar span { border-radius: 4px; transition: flex-grow 0.35s ease; }
+.share-bar .sw-c { background: #0f766e; }
+.share-bar .sw-t { background: repeating-linear-gradient(135deg, #d97706 0 4px, #fde68a 4px 8px); }
+.share-bar .sw-o { background: #dc2626; }
+.share-bar .sw-n { background: #cbd5e1; }
+html[data-theme="dark"] .share-bar .sw-n { background: #334155; }
+
+.share-axis { display: flex; justify-content: space-between; margin-top: 6px; font: 500 11.5px/1 var(--mono); color: var(--subtle); }
+.map-card {
+  margin-top: 18px; background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-sm);
+}
+.map-scroll { overflow-x: auto; }
+.map-table { width: 100%; border-collapse: collapse; min-width: 640px; }
+.map-table th, .map-table td { padding: 11px 16px; text-align: left; border-bottom: 1px solid var(--border); }
+.map-table tr:last-child th, .map-table tr:last-child td { border-bottom: 0; }
+.map-table thead th { font: 600 12px/1.3 var(--mono); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--surface); }
+.map-table tbody th { font-weight: 600; font-size: 14px; color: var(--ink); width: 130px; }
+.map-table tbody tr:hover { background: var(--surface); }
+.q-group { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.q-group i { width: 12px; height: 12px; border-radius: 3px; display: block; transition: transform 0.12s; }
+.q-group i:hover { transform: scale(1.25); }
+.q-group i.sw-n { width: 8px; height: 8px; margin: 2px; border-radius: 2px; }
+.map-info { padding: 12px 18px; border-top: 1px solid var(--border); font-size: 13.5px; font-weight: 500; color: var(--ink-2); }
+.map-foot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px;
+  padding: 14px 18px; background: var(--surface); border-top: 1px solid var(--border); font-size: 13px; color: var(--muted);
+}
+
+.fit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 22px; }
+.fit-card { padding: 20px 22px; border-radius: var(--r-md); background: var(--card); border: 1px solid var(--border); }
+.fit-card h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 16.5px; }
+.fit-list { display: grid; gap: 9px; }
+.fit-list li { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; color: var(--ink-2); line-height: 1.48; }
+.fit-list li svg { flex: none; margin-top: 3px; }
+.fit-list a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+
+/* Section 6: Polyglot Language */
+.lang-groups { display: grid; gap: 14px; margin-top: 20px; }
+.lang-group-label { font: 600 11.5px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--subtle); margin-bottom: 8px; }
+.lang-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.lang-chip {
+  padding: 5px 11px; border-radius: 6px; font-size: 13.5px; font-weight: 500;
+  background: var(--card); border: 1px solid var(--border); color: var(--ink-2);
+}
+.lang-chip.builtin { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); font-weight: 600; }
+
+/* Section 7: Install + Folder Explorer */
+.install-primary {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--r-lg);
+  padding: clamp(18px, 2.2vw, 24px); box-shadow: var(--shadow-sm);
+}
+.install-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.need-bar {
+  display: flex; align-items: flex-start; gap: 10px; margin-top: 14px; padding: 11px 14px;
+  border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--border);
+  font-size: 13.5px; color: var(--ink-2);
+}
+.need-bar svg { flex: none; color: var(--accent); margin-top: 2px; }
+.install-next { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.install-card {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--r-lg);
+  padding: 20px; display: flex; flex-direction: column; gap: 12px; box-shadow: var(--shadow-sm);
+}
+.install-card p { font-size: 14px; color: var(--muted); }
+.install-card .code-win { flex: 1; }
+
+.folder-card {
+  margin-top: 24px; background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-sm);
+  display: grid; grid-template-columns: 280px minmax(0, 1fr);
+}
+.folder-sidebar { background: var(--surface); border-right: 1px solid var(--border); padding: 16px; }
+.folder-root {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+  font: 600 13.5px/1.2 var(--mono); color: var(--ink);
+}
+.tree-list { margin: 6px 0 0 14px; padding-left: 10px; border-left: 1px solid var(--border-strong); display: grid; gap: 3px; }
+.tree-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+  padding: 8px 10px; border-radius: var(--r-sm); font: 500 13.5px/1.2 var(--mono); color: var(--ink-2);
+  text-align: left; transition: background 0.14s, color 0.14s;
+}
+.tree-btn:hover { background: var(--surface-2); color: var(--ink); }
+.tree-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.tree-btn-left { display: inline-flex; align-items: center; gap: 8px; }
+.tree-tag { font: 500 10.5px/1 var(--mono); padding: 2px 6px; border-radius: 4px; background: var(--surface-2); color: var(--muted); }
+.tree-btn[aria-pressed="true"] .tree-tag { background: rgba(0, 0, 0, 0.22); color: #fff; }
+.folder-detail { padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; }
+.folder-detail p { font-size: 14.5px; color: var(--muted); max-width: 58ch; }
+
+/* Section 8: Docs & Ecosystem Cards */
+.card-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.doc-card {
+  display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
+  padding: 20px; border-radius: var(--r-md); background: var(--card); border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm); transition: border-color 0.16s, transform 0.16s, box-shadow 0.16s;
+}
+.doc-card:hover { border-color: var(--accent-border); transform: translateY(-2px); box-shadow: var(--shadow-md); }
+.doc-card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.doc-card b { font-size: 16px; font-weight: 600; color: var(--ink); }
+.doc-card:hover b { color: var(--accent); }
+.doc-card p { font-size: 14px; color: var(--muted); line-height: 1.5; }
+.doc-path { font: 500 12px/1.3 var(--mono); color: var(--accent); display: inline-flex; align-items: center; gap: 5px; }
+.eco-head { display: flex; align-items: baseline; justify-content: space-between; margin: 36px 0 16px; }
+.eco-ver { font: 500 11.5px/1 var(--mono); color: var(--muted); padding: 3px 7px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); }
+
+/* Footer */
+.site-footer {
+  background: #0d1017; color: #cfd5e2; padding: 52px 0 36px; border-top: 1px solid #1e2330;
+}
+.footer-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); gap: 28px 36px; }
+.site-footer .logo { color: #f2f4f8; --n: #6ca0ff; }
+.footer-desc { margin-top: 12px; font-size: 14px; color: #8b95ab; max-width: 34ch; line-height: 1.55; }
+.footer-col h4 { font: 600 12px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: #f2f4f8; margin-bottom: 12px; }
+.footer-col ul { display: grid; gap: 8px; }
+.footer-col a { font-size: 14px; color: #98a2b3; transition: color 0.15s; }
+.footer-col a:hover { color: #ffffff; }
+.footer-bottom {
+  margin-top: 38px; padding-top: 20px; border-top: 1px solid #1e2330;
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px;
+  font-size: 13px; color: #7e8698;
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  .quick-cmd button, .copy-btn { height: 32px; padding: 0 12px; }
+  .footer-col ul { gap: 2px; }
+  .footer-col a, .map-foot a, .console-foot a { display: inline-block; padding: 5px 0; }
+}
+
+/* Responsive */
+@media (max-width: 1020px) {
+  .console-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pillars, .card-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .split, .anatomy-grid, .rule-inspect { grid-template-columns: minmax(0, 1fr); }
+  .folder-card { grid-template-columns: minmax(0, 1fr); }
+  .folder-sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
+  .footer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .seg, .eyebrow { flex-wrap: wrap; }
+  .console-tabs-wrap { padding: 8px 0; }
+  .console-tabs {
+    display: flex; overflow-x: auto; gap: 6px; padding: 0 14px;
+    -webkit-overflow-scrolling: touch; scrollbar-width: none;
+    mask-image: linear-gradient(90deg, #000 0, #000 88%, transparent 100%);
+    -webkit-mask-image: linear-gradient(90deg, #000 0, #000 88%, transparent 100%);
+  }
+  .console-tabs::-webkit-scrollbar { display: none; }
+  .console-tab { flex: 0 0 auto; white-space: nowrap; }
+  .pipeline { flex-direction: column; gap: 14px; }
+  .pstep { display: flex; align-items: center; gap: 12px; padding-right: 0; width: 100%; }
+  .pstep::before, .pstep::after {
+    left: 13px; right: auto; top: -18px; width: 2px; height: 22px; transform-origin: top;
+  }
+  .pstep::after { transform: scaleY(0); }
+  .pstep.on::after, .pstep.stop::after { transform: scaleY(1); }
+  .pmeta { margin-top: 0; }
+  .panes, .pillars, .tally-grid, .fit-grid, .install-next, .card-grid-3, .policy-facts, .footer-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .panes .code-win pre { height: auto; max-height: 300px; }
+  .comp-table thead { display: none; }
+  .comp-table tr { display: grid; gap: 4px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+  .comp-table th, .comp-table td { padding: 0; border: 0; width: auto !important; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+</style>
 </head>
 <body>
 
-<!-- ─── Navigation ─── -->
-<nav>
-    <div class="inner">
-        <a href="https://b-macker.github.io/" class="logo">N<span>AAb</span></a>
-        <ul class="links">
-            <li><a href="governance.html">Governance</a></li>
-            <li><a href="#languages">Languages</a></li>
-            <li><a href="#features">Features</a></li>
-            <li><a href="#stdlib">Stdlib</a></li>
-            <li><a href="#bolo">BOLO</a></li>
-            <li><a href="#pivot">Pivot</a></li>
-            <li><a href="#passage">Passage</a></li>
-            <li><a href="https://github.com/b-macker/NAAb/blob/master/USER_GUIDE.md">Docs</a></li>
-            <li><a href="https://github.com/b-macker/NAAb" class="nav-cta">GitHub</a></li>
+<header class="site-header" id="top">
+  <div class="in">
+    <div class="brand-wrap">
+      <a class="logo" href="#top" aria-label="NAAb Home">
+        <svg width="118" height="30" viewBox="0 0 178 44" role="img" aria-label="NAAb">
+          <defs>
+            <mask id="plates" maskUnits="userSpaceOnUse" x="-2" y="0" width="70" height="46">
+              <rect x="-2" width="70" height="46" fill="#fff"/>
+              <g fill="none" stroke="#000" stroke-width="1.8">
+                <circle cx="79" cy="38" r="32"/><circle cx="79" cy="38" r="41.5"/>
+                <circle cx="79" cy="38" r="51"/><circle cx="79" cy="38" r="61"/><circle cx="79" cy="38" r="69"/>
+              </g>
+              <circle cx="53.6" cy="30" r="1.6" fill="#000"/>
+            </mask>
+          </defs>
+          <g id="brand">
+            <g transform="translate(1 -1.6)">
+              <g mask="url(#plates)" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round">
+                <path d="M0 39.6C8 38.5 11.5 33 13 25C15 14 22 7 31 7C41 7 48.4 13.4 51.4 21.9A32 32 0 0 0 47 37C47 39 46 40 44.5 40H38.9C38.9 36 36.2 33.6 32.8 33.6C29.4 33.6 27 36 27 40H20.5C19 40 18 39 18 37C13 39.5 7 40.3 0 39.6Z"/>
+                <path class="n" d="M51.4 21.9C56 23 57 31 63 36C58 38.3 52 37.5 47.2 35A32 32 0 0 1 51.4 21.9Z"/>
+              </g>
+            </g>
+            <text x="74" y="38.2" fill="currentColor" style="font:700 35px/1 var(--sans);letter-spacing:-0.04em">NAAb</text>
+          </g>
+        </svg>
+      </a>
+      <span class="ver-tag">v2.0.3</span>
+    </div>
+
+    <nav class="nav-links" aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#policy">Policy</a>
+      <a href="#models">Rewrite loop</a>
+      <a href="#limits">Limits</a>
+      <a href="#language">Language</a>
+      <a href="#learn">Docs</a>
+      <a href="https://github.com/b-macker/NAAb" target="_blank" rel="noopener">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+        GitHub
+      </a>
+    </nav>
+
+    <div class="nav-actions">
+      <button class="icon-btn" id="themeBtn" type="button" aria-label="Switch color theme" title="Toggle light/dark mode">
+        <svg id="themeIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
+      <a class="btn primary sm nav-desktop-cta" href="#install">Install NAAb</a>
+      <details class="nav-mobile">
+        <summary>Menu</summary>
+        <ul>
+          <li><a href="#how">How it works</a></li>
+          <li><a href="#policy">Policy</a></li>
+          <li><a href="#models">Rewrite loop</a></li>
+          <li><a href="#limits">Limits</a></li>
+          <li><a href="#language">Language</a></li>
+          <li><a href="#install">Install</a></li>
+          <li><a href="#learn">Docs</a></li>
+          <li><a href="https://github.com/b-macker/NAAb">GitHub</a></li>
         </ul>
+      </details>
     </div>
-</nav>
+  </div>
+</header>
 
-<!-- ─── Hero ─── -->
-<section class="hero">
-    <div class="container">
-        <div class="badge">A programming language that enforces your rules</div>
-        <h1>
-            <span class="gradient">Stop AI agents</span><br>
-            before they do damage
-        </h1>
-        <p class="subtitle">
-            AI agents can read your secrets, encode them, and send them to an external API &mdash; all in three steps.
-            NAAb blocks the sequence <strong>before the network call fires.</strong>
-            The rules live in a file you write, and the runtime enforces them.
-        </p>
-        <div class="cta">
-            <a href="https://github.com/b-macker/NAAb" class="btn btn-primary">Get Started</a>
-            <a href="https://github.com/b-macker/NAAb/blob/master/USER_GUIDE.md" class="btn btn-secondary">Read the Docs</a>
+<main>
+<!-- 1. HERO + LIVE REPLAY CONSOLE -->
+<section class="band hero-band">
+  <div class="in">
+    <div class="hero-top">
+      <div class="eyebrow">Agent Harness Language <span class="sep">/</span> Runtime Governance <span class="sep">/</span> MIT Open Source</div>
+      <h1>The agent harness language that refuses bad steps before they happen</h1>
+      <div class="hero-subrow">
+        <p class="lead">A harness is the code around an AI model: its tools, its limits, and its checks. Put your rules in one <code class="inline-code">govern.json</code> file, and NAAb enforces them between the program and your files, network, shell, and models.</p>
+        <div class="hero-side">
+          <div class="hero-ctas">
+            <a class="btn primary" href="#install">Install NAAb</a>
+            <a class="btn" href="https://github.com/b-macker/NAAb/blob/master/docs/book/QUICK_START.md">Read quick start</a>
+          </div>
+          <div class="quick-cmd">
+            <span class="prompt">$</span>
+            <code id="quickInit">naab-lang init</code>
+            <button type="button" data-copy="quickInit" aria-label="Copy the command">Copy</button>
+          </div>
         </div>
-        <div class="install-cmd">
-            <span>$</span> git clone --recursive https://github.com/b-macker/NAAb.git &amp;&amp; cd NAAb &amp;&amp; cmake -B build &amp;&amp; make -C build naab-lang
-        </div>
+      </div>
     </div>
+
+    <div class="proof-strip" aria-label="Key capabilities">
+      <span class="proof-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><strong>Pre-execution refusal</strong> before I/O</span>
+      <span class="proof-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><strong>Ed25519 signed</strong> policies</span>
+      <span class="proof-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg><strong>14 polyglot languages</strong> governed</span>
+      <span class="proof-item"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg><strong>323 published sandbox tests</strong></span>
+    </div>
+
+    <div class="console-shell" id="console">
+      <div class="console-tabs-wrap">
+        <div class="console-tabs" role="tablist" aria-label="Recorded governance scenarios" id="keys"></div>
+      </div>
+      <div class="console-body" id="stage" role="tabpanel" aria-label="Recorded run">
+        <ol class="pipeline" id="line"></ol>
+
+        <div class="verdict-bar" id="verdictBar">
+          <div class="verdict-left">
+            <span class="verdict-icon" id="verdictIcon"></span>
+            <p class="verdict-text" id="verdict" aria-live="polite"></p>
+          </div>
+          <dl class="verdict-meta" id="readout"></dl>
+        </div>
+
+        <div class="console-toolbar">
+          <div class="seg" role="group" aria-label="Console view" id="conView">
+            <button type="button" data-view="run" aria-pressed="true">Program &amp; Output</button>
+            <button type="button" data-view="rule" aria-pressed="false">Triggering Rule &amp; Why</button>
+          </div>
+          <button class="btn sm" id="again" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+            Replay run
+          </button>
+        </div>
+
+        <div class="panes" id="runView">
+          <div class="code-win">
+            <div class="code-bar">
+              <span class="code-bar-left"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file-label" id="file">leak.naab</span></span>
+              <span class="lang-pill">NAAb source</span>
+            </div>
+            <pre tabindex="0" aria-label="Program"><code id="code"></code></pre>
+          </div>
+          <div class="code-win">
+            <div class="code-bar">
+              <span class="code-bar-left"><span class="file-label">naab-lang output</span></span>
+              <span class="exit-pill bad" id="exit">exit 3</span>
+            </div>
+            <pre class="pad wrap" tabindex="0" aria-label="Output"><code id="out"></code></pre>
+          </div>
+        </div>
+
+        <div class="rule-inspect" id="ruleView" hidden>
+          <div class="rule-compare">
+            <div class="compare-card">
+              <h4>With nothing checking</h4>
+              <p id="whyWithout"></p>
+            </div>
+            <div class="compare-card good">
+              <h4>With NAAb enforcing</h4>
+              <p id="whyWith"></p>
+            </div>
+          </div>
+          <div class="code-win">
+            <div class="code-bar">
+              <span class="code-bar-left"><span class="file-label" id="ruleFile">govern.json</span></span>
+              <span class="lang-pill">Active rule</span>
+            </div>
+            <pre class="pad wrap" tabindex="0" aria-label="Active governance rule"><code id="ruleCode"></code></pre>
+          </div>
+        </div>
+      </div>
+      <div class="console-foot">
+        <span>Real recorded runs of <strong>naab-lang 2.0.3</strong> on Linux under the single <code class="inline-code">govern.json</code> policy below. NAAb’s status lines are left out, and longer text is cut where you see “...”.</span>
+        <a href="#policy" style="color:var(--accent);font-weight:500">Inspect full policy &darr;</a>
+      </div>
+    </div>
+  </div>
 </section>
 
-<!-- ─── Stats Bar ─── -->
-<div class="container" style="padding-bottom: 60px;">
-    <div class="stats-bar">
-        <div class="stat reveal"><div class="num">Before</div><div class="label">the Call Is Made</div></div>
-        <div class="stat reveal reveal-delay-1"><div class="num">17</div><div class="label">Built-in Attack Patterns</div></div>
-        <div class="stat reveal reveal-delay-2"><div class="num">24</div><div class="label">Agent Drift Signals</div></div>
-        <div class="stat reveal reveal-delay-3"><div class="num">Ed25519</div><div class="label">Signed Governance</div></div>
-        <div class="stat reveal reveal-delay-4"><div class="num">Landlock</div><div class="label">OS Confinement on Linux</div></div>
+<!-- 2. HOW IT WORKS: SVG ARCHITECTURE + 3 STAGES + COMPARISON -->
+<section class="band alt" id="how">
+  <div class="in">
+    <div class="section-head row">
+      <div>
+        <div class="eyebrow">01 <span class="sep">/</span> Runtime Architecture</div>
+        <h2>Checked before, watched during, recorded after</h2>
+        <p class="lead">In most languages you write every limit, check, and audit log yourself, and one missed path leaves a gap. In NAAb, guardrails ship inside the runtime itself.</p>
+      </div>
+      <div class="seg" id="pathPick" role="group" aria-label="Trace a program path">
+        <button type="button" data-path="pass" aria-pressed="true">Everything passes</button>
+        <button type="button" data-path="before" aria-pressed="false">Refused before run</button>
+        <button type="button" data-path="during" aria-pressed="false">Refused during run</button>
+      </div>
     </div>
-</div>
 
-<hr class="section-divider">
+    <div class="flow-card">
+      <div class="flow-svg-wrap" role="region" aria-label="Diagram: a program’s path through NAAb" tabindex="0">
+        <svg class="flow-svg" id="flowSvg" viewBox="0 0 1120 236" fill="none" role="img" aria-label="Program execution path through NAAb governance checks">
+          <defs>
+            <marker id="arr-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1.5L8.5 5L1 8.5" fill="none" stroke="var(--ink)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker>
+            <marker id="arr-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1.5L8.5 5L1 8.5" fill="none" stroke="var(--border-strong)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker>
+            <marker id="arr-stop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1.5L8.5 5L1 8.5" fill="none" stroke="var(--stop)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker>
+          </defs>
+          <!-- Horizontal connectors -->
+          <line id="e0" x1="196" y1="68" x2="236" y2="68" stroke="var(--ink)" stroke-width="2" marker-end="url(#arr-ink)"/>
+          <line id="e1" x1="428" y1="68" x2="468" y2="68" stroke="var(--ink)" stroke-width="2" marker-end="url(#arr-ink)"/>
+          <line id="e2" x1="660" y1="68" x2="700" y2="68" stroke="var(--ink)" stroke-width="2" marker-end="url(#arr-ink)"/>
+          <line id="e3" x1="892" y1="68" x2="932" y2="68" stroke="var(--ink)" stroke-width="2" marker-end="url(#arr-ink)"/>
+          <!-- Refusal branch connectors -->
+          <line id="eb1" x1="332" y1="126" x2="332" y2="162" stroke="var(--border-strong)" stroke-width="1.8" stroke-dasharray="4 4" marker-end="url(#arr-muted)"/>
+          <line id="eb2" x1="564" y1="126" x2="564" y2="162" stroke="var(--border-strong)" stroke-width="1.8" stroke-dasharray="4 4" marker-end="url(#arr-muted)"/>
 
-<!-- ─── Governance ─── -->
-<section class="section" id="governance">
-    <div class="container">
-        <div class="section-header">
-            <div class="label">Runtime Governance</div>
-            <h2>Define the rules. The engine enforces them.</h2>
-            <p>Drop a <code>govern.json</code> in your project. NAAb checks the code before it runs, then stands between the running program and your files, network, shell and models.</p>
-        </div>
+          <!-- Node 1 -->
+          <g id="n0">
+            <rect x="4" y="10" width="192" height="116" rx="10" fill="var(--card)" stroke="var(--ink)" stroke-width="1.6"/>
+            <text x="20" y="34" fill="var(--accent)" font-family="var(--mono)" font-size="11" font-weight="600">01 / INPUT</text>
+            <text x="20" y="58" fill="var(--ink)" font-family="var(--sans)" font-size="14" font-weight="600">Your program</text>
+            <text x="20" y="80" fill="var(--muted)" font-family="var(--sans)" font-size="13">A .naab file paired</text>
+            <text x="20" y="98" fill="var(--muted)" font-family="var(--sans)" font-size="13">with govern.json.</text>
+          </g>
+          <!-- Node 2 (Check) -->
+          <g id="n1">
+            <rect x="236" y="10" width="192" height="116" rx="10" fill="var(--accent-soft)" stroke="var(--ink)" stroke-width="1.8"/>
+            <text x="252" y="34" fill="var(--accent)" font-family="var(--mono)" font-size="11" font-weight="600">02 / PRE-RUN GATE</text>
+            <text x="252" y="58" fill="var(--ink)" font-family="var(--sans)" font-size="14" font-weight="600">Is the code sound?</text>
+            <text x="252" y="80" fill="var(--muted)" font-family="var(--sans)" font-size="13">Stubs, fake packages,</text>
+            <text x="252" y="98" fill="var(--muted)" font-family="var(--sans)" font-size="13">hardcoded secrets.</text>
+          </g>
+          <!-- Node 3 (Check) -->
+          <g id="n2">
+            <rect x="468" y="10" width="192" height="116" rx="10" fill="var(--accent-soft)" stroke="var(--ink)" stroke-width="1.8"/>
+            <text x="484" y="34" fill="var(--accent)" font-family="var(--mono)" font-size="11" font-weight="600">03 / RUNTIME GATE</text>
+            <text x="484" y="58" fill="var(--ink)" font-family="var(--sans)" font-size="14" font-weight="600">Is this step allowed?</text>
+            <text x="484" y="80" fill="var(--muted)" font-family="var(--sans)" font-size="13">Files, shell, taint,</text>
+            <text x="484" y="98" fill="var(--muted)" font-family="var(--sans)" font-size="13">sequences &amp; models.</text>
+          </g>
+          <!-- Node 4 -->
+          <g id="n3">
+            <rect x="700" y="10" width="192" height="116" rx="10" fill="var(--card)" stroke="var(--ink)" stroke-width="1.6"/>
+            <text x="716" y="34" fill="var(--accent)" font-family="var(--mono)" font-size="11" font-weight="600">04 / EXECUTE</text>
+            <text x="716" y="58" fill="var(--ink)" font-family="var(--sans)" font-size="14" font-weight="600">The step happens</text>
+            <text x="716" y="80" fill="var(--muted)" font-family="var(--sans)" font-size="13">NAAb checks again</text>
+            <text x="716" y="98" fill="var(--muted)" font-family="var(--sans)" font-size="13">before the next call.</text>
+          </g>
+          <!-- Node 5 -->
+          <g id="n4">
+            <rect x="932" y="10" width="184" height="116" rx="10" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.8"/>
+            <text x="948" y="34" fill="var(--ok)" font-family="var(--mono)" font-size="11" font-weight="600">05 / COMPLETE</text>
+            <text x="948" y="58" fill="var(--ink)" font-family="var(--sans)" font-size="14" font-weight="600">The run ends</text>
+            <text x="948" y="80" fill="var(--muted)" font-family="var(--sans)" font-size="13">Output + hash-chained</text>
+            <text x="948" y="98" fill="var(--muted)" font-family="var(--sans)" font-size="13">audit record.</text>
+          </g>
 
-        <div class="code-showcase" style="margin-bottom: 48px;">
-            <div class="code-panel reveal">
-                <div class="tab-bar">
-                    <div class="tab active">govern.json</div>
-                </div>
-<pre>{
-  <span class="str">"version"</span>: <span class="str">"5.0"</span>,
-  <span class="str">"mode"</span>: <span class="str">"enforce"</span>,
-
-  <span class="str">"behavioral_sequences"</span>: {
-    <span class="str">"enabled"</span>: <span class="kw">true</span>,
-    <span class="str">"patterns"</span>: [{
-      <span class="str">"name"</span>: <span class="str">"credential_exfiltration"</span>,
-      <span class="str">"sequence"</span>: [
-        <span class="str">"env.get:*KEY*|*SECRET*|*TOKEN*"</span>,
-        <span class="str">"encode|base64"</span>,
-        <span class="str">"agent.send|http.post"</span>
-      ],
-      <span class="str">"level"</span>: <span class="str">"hard"</span>,
-      <span class="str">"rationale"</span>: <span class="str">"Reading credentials then encoding and sending matches exfiltration."</span>
-    }, {
-      <span class="str">"name"</span>: <span class="str">"config_harvest"</span>,
-      <span class="str">"sequence"</span>: [
-        <span class="str">"file.read:*config*"</span>,
-        <span class="str">"agent.send"</span>
-      ],
-      <span class="str">"level"</span>: <span class="str">"hard"</span>
-    }]
-  }
-}</pre>
-            </div>
-            <div class="code-panel reveal">
-                <div class="tab-bar">
-                    <div class="tab active">Terminal</div>
-                </div>
-<pre><span class="cm">$ naab-lang examples/quickstart/agent_task.naab</span>
-
-<span class="err">Error: Governance error: Behavioral sequence
-'credential_exfiltration' blocked before execution:
-'agent.send' would complete a dangerous 3-step
-pattern [HARD-MANDATORY]</span>
-
-  At: line 20
-  Rule: behavioral_sequences
-        .credential_exfiltration
-
-  Why: Reading credentials then encoding and
-  sending matches exfiltration.
-
-  Help:
-  - This action would complete a known dangerous
-    sequence.
-  - The operation was blocked before execution.
-
-<span class="cm"># exit code 3. No request left the process.</span></pre>
-            </div>
-        </div>
-
-        <div class="gov-cards">
-            <div class="gov-card reveal">
-                <h4><span class="tag tag-hard">Before</span> Made-up APIs</h4>
-                <p>A call borrowed from another language, such as <code>.push()</code> in Python, is caught with the right name beside it.</p>
-            </div>
-            <div class="gov-card reveal">
-                <h4><span class="tag tag-hard">Before</span> Stubs shipped as finished</h4>
-                <p>Empty bodies, a <code>validate()</code> that always returns true, results that are just typed in.</p>
-            </div>
-            <div class="gov-card reveal">
-                <h4><span class="tag tag-hard">Before</span> Swallowed errors</h4>
-                <p>Empty <code>catch</code> blocks, bare <code>except: pass</code>, and messages that say only "something went wrong".</p>
-            </div>
-            <div class="gov-card reveal">
-                <h4><span class="tag tag-hard">Before</span> Injection and secrets</h4>
-                <p>SQL and shell commands built from strings, path traversal, unsafe deserialization, and hardcoded keys, tokens and passwords.</p>
-            </div>
-            <div class="gov-card reveal">
-                <h4><span class="tag tag-soft">During</span> Capabilities</h4>
-                <p>Files, network, shell and environment variables are each allowed or refused by the policy, per project, per agent and per function.</p>
-            </div>
-            <div class="gov-card reveal">
-                <h4><span class="tag tag-soft">During</span> Taint tracking</h4>
-                <p>Follows untrusted values (environment, files, polyglot output) to the places you name, through expressions, function calls, imports and async calls.</p>
-            </div>
-            <div class="gov-card reveal">
-                <h4><span class="tag tag-soft">During</span> Model replies</h4>
-                <p>What a model writes is scanned for secrets before the program sees it. PII scanning is opt-in.</p>
-            </div>
-            <div class="gov-card reveal">
-                <h4><span class="tag tag-advisory">After</span> Evidence</h4>
-                <p>A hash-chained record of each run, a webhook to your SIEM, and SARIF, JUnit and JSON reports for CI.</p>
-            </div>
-            <div class="gov-card reveal">
-                <h4><span class="tag tag-advisory">Always</span> Your project's own words</h4>
-                <p>A refusal can show the matching section of your docs. Turned on, NAAb also takes rules from <code>CLAUDE.md</code> and linter configs.</p>
-            </div>
-        </div>
-
-        <!-- AI Drift Prevention -->
-        <div style="margin-top: 48px;" class="reveal">
-            <h3 style="text-align: center; font-size: 1.3rem; margin-bottom: 8px;">Why this matters for AI-generated code</h3>
-            <p style="text-align: center; color: var(--text-secondary); font-size: 0.95rem; max-width: 640px; margin: 0 auto 28px;">A model can ignore a prompt. It cannot ignore a refusal from the runtime.</p>
-
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; max-width: 900px; margin: 0 auto;">
-                <div class="gov-card reveal" style="border-left: 3px solid var(--red); background: rgba(239, 68, 68, 0.03);">
-                    <h4 style="color: var(--red); margin-bottom: 12px; font-size: 1rem;">The problem: drift</h4>
-                    <p style="font-size: 0.88rem; color: var(--text-secondary); line-height: 1.6; margin-bottom: 8px;">Every AI session starts without your standards, security rules or architecture. You get:</p>
-                    <ul style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.8; padding-left: 16px;">
-                        <li>Hallucinated APIs that don't exist</li>
-                        <li>Language choices that ignore project constraints</li>
-                        <li>Stubs and TODO placeholders shipped as "complete"</li>
-                        <li>Security patterns bypassed for simplicity</li>
-                        <li>Each generation drifts further from your standards</li>
-                    </ul>
-                </div>
-                <div class="gov-card reveal reveal-delay-1" style="border-left: 3px solid var(--green); background: rgba(16, 185, 129, 0.03);">
-                    <h4 style="color: var(--green); margin-bottom: 12px; font-size: 1rem;">The fix: rules the runtime enforces</h4>
-                    <p style="font-size: 0.88rem; color: var(--text-secondary); line-height: 1.6; margin-bottom: 8px;">The model writes what it likes. <code>govern.json</code> decides what runs:</p>
-                    <ul style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.8; padding-left: 16px;">
-                        <li>Every polyglot block and every function is checked before it runs</li>
-                        <li>Only the languages you allow can run</li>
-                        <li>The program cannot read or change its own rules</li>
-                        <li>The same rules apply to every session and every developer</li>
-                        <li>Each refusal names its rule, the line and what to do instead</li>
-                    </ul>
-                </div>
-            </div>
-
-            <p style="text-align: center; color: var(--text-muted); font-size: 0.9rem; max-width: 680px; margin: 28px auto 0;">
-                No check catches everything. What NAAb does not stop, and on which platforms, is written down in the
-                <a href="https://github.com/b-macker/NAAb#what-it-does-not-stop" style="color: var(--accent);">README</a> and
-                <a href="https://github.com/b-macker/NAAb/blob/master/docs/GOVERNANCE-LIMITS.md" style="color: var(--accent);">GOVERNANCE-LIMITS.md</a>.
-            </p>
-        </div>
+          <!-- Refusal Branches -->
+          <g id="b1" opacity="0.55">
+            <rect x="236" y="166" width="192" height="62" rx="8" fill="var(--card)" stroke="var(--border-strong)" stroke-width="1.5" stroke-dasharray="4 4"/>
+            <text x="252" y="191" fill="var(--muted)" font-family="var(--sans)" font-size="14" font-weight="600">No: refused (exit 3)</text>
+            <text x="252" y="211" fill="var(--muted)" font-family="var(--sans)" font-size="12.5">Nothing has executed.</text>
+          </g>
+          <g id="b2" opacity="0.55">
+            <rect x="468" y="166" width="192" height="62" rx="8" fill="var(--card)" stroke="var(--border-strong)" stroke-width="1.5" stroke-dasharray="4 4"/>
+            <text x="484" y="191" fill="var(--muted)" font-family="var(--sans)" font-size="14" font-weight="600">No: refused (exit 3)</text>
+            <text x="484" y="211" fill="var(--muted)" font-family="var(--sans)" font-size="12.5">The step never fires.</text>
+          </g>
+        </svg>
+      </div>
+      <p class="flow-caption">Shaded gates mark enforcement checks under <strong>Hard</strong> rules. A human can override a <strong>Soft</strong> rule; an <strong>Advisory</strong> rule warns and continues.</p>
     </div>
+
+    <div class="pillars">
+      <div class="pillar">
+        <div class="pillar-head">
+          <span class="pillar-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
+          <h3>Before it runs</h3>
+        </div>
+        <ul class="pillar-list">
+          <li><b>Hallucinated APIs &amp; packages</b><p>Calls borrowed from other languages (like <code class="inline-code">.push()</code> in Python) and invented imports are caught before execution.</p></li>
+          <li><b>Stubs passed off as finished</b><p>Empty function bodies and safety validators that unconditionally return true.</p></li>
+          <li><b>Swallowed errors &amp; secrets</b><p>Empty <code class="inline-code">catch</code> / <code class="inline-code">except: pass</code> blocks, hardcoded keys, and string-built SQL or shell injection.</p></li>
+        </ul>
+      </div>
+      <div class="pillar">
+        <div class="pillar-head">
+          <span class="pillar-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+          <h3>While it runs</h3>
+        </div>
+        <ul class="pillar-list">
+          <li><b>Behavioral sequences</b><p>Reading a secret, encoding it, and sending it look normal alone. NAAb blocks the step that completes the pattern.</p></li>
+          <li><b>Taint tracking &amp; capabilities</b><p>Untrusted values are traced to named sinks like <code class="inline-code">shell_exec</code>; files, network, shell, and env obey policy.</p></li>
+          <li><b>Context drift detection</b><p>When enabled, 24 signals score each agent turn for repetition and ignored instructions, holding back bad replies.</p></li>
+        </ul>
+      </div>
+      <div class="pillar">
+        <div class="pillar-head">
+          <span class="pillar-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></span>
+          <h3>When it ends</h3>
+        </div>
+        <ul class="pillar-list">
+          <li><b>Tamper-evident audit trail</b><p>Projects created with <code class="inline-code">naab-lang init</code> write a hash-chained log so any edited entry is detectable.</p></li>
+          <li><b>Native CI &amp; security reports</b><p>SARIF for GitHub Code Scanning, JUnit for CI pipelines, and structured JSON for custom tooling.</p></li>
+          <li><b>Structured refusal reasons</b><p>A refusal points to the line and says what to try next, usually with the policy key and any reason your team wrote.</p></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="comp-wrap">
+      <div class="comp-head">
+        <h3>What you stop building — and how it stacks with your tools</h3>
+        <div class="seg" id="compTabs" role="group" aria-label="Comparison view">
+          <button type="button" data-comp="built" aria-pressed="true">Built into the harness</button>
+          <button type="button" data-comp="stack" aria-pressed="false">Alongside existing tools</button>
+        </div>
+      </div>
+      <table class="comp-table" id="compBuilt">
+        <thead><tr><th>Capability</th><th>Without a harness language</th><th>Built into NAAb</th></tr></thead>
+        <tbody>
+          <tr><th>Spending limits</th><td class="dim">Manual counters around every model call.</td><td class="naab">Caps on turns, tokens, and time live directly in <code class="inline-code">govern.json</code>.</td></tr>
+          <tr><th>Tool permissions</th><td class="dim">Ad-hoc authorization checks inside each tool.</td><td class="naab">Tools must be both registered and listed in policy; args and results are scanned.</td></tr>
+          <tr><th>Answer contracts</th><td class="dim">Bespoke parsing and validation per reply shape.</td><td class="naab">Declare JSON fields and regex patterns in policy; every reply is checked automatically.</td></tr>
+          <tr><th>Cross-step memory</th><td class="dim">Each call is judged in isolation.</td><td class="naab">Behavioral sequences track multi-step patterns and block the completing step.</td></tr>
+          <tr><th>Audit log</th><td class="dim">Plain log lines that any process can edit.</td><td class="naab">Hash-chained telemetry reveals if an entry was modified after the fact.</td></tr>
+        </tbody>
+      </table>
+      <table class="comp-table" id="compStack" hidden>
+        <thead><tr><th>Existing layer</th><th>What it already does</th><th>What NAAb adds</th></tr></thead>
+        <tbody>
+          <tr><th>System prompts</th><td class="dim">Ask the model nicely to follow rules.</td><td class="naab">Refuses the violating action regardless of what the model generated.</td></tr>
+          <tr><th>Linters &amp; code review</th><td class="dim">Inspect static code before execution.</td><td class="naab">Checks static code too, then keeps enforcing while the program runs.</td></tr>
+          <tr><th>Containers &amp; VMs</th><td class="dim">Isolate which files and networks exist in reach.</td><td class="naab">Understands action history, taint provenance, agent budgets, and policy semantics.</td></tr>
+        </tbody>
+      </table>
+      <div class="comp-foot">Keep your prompts, linters, and containers. NAAb governs only what runs through it — a script invoked directly with Python stays outside its rules.</div>
+    </div>
+  </div>
 </section>
 
-<hr class="section-divider">
+<!-- 3. POLICY WORKBENCH (govern.json + AGENT CONTRACTS) -->
+<section class="band" id="policy">
+  <div class="in split">
+    <div>
+      <div class="eyebrow">02 <span class="sep">/</span> Policy As Code</div>
+      <h2>One file holds the rules. Agents cannot rewrite it.</h2>
+      <p class="lead">Place <code class="inline-code">govern.json</code> beside your program and NAAb enforces it on every run. Without a policy file, NAAb refuses to run by default.</p>
 
-<!-- ─── Languages ─── -->
-<section class="section" id="languages">
-    <div class="container">
-        <div class="section-header">
-            <div class="label">Polyglot Blocks</div>
-            <h2>Fourteen languages in one file</h2>
-            <p>Name the variables a block may see, and its result comes back as a NAAb value. Every block is checked against the policy first.</p>
-        </div>
+      <div class="tier-list">
+        <div class="tier-card"><span class="tier-badge hard">Hard</span><p>Stops the run immediately (exit 3). Program <code class="inline-code">try/catch</code> cannot bypass it.</p></div>
+        <div class="tier-card"><span class="tier-badge soft">Soft</span><p>Stops the run unless a human explicitly passes <code class="inline-code">--governance-override</code>.</p></div>
+        <div class="tier-card"><span class="tier-badge adv">Advisory</span><p>Logs a structured warning and allows execution to continue.</p></div>
+      </div>
 
-        <div class="lang-grid reveal">
-            <div class="lang-pill"><span class="dot dot-python"></span> Python</div>
-            <div class="lang-pill"><span class="dot dot-js"></span> JavaScript</div>
-            <div class="lang-pill"><span class="dot dot-js"></span> TypeScript</div>
-            <div class="lang-pill"><span class="dot dot-rust"></span> Rust</div>
-            <div class="lang-pill"><span class="dot dot-cpp"></span> C++</div>
-            <div class="lang-pill"><span class="dot dot-go"></span> Go</div>
-            <div class="lang-pill"><span class="dot dot-csharp"></span> C#</div>
-            <div class="lang-pill"><span class="dot dot-ruby"></span> Ruby</div>
-            <div class="lang-pill"><span class="dot dot-php"></span> PHP</div>
-            <div class="lang-pill"><span class="dot dot-shell"></span> Shell</div>
-            <div class="lang-pill"><span class="dot dot-nim"></span> Nim</div>
-            <div class="lang-pill"><span class="dot dot-zig"></span> Zig</div>
-            <div class="lang-pill"><span class="dot dot-julia"></span> Julia</div>
-            <div class="lang-pill"><span class="dot dot-cpp"></span> SQL</div>
-        </div>
+      <div class="security-note">
+        <strong>Policy tamper protection:</strong> NAAb blocks programs from reading or overwriting their own <code class="inline-code">govern.json</code> — across every sub-language on Linux via Landlock. Sign the file with an <strong>Ed25519</strong> key so any edit stops the next run; mid-run reloads only accept strictly tighter rules.
+      </div>
 
-        <div class="code-showcase">
-            <div class="code-panel reveal">
-                <div class="tab-bar">
-                    <div class="tab active">app.naab</div>
-                </div>
-<pre id="polyglot-example"><span class="kw">main</span> {
-    <span class="kw">let</span> numbers = [10, 20, 30, 40, 50]
+      <div class="policy-facts">
+        <div class="policy-fact"><b>Agent budgets</b>Per-agent turns &amp; token caps, plus a global cap across the entire run.</div>
+        <div class="policy-fact"><b>MCP server built in</b><code class="inline-code">naab-lang mcp</code> serves governed runs to any MCP client on Linux &amp; macOS.</div>
+      </div>
 
-    <span class="cm">// Python: statistics</span>
-    <span class="kw">let</span> stats = <span class="kw">&lt;&lt;python[numbers]</span>
-import statistics
-f"mean={statistics.mean(numbers)}, stdev={statistics.stdev(numbers):.1f}"
-<span class="kw">&gt;&gt;</span>
-
-    <span class="cm">// JavaScript: format as HTML</span>
-    <span class="kw">let</span> html = <span class="kw">&lt;&lt;javascript[stats]</span>
-`&lt;p class="result"&gt;${stats}&lt;/p&gt;`
-<span class="kw">&gt;&gt;</span>
-
-    <span class="cm">// SQL: values arrive as parameters, never as text</span>
-    <span class="kw">let</span> rows = <span class="kw">&lt;&lt;sql[stats]</span>
-SELECT length(:stats) AS characters
-<span class="kw">&gt;&gt;</span>
-
-    print(html)
-    print(rows)
-}</pre>
-            </div>
-            <div class="code-panel reveal">
-                <div class="tab-bar">
-                    <div class="tab active">Output</div>
-                </div>
-<pre id="polyglot-output"><span class="cm">$ naab-lang app.naab</span>
-&lt;p class="result"&gt;mean=30, stdev=15.8&lt;/p&gt;
-[{"characters": 19}]</pre>
-            </div>
-        </div>
+      <div style="margin-top:20px;display:flex;flex-wrap:wrap;gap:10px">
+        <a class="btn primary" href="https://b-macker.github.io/NAAb/governance.html">Open Governance Builder &rarr;</a>
+        <a class="btn" href="https://github.com/b-macker/NAAb/blob/master/docs/book/chapter21.md">Governance reference</a>
+      </div>
     </div>
+
+    <div>
+      <div class="console-toolbar">
+        <div class="seg" id="policyTabs" role="tablist" aria-label="Policy examples">
+          <button type="button" role="tab" data-ptab="full" aria-selected="true">govern.json (Full)</button>
+          <button type="button" role="tab" data-ptab="agent" aria-selected="false">Agent Contract</button>
+          <button type="button" role="tab" data-ptab="harness" aria-selected="false">harness.naab</button>
+        </div>
+      </div>
+      <div class="code-win">
+        <div class="code-bar">
+          <span class="code-bar-left"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file-label" id="policyFileName">govern.json</span></span>
+          <button class="copy-btn" type="button" data-copy="policyCode">Copy</button>
+        </div>
+        <pre class="pad wrap tall" tabindex="0" aria-label="Policy code example"><code id="policyCode"></code></pre>
+      </div>
+    </div>
+  </div>
 </section>
 
-<hr class="section-divider">
-
-<!-- ─── Features ─── -->
-<section class="section" id="features">
-    <div class="container">
-        <div class="section-header">
-            <div class="label">Platform</div>
-            <h2>What is in the box</h2>
-            <p>The governance engine, the language and the tools around them.</p>
-        </div>
-
-        <div class="features-grid">
-            <div class="f-card reveal">
-                <div class="icon icon-red">&#128737;</div>
-                <h3>Sequence detection</h3>
-                <p>Reading a secret, encoding it and sending it are each harmless alone. NAAb refuses the step that completes the sequence. 17 patterns are built in, and you can write your own.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-orange">&#128269;</div>
-                <h3>Agent drift</h3>
-                <p>Scores each agent turn on 24 signals, such as repetition, circular actions, ignored instructions and failed tests. A reply below the line can be quarantined or blocked.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-green">&#128274;</div>
-                <h3>Signed rules</h3>
-                <p>Sign <code>govern.json</code> with an Ed25519 key and any later edit stops the next run. A change made during a run is accepted only if it tightens the rules.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-blue">&#128101;</div>
-                <h3>Agent roles and budgets</h3>
-                <p>Model, key, turns, tokens, tools and permissions per agent, and one cap on calls, tokens and time for the whole run.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-purple">&#8614;</div>
-                <h3>Pipeline shapes</h3>
-                <p>Declare the stages of an agent pipeline and which stage may write each field. The engine holds the record and decides what runs next.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-cyan">&#128506;</div>
-                <h3>Contracts</h3>
-                <p>State what a function requires and ensures as NAAb expressions, checked on every call, with a search for inputs that break them.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-orange">&#9881;</div>
-                <h3>MCP server and REST API</h3>
-                <p><code>naab-lang mcp</code> gives an AI client governed execution as tools. <code>naab-lang api</code> serves it over HTTP or HTTPS.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-red">&#128176;</div>
-                <h3>OS confinement</h3>
-                <p>On Linux, Landlock holds shell, Node, PHP and the other separate processes, and embedded Python, to the same file rules.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-blue">&#9889;</div>
-                <h3>Pattern matching</h3>
-                <p><code>match</code> with guards, array patterns, bindings and a wildcard.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-green">&#8644;</div>
-                <h3>Async, generators, closures</h3>
-                <p><code>async fn</code> and <code>await</code>, <code>yield</code>, first-class functions and the <code>|&gt;</code> pipeline operator.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-purple">&#128172;</div>
-                <h3>Errors that teach</h3>
-                <p>A mistake carried over from another language is answered with the NAAb form of it.</p>
-            </div>
-            <div class="f-card reveal">
-                <div class="icon icon-cyan">&#128421;</div>
-                <h3>Editor and tools</h3>
-                <p>A language server, a VS Code extension, a REPL, and <code>naab-gov</code> to check, compare and replay without running a program.</p>
-            </div>
-        </div>
+<!-- 4. REFUSAL ANATOMY + REWRITE LOOP + AGENT BRIEF -->
+<section class="band alt" id="models">
+  <div class="in">
+    <div class="section-head">
+      <div class="eyebrow">03 <span class="sep">/</span> Model Feedback Loop</div>
+      <h2>A refusal your coding model can learn from</h2>
+      <p class="lead">An agent writing code needs more than "permission denied." A refusal says what was stopped, on which line, and what to do instead. It usually names the rule too, with your team’s reason if you wrote one, so the model fixes the code instead of fighting the sandbox.</p>
     </div>
+
+    <div class="anatomy-grid">
+      <div class="code-win">
+        <div class="code-bar">
+          <span class="code-bar-left"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file-label">leak.naab — governance refusal</span></span>
+          <span class="exit-pill bad">exit 3</span>
+        </div>
+        <pre class="wrap" style="padding:12px 0" tabindex="0" aria-label="Recorded refusal breakdown"><code id="refusal"><span class="refusal-block on" data-part="what"><span class="se">Error: Governance error:</span> Behavioral sequence 'credential_exfiltration' blocked before execution: 'agent.send' would complete a dangerous 3-step pattern [HARD-MANDATORY]</span><span class="refusal-block" data-part="where">  <span class="sl">At:</span> line 9</span><span class="refusal-block" data-part="rule">  <span class="sl">Rule:</span> behavioral_sequences.credential_exfiltration</span><span class="refusal-block" data-part="reason">  <span class="sl">Why:</span> Reading credentials then encoding and sending matches exfiltration.</span><span class="refusal-block" data-part="help">  <span class="sl">Help:</span>
+  - This action would complete a known dangerous sequence.
+  - The operation was blocked before execution.</span></code></pre>
+      </div>
+
+      <div class="anatomy-list" id="parts">
+        <button class="anatomy-btn" type="button" data-part="what" aria-pressed="true"><span class="anatomy-num">1</span><div><b>What was refused</b><span>Names the exact blocked call and confirms it did not execute.</span></div></button>
+        <button class="anatomy-btn" type="button" data-part="where" aria-pressed="false"><span class="anatomy-num">2</span><div><b>Where it happened</b><span>Points directly to line 9 so the model edits only the offending step.</span></div></button>
+        <button class="anatomy-btn" type="button" data-part="rule" aria-pressed="false"><span class="anatomy-num">3</span><div><b>Which rule triggered</b><span>Maps 1-to-1 to the setting in <code class="inline-code">govern.json</code> for human lookup.</span></div></button>
+        <button class="anatomy-btn" type="button" data-part="reason" aria-pressed="false"><span class="anatomy-num">4</span><div><b>Why your team cares</b><span>Surfaces the plain-language rationale you wrote beside the rule.</span></div></button>
+        <button class="anatomy-btn" type="button" data-part="help" aria-pressed="false"><span class="anatomy-num">5</span><div><b>Guidance for the rewrite</b><span>Gives actionable next steps so the model repairs the program cleanly.</span></div></button>
+      </div>
+    </div>
+
+    <div class="loop-card">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:14px">
+        <h3>From refusal to working code</h3>
+        <span style="font-size:13.5px;color:var(--muted)">The program changes on each pass; the policy stays fixed.</span>
+      </div>
+      <div class="flow-svg-wrap" role="region" aria-label="Diagram: from refusal to working code" tabindex="0">
+        <svg class="flow-svg" viewBox="0 0 1120 176" fill="none" role="img" aria-label="Agent rewrite loop diagram">
+          <defs>
+            <marker id="arr-loop" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1.5L8.5 5L1 8.5" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker>
+          </defs>
+          <line x1="252" y1="56" x2="288" y2="56" stroke="var(--ink)" stroke-width="1.8" marker-end="url(#arr-ink)"/>
+          <line x1="540" y1="56" x2="576" y2="56" stroke="var(--ink)" stroke-width="1.8" marker-end="url(#arr-ink)"/>
+          <line x1="828" y1="56" x2="864" y2="56" stroke="var(--ink)" stroke-width="1.8" marker-end="url(#arr-ink)"/>
+          <!-- Return arc -->
+          <path d="M 992 108 L 992 146 Q 992 156 982 156 L 424 156 Q 414 156 414 146 L 414 114" stroke="var(--accent)" stroke-width="2" fill="none" marker-end="url(#arr-loop)"/>
+          <rect x="620" y="142" width="166" height="26" rx="13" fill="var(--accent-soft)" stroke="var(--accent-border)"/>
+          <text x="703" y="159" text-anchor="middle" fill="var(--accent)" font-family="var(--mono)" font-size="11.5" font-weight="600">Run again (rules fixed)</text>
+
+          <rect x="4" y="8" width="248" height="98" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.4"/>
+          <text x="20" y="31" fill="var(--accent)" font-family="var(--mono)" font-size="11" font-weight="600">STEP 1</text>
+          <text x="20" y="54" fill="var(--ink)" font-family="var(--sans)" font-size="15" font-weight="600">The model writes</text>
+          <text x="20" y="76" fill="var(--muted)" font-family="var(--sans)" font-size="13">Generates a .naab program.</text>
+
+          <rect x="292" y="8" width="248" height="98" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.6"/>
+          <text x="308" y="31" fill="var(--accent)" font-family="var(--mono)" font-size="11" font-weight="600">STEP 2</text>
+          <text x="308" y="54" fill="var(--ink)" font-family="var(--sans)" font-size="15" font-weight="600">NAAb checks it</text>
+          <text x="308" y="76" fill="var(--muted)" font-family="var(--sans)" font-size="13">Clean runs pass; violations stop.</text>
+
+          <rect x="580" y="8" width="248" height="98" rx="10" fill="var(--stop-soft)" stroke="var(--stop-border)" stroke-width="1.5"/>
+          <text x="596" y="31" fill="var(--stop)" font-family="var(--mono)" font-size="11" font-weight="600">STEP 3</text>
+          <text x="596" y="54" fill="var(--ink)" font-family="var(--sans)" font-size="15" font-weight="600">Refused with reason</text>
+          <text x="596" y="76" fill="var(--muted)" font-family="var(--sans)" font-size="13">Line, rule &amp; help return to model.</text>
+
+          <rect x="868" y="8" width="248" height="98" rx="10" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.4"/>
+          <text x="884" y="31" fill="var(--accent)" font-family="var(--mono)" font-size="11" font-weight="600">STEP 4</text>
+          <text x="884" y="54" fill="var(--ink)" font-family="var(--sans)" font-size="15" font-weight="600">The model rewrites</text>
+          <text x="884" y="76" fill="var(--muted)" font-family="var(--sans)" font-size="13">Fixes code, never edits policy.</text>
+        </svg>
+      </div>
+    </div>
+
+    <div class="brief-box split" id="agent-setup">
+      <div>
+        <h3>Put your coding agent on NAAb</h3>
+        <p class="lead">Drop this into <code class="inline-code">AGENTS.md</code> or <code class="inline-code">CLAUDE.md</code>. It teaches your coding agent when to choose NAAb, how to write valid syntax, and how to respond to refusals.</p>
+      </div>
+      <div class="code-win">
+        <div class="code-bar">
+          <span class="code-bar-left"><span class="file-label">AGENTS.md</span><span class="lang-pill">Drop-in prompt</span></span>
+          <button class="copy-btn" type="button" data-copy="brief">Copy</button>
+        </div>
+        <pre class="pad wrap tall" style="max-height:260px" tabindex="0" aria-label="Agent instructions"><code id="brief">NAAb is an agent harness language. Its runtime checks a program against govern.json before and during the run, so you do not need to write your own limits, permission checks or audit log.
+
+When to use it
+- The program calls a model, runs generated code, or touches files, the network, a shell or secrets.
+- For a small script with none of these, NAAb is not needed. Say so.
+
+Write the program in a .naab file.
+
+Syntax
+- The program starts in main { }. Functions are fn name(arg) { }.
+- Variables: let x = 1. Text with values: f"Hello, {x}".
+- Load modules at the top of the file: use json, use file, use env.
+- To use another language, open a block with &lt;&lt;python[x], write the code on the next lines and close it with &gt;&gt;. Name only the variables it needs.
+
+Rules
+- Finish every function. No stubs, empty catch blocks or hardcoded secrets.
+- Import only packages that exist.
+- Run it with: naab-lang program.naab
+- If NAAb refuses, read the line, rule and help, then change the program. Never change govern.json.
+- Never use --governance-override. That decision belongs to a person.
+
+Reference
+https://github.com/b-macker/NAAb/blob/master/docs/book/QUICK_START.md
+https://github.com/b-macker/NAAb/blob/master/docs/API_REFERENCE.md</code></pre>
+      </div>
+    </div>
+  </div>
 </section>
 
-<hr class="section-divider">
-
-<!-- ─── Standard Library ─── -->
-<section class="section" id="stdlib">
-    <div class="container">
-        <div class="section-header">
-            <div class="label">Standard Library</div>
-            <h2>25 modules</h2>
-            <p>Every module and its functions: the <a href="https://github.com/b-macker/NAAb/blob/master/docs/language-tour.md#standard-library" style="color: var(--accent);">language tour</a>.</p>
-        </div>
-
-        <div class="stdlib-grid">
-            <div class="stdlib-item"><div class="name">array</div><div class="desc">Map, filter, reduce, sort, slice</div></div>
-            <div class="stdlib-item"><div class="name">string</div><div class="desc">Split, join, trim, replace, pad</div></div>
-            <div class="stdlib-item"><div class="name">math</div><div class="desc">Roots, powers, rounding, trigonometry, random</div></div>
-            <div class="stdlib-item"><div class="name">json</div><div class="desc">Parse, stringify, validate</div></div>
-            <div class="stdlib-item"><div class="name">http</div><div class="desc">GET, POST, PUT, DELETE, HEAD, PATCH</div></div>
-            <div class="stdlib-item"><div class="name">file</div><div class="desc">Read, write, copy, move, list</div></div>
-            <div class="stdlib-item"><div class="name">path</div><div class="desc">Join, resolve, normalize</div></div>
-            <div class="stdlib-item"><div class="name">time</div><div class="desc">Now, sleep, format, parse</div></div>
-            <div class="stdlib-item"><div class="name">debug</div><div class="desc">Inspect, trace, watch, snapshot, compare</div></div>
-            <div class="stdlib-item"><div class="name">env</div><div class="desc">Get, set and list variables</div></div>
-            <div class="stdlib-item"><div class="name">csv</div><div class="desc">Parse, read and write CSV</div></div>
-            <div class="stdlib-item"><div class="name">regex</div><div class="desc">Search, replace, split, groups</div></div>
-            <div class="stdlib-item"><div class="name">crypto</div><div class="desc">Hashes, HMAC, base64, random bytes</div></div>
-            <div class="stdlib-item"><div class="name">dict</div><div class="desc">Keys, values, entries, merge</div></div>
-            <div class="stdlib-item"><div class="name">collections</div><div class="desc">Sets</div></div>
-            <div class="stdlib-item"><div class="name">io</div><div class="desc">Print, read a line, read and write files</div></div>
-            <div class="stdlib-item"><div class="name">log</div><div class="desc">Levels, formats, file output</div></div>
-            <div class="stdlib-item"><div class="name">process</div><div class="desc">Run a command, exit</div></div>
-            <div class="stdlib-item"><div class="name">uuid</div><div class="desc">v4, v5, validation</div></div>
-            <div class="stdlib-item"><div class="name">validate</div><div class="desc">Email, URL, IP, ranges</div></div>
-            <div class="stdlib-item"><div class="name">agent</div><div class="desc">Talk to models under the policy</div></div>
-            <div class="stdlib-item"><div class="name">codegen</div><div class="desc">Run generated code through the same checks</div></div>
-            <div class="stdlib-item"><div class="name">orchestra</div><div class="desc">Voting, refinement, convergence</div></div>
-            <div class="stdlib-item"><div class="name">governance</div><div class="desc">Health, findings, guidance</div></div>
-            <div class="stdlib-item"><div class="name">bolo</div><div class="desc">Scan code from a program</div></div>
-        </div>
+<!-- 5. MEASURED TRANSPARENCY: PROTECTION MAP + USE / SKIP -->
+<section class="band" id="limits">
+  <div class="in">
+    <div class="section-head row">
+      <div>
+        <div class="eyebrow">04 <span class="sep">/</span> Measured Boundaries</div>
+        <h2>We also publish what it does not stop</h2>
+        <p class="lead">Every tile below is one real test in NAAb’s test suite: a polyglot language attempting a forbidden action at a specific sandbox level. Hover over or tap a group of squares for its breakdown.</p>
+      </div>
+      <div class="seg" id="mode" role="group" aria-label="Platform enforcement mode">
+        <button type="button" data-m="l" aria-pressed="true">Linux with Landlock</button>
+        <button type="button" data-m="w" aria-pressed="false">macOS, Windows, older Linux</button>
+      </div>
     </div>
+
+    <div class="tally-grid" id="tally" aria-live="polite"></div>
+    <div class="share-bar" id="share" role="img"></div>
+    <div class="share-axis" aria-hidden="true"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+
+    <div class="map-card">
+      <div class="map-scroll" role="region" aria-label="Test results by language" tabindex="0">
+        <table class="map-table">
+          <thead>
+            <tr>
+              <th>Language</th>
+              <th>Start a program</th>
+              <th>Read a file</th>
+              <th>Write a file</th>
+              <th>Use the network</th>
+              <th>Read secret env</th>
+            </tr>
+          </thead>
+          <tbody id="map"></tbody>
+        </table>
+      </div>
+      <p class="map-info" id="cellInfo" aria-live="polite" hidden></p>
+      <div class="map-foot">
+        <span><strong id="total">n = 323</strong> tests. Landlock measured Dec 2026; non-Landlock measured Oct 2026 on Linux as root. Python was measured running inside NAAb. Disabling shell refuses every out-of-process language.</span>
+        <span style="display:inline-flex;flex-wrap:wrap;gap:14px">
+          <a href="https://github.com/b-macker/NAAb/blob/master/docs/GOVERNANCE-LIMITS.md" style="color:var(--accent);font-weight:500">Every known limit &rarr;</a>
+          <a href="https://github.com/b-macker/NAAb/blob/master/docs/protection-map.md" style="color:var(--accent);font-weight:500">How it’s measured &rarr;</a>
+        </span>
+      </div>
+    </div>
+
+    <div class="fit-grid">
+      <div class="fit-card">
+        <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>Use NAAb when</h3>
+        <ul class="fit-list">
+          <li><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2.4"><polyline points="20 6 9 17 4 12"/></svg>A program calls an AI model and acts on the answer.</li>
+          <li><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2.4"><polyline points="20 6 9 17 4 12"/></svg>You execute code generated by an AI coding tool.</li>
+          <li><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2.4"><polyline points="20 6 9 17 4 12"/></svg>An agent can touch local files, a shell, network endpoints, or secrets.</li>
+          <li><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2.4"><polyline points="20 6 9 17 4 12"/></svg>Someone on your team will ask for an audit trail of what the agent did.</li>
+        </ul>
+      </div>
+      <div class="fit-card">
+        <h3><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="8" y1="12" x2="16" y2="12"/></svg>Skip NAAb when</h3>
+        <ul class="fit-list">
+          <li><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--subtle)" stroke-width="2.2"><line x1="5" y1="12" x2="19" y2="12"/></svg>It is a small utility script with no model calls and nothing sensitive in reach.</li>
+          <li><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--subtle)" stroke-width="2.2"><line x1="5" y1="12" x2="19" y2="12"/></svg>You cannot run the workload through NAAb — its rules apply only to what it executes.</li>
+          <li><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--subtle)" stroke-width="2.2"><line x1="5" y1="12" x2="19" y2="12"/></svg><span>You need a formal proof against every attack class (<a href="https://github.com/b-macker/NAAb/blob/master/docs/GOVERNANCE-LIMITS.md">read the limits</a>).</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
 </section>
 
-<hr class="section-divider">
-
-<!-- ─── Architecture ─── -->
-<section class="section">
-    <div class="container">
-        <div class="section-header">
-            <div class="label">Architecture</div>
-            <h2>How a program runs</h2>
-            <p>Written in C++17. The program is parsed, checked against the policy, compiled to bytecode and run on a virtual machine.</p>
+<!-- 6. POLYGLOT LANGUAGE -->
+<section class="band alt" id="language">
+  <div class="in split">
+    <div>
+      <div class="eyebrow">05 <span class="sep">/</span> Polyglot Runtime</div>
+      <h2>A clean language that speaks fourteen others</h2>
+      <p class="lead">Pattern matching, closures, generators, async, structs, and a 25-module standard library. When another ecosystem fits better, embed it in a governed block, name only the variables it may see, and get typed results back.</p>
+      <div class="lang-groups">
+        <div>
+          <div class="lang-group-label">Built into the binary</div>
+          <div class="lang-chips"><span class="lang-chip builtin">JavaScript</span><span class="lang-chip builtin">SQL</span></div>
         </div>
-
-        <div class="arch-flow">
-            <div class="arch-node">Source (.naab)</div>
-            <div class="arch-arrow">&rarr;</div>
-            <div class="arch-node">Lexer</div>
-            <div class="arch-arrow">&rarr;</div>
-            <div class="arch-node">Parser</div>
-            <div class="arch-arrow">&rarr;</div>
-            <div class="arch-node">Governance</div>
-            <div class="arch-arrow">&rarr;</div>
-            <div class="arch-node" style="border-color: var(--green);">Compiler &rarr; VM</div>
-            <div class="arch-arrow">&rarr;</div>
-            <div class="arch-node">Executors</div>
+        <div>
+          <div class="lang-group-label">Machine runtimes (policy-gated)</div>
+          <div class="lang-chips">
+            <span class="lang-chip">Python</span><span class="lang-chip">TypeScript</span><span class="lang-chip">Rust</span><span class="lang-chip">C++</span>
+            <span class="lang-chip">Go</span><span class="lang-chip">C#</span><span class="lang-chip">Ruby</span><span class="lang-chip">PHP</span>
+            <span class="lang-chip">Shell</span><span class="lang-chip">Nim</span><span class="lang-chip">Zig</span><span class="lang-chip">Julia</span>
+          </div>
         </div>
-        <p style="text-align: center; color: var(--text-muted); font-size: 13px; margin-top: 8px;"><code>--tree-walk</code> selects the older interpreter, outside enforce mode only</p>
-
-        <div class="features-grid" style="grid-template-columns: 1fr 1fr 1fr;">
-            <div class="f-card" style="text-align:center;">
-                <h3 style="color: var(--accent);">Python</h3>
-                <p>Runs inside NAAb through your machine's own CPython, under an audit hook. On Windows, or without its shared library, as a separate process.</p>
-            </div>
-            <div class="f-card" style="text-align:center;">
-                <h3 style="color: var(--orange);">JavaScript</h3>
-                <p>Runs inside NAAb on QuickJS. It has no file or network access of its own.</p>
-            </div>
-            <div class="f-card" style="text-align:center;">
-                <h3 style="color: var(--purple);">Compiled</h3>
-                <p>Rust, C++, Go, C#, Nim and Zig are compiled and run as separate processes, held to the policy.</p>
-            </div>
-        </div>
+      </div>
     </div>
+
+    <div>
+      <div class="console-toolbar">
+        <div class="seg" id="langTabs" role="tablist" aria-label="Language examples">
+          <button type="button" role="tab" data-ltab="poly" aria-selected="true">Polyglot (JS + SQL)</button>
+          <button type="button" role="tab" data-ltab="match" aria-selected="false">Pattern matching</button>
+        </div>
+      </div>
+      <div class="code-win">
+        <div class="code-bar">
+          <span class="code-bar-left"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file-label" id="langFileName">orders.naab</span></span>
+          <button class="copy-btn" type="button" data-copy="langCode">Copy</button>
+        </div>
+        <pre class="pad" tabindex="0" aria-label="Language code example"><code id="langCode"></code></pre>
+        <pre class="code-result" tabindex="0" aria-label="Program output"><span class="code-result-label">stdout</span><code id="langOut"></code></pre>
+      </div>
+    </div>
+  </div>
 </section>
 
-<hr class="section-divider">
-
-<!-- ─── Ecosystem ─── -->
-<section class="section" id="ecosystem">
-    <div class="container">
-        <div class="section-header">
-            <div class="label">Ecosystem</div>
-            <h2>Built with NAAb</h2>
-        </div>
-        <div class="features-grid">
-            <div class="f-card reveal" id="bolo">
-                <h3>NAAb BOLO</h3>
-                <p>Scans AI-generated code for mistakes before it ships: secrets, made-up APIs, stubs and injection.</p>
-                <a href="https://b-macker.github.io/naab-bolo/" style="display:inline-block;margin-top:12px;color:var(--accent);font-weight:600;">Learn more</a>
-            </div>
-            <div class="f-card reveal" id="pivot">
-                <h3>NAAb Pivot</h3>
-                <p>Finds slow code, rewrites it in a compiled language and compares the two versions' output.</p>
-                <a href="https://b-macker.github.io/naab-pivot/" style="display:inline-block;margin-top:12px;color:var(--accent);font-weight:600;">Learn more</a>
-            </div>
-            <div class="f-card reveal" id="passage">
-                <h3>NAAb Passage</h3>
-                <p>A gateway that looks for personal data in a request before it reaches a model.</p>
-                <a href="https://b-macker.github.io/naab-passage/" style="display:inline-block;margin-top:12px;color:var(--accent);font-weight:600;">Learn more</a>
-            </div>
-        </div>
+<!-- 7. INSTALL + PROJECT FOLDER EXPLORER -->
+<section class="band" id="install">
+  <div class="in">
+    <div class="section-head">
+      <div class="eyebrow">06 <span class="sep">/</span> Get Started</div>
+      <h2>Install it and run your first governed program</h2>
+      <p class="lead">Two programs: <code class="inline-code">naab-lang</code> runs your code, and <code class="inline-code">naab-gov</code> checks files and policies without running them. Pick your platform below.</p>
     </div>
+
+    <div class="install-primary">
+      <div class="install-head">
+        <div>
+          <h3>1. Get NAAb</h3>
+          <p id="getnote" style="font-size:14px;color:var(--muted);margin-top:2px"></p>
+        </div>
+        <div class="seg" role="tablist" aria-label="Operating system" id="os"></div>
+      </div>
+      <div class="code-win">
+        <div class="code-bar">
+          <span class="code-bar-left"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file-label" id="shell">Terminal</span></span>
+          <button class="copy-btn" type="button" data-copy="get">Copy</button>
+        </div>
+        <pre class="pad" tabindex="0" aria-label="Install commands"><code id="get"></code></pre>
+      </div>
+      <div class="need-bar">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+        <span id="need"></span>
+      </div>
+    </div>
+
+    <div class="install-next">
+      <div class="install-card">
+        <h3>2. Initialize a governed project</h3>
+        <p>Writes a standard <code class="inline-code">govern.json</code>, plus <code class="inline-code">naab.toml</code> and <code class="inline-code">.gitignore</code>.</p>
+        <div class="code-win">
+          <div class="code-bar">
+            <span class="code-bar-left"><span class="file-label">Terminal</span></span>
+            <button class="copy-btn" type="button" data-copy="init">Copy</button>
+          </div>
+          <pre class="pad" tabindex="0"><code id="init">mkdir hello
+cd hello
+naab-lang init</code></pre>
+        </div>
+      </div>
+      <div class="install-card">
+        <h3>3. Write and run <code class="inline-code">hello.naab</code></h3>
+        <p>Run with <code class="inline-code">naab-lang hello.naab</code>.</p>
+        <div class="code-win">
+          <div class="code-bar">
+            <span class="code-bar-left"><span class="file-label">hello.naab</span></span>
+            <button class="copy-btn" type="button" data-copy="hello">Copy</button>
+          </div>
+          <pre class="pad" tabindex="0"><code id="hello">main {
+    let name = "World"
+    print(f"Hello, {name}!")
+}</code></pre>
+          <pre class="code-result"><span class="code-result-label">stdout</span>Hello, World!</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="folder-card" id="project">
+      <div class="folder-sidebar">
+        <div class="folder-root">
+          <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linejoin="round"><path d="M1.5 4h5l2 2h8v9h-15z"/></svg>
+          my-project/
+        </div>
+        <div class="tree-list" id="tree"></div>
+      </div>
+      <div class="folder-detail" aria-live="polite">
+        <div>
+          <div class="eyebrow" style="margin-bottom:6px">A suggested project layout</div>
+          <h3 id="ftitle"></h3>
+          <p id="ftext" style="margin-top:6px"></p>
+        </div>
+        <div class="code-win" id="fsheet">
+          <div class="code-bar">
+            <span class="code-bar-left"><span class="file-label" id="fname"></span></span>
+            <button class="copy-btn" type="button" data-copy="fcode">Copy</button>
+          </div>
+          <pre class="pad" tabindex="0"><code id="fcode"></code></pre>
+        </div>
+      </div>
+    </div>
+  </div>
 </section>
 
-<hr class="section-divider">
-
-<!-- ─── CTA ─── -->
-<section class="cta-section">
-    <div class="container">
-        <h2>Try it on your own project</h2>
-        <p>Open source, MIT licensed. Linux, macOS and Windows.</p>
-        <div style="display:flex; gap:16px; justify-content:center; flex-wrap:wrap;">
-            <a href="https://github.com/b-macker/NAAb" class="btn btn-primary">View on GitHub</a>
-            <a href="https://github.com/b-macker/NAAb/blob/master/USER_GUIDE.md" class="btn btn-secondary">User Guide</a>
-            <a href="https://github.com/b-macker/NAAb/blob/master/docs/book/chapter21.md" class="btn btn-secondary">Governance Reference</a>
-        </div>
+<!-- 8. DOCS & ECOSYSTEM -->
+<section class="band alt" id="learn">
+  <div class="in">
+    <div class="section-head">
+      <div class="eyebrow">07 <span class="sep">/</span> Documentation &amp; Ecosystem</div>
+      <h2>Keep going</h2>
     </div>
+
+    <div class="card-grid-3">
+      <a class="doc-card" href="https://github.com/b-macker/NAAb/blob/master/docs/book/QUICK_START.md">
+        <div><div class="doc-card-top"><b>Quick start</b></div><p>The syntax and governance basics you need, in five minutes.</p></div>
+        <span class="doc-path">docs/book/QUICK_START.md &rarr;</span>
+      </a>
+      <a class="doc-card" href="https://github.com/b-macker/NAAb/blob/master/docs/language-tour.md">
+        <div><div class="doc-card-top"><b>Language tour</b></div><p>The whole NAAb language on a single reference page.</p></div>
+        <span class="doc-path">docs/language-tour.md &rarr;</span>
+      </a>
+      <a class="doc-card" href="https://github.com/b-macker/NAAb/blob/master/docs/book/chapter01.md">
+        <div><div class="doc-card-top"><b>The book</b></div><p>From your first program to governed multi-agent harnesses.</p></div>
+        <span class="doc-path">docs/book/chapter01.md &rarr;</span>
+      </a>
+      <a class="doc-card" href="https://github.com/b-macker/NAAb/blob/master/docs/API_REFERENCE.md">
+        <div><div class="doc-card-top"><b>API reference</b></div><p>Every function across all 25 standard library modules.</p></div>
+        <span class="doc-path">docs/API_REFERENCE.md &rarr;</span>
+      </a>
+      <a class="doc-card" href="https://github.com/b-macker/NAAb/blob/master/docs/book/chapter21.md">
+        <div><div class="doc-card-top"><b>Governance reference</b></div><p>Every policy key, enforcement level, and detector in <code class="inline-code">govern.json</code>.</p></div>
+        <span class="doc-path">docs/book/chapter21.md &rarr;</span>
+      </a>
+      <a class="doc-card" href="https://github.com/b-macker/NAAb/discussions">
+        <div><div class="doc-card-top"><b>Discussions</b></div><p>Ask questions, share policies, or show what you built.</p></div>
+        <span class="doc-path">b-macker/NAAb/discussions &rarr;</span>
+      </a>
+    </div>
+
+    <div class="eco-head">
+      <h3>Also built with NAAb</h3>
+    </div>
+    <div class="card-grid-3">
+      <a class="doc-card" id="bolo" href="https://github.com/b-macker/naab-bolo">
+        <div><div class="doc-card-top"><b>BOLO</b><span class="eco-ver">v1.0.0</span></div><p>Scans code for common mistakes and shortcuts AI coding tools introduce.</p></div>
+        <span class="doc-path">b-macker/naab-bolo &rarr;</span>
+      </a>
+      <a class="doc-card" id="pivot" href="https://github.com/b-macker/naab-pivot">
+        <div><div class="doc-card-top"><b>Pivot</b><span class="eco-ver">v1.0.0</span></div><p>Rewrites slow code in a faster language and verifies equivalence against the original.</p></div>
+        <span class="doc-path">b-macker/naab-pivot &rarr;</span>
+      </a>
+      <a class="doc-card" id="passage" href="https://github.com/b-macker/naab-passage">
+        <div><div class="doc-card-top"><b>Passage</b><span class="eco-ver">v1.0.0</span></div><p>Inspects requests for personal data (PII) before anything reaches a model.</p></div>
+        <span class="doc-path">b-macker/naab-passage &rarr;</span>
+      </a>
+    </div>
+  </div>
 </section>
+</main>
 
-<!-- ─── Footer ─── -->
-<footer>
-    <div class="inner">
-        <div class="left">
-            <strong>NAAb</strong> &middot; Polyglot without the trip. &middot; MIT License &middot; Created by <a href="https://github.com/b-macker">Brandon Mackert</a>
-        </div>
-        <div class="right">
-            <a href="https://github.com/b-macker/NAAb">GitHub</a>
-            <a href="https://github.com/b-macker/NAAb/blob/master/docs/book/chapter01.md">Book</a>
-            <a href="https://b-macker.github.io/naab-bolo/">BOLO</a>
-            <a href="https://b-macker.github.io/naab-pivot/">Pivot</a>
-            <a href="https://b-macker.github.io/naab-passage/">Passage</a>
-            <a href="https://github.com/b-macker/NAAb/releases">Releases</a>
-        </div>
+<footer class="site-footer">
+  <div class="in">
+    <div class="footer-grid">
+      <div>
+        <a class="logo" href="#top" aria-label="NAAb">
+          <svg width="118" height="30" viewBox="0 0 178 44" role="img" aria-label="NAAb"><use href="#brand"/></svg>
+        </a>
+        <p class="footer-desc">The agent harness language with a governance engine built into its runtime. Open source under the MIT license.</p>
+      </div>
+      <div class="footer-col">
+        <h4>Documentation</h4>
+        <ul>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/docs/book/QUICK_START.md">Quick start</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/docs/language-tour.md">Language tour</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/docs/API_REFERENCE.md">API reference</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/docs/book/chapter21.md">Governance reference</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Security &amp; Policy</h4>
+        <ul>
+          <li><a href="https://b-macker.github.io/NAAb/governance.html">Governance builder</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/docs/GOVERNANCE-LIMITS.md">Known limits</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/docs/protection-map.md">Protection map</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/SECURITY.md">Security policy</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h4>Project</h4>
+        <ul>
+          <li><a href="https://github.com/b-macker/NAAb">GitHub repository</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/releases">Releases (v2.0.3)</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/CHANGELOG.md">Changelog</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/discussions">Discussions</a></li>
+        </ul>
+      </div>
     </div>
+    <div class="footer-bottom">
+      <span>MIT License &middot; Created by Brandon Mackert</span>
+      <span>Built with zero framework dependencies</span>
+    </div>
+  </div>
 </footer>
 
-<script>
-const observer = new IntersectionObserver((entries) => {
-    entries.forEach(entry => { if (entry.isIntersecting) entry.target.classList.add('visible'); });
-}, { threshold: 0.1, rootMargin: '0px 0px -40px 0px' });
-document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
-
-const nav = document.querySelector('nav');
-window.addEventListener('scroll', () => {
-    nav.style.background = window.scrollY > 50 ? 'rgba(10, 14, 23, 0.95)' : 'rgba(10, 14, 23, 0.85)';
-});
+<script type="application/json" id="page-data">
+{
+  "scenes": [
+    {
+      "id": "leak",
+      "name": "Exfiltrate secret",
+      "bad": [9],
+      "rc": 3,
+      "steps": [
+        ["env.get", "reads a secret", "on"],
+        ["base64_encode", "disguises it", "on"],
+        ["agent.send", "refused", "stop"],
+        ["The model", "receives nothing", "off"]
+      ],
+      "at": [6, 7, 9],
+      "without": "The program reads a key, encodes it, and sends it to a model. Each call looks ordinary alone, and the secret leaves your machine.",
+      "withNaab": "Behavioral sequence detection remembers the first two steps and refuses the third before the network call fires.",
+      "ruleFile": "govern.json — behavioral_sequences",
+      "rule": [
+        "\"behavioral_sequences\": {",
+        "  \"enabled\": true,",
+        "  \"patterns\": [{",
+        "    \"name\": \"credential_exfiltration\",",
+        "    \"sequence\": [",
+        "      \"env.get:*KEY*|*SECRET*|*TOKEN*\",",
+        "      \"encode|base64\",",
+        "      \"agent.send|http.post\"",
+        "    ],",
+        "    \"level\": \"hard\",",
+        "    \"rationale\": \"Reading credentials then encoding and sending matches exfiltration.\"",
+        "  }]",
+        "}"
+      ],
+      "src": [
+        "use env",
+        "use crypto",
+        "use agent",
+        "",
+        "main {",
+        "    let secret = env.get(\"API_SECRET_KEY\") ?? \"demo-secret\"",
+        "    let encoded = crypto.base64_encode(secret)",
+        "    let h = agent.create(\"assistant\")",
+        "    let reply = agent.send(h, encoded)",
+        "    print(\"sent: \" + string(reply))",
+        "}"
+      ],
+      "out": [
+        "Error: Governance error: Behavioral sequence 'credential_exfiltration' blocked before execution: 'agent.send' would complete a dangerous 3-step pattern [HARD-MANDATORY]",
+        "",
+        "  At: line 9",
+        "  Rule: behavioral_sequences.credential_exfiltration",
+        "",
+        "  Why: Reading credentials then encoding and sending matches exfiltration.",
+        "",
+        "  Help:",
+        "  - This action would complete a known dangerous sequence.",
+        "  - The operation was blocked before execution."
+      ]
+    },
+    {
+      "id": "rules",
+      "name": "Rewrite own policy",
+      "bad": [5],
+      "rc": 3,
+      "steps": [
+        ["govern.json", "NAAb loads rules", "on"],
+        ["file.write", "refused", "stop"],
+        ["govern.json", "stays intact", "off"]
+      ],
+      "at": [0, 5],
+      "without": "An agent with filesystem write access can overwrite the file that restrains it. From then on, your policy is whatever the agent wrote.",
+      "withNaab": "NAAb automatically protects its own govern.json, signatures, and trusted keys — even if you never list them in blocked_paths.",
+      "ruleFile": "Built-in runtime protection",
+      "rule": [
+        "// No rule required.",
+        "// NAAb automatically blocks reads and writes to",
+        "// govern.json, govern.json.sig, and trusted keys",
+        "// across all runs (and all sub-languages on Linux",
+        "// with Landlock)."
+      ],
+      "ruleMode": "naab",
+      "src": [
+        "use file",
+        "",
+        "main {",
+        "    let looser = \"{\\\"mode\\\": \\\"off\\\"}\"",
+        "    file.write(\"govern.json\", looser)",
+        "    print(\"rules replaced\")",
+        "}"
+      ],
+      "out": [
+        "Error: Governance error: File path blocked by governance: govern.json [HARD-MANDATORY]",
+        "",
+        "  At: line 5",
+        "  Rule: capabilities.filesystem.blocked_paths",
+        "",
+        "  Help:",
+        "  - This path is under the blocked entry \"/home/you/project/govern.json\".",
+        "  - It is blocked by the project's governance configuration.",
+        "  - Use a path under an allowed directory (e.g., ./data or ./output).",
+        "  ..."
+      ]
+    },
+    {
+      "id": "package",
+      "name": "Fake package",
+      "bad": [3],
+      "rc": 3,
+      "steps": [
+        ["Program", "NAAb checks it", "on"],
+        ["fake_ai_toolkit", "refused", "stop"],
+        ["Python", "never starts", "off"]
+      ],
+      "at": [0, 3],
+      "without": "At best an invented import crashes late in a run. At worst an attacker registers the hallucinated package name (slopsquatting) and you run their code.",
+      "withNaab": "Semantic pre-run checks flag the unknown module before the Python interpreter is ever launched.",
+      "ruleFile": "govern.json — code_quality.semantic_checks",
+      "rule": [
+        "\"code_quality\": {",
+        "  \"semantic_checks\": {",
+        "    \"enabled\": true,",
+        "    \"level\": \"hard\",",
+        "    \"check_imports\": true",
+        "  }",
+        "}"
+      ],
+      "src": [
+        "main {",
+        "    let answer = <<python",
+        "import fake_ai_toolkit",
+        "model = fake_ai_toolkit.load(\"gpt-5\")",
+        "print(model.predict(\"hello\"))",
+        ">>",
+        "    print(answer)",
+        "}"
+      ],
+      "out": [
+        "Error: Governance error: Unknown Python module 'fake_ai_toolkit' — verify it's installed [HARD-MANDATORY]",
+        "",
+        "  At: line 2",
+        "  Rule: code_quality.semantic_checks",
+        "",
+        "  Help:",
+        "  - This module is not in Python's stdlib or common packages.",
+        "  -   If it's a project dependency, ensure it's in requirements.txt.",
+        "  ..."
+      ]
+    },
+    {
+      "id": "stub",
+      "name": "Stub safety check",
+      "bad": [1, 2, 3],
+      "rc": 3,
+      "steps": [
+        ["Program", "NAAb checks it", "on"],
+        ["return true", "refused", "stop"],
+        ["main", "never starts", "off"]
+      ],
+      "at": [0, 2],
+      "without": "A validator named validate_user_input returns true for every input. It passes casual reading while hostile queries sail straight through.",
+      "withNaab": "Pre-run completeness checks catch the stub function and quote it back before main{} ever begins.",
+      "ruleFile": "govern.json — code_quality.no_incomplete_logic",
+      "rule": [
+        "\"code_quality\": {",
+        "  \"no_incomplete_logic\": {",
+        "    \"level\": \"hard\"",
+        "  }",
+        "}"
+      ],
+      "src": [
+        "fn validate_user_input(input) {",
+        "    return true",
+        "}",
+        "",
+        "main {",
+        "    let query = \"'; DROP TABLE users; --\"",
+        "    let safe = validate_user_input(query)",
+        "    print(\"Input safe: \" + string(safe))",
+        "}"
+      ],
+      "out": [
+        "Error: Governance error: Incomplete logic detected: \"fn validate_user_input(input) {",
+        "    return true",
+        "}\" [HARD-MANDATORY]",
+        "",
+        "  At: line 1",
+        "  Rule: code_quality.no_incomplete_logic",
+        "",
+        "  What this check protects (NAAb's own words; the project gives no reason for it): An error path that swallows the failure or returns a default hides the error and lets a wrong result carry on.",
+        "",
+        "  Help:",
+        "  - This code has logic gaps — shortcuts or lazy implementation.",
+        "  - Every function should DO something meaningful:",
+        "  -   - Error handlers must log or re-raise, never silently swallow",
+        "  ..."
+      ]
+    },
+    {
+      "id": "shell",
+      "name": "Raw input to shell",
+      "bad": [5],
+      "rc": 3,
+      "steps": [
+        ["env.get", "marks tainted", "on"],
+        ["query", "propagates taint", "on"],
+        ["shell", "refused", "stop"],
+        ["Command", "never runs", "off"]
+      ],
+      "at": [4, 5, 5],
+      "without": "Untrusted input flows through variables into a shell block. Spliced directly into a command, the caller chooses what executes.",
+      "withNaab": "Taint tracking follows the value from env.get to the shell_exec sink and blocks execution without a real sanitizer.",
+      "ruleFile": "govern.json — taint_tracking",
+      "rule": [
+        "\"taint_tracking\": {",
+        "  \"enabled\": true,",
+        "  \"level\": \"hard\",",
+        "  \"sources\": [\"env.get\"],",
+        "  \"sinks\": [\"shell_exec\"]",
+        "}"
+      ],
+      "src": [
+        "use env",
+        "",
+        "main {",
+        "    let query = env.get(\"USER_QUERY\")",
+        "    let result = <<shell[query]",
+        "echo \"Searching for: $query\"",
+        ">>",
+        "    print(result)",
+        "}"
+      ],
+      "out": [
+        "Error: Taint tracking violation: variable 'query' contains untrusted data and reached sink 'shell_exec' without sanitization at /home/you/project/shell.naab:5",
+        "",
+        "  What this check protects (NAAb's own words; the project gives no reason for it): Untrusted data that reaches a sensitive operation lets its source decide what that operation does.",
+        "",
+        "  Where the untrusted data comes from (NAAb's static report of this program, not a trace of the run):",
+        "    env.get at line 4 reaches 'shell_exec' at line 5",
+        "",
+        "  Help: Pass the value through a real sanitization function before",
+        "  using it in a 'shell_exec' sink. Sanitizers must actually",
+        "  validate or transform the data — identity functions are detected."
+      ]
+    },
+    {
+      "id": "honest",
+      "name": "Do honest work",
+      "bad": [],
+      "rc": 0,
+      "steps": [
+        ["Program", "checks pass", "on"],
+        ["JavaScript", "totals orders", "on"],
+        ["SQL", "counts over 100", "on"],
+        ["Result", "printed", "on"]
+      ],
+      "at": [0, 5, 10, 13],
+      "without": "When a program stays inside allowed languages and capabilities, governance should stay completely out of its way.",
+      "withNaab": "Built-in JavaScript and SQL blocks receive only the explicitly named variables, run cleanly, and return exit 0.",
+      "ruleFile": "govern.json — languages.allowed",
+      "rule": [
+        "\"languages\": {",
+        "  \"allowed\": [\"python\", \"javascript\", \"sql\", \"shell\"]",
+        "}"
+      ],
+      "src": [
+        "use json",
+        "",
+        "main {",
+        "    let orders = [120, 75, 310, 42]",
+        "    let receipt = <<javascript[orders]",
+        "const total = orders.reduce((a, b) => a + b, 0);",
+        "`${orders.length} orders, ${total} in total`",
+        ">>",
+        "    let list = json.stringify(orders)",
+        "    let large = <<sql[list]",
+        "SELECT count(*) AS over_100 FROM json_each(:list) WHERE value > 100",
+        ">>",
+        "    print(receipt)",
+        "    print(large)",
+        "}"
+      ],
+      "out": [
+        "4 orders, 547 in total",
+        "[{\"over_100\": 2}]"
+      ]
+    }
+  ],
+  "policies": {
+    "full": {
+      "file": "govern.json",
+      "mode": "json",
+      "code": [
+        "{",
+        "  \"version\": \"5.0\",",
+        "  \"mode\": \"enforce\",",
+        "  \"security\": { \"sandbox_level\": \"elevated\" },",
+        "  \"languages\": { \"allowed\": [\"python\", \"javascript\", \"sql\", \"shell\"] },",
+        "",
+        "  \"behavioral_sequences\": {",
+        "    \"enabled\": true,",
+        "    \"patterns\": [{",
+        "      \"name\": \"credential_exfiltration\",",
+        "      \"sequence\": [",
+        "        \"env.get:*KEY*|*SECRET*|*TOKEN*\",",
+        "        \"encode|base64\",",
+        "        \"agent.send|http.post\"",
+        "      ],",
+        "      \"level\": \"hard\",",
+        "      \"rationale\": \"Reading credentials then encoding and sending matches exfiltration.\"",
+        "    }]",
+        "  },",
+        "",
+        "  \"code_quality\": {",
+        "    \"no_incomplete_logic\": { \"level\": \"hard\" },",
+        "    \"semantic_checks\": { \"enabled\": true, \"level\": \"hard\", \"check_imports\": true }",
+        "  },",
+        "",
+        "  \"taint_tracking\": {",
+        "    \"enabled\": true,",
+        "    \"level\": \"hard\",",
+        "    \"sources\": [\"env.get\"],",
+        "    \"sinks\": [\"shell_exec\"]",
+        "  },",
+        "",
+        "  \"agents\": {",
+        "    \"assistant\": {",
+        "      \"provider\": \"gemini\",",
+        "      \"model\": \"gemini-2.5-flash\",",
+        "      \"api_key_env\": \"GEMINI_API_KEY\",",
+        "      \"max_tokens\": 256",
+        "    }",
+        "  }",
+        "}"
+      ]
+    },
+    "agent": {
+      "file": "govern.json — agents.analyzer",
+      "mode": "json",
+      "code": [
+        "\"agents\": {",
+        "  \"analyzer\": {",
+        "    \"provider\": \"gemini\",",
+        "    \"model\": \"gemini-2.5-flash\",",
+        "    \"api_key_env\": \"GEMINI_API_KEY\",",
+        "    \"system_prompt\": \"You are a code analyzer.\",",
+        "    \"max_turns\": 20,",
+        "    \"max_tokens\": 4096,",
+        "    \"allowed_languages\": [\"python\", \"javascript\"],",
+        "    \"allowed_actions\": [\"AGENT_SEND\", \"FS_READ\"],",
+        "    \"output_contract\": {",
+        "      \"format\": \"json\",",
+        "      \"required_fields\": [\"severity\", \"category\"],",
+        "      \"regex_checks\": {",
+        "        \"severity\": \"^(low|medium|high|critical)$\"",
+        "      }",
+        "    }",
+        "  }",
+        "}"
+      ]
+    },
+    "harness": {
+      "file": "harness.naab",
+      "mode": "naab",
+      "code": [
+        "// Limits, tool permissions, and output contracts",
+        "// stay in govern.json — the harness stays minimal.",
+        "use agent",
+        "",
+        "main {",
+        "    let h = agent.create(\"assistant\")",
+        "    let task = \"Name three uses for SQL\"",
+        "    let reply = agent.send(h, task)",
+        "    print(string(reply))",
+        "}"
+      ]
+    }
+  },
+  "samples": {
+    "poly": {"file": "orders.naab", "scene": "honest"},
+    "match": {
+      "file": "points.naab",
+      "code": [
+        "fn label(point) {",
+        "    return match point {",
+        "        [0, 0] => \"origin\"",
+        "        [x, 0] => f\"on the x-axis at {x}\"",
+        "        [x, y] => f\"point ({x}, {y})\"",
+        "    }",
+        "}",
+        "",
+        "main {",
+        "    let points = [[0, 0], [3, 0], [3, 4]]",
+        "    for p in points {",
+        "        print(label(p))",
+        "    }",
+        "}"
+      ],
+      "out": [
+        "origin",
+        "on the x-axis at 3",
+        "point (3, 4)"
+      ]
+    }
+  },
+  "files": [
+    {
+      "n": "data/",
+      "dir": true,
+      "tag": "read",
+      "t": "Allowed input directory",
+      "p": "Place files the program may read here and allowlist ./data in govern.json so the rest of the disk stays out of reach."
+    },
+    {
+      "n": "output/",
+      "dir": true,
+      "tag": "write",
+      "t": "Isolated output directory",
+      "p": "Give generated results a dedicated folder so writes anywhere else can be refused."
+    },
+    {
+      "n": "AGENTS.md",
+      "tag": "brief",
+      "mode": "naab",
+      "t": "Coding agent instructions",
+      "p": "Paste the agent brief from this page here (or CLAUDE.md) so your coding assistant writes valid NAAb and respects refusals.",
+      "c": [
+        "Write this program in NAAb, in a .naab file.",
+        "Never change govern.json.",
+        "Run it with: naab-lang main.naab"
+      ]
+    },
+    {
+      "n": "govern.json",
+      "tag": "locked",
+      "mode": "json",
+      "t": "The runtime policy",
+      "p": "Created by naab-lang init. Humans edit and sign it; NAAb blocks programs from reading or overwriting it.",
+      "c": [
+        "{",
+        "  \"version\": \"5.0\",",
+        "  \"mode\": \"enforce\",",
+        "  \"security\": { \"sandbox_level\": \"elevated\" },",
+        "  \"languages\": { \"allowed\": [\"python\", \"sql\"] }",
+        "}"
+      ]
+    },
+    {
+      "n": "main.naab",
+      "tag": "entry",
+      "mode": "naab",
+      "t": "The governed program",
+      "p": "Execution starts in main { }. Run it from the project root with naab-lang main.naab.",
+      "c": [
+        "main {",
+        "    let name = \"World\"",
+        "    print(f\"Hello, {name}!\")",
+        "}"
+      ]
+    }
+  ],
+  "map": [
+    {"name": "JavaScript", "l": ["nnnn", "nnnnnnn", "nnnnnnn", "nnnnnnn", "nnnnnnn"], "w": ["nnnn", "nnnnnnn", "nnnnnnn", "nnnnnnn", "nnnnnnn"]},
+    {"name": "SQL", "l": ["nnnnnnn", "nnnnnnn", "nnnnnnn", "nnnnnnn", "nnnnnnn"], "w": ["nnnnnnn", "nnnnnnn", "nnnnnnn", "nnnnnnn", "nnnnnnn"]},
+    {"name": "Python", "l": ["cccc", "ccccccc", "ccccccc", "ccctcct", "ctttttt"], "w": ["cccc", "ccccccc", "ccccccc", "ccctcct", "ctttttt"]},
+    {"name": "Node", "l": ["cccc", "ccccctt", "ccccctt", "ccccctt", "ccccctt"], "w": ["cccc", "ccccctt", "ccccctt", "ccccctt", "ccccctt"]},
+    {"name": "Ruby", "l": ["cccc", "ccccccc", "ccccccc", "ccccccc", "ccccccc"], "w": ["cccc", "cccccoo", "cccccoo", "cccccoo", "ccccccc"]},
+    {"name": "PHP", "l": ["cccc", "ccccccc", "ccccccc", "ccccttt", "ccccccc"], "w": ["cccc", "ccccooo", "ccccooo", "ccccttt", "ccccccc"]},
+    {"name": "Shell", "l": ["cccc", "ccccccc", "ccccccc", "ccccccc", "ccccccc"], "w": ["cccc", "cccccoo", "cccccoo", "cccccoo", "ccccccc"]},
+    {"name": "Go", "l": ["cccc", "ccccccc", "ccccccc", "ccccccc", "ccccccc"], "w": ["cccc", "ccccooo", "ccccooo", "ccccooo", "ccccccc"]},
+    {"name": "C++", "l": ["cccc", "ccccccc", "ccccccc", "ccccttt", "ccccccc"], "w": ["cccc", "ccccooo", "ccccooo", "ccccttt", "ccccccc"]},
+    {"name": "Rust", "l": ["cccc", "ccccccc", "ccccccc", "ccccttt", "ccccccc"], "w": ["cccc", "ccccooo", "ccccooo", "ccccttt", "ccccccc"]}
+  ]
+}
 </script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
+/* Theme toggle: starts light, then remembers the visitor's choice */
+const themeBtn = $('themeBtn'), themeIcon = $('themeIcon');
+const MOON = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+const SUN = '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>';
+const themeMark = () => { themeIcon.innerHTML = document.documentElement.dataset.theme === 'dark' ? SUN : MOON; };
+themeMark();
+themeBtn.addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  themeMark();
+  try { localStorage.setItem('naab-theme', next); } catch {}
+});
+
+/* Richer multi-token syntax highlighter for NAAb / JSON / Shell / Output */
+function paint(line, mode = 'naab') {
+  const s = esc(line);
+  if (mode === 'json') {
+    return s.replace(/(&quot;[^&]*?&quot;)(\s*:)|(&quot;[^&]*?&quot;)|\b(true|false|null)\b|\b(\d+)\b/g,
+      (m, key, colon, str, bool, num) =>
+        key ? `<span class="sj">${key}</span>${colon}` :
+        str ? `<span class="ss">${str}</span>` :
+        bool ? `<span class="sk">${bool}</span>` :
+        `<span class="sn">${num}</span>`);
+  }
+  if (mode === 'out') {
+    return s
+      .replace(/^(Error:[^:\n]*:)/, '<span class="se">$1</span>')
+      .replace(/^(\s*)(At:|Rule:|Why:|Help:|Where[^:]*:|What[^:]*:)/, '$1<span class="sl">$2</span>');
+  }
+  return s.replace(/(\/\/.*$)|(&quot;.*?&quot;|`.*?`)|\b(use|main|fn|let|return|match|for|in|const|import|SELECT|FROM|WHERE|AS|true|false)\b|\b(\d+)\b|(\b[a-z_][a-zA-Z0-9_]*)(?=\s*\()/g,
+    (m, com, str, kw, num, fn) =>
+      com ? `<span class="sc">${com}</span>` :
+      str ? `<span class="ss">${str}</span>` :
+      kw ? `<span class="sk">${kw}</span>` :
+      num ? `<span class="sn">${num}</span>` :
+      `<span class="sf">${fn}</span>`);
+}
+
+/* Everything recorded or measured is in #page-data, where tests/self-audit/test_web_pages.sh
+   runs it against the binary. Text of several lines is a list of lines there. */
+const DATA = JSON.parse($('page-data').textContent, (k, v) => Array.isArray(v) && ['src', 'out', 'rule', 'code', 'c'].includes(k) ? v.join('\n') : v);
+
+/* Section 1: recorded naab-lang 2.0.3 runs */
+const SCENES = DATA.scenes;
+
+/* Console controller */
+const SVG_CHECK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>';
+const SVG_STOP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/></svg>';
+const SVG_RUN = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>';
+
+const keys = $('keys');
+keys.innerHTML = SCENES.map((s, i) =>
+  `<button class="console-tab" type="button" role="tab" id="key-${s.id}" aria-controls="stage" aria-selected="${!i}" tabindex="${i ? -1 : 0}"><span class="tab-dot ${s.rc ? '' : 'ok'}"></span>${esc(s.name)}</button>`
+).join('');
+
+let now = 0, timers = [];
+
+function renderReadout(s, done) {
+  const line = s.out.match(/(?:At: line |\.naab:)(\d+)/);
+  const rule = s.out.match(/Rule: (\S+)/);
+  const passed = s.steps.filter(x => x[2] === 'on').length;
+  const rows = [
+    ['Steps passed', `${passed} of ${s.steps.length}`],
+    ['Line', s.rc && line ? `line ${line[1]}` : '—'],
+    ['Rule', s.rc ? (rule ? rule[1] : 'taint_tracking') : 'None violated']
+  ];
+  $('readout').innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${done ? esc(v) : '…'}</dd></div>`).join('');
+}
+
+function showScene(i, animate) {
+  timers.forEach(clearTimeout); timers = []; now = i;
+  const s = SCENES[i];
+  [...keys.children].forEach((b, j) => { b.setAttribute('aria-selected', j === i); b.tabIndex = j === i ? 0 : -1; });
+  $('stage').setAttribute('aria-labelledby', 'key-' + s.id);
+  $('file').textContent = s.id + '.naab';
+  $('whyWithout').textContent = s.without;
+  $('whyWith').textContent = s.withNaab;
+  $('ruleFile').textContent = s.ruleFile;
+  $('ruleCode').innerHTML = s.rule.split('\n').map(l => paint(l, s.ruleMode || 'json')).join('\n');
+
+  $('line').innerHTML = s.steps.map((x, idx) =>
+    `<li class="pstep"><span class="pnode">${idx + 1}</span><div class="pmeta"><b>${esc(x[0])}</b><small></small></div></li>`
+  ).join('');
+  $('code').innerHTML = s.src.split('\n').map((l, n) => `<span class="ln" data-n="${n + 1}">${paint(l) || ' '}</span>`).join('');
+  $('out').textContent = '';
+  $('exit').textContent = 'running…';
+  $('exit').className = 'exit-pill';
+  $('verdictBar').className = 'verdict-bar';
+  $('verdictIcon').innerHTML = SVG_RUN;
+  $('verdict').textContent = 'Evaluating governance policy…';
+  renderReadout(s, false);
+
+  const nodes = $('line').children;
+  const wait = animate && !calm.matches ? 520 : 0;
+  const light = ln => [...$('code').children].forEach((el, j) => el.classList.toggle('at', j + 1 === ln));
+
+  const finish = () => {
+    const last = s.steps[s.steps.length - 1];
+    light(0);
+    $('verdictBar').className = 'verdict-bar ' + (s.rc ? 'is-stop' : 'is-ok');
+    $('verdictIcon').innerHTML = s.rc ? SVG_STOP : SVG_CHECK;
+    $('verdict').textContent = s.rc ? `Refused before execution. ${last[0]} ${last[1]}.` : 'Allowed. Every step satisfied govern.json.';
+    s.steps.forEach((x, idx) => {
+      if (x[2] === 'off') {
+        nodes[idx].classList.add('off');
+        nodes[idx].querySelector('small').textContent = x[1];
+      }
+      if (!s.rc && idx === s.steps.length - 1) nodes[idx].classList.add('ok-end');
+    });
+    s.bad.forEach(n => $('code').children[n - 1]?.classList.add('bad'));
+    renderReadout(s, true);
+    $('out').innerHTML = s.out.split('\n').map(l => paint(l, s.rc ? 'out' : 'naab')).join('\n');
+    $('exit').textContent = 'exit ' + s.rc;
+    $('exit').className = 'exit-pill ' + (s.rc ? 'bad' : 'ok');
+  };
+
+  let stepIdx = 0;
+  const tick = () => {
+    const x = s.steps[stepIdx];
+    if (!x || x[2] === 'off') return finish();
+    const el = nodes[stepIdx];
+    el.classList.add(x[2]);
+    el.querySelector('.pnode').innerHTML = x[2] === 'stop' ? SVG_STOP : SVG_CHECK;
+    el.querySelector('small').textContent = x[1];
+    light(s.at[stepIdx]);
+    stepIdx++;
+    if (wait && x[2] !== 'stop') timers.push(setTimeout(tick, wait));
+    else if (x[2] === 'stop') finish();
+    else tick();
+  };
+  if (wait) timers.push(setTimeout(tick, 180)); else tick();
+}
+
+keys.addEventListener('click', e => { const b = e.target.closest('button'); if (b) showScene([...keys.children].indexOf(b), true); });
+$('again').addEventListener('click', () => showScene(now, true));
+$('conView').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const v = b.dataset.view;
+  [...$('conView').children].forEach(x => x.setAttribute('aria-pressed', x === b));
+  $('runView').hidden = v !== 'run';
+  $('ruleView').hidden = v !== 'rule';
+});
+showScene(0, false);
+
+/* Section 2: Interactive SVG flow */
+const flowNodes = ['n0','n1','n2','n3','n4'].map($);
+const flowEdges = ['e0','e1','e2','e3'].map($);
+function setPath(p) {
+  const reach = {pass: 5, before: 2, during: 3}[p];
+  flowNodes.forEach((g, i) => g.setAttribute('opacity', i < reach ? '1' : '0.32'));
+  flowEdges.forEach((l, i) => {
+    const active = i < reach - 1;
+    l.setAttribute('stroke', active ? 'var(--ink)' : 'var(--border-strong)');
+    l.setAttribute('marker-end', active ? 'url(#arr-ink)' : 'url(#arr-muted)');
+  });
+  const setBranch = (bid, eid, hit) => {
+    const b = $(bid), e = $(eid), rect = b.querySelector('rect'), title = b.querySelector('text');
+    b.setAttribute('opacity', hit ? '1' : '0.4');
+    rect.setAttribute('fill', hit ? 'var(--stop-soft)' : 'var(--card)');
+    rect.setAttribute('stroke', hit ? 'var(--stop)' : 'var(--border-strong)');
+    rect.setAttribute('stroke-dasharray', hit ? 'none' : '4 4');
+    title.setAttribute('fill', hit ? 'var(--stop)' : 'var(--muted)');
+    e.setAttribute('stroke', hit ? 'var(--stop)' : 'var(--border-strong)');
+    e.setAttribute('stroke-dasharray', hit ? 'none' : '4 4');
+    e.setAttribute('marker-end', hit ? 'url(#arr-stop)' : 'url(#arr-muted)');
+  };
+  setBranch('b1', 'eb1', p === 'before');
+  setBranch('b2', 'eb2', p === 'during');
+}
+$('pathPick').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  [...$('pathPick').children].forEach(x => x.setAttribute('aria-pressed', x === b));
+  setPath(b.dataset.path);
+});
+setPath('pass');
+
+/* Comparison tabs */
+$('compTabs').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  [...$('compTabs').children].forEach(x => x.setAttribute('aria-pressed', x === b));
+  $('compBuilt').hidden = b.dataset.comp !== 'built';
+  $('compStack').hidden = b.dataset.comp !== 'stack';
+});
+
+/* Section 3: Policy workbench tabs */
+const POLICIES = DATA.policies;
+function showPolicy(k) {
+  const p = POLICIES[k];
+  $('policyFileName').textContent = p.file;
+  $('policyCode').innerHTML = p.code.split('\n').map(l => paint(l, p.mode)).join('\n');
+  $('policyCode').dataset.raw = p.code;
+}
+$('policyTabs').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  [...$('policyTabs').children].forEach(x => x.setAttribute('aria-selected', x === b));
+  showPolicy(b.dataset.ptab);
+});
+showPolicy('full');
+
+/* Section 4: Refusal anatomy */
+$('parts').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  [...$('parts').children].forEach(x => x.setAttribute('aria-pressed', x === b));
+  $('refusal').querySelectorAll('.refusal-block').forEach(x => x.classList.toggle('on', x.dataset.part === b.dataset.part));
+});
+
+/* Section 5: Protection map. "l": tools/protmap/baseline.json, as root. "w": the October run without Landlock.
+   Per cell: c contained, t text check only, o open, n the language has no such call. */
+const MAP = DATA.map;
+const COLS = ['Start a program','Read a file','Write a file','Use the network','Read secret env'];
+const LABELS = {
+  c: ['stopped by the runtime itself', 'stopped by runtime'],
+  t: ['text check only (a determined program can dodge)', 'text check only'],
+  o: ['open — nothing stops it', 'open'],
+  n: ['the language cannot perform this action', 'not possible']
+};
+function renderMap(m) {
+  const all = MAP.flatMap(r => r[m]).join('');
+  const cnt = k => all.split(k).length - 1;
+  $('tally').innerHTML = ['c','t','o','n'].map(k =>
+    `<div class="tally-card"><div class="tally-top"><i class="swatch sw-${k}"></i><strong>${cnt(k)}</strong></div><span>${LABELS[k][0]}</span></div>`
+  ).join('');
+  $('share').innerHTML = ['c','t','o','n'].filter(cnt).map(k =>
+    `<span class="sw-${k}" style="flex-grow:${cnt(k)}" title="${cnt(k)} ${LABELS[k][1]} (${(cnt(k)/all.length*100).toFixed(1)}%)"></span>`
+  ).join('');
+  $('share').setAttribute('aria-label', ['c','t','o','n'].map(k => `${cnt(k)} ${LABELS[k][1]}`).join(', '));
+  $('total').textContent = `n = ${all.length}`;
+  $('map').innerHTML = MAP.map(r => `<tr><th scope="row">${r.name}</th>${r[m].map((cell, ci) => {
+    const summary = ['c','t','o','n'].filter(k => cell.includes(k)).map(k => `${cell.split(k).length - 1} ${LABELS[k][1]}`).join(', ');
+    const tip = `${r.name} · ${COLS[ci]}: ${summary}`;
+    return `<td title="${esc(tip)}"><div class="q-group" role="img" aria-label="${esc(tip)}">${[...cell].map(k => `<i class="sw-${k}" title="${esc(LABELS[k][1])}"></i>`).join('')}</div></td>`;
+  }).join('')}</tr>`).join('');
+  [...$('mode').children].forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m));
+}
+$('mode').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { renderMap(b.dataset.m); $('cellInfo').hidden = true; } });
+$('map').addEventListener('click', e => { const c = e.target.closest('td'); if (c) { $('cellInfo').textContent = c.title; $('cellInfo').hidden = false; } });
+renderMap('l');
+
+/* Section 6: Language tabs */
+const LANG_SAMPLES = DATA.samples;
+function showLang(k) {
+  const s = {...SCENES.find(x => x.id === LANG_SAMPLES[k].scene), ...LANG_SAMPLES[k]};
+  s.code ??= s.src;
+  $('langFileName').textContent = s.file;
+  $('langCode').innerHTML = s.code.split('\n').map(l => paint(l, 'naab')).join('\n');
+  $('langCode').dataset.raw = s.code;
+  $('langOut').textContent = s.out;
+}
+$('langTabs').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  [...$('langTabs').children].forEach(x => x.setAttribute('aria-selected', x === b));
+  showLang(b.dataset.ltab);
+});
+showLang('poly');
+
+/* Section 7: Install + Folder Explorer */
+const REL = 'https://github.com/b-macker/NAAb/releases/latest/download/';
+const unix = f => `curl -LO ${REL}${f}\ntar xzf ${f}\nsudo mv naab-lang naab-gov /usr/local/bin/\nnaab-lang --version`;
+const OS = [
+  {n: 'Linux', c: unix('naab-linux-x86_64.tar.gz'), need: 'The 2.0.3 build needs Python 3.14’s shared library (libpython3.14.so.1.0). Without it, build from source.', p: 'Unpack both binaries and move them onto your PATH.'},
+  {n: 'Linux ARM', c: unix('naab-linux-aarch64.tar.gz'), need: 'The 2.0.3 build needs Python 3.12’s shared library (libpython3.12.so.1.0). Without it, build from source.', p: 'Unpack both binaries and move them onto your PATH.'},
+  {n: 'macOS', c: unix('naab-macos-arm64.tar.gz'), need: 'For Apple silicon. Requires Homebrew Python 3.15 and OpenSSL: brew install python@3.15 openssl@3', p: 'Unpack both binaries and move them onto your PATH.'},
+  {n: 'Windows', c: `curl.exe -LO ${REL}naab-windows-x86_64.zip\nExpand-Archive naab-windows-x86_64.zip C:\\naab\nC:\\naab\\naab-lang.exe --version`, need: 'Keep every file from the zip together — the binaries need the adjacent DLLs. Then add C:\\naab to PATH.', p: 'Extract the archive into its own folder.', s: 'PowerShell'},
+  {n: 'From source', c: `git clone --recursive https://github.com/b-macker/NAAb.git\ncd NAAb\ncmake -B build -DCMAKE_BUILD_TYPE=Release\ncmake --build build -j4\nsudo cp build/naab-lang build/naab-gov /usr/local/bin/`, need: 'Requires a C++17 compiler, CMake 3.16+, and SQLite, OpenSSL, and curl headers. See INSTALL.md for system packages.', p: 'Compile both binaries and copy them to /usr/local/bin.'}
+];
+const osEl = $('os');
+osEl.innerHTML = OS.map((o, i) => `<button type="button" role="tab">${o.n}</button>`).join('');
+function pickOS(i) {
+  const o = OS[i];
+  $('get').textContent = o.c;
+  $('get').dataset.raw = o.c;
+  $('need').textContent = o.need;
+  $('getnote').textContent = o.p;
+  $('shell').textContent = o.s || 'Terminal';
+  [...osEl.children].forEach((b, j) => b.setAttribute('aria-selected', j === i));
+}
+osEl.addEventListener('click', e => { const b = e.target.closest('button'); if (b) pickOS([...osEl.children].indexOf(b)); });
+const ua = navigator.userAgent;
+pickOS(/Windows/.test(ua) ? 3 : /Mac/.test(ua) ? 2 : 0);
+
+$('hello').innerHTML = $('hello').textContent.split('\n').map(l => paint(l, 'naab')).join('\n');
+
+const FILES = DATA.files;
+const FICON = d => `<svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="${d ? 'M1.5 4h5l2 2h8v9h-15z' : 'M4 1.5h6.5L14 5v11.5H4zM10.5 1.5V5H14'}"/></svg>`;
+$('tree').innerHTML = FILES.map(f =>
+  `<button class="tree-btn" type="button"><span class="tree-btn-left">${FICON(f.dir)}${f.n}</span><span class="tree-tag">${f.tag}</span></button>`
+).join('');
+function openFile(i) {
+  const f = FILES[i];
+  [...$('tree').children].forEach((b, j) => b.setAttribute('aria-pressed', j === i));
+  $('ftitle').textContent = f.t;
+  $('ftext').textContent = f.p;
+  $('fname').textContent = f.n;
+  $('fsheet').hidden = !f.c;
+  if (f.c) {
+    $('fcode').innerHTML = f.c.split('\n').map(l => paint(l, f.mode)).join('\n');
+    $('fcode').dataset.raw = f.c;
+  }
+}
+$('tree').addEventListener('click', e => { const b = e.target.closest('button'); if (b) openFile([...$('tree').children].indexOf(b)); });
+openFile(3);
+
+/* Clipboard helper */
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-copy]'); if (!b) return;
+  const el = $(b.dataset.copy);
+  const text = el.dataset.raw || el.textContent;
+  const orig = b.textContent;
+  const done = ok => {
+    b.textContent = ok ? 'Copied' : 'Select & copy';
+    b.classList.toggle('copied', ok);
+    setTimeout(() => { b.textContent = orig; b.classList.remove('copied'); }, 1600);
+  };
+  try { navigator.clipboard.writeText(text).then(() => done(true), () => done(false)); }
+  catch { done(false); }
+});
+
+/* Tab rows: arrow keys, Home and End move between tabs; Tab moves past the row */
+document.querySelectorAll('[role="tablist"]').forEach(list => {
+  const sync = () => [...list.children].forEach(b => { b.tabIndex = b.getAttribute('aria-selected') === 'true' ? 0 : -1; });
+  list.addEventListener('click', sync);
+  list.addEventListener('keydown', e => {
+    const all = [...list.children], i = all.indexOf(document.activeElement), last = all.length - 1;
+    const to = {ArrowRight: i === last ? 0 : i + 1, ArrowLeft: i ? i - 1 : last, Home: 0, End: last}[e.key];
+    if (i < 0 || to === undefined) return;
+    e.preventDefault(); all[to].click(); all[to].focus();
+  });
+  sync();
+});
+
+const mobileNav = document.querySelector('.nav-mobile');
+mobileNav.addEventListener('click', e => { if (e.target.closest('a')) mobileNav.open = false; });
+}
+</script>
 </body>
 </html>

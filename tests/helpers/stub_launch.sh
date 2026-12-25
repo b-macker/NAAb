@@ -19,6 +19,15 @@
 # So the launcher lives here, once. A fix to it now reaches every caller,
 # which is the whole point.
 #
+# THE SYSTEM PICKS THE PORT
+#
+# Until 2026-12-25 this guessed one in 20000-39999, three times. Linux gives
+# outgoing connections ports from 32768 up, and a closed one stays taken for a
+# minute, so a suite that makes thousands of agent calls fills part of the range
+# the next guess comes from. All three guesses can then be taken: once in 4,968
+# starts under load here ("Address already in use", three times). Port 0 asks
+# the system for a free port; agent_stub.py prints the one it got.
+#
 # WINDOWS
 #
 # The retry path is actively harmful under MSYS2 and this is the FAILURE path
@@ -37,7 +46,7 @@
 # USAGE
 #   source "<repo>/tests/helpers/stub_launch.sh"
 #   start_stub "$WDIR/fixture.json" "$WDIR" || { skip "X-00" "stub failed"; exit 0; }
-#   ...                                     # $STUB_PORT is set
+#   ...                                     # $STUB_PORT is set (0 if it failed)
 #   stop_stub
 #
 # Source it by any path you like — it locates agent_stub.py relative to itself,
@@ -58,6 +67,14 @@ STUB_PORT="${STUB_PORT:-}"
 # copied rather than shared, which is the failure this file exists to end.
 STUB_HELPER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Sets STUB_PORT from the stub's "READY <port>" line; 1 until there is one.
+_stub_ready() {  # $1=stub log
+    local _port
+    _port="$(sed -n 's/^READY \([0-9][0-9]*\).*/\1/p' "$1" 2>/dev/null)" || return 1
+    [ -n "$_port" ] || return 1
+    STUB_PORT="$_port"
+}
+
 start_stub() {  # $1=fixture json  $2=workdir
     local _fx="$1" _dir="$2" _try _i _tries=3
     case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) _tries=1 ;; esac
@@ -66,16 +83,16 @@ start_stub() {  # $1=fixture json  $2=workdir
     # a `||` guard. Same class of bug as the one fixed in stop_stub below.
     if [ -n "${WINDIR:-}" ]; then _tries=1; fi
 
+    STUB_PORT=0
     for _try in $(seq 1 $_tries); do
-        STUB_PORT=$(( (RANDOM % 20000) + 20000 ))
         : > "$_dir/stub.log"
-        python3 "$STUB_HELPER_DIR/agent_stub.py" "$STUB_PORT" "$_fx" "$_dir" \
+        python3 "$STUB_HELPER_DIR/agent_stub.py" 0 "$_fx" "$_dir" \
             > "$_dir/stub.log" 2>&1 &
         STUB_PID=$!
 
         if [ "$_tries" -eq 1 ]; then
             for _i in $(seq 1 50); do
-                grep -q READY "$_dir/stub.log" 2>/dev/null && return 0
+                _stub_ready "$_dir/stub.log" && return 0
                 sleep 0.1
             done
             return 1
@@ -84,7 +101,7 @@ start_stub() {  # $1=fixture json  $2=workdir
         # 30s, not 5s — a slow start is not a failed start. sleep 0.5 keeps the
         # spawn count near the original despite the longer ceiling.
         for _i in $(seq 1 60); do
-            grep -q READY "$_dir/stub.log" 2>/dev/null && return 0
+            _stub_ready "$_dir/stub.log" && return 0
             kill -0 "$STUB_PID" 2>/dev/null || break
             sleep 0.5
         done
@@ -92,7 +109,7 @@ start_stub() {  # $1=fixture json  $2=workdir
         kill -9 "$STUB_PID" 2>/dev/null; STUB_PID=""
     done
 
-    echo "  start_stub: no READY after $_tries port attempt(s) — stub log tail:" >&2
+    echo "  start_stub: no READY after $_tries attempt(s) — stub log tail:" >&2
     tail -3 "$_dir/stub.log" >&2 2>/dev/null
     return 1
 }
