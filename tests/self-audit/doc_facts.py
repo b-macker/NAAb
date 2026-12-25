@@ -197,6 +197,24 @@ def page_lists(root, binary):
             problems.append(f"the front page downloads {name}, which release.yml does not build")
 
 
+def page_look(root):
+    """The builder has the front page's colours, and the same links in its header and footer."""
+    global checked
+    front, builder = read(root, "docs/index.html"), read(root, "docs/governance.html")
+    for what, block in (("light colours", r"^:root \{.*?^\}"), ("dark colours", r'^html\[data-theme="dark"\] \{.*?^\}')):
+        a, b = (re.search(block, page, flags=re.S | re.M) for page in (front, builder))
+        checked += 1
+        if not a or not b or a[0] != b[0]:
+            problems.append(f"docs/governance.html's {what} are not docs/index.html's")
+    for part in ("header", "footer"):
+        # On the builder the front page's own sections are index.html#..., and its menu names itself first.
+        a, b = (re.findall(r'<a [^>]*?href="([^"]+)"', re.search(f"<{part}.*?</{part}>", page, flags=re.S)[0]) for page in (front, builder))
+        b = [re.sub(r"^index\.html", "", h) or "#top" for h in b if h != "governance.html"]
+        checked += len(a)
+        if a != b:
+            problems.append(f"the {part}s link to different places: {sorted(set(a) ^ set(b)) or 'the order differs'}")
+
+
 def page_json(page, out):
     global checked
     shown = [html.unescape(re.sub(r"<[^>]+>", "", b)).strip()
@@ -327,7 +345,7 @@ if __name__ == "__main__":
     if command == "links":
         links(args)
     else:
-        {"api": api, "scores": scores, "page-table": page_table, "page-lists": page_lists, "page-json": page_json,
+        {"api": api, "scores": scores, "page-table": page_table, "page-lists": page_lists, "page-json": page_json, "page-look": page_look,
          "page-map": page_map, "page-runs": page_runs}[command](*args)
     for p in problems:
         print("  " + p)

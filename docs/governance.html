@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -13,496 +13,617 @@
     <meta property="og:description" content="Choose the rules, see what NAAb does when a setting is left out, and download the file.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://b-macker.github.io/NAAb/governance.html">
-    <meta property="og:image" content="https://b-macker.github.io/NAAb/og-image.svg">
+    <meta property="og:image" content="https://b-macker.github.io/NAAb/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="NAAb, the agent harness language that refuses bad steps before they happen">
     <meta property="og:site_name" content="NAAb">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="NAAb Governance Builder — Configure govern.json">
     <meta name="twitter:description" content="Choose the rules, see what NAAb does when a setting is left out, and download the file.">
-    <meta name="twitter:image" content="https://b-macker.github.io/NAAb/og-image.svg">
+    <meta name="twitter:image" content="https://b-macker.github.io/NAAb/og-image.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600;700&display=swap">
+    <script>try { const t = localStorage.getItem("naab-theme"); if (t === "dark" || t === "light") document.documentElement.dataset.theme = t; } catch {}</script>
     <style>
-        :root {
-            --bg: #0a0e17;
-            --surface: #111827;
-            --surface-raised: #1a2332;
-            --border: #1e2d3d;
-            --border-highlight: #2a3f55;
-            --text: #e2e8f0;
-            --text-secondary: #94a3b8;
-            --text-muted: #64748b;
-            --accent: #3b82f6;
-            --accent-glow: rgba(59, 130, 246, 0.15);
-            --green: #10b981;
-            --red: #ef4444;
-            --orange: #f59e0b;
-            --purple: #8b5cf6;
-            --cyan: #06b6d4;
-        }
+:root {
+  color-scheme: light;
+  /* Light-first architectural editorial palette */
+  --bg: #ffffff;
+  --surface: #f7f8fa;
+  --surface-2: #eff1f5;
+  --card: #ffffff;
+  --ink: #0c0e14;
+  --ink-2: #363b47;
+  --muted: #5d6475;
+  --subtle: #666e80;
+  --border: #e2e5ec;
+  --border-strong: #c8cdd8;
 
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        html { scroll-behavior: smooth; }
+  /* Brand & semantic tokens */
+  --accent: #0b57d9;
+  --accent-hover: #0847b5;
+  --accent-soft: #edf3ff;
+  --accent-border: #c5d9fc;
+  --on-accent: #ffffff;
 
-        body {
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            background: var(--bg);
-            color: var(--text);
-            line-height: 1.7;
-            overflow-x: hidden;
-            -webkit-font-smoothing: antialiased;
-        }
+  --stop: #b42318;
+  --stop-soft: #fef3f2;
+  --stop-border: #fecdca;
 
-        .container { max-width: 1100px; margin: 0 auto; padding: 0 32px; }
+  --ok: #067647;
+  --ok-soft: #ecfdf3;
+  --ok-border: #abefc6;
 
-        /* ─── Navigation ─── */
-        nav {
-            position: fixed; top: 0; left: 0; right: 0; z-index: 100;
-            background: rgba(10, 14, 23, 0.85);
-            backdrop-filter: blur(20px);
-            border-bottom: 1px solid var(--border);
-        }
-        nav .inner {
-            max-width: 1100px; margin: 0 auto; padding: 0 32px;
-            display: flex; align-items: center; justify-content: space-between; height: 64px;
-        }
-        nav .logo { font-size: 1.3rem; font-weight: 800; color: var(--text); text-decoration: none; letter-spacing: -0.5px; }
-        nav .logo span { color: var(--accent); }
-        nav .links { display: flex; gap: 32px; list-style: none; }
-        nav .links a { color: var(--text-secondary); text-decoration: none; font-size: 0.9rem; font-weight: 500; transition: color 0.15s; }
-        nav .links a:hover { color: var(--text); }
-        .nav-cta { background: var(--accent); color: #fff !important; padding: 8px 20px; border-radius: 6px; font-weight: 600; transition: opacity 0.15s; }
-        .nav-cta:hover { opacity: 0.85; }
+  --warn: #b54708;
+  --warn-soft: #fffaeb;
+  --warn-border: #fedf89;
 
-        /* ─── Hero ─── */
-        .hero { text-align: center; padding: 120px 0 48px; position: relative; }
-        .hero::before {
-            content: ''; position: absolute; top: 40px; left: 50%; transform: translateX(-50%);
-            width: min(600px, 100%); height: 300px;
-            background: radial-gradient(ellipse, var(--accent-glow), transparent 70%);
-            pointer-events: none;
-        }
-        .badge {
-            display: inline-block; padding: 6px 16px; border-radius: 20px;
-            font-size: 0.8rem; font-weight: 600; color: var(--accent);
-            background: var(--accent-glow); border: 1px solid rgba(59, 130, 246, 0.25);
-            margin-bottom: 24px; letter-spacing: 0.5px; text-transform: uppercase;
-        }
-        .hero h1 { font-size: 3.5rem; font-weight: 800; letter-spacing: -2px; line-height: 1.1; margin-bottom: 20px; }
-        .hero h1 .gradient {
-            background: linear-gradient(135deg, var(--accent), var(--purple), var(--cyan));
-            -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
-        }
-        .hero .subtitle { font-size: 1.2rem; color: var(--text-secondary); max-width: 620px; margin: 0 auto 32px; line-height: 1.8; }
-        .btn { display: inline-block; padding: 14px 32px; border-radius: 8px; font-size: 1rem; font-weight: 600; text-decoration: none; transition: all 0.2s; border: none; cursor: pointer; }
-        .btn-primary { background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(59, 130, 246, 0.4); }
-        .btn-primary:hover { box-shadow: 0 6px 20px rgba(59, 130, 246, 0.5); transform: translateY(-1px); }
-        .btn-secondary { background: var(--surface); color: var(--text); border: 1px solid var(--border-highlight); }
-        .btn-secondary:hover { border-color: var(--text-muted); }
-        .hero .install-cmd {
-            margin-top: 24px; display: inline-block; background: var(--surface);
-            border: 1px solid var(--border); border-radius: 8px; padding: 12px 24px;
-            font-family: 'SF Mono', 'Fira Code', monospace; font-size: 0.9rem; color: var(--text-secondary);
-        }
-        .hero .install-cmd em { color: var(--green); font-style: normal; }
+  /* Elevated dark code surfaces */
+  --code-bg: #11131a;
+  --code-bar: #181b24;
+  --code-border: #262b38;
+  --code-ink: #e8ecf4;
+  --code-muted: #8b95ab;
+  --code-line: #545e73;
+  --code-hl-at: rgba(56, 139, 253, 0.16);
+  --code-hl-bad: rgba(217, 45, 32, 0.24);
+  --code-hl-part: rgba(56, 139, 253, 0.18);
 
-        /* ─── Stats Bar ─── */
-        .stats-bar { display: flex; justify-content: center; gap: 1px; background: var(--border); border-radius: 12px; overflow: hidden; margin: 0 auto; max-width: 700px; }
-        .stats-bar .stat { flex: 1; text-align: center; padding: 24px 16px; background: var(--surface); }
-        .stats-bar .stat:first-child { border-radius: 12px 0 0 12px; }
-        .stats-bar .stat:last-child { border-radius: 0 12px 12px 0; }
-        .stats-bar .num { font-size: 1.8rem; font-weight: 800; color: var(--text); }
-        .stats-bar .label { font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-top: 2px; }
+  /* Syntax colors */
+  --syn-kw: #ff7b72;
+  --syn-key: #79c0ff;
+  --syn-str: #8ee5a1;
+  --syn-num: #f2cc60;
+  --syn-fn: #d2a8ff;
+  --syn-com: #76839b;
+  --syn-ok: #56d364;
+  --syn-err: #ffa198;
 
-        /* ─── Sections ─── */
-        .section { padding: 80px 0; }
-        .section-divider { border: none; border-top: 1px solid var(--border); margin: 0; }
-        .section-header { text-align: center; margin-bottom: 48px; }
-        .section-header .label { font-size: 0.8rem; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 12px; }
-        .section-header h2 { font-size: 2.2rem; font-weight: 800; letter-spacing: -1px; margin-bottom: 12px; }
-        .section-header p { color: var(--text-secondary); font-size: 1.05rem; max-width: 560px; margin: 0 auto; }
+  /* Elevation */
+  --shadow-sm: 0 1px 2px rgba(12, 14, 20, 0.04), 0 1px 1px rgba(12, 14, 20, 0.02);
+  --shadow-md: 0 4px 12px -2px rgba(12, 14, 20, 0.06), 0 2px 4px -2px rgba(12, 14, 20, 0.04);
+  --shadow-lg: 0 2px 6px rgba(12, 14, 20, 0.04), 0 18px 40px -12px rgba(12, 14, 20, 0.11), 0 40px 80px -32px rgba(12, 14, 20, 0.16);
+  --shadow-code: 0 12px 28px -10px rgba(12, 14, 20, 0.32), 0 0 0 1px var(--code-border);
 
-        /* ─── Generator Layout ─── */
-        .gen-layout { display: grid; grid-template-columns: 3fr 2fr; gap: 24px; align-items: start; }
-        .gen-form { display: flex; flex-direction: column; gap: 8px; }
-        .gen-preview-inner {
-            position: sticky; top: 80px;
-            max-height: calc(100vh - 120px);
-            background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-            display: flex; flex-direction: column; overflow: hidden;
-        }
-        .gen-preview-header {
-            display: flex; justify-content: space-between; align-items: center;
-            padding: 12px 16px; background: var(--surface-raised); border-bottom: 1px solid var(--border);
-            flex-shrink: 0;
-        }
-        .gen-preview-header span { font-size: 0.85rem; font-weight: 600; color: var(--text-secondary); }
-        .gen-preview-header .btns { display: flex; gap: 8px; }
-        .gen-preview-header button {
-            background: var(--surface); border: 1px solid var(--border); color: var(--text-secondary);
-            padding: 4px 12px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; cursor: pointer;
-            transition: all 0.15s;
-        }
-        .gen-preview-header button:hover { border-color: var(--accent); color: var(--accent); }
-        #json-output {
-            padding: 16px 20px; overflow-y: auto; flex: 1;
-            font-family: 'SF Mono', 'Fira Code', monospace; font-size: 0.82rem;
-            line-height: 1.7; color: var(--text-secondary); white-space: pre; word-break: break-all;
-        }
-        .json-highlight { background: rgba(59, 130, 246, 0.15); border-radius: 3px; transition: background 1.5s ease; }
-        .json-highlight-fade { background: transparent; }
+  --sans: "Geist", -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, "DejaVu Sans Mono", monospace;
 
-        /* ─── Presets ─── */
-        .preset-bar { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
-        .preset-btn {
-            background: var(--surface); border: 1px solid var(--border); color: var(--text-secondary);
-            padding: 8px 16px; border-radius: 8px; font-size: 0.82rem; font-weight: 600;
-            cursor: pointer; transition: all 0.15s;
-        }
-        .preset-btn:hover { border-color: var(--accent); color: var(--accent); }
-        .preset-btn.active { background: var(--accent-glow); border-color: var(--accent); color: var(--accent); }
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --max: 1200px;
+}
 
-        /* ─── Accordion ─── */
-        .accordion { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
-        .accordion-header {
-            display: flex; justify-content: space-between; align-items: center;
-            padding: 16px 20px; cursor: pointer; user-select: none; transition: background 0.15s;
-        }
-        .accordion-header:hover { background: var(--surface-raised); }
-        .accordion-header h3 { font-size: 0.95rem; font-weight: 700; display: flex; align-items: center; gap: 10px; }
-        .accordion-header .arrow { color: var(--text-muted); font-size: 0.8rem; transition: transform 0.3s ease; }
-        .accordion-header.open .arrow { transform: rotate(90deg); }
-        .accordion-body { display: none; padding: 0 20px 20px; }
-        .accordion-body.open { display: block; }
-        .accordion-header .count { font-size: 0.72rem; color: var(--text-muted); font-weight: 500; }
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b0d12;
+  --surface: #11141c;
+  --surface-2: #171b26;
+  --card: #131722;
+  --ink: #f2f4f8;
+  --ink-2: #cfd5e2;
+  --muted: #98a2b3;
+  --subtle: #8690a5;
+  --border: #232836;
+  --border-strong: #343c50;
 
-        /* ─── Form Controls ─── */
-        .form-group { margin-bottom: 12px; }
-        .form-group label { display: block; font-size: 0.82rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; }
-        .form-group .help { font-size: 0.75rem; color: var(--text-muted); margin-top: 2px; }
-        .form-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-        input[type="text"], input[type="number"], select, textarea {
-            background: var(--surface-raised); border: 1px solid var(--border); color: var(--text);
-            padding: 8px 12px; border-radius: 6px; font-size: 0.85rem; width: 100%;
-            font-family: inherit; transition: border-color 0.15s;
-        }
-        input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
-        select { cursor: pointer; }
-        textarea { min-height: 60px; resize: vertical; }
+  --accent: #4d8eff;
+  --accent-hover: #70a5ff;
+  --accent-soft: rgba(77, 142, 255, 0.12);
+  --accent-border: rgba(77, 142, 255, 0.3);
+  --on-accent: #071224;
 
-        /* Toggle switch */
-        .toggle-wrap { display: flex; align-items: center; gap: 10px; }
-        .toggle { position: relative; width: 40px; height: 22px; cursor: pointer; flex-shrink: 0; }
-        .toggle input { opacity: 0; width: 0; height: 0; }
-        .toggle .slider {
-            position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-            background: var(--surface-raised); border: 1px solid var(--border);
-            border-radius: 22px; transition: all 0.2s;
-        }
-        .toggle .slider::before {
-            content: ''; position: absolute; left: 2px; top: 2px;
-            width: 16px; height: 16px; border-radius: 50%;
-            background: var(--text-muted); transition: all 0.2s;
-        }
-        .toggle input:checked + .slider { background: var(--accent-glow); border-color: var(--accent); }
-        .toggle input:checked + .slider::before { transform: translateX(18px); background: var(--accent); }
-        .toggle-label { font-size: 0.85rem; color: var(--text-secondary); }
+  --stop: #f97066;
+  --stop-soft: rgba(240, 68, 56, 0.13);
+  --stop-border: rgba(240, 68, 56, 0.34);
 
-        /* Level select */
-        .level-select { display: inline-flex; gap: 4px; }
-        .level-btn {
-            padding: 3px 10px; border-radius: 4px; font-size: 0.72rem; font-weight: 700;
-            text-transform: uppercase; cursor: pointer; border: 1px solid var(--border);
-            background: var(--surface-raised); color: var(--text-muted); transition: all 0.15s;
-        }
-        .level-btn.active-hard { background: rgba(239, 68, 68, 0.15); color: var(--red); border-color: rgba(239, 68, 68, 0.3); }
-        .level-btn.active-soft { background: rgba(245, 158, 11, 0.15); color: var(--orange); border-color: rgba(245, 158, 11, 0.3); }
-        .level-btn.active-advisory { background: rgba(59, 130, 246, 0.15); color: var(--accent); border-color: rgba(59, 130, 246, 0.3); }
+  --ok: #32d583;
+  --ok-soft: rgba(18, 183, 106, 0.12);
+  --ok-border: rgba(18, 183, 106, 0.3);
 
-        /* Tag input */
-        .tag-input-wrap { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: 6px; min-height: 36px; }
-        .tag-input-wrap:focus-within { border-color: var(--accent); }
-        .tag-item { display: inline-flex; align-items: center; gap: 4px; background: var(--accent-glow); border: 1px solid rgba(59,130,246,0.2); color: var(--accent); padding: 2px 8px; border-radius: 4px; font-size: 0.78rem; font-weight: 600; }
-        .tag-item .remove { cursor: pointer; opacity: 0.6; font-size: 0.9rem; }
-        .tag-item .remove:hover { opacity: 1; }
-        .tag-input-wrap input { border: none; background: none; outline: none; color: var(--text); font-size: 0.82rem; min-width: 80px; flex: 1; padding: 2px 4px; }
+  --warn: #fdb022;
+  --warn-soft: rgba(247, 144, 9, 0.12);
+  --warn-border: rgba(247, 144, 9, 0.32);
 
-        /* Checkbox grid */
-        .check-grid { display: flex; flex-wrap: wrap; gap: 8px; }
-        .check-item {
-            display: flex; align-items: center; gap: 6px; padding: 6px 14px;
-            background: var(--surface-raised); border: 1px solid var(--border); border-radius: 8px;
-            cursor: pointer; font-size: 0.85rem; color: var(--text-secondary); transition: all 0.15s;
-        }
-        .check-item:hover { border-color: var(--border-highlight); }
-        .check-item.checked { border-color: var(--accent); background: var(--accent-glow); color: var(--accent); }
-        .check-item .dot { width: 8px; height: 8px; border-radius: 50%; }
-        .dot-python { background: #3572A5; } .dot-js { background: #f1e05a; } .dot-rust { background: #dea584; }
-        .dot-cpp { background: #f34b7d; } .dot-go { background: #00ADD8; } .dot-ruby { background: #701516; }
-        .dot-php { background: #4F5D95; } .dot-csharp { background: #178600; } .dot-shell { background: #89e051; }
-        .dot-nim { background: #ffc200; } .dot-zig { background: #f7a41d; } .dot-julia { background: #9558b2; }
+  --code-bg: #080a0f;
+  --code-bar: #10131c;
+  --code-border: #222736;
+  --shadow-lg: 0 20px 50px -15px rgba(0, 0, 0, 0.65);
+}
 
-        .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 4px 16px; align-items: start; }
-        .check-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; padding: 10px 14px; }
-        .check-row .help { margin-left: 50px; }
-        .help { font-size: 0.78rem; color: var(--text-muted); margin-top: 3px; line-height: 1.5; }
-        .entry { position: relative; padding-top: 44px; }
-        .entry .remove { position: absolute; top: 10px; right: 10px; padding: 3px 10px; font-size: 0.75rem; }
-        .entry .form-group input, .entry .form-group select, .entry .form-group textarea { margin-top: 4px; }
-        button.accordion-header { width: 100%; background: none; border: none; color: inherit; font: inherit; text-align: left; }
-        button.level-btn { font-family: inherit; }
-        a:focus-visible, button:focus-visible, .toggle input:focus-visible + .slider, .check-item:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
-        .check-item input { position: absolute; opacity: 0; width: 0; height: 0; }
-        .cli-table code { overflow-wrap: anywhere; }
-        @media (max-width: 768px) { .cli-table td, .cli-table th { padding: 10px; font-size: 0.85rem; } .container { padding: 0 18px; } }
-        @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; transition: none; } html { scroll-behavior: auto; } }
+*, *::before, *::after { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html { scroll-padding-top: 76px; overflow-x: clip; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 15.5px/1.6 var(--sans);
+  overflow-x: clip;
+}
+h1, h2, h3, h4, p, ul, ol, dl, dd, pre, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; }
+pre, code { font-family: var(--mono); }
+code { font-size: 0.88em; }
+pre { overflow-x: auto; font-size: 13px; line-height: 1.62; tab-size: 4; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 
-        /* Sub-sections */
-        .sub-section { margin-top: 16px; padding: 16px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: 8px; }
-        .sub-section h4 { font-size: 0.85rem; font-weight: 700; margin-bottom: 12px; color: var(--text-secondary); }
+.in { max-width: var(--max); margin-inline: auto; padding-inline: clamp(18px, 4vw, 36px); }
+.band { padding-block: clamp(56px, 6.5vw, 88px); border-top: 1px solid var(--border); }
+.band.alt { background: var(--surface); }
+.band.hero-band { border-top: 0; padding-top: clamp(22px, 2.8vw, 36px); padding-bottom: clamp(44px, 4.5vw, 68px);
+  background: radial-gradient(900px 420px at 50% -80px, rgba(11, 87, 217, 0.055), transparent 70%), var(--bg); }
+html[data-theme="dark"] .band.hero-band {
+  background: radial-gradient(900px 420px at 50% -80px, rgba(77, 142, 255, 0.11), transparent 70%), var(--bg);
+}
 
-        /* ─── Enforcement Cards ─── */
-        .enforce-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
-        .e-card { background: var(--surface); border-radius: 12px; padding: 24px; text-align: center; }
-        .e-card h3 { font-size: 1.1rem; font-weight: 700; margin-bottom: 8px; }
-        .e-card p { color: var(--text-muted); font-size: 0.88rem; margin-bottom: 12px; }
-        .e-card .tag { display: inline-block; padding: 3px 10px; border-radius: 4px; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; }
-        .tag-hard { background: rgba(239, 68, 68, 0.15); color: var(--red); border: 1px solid rgba(239, 68, 68, 0.3); }
-        .tag-soft { background: rgba(245, 158, 11, 0.15); color: var(--orange); border: 1px solid rgba(245, 158, 11, 0.3); }
-        .tag-advisory { background: rgba(59, 130, 246, 0.15); color: var(--accent); border: 1px solid rgba(59, 130, 246, 0.3); }
-        .e-card.hard { border: 1px solid rgba(239, 68, 68, 0.3); }
-        .e-card.soft { border: 1px solid rgba(245, 158, 11, 0.3); }
-        .e-card.advisory { border: 1px solid rgba(59, 130, 246, 0.3); }
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 8px;
+  font: 600 12px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--accent); margin-bottom: 10px;
+}
+.eyebrow span.sep { color: var(--border-strong); }
+h1 {
+  font-size: clamp(30px, 3.9vw, 48px); font-weight: 700;
+  line-height: 1.08; letter-spacing: -0.036em; text-wrap: balance; color: var(--ink);
+  max-width: 24ch;
+}
+h2 {
+  font-size: clamp(26px, 3.1vw, 38px); font-weight: 700;
+  line-height: 1.14; letter-spacing: -0.03em; text-wrap: balance; color: var(--ink);
+}
+h3 { font-size: 18px; font-weight: 600; line-height: 1.3; letter-spacing: -0.015em; color: var(--ink); }
+.lead { color: var(--muted); font-size: clamp(15.5px, 1.25vw, 17px); line-height: 1.56; max-width: 62ch; margin-top: 10px; }
+.section-head { margin-bottom: clamp(28px, 3.2vw, 40px); }
+.section-head.row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 18px 32px; }
 
-        /* ─── CLI Table ─── */
-        .cli-table { width: 100%; border-collapse: collapse; }
-        .cli-table td, .cli-table th { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); }
-        .cli-table th { color: var(--text-muted); font-size: 0.78rem; text-transform: uppercase; font-weight: 600; }
-        .cli-table code { background: var(--surface-raised); padding: 2px 8px; border-radius: 4px; font-size: 0.82rem; color: var(--cyan); }
+/* Buttons */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 40px; padding: 0 18px; border-radius: var(--r-sm);
+  font-size: 14px; font-weight: 500; white-space: nowrap;
+  border: 1px solid var(--border-strong); background: var(--card); color: var(--ink);
+  box-shadow: var(--shadow-sm); transition: background 0.15s, border-color 0.15s, transform 0.12s, box-shadow 0.15s;
+}
+.btn:hover { background: var(--surface); border-color: var(--subtle); }
+.btn.primary {
+  background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+  box-shadow: 0 1px 2px rgba(11, 87, 217, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+.btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.sm { height: 34px; padding: 0 13px; font-size: 13.5px; }
+.btn.ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--muted); }
+.btn.ghost:hover { background: var(--surface-2); color: var(--ink); }
+.inline-code {
+  padding: 2px 6px; border-radius: 5px; background: var(--surface-2);
+  border: 1px solid var(--border); font-size: 0.85em; color: var(--ink); white-space: nowrap;
+}
 
-        /* ─── Example Cards ─── */
-        .example-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-        .ex-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
-        .ex-card h4 { padding: 16px 20px 0; font-size: 0.95rem; font-weight: 700; }
-        .ex-card .desc { padding: 4px 20px 12px; font-size: 0.82rem; color: var(--text-muted); }
-        .ex-card pre {
-            padding: 12px 20px; font-size: 0.78rem; line-height: 1.6; background: var(--surface-raised);
-            border-top: 1px solid var(--border); overflow-x: auto;
-            font-family: 'SF Mono', 'Fira Code', monospace;
-        }
+/* Header */
+.site-header {
+  position: sticky; top: 0; z-index: 40;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: saturate(180%) blur(14px); -webkit-backdrop-filter: saturate(180%) blur(14px);
+  border-bottom: 1px solid var(--border);
+}
+html[data-theme="dark"] .site-header { background: rgba(11, 13, 18, 0.84); }
+.site-header .in { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 60px; position: relative; }
+.brand-wrap { display: inline-flex; align-items: center; gap: 10px; }
+.logo { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); --n: var(--accent); }
+.logo svg { display: block; flex: none; }
+.logo .n { fill: var(--n); stroke: var(--n); }
+.nav-links { display: flex; align-items: center; gap: clamp(14px, 1.8vw, 24px); }
+.nav-links a { font-size: 14px; font-weight: 500; color: var(--muted); transition: color 0.15s; display: inline-flex; align-items: center; gap: 6px; }
+.nav-links a:hover { color: var(--ink); }
+.nav-actions { display: flex; align-items: center; gap: 8px; }
+.icon-btn {
+  width: 34px; height: 34px; border-radius: var(--r-sm); display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border); color: var(--muted); background: var(--card); transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.icon-btn:hover { color: var(--ink); border-color: var(--border-strong); background: var(--surface); }
+.nav-mobile { display: none; }
+@media (max-width: 1040px) {
+  .nav-links, .nav-desktop-cta { display: none; }
+  .nav-mobile { display: block; }
+  .nav-mobile summary {
+    list-style: none; height: 34px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--border-strong); border-radius: var(--r-sm); font-size: 13.5px; font-weight: 500; cursor: pointer; background: var(--card);
+  }
+  .nav-mobile summary::-webkit-details-marker { display: none; }
+  .nav-mobile ul {
+    position: absolute; right: clamp(18px, 4vw, 36px); top: 56px; width: min(260px, calc(100vw - 36px));
+    background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--r-md);
+    box-shadow: var(--shadow-lg); padding: 8px; display: grid; gap: 2px;
+  }
+  .nav-mobile a { display: block; padding: 9px 12px; border-radius: var(--r-sm); font-size: 14px; font-weight: 500; color: var(--ink-2); }
+  .nav-mobile a:hover { background: var(--surface); color: var(--ink); }
+}
 
-        /* ─── Footer ─── */
-        footer { border-top: 1px solid var(--border); padding: 40px 0; }
-        footer .inner { max-width: 1100px; margin: 0 auto; padding: 0 32px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
-        footer .left { color: var(--text-muted); font-size: 0.85rem; }
-        footer .left strong { color: var(--text-secondary); }
-        footer .right { display: flex; gap: 24px; }
-        footer a { color: var(--text-muted); text-decoration: none; font-size: 0.85rem; transition: color 0.15s; }
-        footer a:hover { color: var(--text); }
+/* Hero */
+.hero-top { margin-bottom: 14px; }
+.hero-subrow {
+  display: grid; grid-template-columns: minmax(0, 1.35fr) auto; gap: 16px 36px; align-items: end;
+  margin-top: 10px;
+}
+.hero-subrow .lead { margin-top: 0; }
+.hero-side { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+.quick-cmd {
+  display: inline-flex; align-items: center; gap: 10px; height: 34px; padding: 0 6px 0 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-sm);
+  font: 500 12px/1 var(--mono); color: var(--ink-2);
+}
+.quick-cmd .prompt { color: var(--subtle); user-select: none; }
+.quick-cmd button {
+  height: 22px; padding: 0 8px; border-radius: 4px; font-size: 11.5px; font-weight: 500;
+  color: var(--muted); display: inline-flex; align-items: center; gap: 4px; transition: background 0.15s, color 0.15s;
+}
+.quick-cmd button:hover { background: var(--surface-2); color: var(--ink); }
+@media (max-width: 960px) {
+  .hero-subrow { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .hero-side { align-items: flex-start; }
+}
 
-        /* ─── Reveal ─── */
-        .reveal { opacity: 0; transform: translateY(40px); transition: opacity 0.8s ease, transform 0.8s ease; }
-        .reveal.visible { opacity: 1; transform: translateY(0); }
-        .reveal-delay-1 { transition-delay: 0.1s; }
-        .reveal-delay-2 { transition-delay: 0.2s; }
+/* Code windows */
+.code-win {
+  background: var(--code-bg); color: var(--code-ink); border-radius: var(--r-md);
+  box-shadow: var(--shadow-code); overflow: hidden; display: flex; flex-direction: column;
+}
+.code-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 14px; min-height: 40px; background: var(--code-bar);
+  border-bottom: 1px solid var(--code-border); font-size: 12.5px; color: var(--code-muted);
+}
+.code-bar-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.win-dots { display: inline-flex; gap: 5px; margin-right: 4px; }
+.win-dots i { width: 8px; height: 8px; border-radius: 50%; background: #303647; display: block; }
+.file-label { font-family: var(--mono); font-weight: 500; color: var(--code-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.copy-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px;
+  border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--code-muted);
+  border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.03);
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.copy-btn:hover { color: var(--code-ink); background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.2); }
+.copy-btn.copied { color: #6ce9a6; border-color: rgba(18, 183, 106, 0.4); }
+.code-win pre { padding: 14px 0; margin: 0; }
+.code-win pre.pad { padding: 14px 16px; }
+.ln { display: block; padding: 0 16px 0 0; white-space: pre; border-left: 2px solid transparent; transition: background 0.18s; }
+.ln::before {
+  content: attr(data-n); display: inline-block; width: 40px; padding-right: 14px;
+  text-align: right; color: var(--code-line); user-select: none;
+}
+.sk { color: var(--syn-kw); font-weight: 500; }
+.sj { color: var(--syn-key); }
+.ss { color: var(--syn-str); }
+.sn { color: var(--syn-num); }
 
-        /* ─── Responsive ─── */
-        @media (max-width: 900px) {
-            .gen-layout { grid-template-columns: 1fr; }
-            .gen-preview-inner { position: static; max-height: none; }
-        }
-        @media (max-width: 768px) {
-            .hero h1 { font-size: 2.2rem; }
-            .enforce-grid, .example-grid { grid-template-columns: 1fr; }
-            nav .links { display: none; }
-            .stats-bar { flex-direction: column; border-radius: 12px; }
-            .stats-bar .stat:first-child { border-radius: 12px 12px 0 0; }
-            .stats-bar .stat:last-child { border-radius: 0 0 12px 12px; }
-        }
+/* Levels, table, cards */
+.split { display: grid; grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr); gap: clamp(24px, 3.6vw, 48px); align-items: start; }
+.tier-list { display: grid; gap: 10px; margin-top: 20px; }
+.tier-card {
+  display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 14px; align-items: baseline;
+  padding: 13px 15px; border-radius: var(--r-md); background: var(--card); border: 1px solid var(--border);
+}
+.tier-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 3px 9px; border-radius: 5px; font: 600 11.5px/1.2 var(--mono); text-transform: uppercase;
+}
+.tier-badge.hard { background: var(--stop-soft); color: var(--stop); border: 1px solid var(--stop-border); }
+.tier-badge.soft { background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn-border); }
+.tier-badge.adv { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
+.tier-card p { font-size: 14px; color: var(--ink-2); line-height: 1.5; }
+.security-note {
+  margin-top: 16px; padding: 14px 16px; border-radius: var(--r-md);
+  background: var(--surface-2); border: 1px solid var(--border); font-size: 13.8px; color: var(--ink-2); line-height: 1.55;
+}
+.comp-wrap {
+  margin-top: 28px; background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-sm);
+}
+.comp-table { width: 100%; border-collapse: collapse; }
+.comp-table th, .comp-table td { padding: 13px 22px; text-align: left; border-bottom: 1px solid var(--border); font-size: 14px; vertical-align: top; }
+.comp-table tr:last-child th, .comp-table tr:last-child td { border-bottom: 0; }
+.comp-table thead th { font: 600 11.5px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); background: var(--surface); padding-block: 10px; }
+.install-next { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.install-card {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--r-lg);
+  padding: 20px; display: flex; flex-direction: column; gap: 12px; box-shadow: var(--shadow-sm);
+}
+.install-card p { font-size: 14px; color: var(--muted); }
+.install-card .code-win { flex: 1; }
+
+/* Footer */
+.site-footer {
+  background: #0d1017; color: #cfd5e2; padding: 52px 0 36px; border-top: 1px solid #1e2330;
+}
+.footer-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); gap: 28px 36px; }
+.site-footer .logo { color: #f2f4f8; --n: #6ca0ff; }
+.footer-desc { margin-top: 12px; font-size: 14px; color: #8b95ab; max-width: 34ch; line-height: 1.55; }
+.footer-col h3 { font: 600 12px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: #f2f4f8; margin-bottom: 12px; }
+.footer-col ul { display: grid; gap: 8px; }
+.footer-col a { font-size: 14px; color: #98a2b3; transition: color 0.15s; }
+.footer-col a:hover { color: #ffffff; }
+.footer-bottom {
+  margin-top: 38px; padding-top: 20px; border-top: 1px solid #1e2330;
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px;
+  font-size: 13px; color: #7e8698;
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  .quick-cmd button, .copy-btn { height: 32px; padding: 0 12px; }
+  .footer-col ul { gap: 2px; }
+  .footer-col a { display: inline-block; padding: 5px 0; }
+}
+
+/* The builder: rules on the left, the file they write on the right */
+.nav-links a[aria-current] { color: var(--ink); }
+.quick-cmd code { font-size: 1em; }
+.nav-links a, .quick-cmd > * { white-space: nowrap; }
+.builder-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 14px 28px; margin: clamp(26px, 3vw, 36px) 0 16px; }
+.builder-head h2 { font-size: 21px; letter-spacing: -0.02em; }
+.builder-head p { font-size: 14px; color: var(--muted); max-width: 60ch; margin-top: 4px; }
+.presets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.seg { display: inline-flex; flex-wrap: wrap; padding: 3px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border); gap: 2px; }
+.seg button { height: 30px; padding: 0 12px; border-radius: 4px; font-size: 13px; font-weight: 500; color: var(--muted); transition: all 0.15s; white-space: nowrap; }
+.seg button:hover { color: var(--ink); }
+.seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: var(--shadow-sm); font-weight: 600; }
+
+.builder { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.rules { background: var(--card); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); overflow: clip; }
+.rule + .rule { border-top: 1px solid var(--border); }
+.rule-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; padding: 13px 18px; text-align: left; transition: background 0.15s; }
+.rule-head:hover, .rule-head[aria-expanded="true"] { background: var(--surface); }
+.rule-head:focus-visible { outline-offset: -2px; }
+.rule-name { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.rule-sub { font-size: 13px; font-weight: 400; letter-spacing: 0; color: var(--muted); margin-left: 8px; }
+.arrow { flex: none; width: 7px; height: 7px; margin-right: 4px; border: solid var(--subtle); border-width: 0 1.6px 1.6px 0; transform: rotate(-45deg); transition: transform 0.18s; }
+[aria-expanded="true"] .arrow { transform: rotate(45deg); }
+.rule-body { padding: 16px 18px 20px; border-top: 1px solid var(--border); }
+.rule-body h4 { font-size: 13.5px; font-weight: 600; margin-bottom: 10px; }
+.sub-section { padding: 16px 0; border-top: 1px solid var(--border); }
+.sub-section:first-child { padding-top: 0; border-top: 0; }
+.sub-section:last-child { padding-bottom: 0; }
+.field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 16px; align-items: start; }
+.rule-body > .form-group + .form-group { margin-top: 14px; }
+.form-group label, .form-group legend { display: block; padding: 0; font-size: 13.5px; font-weight: 500; color: var(--ink-2); margin-bottom: 5px; }
+fieldset.form-group { border: 0; padding: 0; margin: 0; }
+.help { font-size: 13px; color: var(--muted); line-height: 1.45; margin-top: 4px; }
+.rule-body > .help:first-child { margin: 0 0 14px; max-width: 62ch; }
+input[type="text"], input[type="number"], select, textarea {
+  width: 100%; height: 38px; padding: 0 11px; border-radius: var(--r-sm); border: 1px solid var(--border-strong);
+  background: var(--bg); color: var(--ink); font: 400 14px/1.4 var(--sans); transition: border-color 0.15s;
+}
+select { cursor: pointer; }
+textarea { height: auto; min-height: 66px; padding-block: 8px; resize: vertical; font-family: var(--mono); font-size: 13px; }
+input::placeholder, textarea::placeholder { color: var(--subtle); opacity: 1; }
+input:hover, select:hover, textarea:hover { border-color: var(--subtle); }
+.entry .form-group input, .entry .form-group select, .entry .form-group textarea { margin-top: 5px; }
+
+.check-grid { display: flex; flex-wrap: wrap; gap: 7px; }
+.form-group .check-item {
+  display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 5px 11px; border-radius: 6px; font-size: 13.5px; font-weight: 500;
+  background: var(--card); border: 1px solid var(--border-strong); color: var(--ink-2); cursor: pointer; transition: all 0.15s;
+}
+.check-item:hover { border-color: var(--subtle); }
+.form-group .check-item.checked { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); font-weight: 600; }
+.check-item.checked::before { content: "\2713"; font-size: 12px; }
+.check-item input, .toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.check-item:focus-within, .toggle input:focus-visible + .slider { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.check-row { display: flex; align-items: center; justify-content: space-between; gap: 10px 18px; padding: 12px 0; }
+.toggle-wrap { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 2px 12px; align-items: center; cursor: pointer; }
+.toggle-wrap .help { grid-column: 2; margin: 0; }
+.toggle { position: relative; width: 36px; height: 20px; }
+.toggle .slider { position: absolute; inset: 0; border-radius: 20px; background: var(--surface-2); border: 1px solid var(--subtle); transition: all 0.18s; }
+.toggle .slider::before { content: ""; position: absolute; left: 3px; top: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--subtle); transition: all 0.18s; }
+.toggle input:checked + .slider { background: var(--accent); border-color: var(--accent); }
+.toggle input:checked + .slider::before { transform: translateX(16px); background: var(--on-accent); }
+.toggle-label { font-size: 14.5px; font-weight: 600; }
+.level-select { flex: none; display: inline-flex; gap: 4px; }
+.level-btn { height: 26px; padding: 0 8px; border-radius: 5px; border: 1px solid transparent; font: 500 11.5px/1 var(--mono); color: var(--muted); transition: all 0.15s; }
+.level-btn:hover { background: var(--surface-2); color: var(--ink); }
+.level-btn[aria-pressed="true"] { background: var(--surface-2); border-color: var(--border-strong); color: var(--ink-2); font-weight: 600; }
+.check-row.on .level-btn[data-level="hard"][aria-pressed="true"] { background: var(--stop-soft); color: var(--stop); border-color: var(--stop-border); }
+.check-row.on .level-btn[data-level="soft"][aria-pressed="true"] { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-border); }
+.check-row.on .level-btn[data-level="advisory"][aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+.entry { position: relative; padding: 16px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
+.entry:first-child, .entry:last-child { padding: 16px; }
+.entry:first-child { border-top: 1px solid var(--border); }
+.entry-foot { display: flex; justify-content: flex-end; margin-top: 12px; }
+
+.preview { position: sticky; top: 76px; }
+.preview pre { position: relative; max-height: calc(100vh - 136px); overflow: auto; }
+.code-bar-right { display: inline-flex; gap: 6px; }
+.copy-btn.main { background: #0b57d9; border-color: #0b57d9; color: #ffffff; }
+.copy-btn.main:hover { background: #0847b5; border-color: #0847b5; color: #ffffff; }
+.ln.new { animation: changed 1.8s ease-out; }
+@keyframes changed { from { background: var(--code-hl-at); } to { background: transparent; } }
+
+.examples .install-card .code-win pre { max-height: none; }
+.comp-table tbody th { width: 38%; }
+.comp-table code { font-family: var(--mono); font-size: 0.92em; overflow-wrap: anywhere; }
+.comp-table tbody th code { font-weight: 500; }
+.comp-table td { color: var(--ink-2); }
+.card-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: auto; padding-top: 4px; }
+.setup { margin-top: 16px; }
+
+/* Responsive */
+@media (max-width: 1020px) {
+  .split, .builder { grid-template-columns: minmax(0, 1fr); }
+  .preview { position: static; }
+  .preview pre { max-height: 70vh; }
+  .footer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .eyebrow { flex-wrap: wrap; }
+  .install-next, .footer-grid { grid-template-columns: minmax(0, 1fr); }
+  .check-row { flex-direction: column; align-items: flex-start; }
+  .level-select { margin-left: 44px; }
+  .level-btn { height: 32px; padding: 0 11px; }
+  .quick-cmd .prompt + code + .prompt { display: none; }
+  .seg button { padding: 0 9px; }
+  .rule-sub { display: block; margin: 1px 0 0; }
+  .comp-table thead { display: none; }
+  .comp-table tr { display: grid; gap: 4px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+  .comp-table th, .comp-table td { padding: 0; border: 0; width: auto !important; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
     </style>
 </head>
 <body>
 
-<!-- ─── Navigation ─── -->
-<nav>
-    <div class="inner">
-        <a href="https://b-macker.github.io/" class="logo">N<span>AAb</span></a>
-        <ul class="links">
-            <li><a href="governance.html" style="color: var(--text);">Governance</a></li>
-            <li><a href="index.html#how">How it works</a></li>
-            <li><a href="index.html#limits">Limits</a></li>
-            <li><a href="index.html#language">Language</a></li>
-            <li><a href="index.html#bolo">BOLO</a></li>
-            <li><a href="index.html#pivot">Pivot</a></li>
-            <li><a href="index.html#passage">Passage</a></li>
-            <li><a href="https://github.com/b-macker/NAAb/blob/master/docs/book/QUICK_START.md">Docs</a></li>
-            <li><a href="https://github.com/b-macker/NAAb" class="nav-cta">GitHub</a></li>
+<header class="site-header" id="top">
+  <div class="in">
+    <div class="brand-wrap">
+      <a class="logo" href="index.html" aria-label="NAAb Home">
+        <svg width="118" height="30" viewBox="0 0 178 44" role="img" aria-label="NAAb">
+          <defs>
+            <mask id="plates" maskUnits="userSpaceOnUse" x="-2" y="0" width="70" height="46">
+              <rect x="-2" width="70" height="46" fill="#fff"/>
+              <g fill="none" stroke="#000" stroke-width="1.8">
+                <circle cx="79" cy="38" r="32"/><circle cx="79" cy="38" r="41.5"/>
+                <circle cx="79" cy="38" r="51"/><circle cx="79" cy="38" r="61"/><circle cx="79" cy="38" r="69"/>
+              </g>
+              <circle cx="53.6" cy="30" r="1.6" fill="#000"/>
+            </mask>
+          </defs>
+          <g id="brand">
+            <g transform="translate(1 -1.6)">
+              <g mask="url(#plates)" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round">
+                <path d="M0 39.6C8 38.5 11.5 33 13 25C15 14 22 7 31 7C41 7 48.4 13.4 51.4 21.9A32 32 0 0 0 47 37C47 39 46 40 44.5 40H38.9C38.9 36 36.2 33.6 32.8 33.6C29.4 33.6 27 36 27 40H20.5C19 40 18 39 18 37C13 39.5 7 40.3 0 39.6Z"/>
+                <path class="n" d="M51.4 21.9C56 23 57 31 63 36C58 38.3 52 37.5 47.2 35A32 32 0 0 1 51.4 21.9Z"/>
+              </g>
+            </g>
+            <text x="74" y="38.2" fill="currentColor" style="font:700 35px/1 var(--sans);letter-spacing:-0.04em">NAAb</text>
+          </g>
+        </svg>
+      </a>
+    </div>
+
+    <nav class="nav-links" aria-label="Main">
+      <a href="governance.html" aria-current="page">Builder</a>
+      <a href="index.html#how">How it works</a>
+      <a href="index.html#policy">Policy</a>
+      <a href="index.html#models">Rewrite loop</a>
+      <a href="index.html#limits">Limits</a>
+      <a href="index.html#language">Language</a>
+      <a href="index.html#learn">Docs</a>
+      <a href="https://github.com/b-macker/NAAb" target="_blank" rel="noopener">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+        GitHub
+      </a>
+    </nav>
+
+    <div class="nav-actions">
+      <button class="icon-btn" id="themeBtn" type="button" aria-label="Switch color theme" title="Toggle light/dark mode">
+        <svg id="themeIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
+      <a class="btn primary sm nav-desktop-cta" href="index.html#install">Install NAAb</a>
+      <details class="nav-mobile">
+        <summary>Menu</summary>
+        <ul>
+          <li><a href="governance.html" aria-current="page">Builder</a></li>
+          <li><a href="index.html#how">How it works</a></li>
+          <li><a href="index.html#policy">Policy</a></li>
+          <li><a href="index.html#models">Rewrite loop</a></li>
+          <li><a href="index.html#limits">Limits</a></li>
+          <li><a href="index.html#language">Language</a></li>
+          <li><a href="index.html#install">Install</a></li>
+          <li><a href="index.html#learn">Docs</a></li>
+          <li><a href="https://github.com/b-macker/NAAb">GitHub</a></li>
         </ul>
+      </details>
     </div>
-</nav>
+  </div>
+</header>
 
-<!-- ─── Hero ─── -->
-<section class="hero">
-    <div class="container">
-        <div class="badge">govern.json builder</div>
-        <h1><span class="gradient">Build your govern.json</span></h1>
-        <p class="subtitle">
-            Choose the rules below and download the file. Put it beside your program,
-            and NAAb enforces it on every run.
-        </p>
-        <a href="#builder" class="btn btn-primary">Start Building</a>
-        <div class="install-cmd">
-            <em>$</em> naab-lang init <span style="color:var(--text-muted)"># or let NAAb write a standard one</span>
+<main>
+<section class="band hero-band" id="builder">
+  <div class="in">
+    <div class="hero-top">
+      <div class="eyebrow">Governance builder</div>
+      <h1>Build your govern.json</h1>
+      <div class="hero-subrow">
+        <p class="lead">Choose the rules below and download the file. Put it beside your program, and NAAb enforces it on every run.</p>
+        <div class="hero-side">
+          <div class="quick-cmd">
+            <span class="prompt">$</span>
+            <code id="quickInit">naab-lang init</code>
+            <span class="prompt"># writes a standard one</span>
+            <button type="button" data-copy="quickInit" aria-label="Copy the command">Copy</button>
+          </div>
         </div>
+      </div>
     </div>
+
+    <div class="builder-head">
+      <div>
+        <h2>Choose your rules</h2>
+        <p>The file holds exactly what you set here, nothing else. Each control says what NAAb does when you leave it alone.</p>
+      </div>
+      <div class="presets">
+        <div class="seg" role="group" aria-label="Start from">
+          <button type="button" data-preset="standard" aria-pressed="true">Standard</button>
+          <button type="button" data-preset="minimal" aria-pressed="false">Minimal</button>
+          <button type="button" data-preset="security" aria-pressed="false">Security</button>
+          <button type="button" data-preset="checks" aria-pressed="false">Every check</button>
+        </div>
+        <button class="btn sm" type="button" data-preset="">Clear</button>
+      </div>
+    </div>
+
+    <div class="builder">
+      <div class="rules" id="gen-form"></div>
+      <div class="code-win preview">
+        <div class="code-bar">
+          <span class="code-bar-left"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file-label">govern.json</span></span>
+          <span class="code-bar-right">
+            <button class="copy-btn" type="button" data-copy="json-output">Copy</button>
+            <button class="copy-btn main" type="button" id="btn-download">Download</button>
+          </span>
+        </div>
+        <pre id="json-output" tabindex="0" role="region" aria-label="Generated govern.json"></pre>
+      </div>
+    </div>
+  </div>
 </section>
 
-<!-- ─── Project Starter Kit ─── -->
-<section class="section" id="starter-kit">
-    <div class="container">
-        <div class="section-header">
-            <div class="label">Project Starter Kit</div>
-            <h2>Start a new NAAb project</h2>
-            <p><code>govern.json</code> holds the rules NAAb enforces. <code>CLAUDE.md</code> teaches an AI assistant the language.</p>
-        </div>
-        <div class="example-grid">
-            <div class="ex-card reveal" style="padding:20px;">
-                <h4 style="padding:0">govern.json</h4>
-                <div class="desc" style="padding:4px 0 0">Build one below, or let <code>naab-lang init</code> write one. The full template lists every setting NAAb enforces, with its default and a comment. Read it as a reference: as written, it asks for a parent file you do not have.</div>
-                <div style="margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;">
-                    <a href="#builder" class="btn btn-primary" style="padding:10px 24px;font-size:0.9rem;">Use the builder</a>
-                    <a href="https://github.com/b-macker/NAAb/blob/master/govern-template.json" class="btn btn-secondary" style="padding:10px 24px;font-size:0.9rem;">See every setting</a>
-                </div>
-            </div>
-            <div class="ex-card reveal reveal-delay-1" style="padding:20px;">
-                <h4 style="padding:0">CLAUDE.md</h4>
-                <div class="desc" style="padding:4px 0 0">The language for an AI assistant: syntax, standard library, polyglot blocks and common mistakes. Save it as <code>CLAUDE.md</code> in your project.</div>
-                <div style="margin-top:16px;display:flex;gap:12px;flex-wrap:wrap;">
-                    <a href="CLAUDE-TEMPLATE.md" download="CLAUDE.md" class="btn btn-primary" style="padding:10px 24px;font-size:0.9rem;">Download CLAUDE.md</a>
-                    <a href="https://github.com/b-macker/NAAb/blob/master/CLAUDE-TEMPLATE.md" class="btn btn-secondary" style="padding:10px 24px;font-size:0.9rem;">View on GitHub</a>
-                </div>
-            </div>
-        </div>
-        <div style="margin-top:32px;padding:20px;background:var(--surface);border:1px solid var(--border);border-radius:12px;">
-            <div style="font-weight:600;margin-bottom:8px;color:var(--text);">Quick setup</div>
-<pre style="margin:0;color:var(--text-secondary);font-size:0.85rem;line-height:1.8;overflow-x:auto;">mkdir my-project &amp;&amp; cd my-project
-naab-lang init          # writes naab.toml, govern.json and .gitignore
-curl -o CLAUDE.md https://raw.githubusercontent.com/b-macker/NAAb/master/CLAUDE-TEMPLATE.md</pre>
-        </div>
+<section class="band alt" id="enforcement">
+  <div class="in split">
+    <div>
+      <div class="eyebrow">01 <span class="sep">/</span> Enforcement levels</div>
+      <h2>What a rule does when it is broken</h2>
+      <div class="security-note">A fourth level, <code class="inline-code">detect</code>, blocks but lets <code class="inline-code">try</code>/<code class="inline-code">catch</code> catch the refusal. It is meant for test configurations.</div>
     </div>
+    <div class="tier-list" style="margin-top:0">
+      <div class="tier-card"><span class="tier-badge hard">Hard</span><p><strong>Blocks.</strong> No flag and no <code class="inline-code">try</code>/<code class="inline-code">catch</code> gets past it. The run exits with code 3.</p></div>
+      <div class="tier-card"><span class="tier-badge soft">Soft</span><p><strong>Blocks unless overridden.</strong> Exits with code 3 unless the run passes <code class="inline-code">--governance-override</code>, which <code class="inline-code">integrity.blocked_flags</code> can forbid.</p></div>
+      <div class="tier-card"><span class="tier-badge adv">Advisory</span><p><strong>Warns.</strong> The program continues. With <code class="inline-code">advisory_escalation</code> on, a repeated advisory becomes a block.</p></div>
+    </div>
+  </div>
 </section>
 
-<hr class="section-divider">
-
-<!-- ─── Builder ─── -->
-<section class="section" id="builder">
-    <div class="container">
-        <div class="section-header">
-            <div class="label">Builder</div>
-            <h2>Choose your rules</h2>
-            <p>The file holds exactly what you set here, nothing else. Each control says what NAAb does when you leave it alone.</p>
-        </div>
-
-        <div class="preset-bar">
-            <button class="preset-btn active" data-preset="standard">Standard</button>
-            <button class="preset-btn" data-preset="minimal">Minimal</button>
-            <button class="preset-btn" data-preset="security">Security</button>
-            <button class="preset-btn" data-preset="checks">Every check</button>
-            <button class="preset-btn" data-preset="" style="margin-left:auto;color:var(--red);border-color:rgba(239,68,68,0.3);">Clear</button>
-        </div>
-
-        <div class="gen-layout">
-            <div class="gen-form" id="gen-form"></div>
-            <div class="gen-preview">
-                <div class="gen-preview-inner">
-                    <div class="gen-preview-header">
-                        <span>govern.json</span>
-                        <div class="btns">
-                            <button id="btn-copy">Copy</button>
-                            <button id="btn-download">Download</button>
-                        </div>
-                    </div>
-                    <div id="json-output" tabindex="0" aria-label="Generated govern.json"></div>
-                </div>
-            </div>
-        </div>
+<section class="band examples" id="examples">
+  <div class="in">
+    <div class="section-head">
+      <div class="eyebrow">02 <span class="sep">/</span> Examples</div>
+      <h2>Starting points</h2>
     </div>
-</section>
-
-<hr class="section-divider">
-
-<!-- ─── Enforcement Levels ─── -->
-<section class="section" id="enforcement">
-    <div class="container">
-        <div class="section-header">
-            <div class="label">Enforcement levels</div>
-            <h2>What a rule does when it is broken</h2>
-        </div>
-        <div class="enforce-grid">
-            <div class="e-card hard reveal">
-                <span class="tag tag-hard">HARD</span>
-                <h3>Blocks</h3>
-                <p>No flag and no <code>try</code>/<code>catch</code> gets past it. The run exits with code 3.</p>
-            </div>
-            <div class="e-card soft reveal reveal-delay-1">
-                <span class="tag tag-soft">SOFT</span>
-                <h3>Blocks unless overridden</h3>
-                <p>Exits with code 3 unless the run passes <code>--governance-override</code>, which <code>integrity.blocked_flags</code> can forbid.</p>
-            </div>
-            <div class="e-card advisory reveal reveal-delay-2">
-                <span class="tag tag-advisory">ADVISORY</span>
-                <h3>Warns</h3>
-                <p>The program continues. With <code>advisory_escalation</code> on, a repeated advisory becomes a block.</p>
-            </div>
-        </div>
-        <p style="text-align:center;color:var(--text-muted);font-size:0.9rem;margin-top:24px;">A fourth level, <code>detect</code>, blocks but lets <code>try</code>/<code>catch</code> catch the refusal. It is meant for test configurations.</p>
-    </div>
-</section>
-
-<hr class="section-divider">
-
-<!-- ─── CLI Reference ─── -->
-<section class="section" id="cli">
-    <div class="container">
-        <div class="section-header">
-            <div class="label">Command line</div>
-            <h2>Governance commands and flags</h2>
-        </div>
-        <table class="cli-table" style="background:var(--surface);border-radius:12px;overflow:hidden;border:1px solid var(--border);width:100%;">
-            <tr><th>Command</th><th>What it does</th></tr>
-            <tr><td><code>naab-lang app.naab</code></td><td>Run a program under the nearest <code>govern.json</code>, found in its directory or a parent</td></tr>
-            <tr><td><code>naab-lang init</code></td><td>Write a <code>govern.json</code>; <code>--governance-preset relaxed|standard|strict|paranoid</code> picks how strict</td></tr>
-            <tr><td><code>naab-gov lint app.naab</code></td><td>Check a program without running it</td></tr>
-            <tr><td><code>naab-gov diff OLD NEW</code></td><td>What an edit to <code>govern.json</code> newly allows or refuses</td></tr>
-            <tr><td><code>naab-gov context rule:NAME</code></td><td>What governs a rule, file, language or agent</td></tr>
-            <tr><td><code>--governance-dashboard</code></td><td>Print the governance summary at the end of a run</td></tr>
-            <tr><td><code>--governance-report FILE</code></td><td>Write a JSON report</td></tr>
-            <tr><td><code>--governance-sarif FILE</code></td><td>Write a SARIF report for GitHub Code Scanning</td></tr>
-            <tr><td><code>--governance-junit FILE</code></td><td>Write a JUnit XML report</td></tr>
-            <tr><td><code>--governance-override</code></td><td>Run past SOFT blocks; HARD blocks stay</td></tr>
-            <tr><td><code>--env NAME</code></td><td>Use a named environment from <code>govern.json</code>. It can only tighten the rules</td></tr>
-            <tr><td><code>--agent-id NAME</code></td><td>Run under an agent's permissions</td></tr>
-            <tr><td><code>--keygen PATH</code></td><td>Create an Ed25519 key pair</td></tr>
-            <tr><td><code>--trust-key FILE.pub</code></td><td>Trust a public key on this machine</td></tr>
-            <tr><td><code>--signing-key KEY --sign-governance</code></td><td>Sign <code>govern.json</code>; any later edit is refused</td></tr>
-            <tr><td><code>--list-keys</code></td><td>List the trusted keys</td></tr>
-            <tr><td><code>--scan PATH</code></td><td>Scan files for code quality without running them</td></tr>
-            <tr><td><code>--timeout N</code></td><td>Stop the run after N seconds; a limit in <code>govern.json</code> still applies</td></tr>
-        </table>
-    </div>
-</section>
-
-<hr class="section-divider">
-
-<!-- ─── Examples ─── -->
-<section class="section" id="examples">
-    <div class="container">
-        <div class="section-header">
-            <div class="label">Examples</div>
-            <h2>Starting points</h2>
-        </div>
-        <div class="example-grid">
-            <div class="ex-card reveal">
-                <h4>Personal Project</h4>
-                <div class="desc">Just basic safety. Let everything run, block dangerous calls.</div>
-<pre>{
+    <div class="install-next">
+      <div class="install-card">
+        <h3>Personal Project</h3>
+        <p>Just basic safety. Let everything run, block dangerous calls.</p>
+        <div class="code-win">
+          <div class="code-bar">
+            <span class="code-bar-left"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file-label">govern.json</span></span>
+            <button class="copy-btn" type="button" data-copy="ex-1">Copy</button>
+          </div>
+          <pre class="pad" id="ex-1" tabindex="0" role="region" aria-label="Personal Project: govern.json">{
   "version": "5.0",
   "mode": "enforce",
   "languages": { "allowed": ["python", "javascript", "shell"] },
@@ -510,11 +631,17 @@ curl -o CLAUDE.md https://raw.githubusercontent.com/b-macker/NAAb/master/CLAUDE-
     "dangerous_calls": { "level": "hard" }
   }
 }</pre>
-            </div>
-            <div class="ex-card reveal reveal-delay-1">
-                <h4>Open Source Library</h4>
-                <div class="desc">Quality checks, no secrets, and a tamper-evident record of each run.</div>
-<pre>{
+        </div>
+      </div>
+      <div class="install-card">
+        <h3>Open Source Library</h3>
+        <p>Quality checks, no secrets, and a tamper-evident record of each run.</p>
+        <div class="code-win">
+          <div class="code-bar">
+            <span class="code-bar-left"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file-label">govern.json</span></span>
+            <button class="copy-btn" type="button" data-copy="ex-2">Copy</button>
+          </div>
+          <pre class="pad" id="ex-2" tabindex="0" role="region" aria-label="Open Source Library: govern.json">{
   "version": "5.0",
   "mode": "enforce",
   "languages": { "allowed": ["python", "javascript", "go"] },
@@ -526,11 +653,17 @@ curl -o CLAUDE.md https://raw.githubusercontent.com/b-macker/NAAb/master/CLAUDE-
   "telemetry": { "enabled": true,
     "tamper_evidence": { "enabled": true } }
 }</pre>
-            </div>
-            <div class="ex-card reveal">
-                <h4>Enterprise / Team</h4>
-                <div class="desc">Full restrictions, custom rules, SARIF output for CI pipeline.</div>
-<pre>{
+        </div>
+      </div>
+      <div class="install-card">
+        <h3>Enterprise / Team</h3>
+        <p>Full restrictions, custom rules, SARIF output for CI pipeline.</p>
+        <div class="code-win">
+          <div class="code-bar">
+            <span class="code-bar-left"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file-label">govern.json</span></span>
+            <button class="copy-btn" type="button" data-copy="ex-3">Copy</button>
+          </div>
+          <pre class="pad" id="ex-3" tabindex="0" role="region" aria-label="Enterprise / Team: govern.json">{
   "version": "5.0",
   "mode": "enforce",
   "languages": {
@@ -552,11 +685,17 @@ curl -o CLAUDE.md https://raw.githubusercontent.com/b-macker/NAAb/master/CLAUDE-
     "file_output": { "report_sarif": "governance.sarif" }
   }
 }</pre>
-            </div>
-            <div class="ex-card reveal reveal-delay-1">
-                <h4>AI Code Review Pipeline</h4>
-                <div class="desc">Anti-hallucination. Catches stubs, fake APIs, simulation markers.</div>
-<pre>{
+        </div>
+      </div>
+      <div class="install-card">
+        <h3>AI Code Review Pipeline</h3>
+        <p>Anti-hallucination. Catches stubs, fake APIs, simulation markers.</p>
+        <div class="code-win">
+          <div class="code-bar">
+            <span class="code-bar-left"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file-label">govern.json</span></span>
+            <button class="copy-btn" type="button" data-copy="ex-4">Copy</button>
+          </div>
+          <pre class="pad" id="ex-4" tabindex="0" role="region" aria-label="AI Code Review Pipeline: govern.json">{
   "version": "5.0",
   "mode": "enforce",
   "code_quality": {
@@ -571,21 +710,126 @@ curl -o CLAUDE.md https://raw.githubusercontent.com/b-macker/NAAb/master/CLAUDE-
     "no_mock_data": { "level": "advisory" }
   }
 }</pre>
-            </div>
         </div>
+      </div>
     </div>
+  </div>
 </section>
 
-<!-- ─── Footer ─── -->
-<footer>
-    <div class="inner">
-        <div class="left"><strong>NAAb</strong> &mdash; Polyglot without the trip.</div>
-        <div class="right">
-            <a href="index.html">Language</a>
-            <a href="https://github.com/b-macker/NAAb">GitHub</a>
-            <a href="https://b-macker.github.io/">Ecosystem</a>
-        </div>
+<section class="band alt" id="starter-kit">
+  <div class="in">
+    <div class="section-head">
+      <div class="eyebrow">03 <span class="sep">/</span> Project starter kit</div>
+      <h2>Start a new NAAb project</h2>
+      <p class="lead"><code class="inline-code">govern.json</code> holds the rules NAAb enforces. <code class="inline-code">CLAUDE.md</code> teaches an AI assistant the language.</p>
     </div>
+    <div class="install-next">
+      <div class="install-card">
+        <h3>govern.json</h3>
+        <p>Build one above, or let <code class="inline-code">naab-lang init</code> write one. The full template lists every setting NAAb enforces, with its default and a comment. Read it as a reference: as written, it asks for a parent file you do not have.</p>
+        <div class="card-links">
+          <a class="btn primary" href="#builder">Use the builder</a>
+          <a class="btn" href="https://github.com/b-macker/NAAb/blob/master/govern-template.json">See every setting</a>
+        </div>
+      </div>
+      <div class="install-card">
+        <h3>CLAUDE.md</h3>
+        <p>The language for an AI assistant: syntax, standard library, polyglot blocks and common mistakes. Save it as <code class="inline-code">CLAUDE.md</code> in your project.</p>
+        <div class="card-links">
+          <a class="btn primary" href="CLAUDE-TEMPLATE.md" download="CLAUDE.md">Download CLAUDE.md</a>
+          <a class="btn" href="https://github.com/b-macker/NAAb/blob/master/CLAUDE-TEMPLATE.md">View on GitHub</a>
+        </div>
+      </div>
+    </div>
+    <div class="code-win setup">
+      <div class="code-bar">
+        <span class="code-bar-left"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="file-label">Quick setup</span></span>
+        <button class="copy-btn" type="button" data-copy="setup">Copy</button>
+      </div>
+      <pre class="pad" id="setup" tabindex="0" role="region" aria-label="Quick setup commands">mkdir my-project &amp;&amp; cd my-project
+naab-lang init          # writes naab.toml, govern.json and .gitignore
+curl -o CLAUDE.md https://raw.githubusercontent.com/b-macker/NAAb/master/CLAUDE-TEMPLATE.md</pre>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="cli">
+  <div class="in">
+    <div class="section-head">
+      <div class="eyebrow">04 <span class="sep">/</span> Command line</div>
+      <h2>Governance commands and flags</h2>
+    </div>
+    <div class="comp-wrap" style="margin-top:0">
+      <table class="comp-table">
+        <thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><code>naab-lang app.naab</code></th><td>Run a program under the nearest <code>govern.json</code>, found in its directory or a parent</td></tr>
+          <tr><th scope="row"><code>naab-lang init</code></th><td>Write a <code>govern.json</code>; <code>--governance-preset relaxed|standard|strict|paranoid</code> picks how strict</td></tr>
+          <tr><th scope="row"><code>naab-gov lint app.naab</code></th><td>Check a program without running it</td></tr>
+          <tr><th scope="row"><code>naab-gov diff OLD NEW</code></th><td>What an edit to <code>govern.json</code> newly allows or refuses</td></tr>
+          <tr><th scope="row"><code>naab-gov context rule:NAME</code></th><td>What governs a rule, file, language or agent</td></tr>
+          <tr><th scope="row"><code>--governance-dashboard</code></th><td>Print the governance summary at the end of a run</td></tr>
+          <tr><th scope="row"><code>--governance-report FILE</code></th><td>Write a JSON report</td></tr>
+          <tr><th scope="row"><code>--governance-sarif FILE</code></th><td>Write a SARIF report for GitHub Code Scanning</td></tr>
+          <tr><th scope="row"><code>--governance-junit FILE</code></th><td>Write a JUnit XML report</td></tr>
+          <tr><th scope="row"><code>--governance-override</code></th><td>Run past SOFT blocks; HARD blocks stay</td></tr>
+          <tr><th scope="row"><code>--env NAME</code></th><td>Use a named environment from <code>govern.json</code>. It can only tighten the rules</td></tr>
+          <tr><th scope="row"><code>--agent-id NAME</code></th><td>Run under an agent's permissions</td></tr>
+          <tr><th scope="row"><code>--keygen PATH</code></th><td>Create an Ed25519 key pair</td></tr>
+          <tr><th scope="row"><code>--trust-key FILE.pub</code></th><td>Trust a public key on this machine</td></tr>
+          <tr><th scope="row"><code>--signing-key KEY --sign-governance</code></th><td>Sign <code>govern.json</code>; any later edit is refused</td></tr>
+          <tr><th scope="row"><code>--list-keys</code></th><td>List the trusted keys</td></tr>
+          <tr><th scope="row"><code>--scan PATH</code></th><td>Scan files for code quality without running them</td></tr>
+          <tr><th scope="row"><code>--timeout N</code></th><td>Stop the run after N seconds; a limit in <code>govern.json</code> still applies</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="in">
+    <div class="footer-grid">
+      <div>
+        <a class="logo" href="index.html" aria-label="NAAb">
+          <svg width="118" height="30" viewBox="0 0 178 44" role="img" aria-label="NAAb"><use href="#brand"/></svg>
+        </a>
+        <p class="footer-desc">The agent harness language with a governance engine built into its runtime. Open source under the MIT license.</p>
+      </div>
+      <div class="footer-col">
+        <h3>Documentation</h3>
+        <ul>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/docs/book/QUICK_START.md">Quick start</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/docs/language-tour.md">Language tour</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/docs/API_REFERENCE.md">API reference</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/docs/book/chapter21.md">Governance reference</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h3>Security &amp; Policy</h3>
+        <ul>
+          <li><a href="https://b-macker.github.io/NAAb/governance.html">Governance builder</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/docs/GOVERNANCE-LIMITS.md">Known limits</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/docs/protection-map.md">Protection map</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/SECURITY.md">Security policy</a></li>
+        </ul>
+      </div>
+      <div class="footer-col">
+        <h3>Project</h3>
+        <ul>
+          <li><a href="https://github.com/b-macker/NAAb">GitHub repository</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/releases">Releases</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/blob/master/CHANGELOG.md">Changelog</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/discussions">Discussions</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>MIT License &middot; Created by Brandon Mackert</span>
+      <span>Built with zero framework dependencies</span>
+    </div>
+  </div>
 </footer>
 
 <script type="application/json" id="builder-table">
@@ -1730,11 +1974,11 @@ function buildField(f) {
 function buildCheck([path, name, desc, level]) {
     const box = el('input', { type: 'checkbox', 'data-check': path, 'aria-label': name, onchange: render });
     const row = el('div', { class: 'sub-section check-row' },
-        el('div', {}, el('div', { class: 'toggle-wrap' },
-            el('label', { class: 'toggle' }, box, el('span', { class: 'slider' })),
-            el('span', { class: 'toggle-label', style: 'font-weight:700' }, name)),
-            desc ? el('div', { class: 'help' }, desc) : null),
-        el('div', { class: 'level-select', 'data-levels': path }, LEVELS.map(l =>
+        el('label', { class: 'toggle-wrap' },
+            el('span', { class: 'toggle' }, box, el('span', { class: 'slider' })),
+            el('span', { class: 'toggle-label' }, name),
+            desc ? el('span', { class: 'help' }, desc) : null),
+        el('div', { class: 'level-select', role: 'group', 'aria-label': name + ': level', 'data-levels': path }, LEVELS.map(l =>
             el('button', { type: 'button', class: 'level-btn', 'data-level': l, onclick: () => { setLevel(path, l); render(); } }, l))));
     row.dataset.default = level;
     return row;
@@ -1742,10 +1986,10 @@ function buildCheck([path, name, desc, level]) {
 
 function setLevel(path, level) {
     document.querySelectorAll(`[data-levels="${path}"] .level-btn`).forEach(b => {
-        b.className = 'level-btn' + (b.dataset.level === level ? ' active-' + level : '');
+        b.setAttribute('aria-pressed', String(b.dataset.level === level));
     });
 }
-const getLevel = path => document.querySelector(`[data-levels="${path}"] .level-btn[class*="active-"]`).dataset.level;
+const getLevel = path => document.querySelector(`[data-levels="${path}"] .level-btn[aria-pressed="true"]`).dataset.level;
 
 // ── Lists the user adds to: agents, contracts, custom rules ──
 const LISTS = {
@@ -1767,7 +2011,6 @@ const LISTS = {
 
 function addEntry(kind) {
     const card = el('div', { class: 'sub-section entry' },
-        el('button', { type: 'button', class: 'preset-btn remove', onclick: () => { card.remove(); render(); } }, 'Remove'),
         el('div', { class: 'field-grid' }, LISTS[kind].fields().map(([key, label, type, ph]) => {
             let input;
             if (Array.isArray(type)) input = select({}, [['', 'not set'], ...type]);
@@ -1776,7 +2019,8 @@ function addEntry(kind) {
             else input = el(type === 'lines' ? 'textarea' : 'input', { type: type === 'int' ? 'number' : 'text', placeholder: ph, oninput: render });
             input.dataset.key = key; input.dataset.type = Array.isArray(type) ? '' : type;
             return el('div', { class: 'form-group' }, el('label', {}, label, input));
-        })));
+        })),
+        el('div', { class: 'entry-foot' }, el('button', { type: 'button', class: 'btn sm remove', onclick: () => { card.remove(); render(); } }, 'Remove')));
     document.getElementById('list-' + kind).append(card);
     render();
     return card;
@@ -1845,23 +2089,40 @@ function buildConfig() {
     return cfg;
 }
 
+// A line of JSON with its keys and values coloured. Every piece is text, never markup.
+function paint(line) {
+    const parts = []; let at = 0;
+    for (const m of line.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|\b(true|false|null)\b|\b\d+\b/g)) {
+        const text = m[1] || m[0], kind = m[1] ? (m[2] ? 'sj' : 'ss') : m[3] ? 'sk' : 'sn';
+        parts.push(line.slice(at, m.index), el('span', { class: kind }, text));
+        at = m.index + text.length;
+    }
+    return [...parts, line.slice(at)];
+}
+
 function render() {
-    const before = out.textContent.split('\n');
-    out.replaceChildren(...JSON.stringify(buildConfig(), null, 2).split('\n').map((line, i) =>
-        el('span', line === before[i] ? {} : { class: 'json-highlight' }, line + '\n')));
-    setTimeout(() => out.querySelectorAll('.json-highlight').forEach(x => x.classList.add('json-highlight-fade')), 50);
+    form.querySelectorAll('.check-row').forEach(r => r.classList.toggle('on', r.querySelector('[data-check]').checked));
+    const was = [...out.children].map(l => l.textContent);
+    const now = JSON.stringify(buildConfig(), null, 2).split('\n').map(l => l + '\n');
+    // What changed is what lies between the lines both files start with and those both end with.
+    let a = 0, z = 0;
+    while (a < now.length && now[a] === was[a]) a++;
+    while (z < Math.min(now.length, was.length) - a && now[now.length - 1 - z] === was[was.length - 1 - z]) z++;
+    out.replaceChildren(...now.map((line, i) =>
+        el('span', { class: 'ln' + (was.length && i >= a && i < now.length - z ? ' new' : ''), 'data-n': i + 1 }, paint(line))));
+    const first = out.querySelector('.new');
+    if (first && (first.offsetTop < out.scrollTop || first.offsetTop > out.scrollTop + out.clientHeight - 60)) out.scrollTop = first.offsetTop - 60;
 }
 
 // ── The page ──
 function accordion(title, sub, body, open) {
-    const head = el('button', { type: 'button', class: 'accordion-header' + (open ? ' open' : ''), 'aria-expanded': String(!!open) },
-        el('h3', {}, title, ' ', el('span', { class: 'count' }, sub)), el('span', { class: 'arrow' }, '\u25b6'));
-    const box = el('div', { class: 'accordion-body' + (open ? ' open' : '') }, body);
-    head.addEventListener('click', () => {
-        const now = !box.classList.contains('open');
-        box.classList.toggle('open', now); head.classList.toggle('open', now); head.setAttribute('aria-expanded', String(now));
-    });
-    return el('div', { class: 'accordion' }, head, box);
+    const id = 'rules-' + title.toLowerCase().replace(/[^a-z]+/g, '-');
+    const head = el('button', { type: 'button', class: 'rule-head', 'aria-expanded': String(!!open), 'aria-controls': id },
+        el('span', { class: 'rule-name' }, title, el('span', { class: 'rule-sub' }, sub)), el('span', { class: 'arrow' }));
+    const box = el('div', { class: 'rule-body', id }, body);
+    box.hidden = !open;
+    head.addEventListener('click', () => { box.hidden = !box.hidden; head.setAttribute('aria-expanded', String(!box.hidden)); });
+    return el('div', { class: 'rule' }, el('h3', {}, head), box);
 }
 
 function langGrid(id) {
@@ -1879,15 +2140,15 @@ function build() {
             select({ id: 'cfg-mode' }, [['enforce', 'enforce: block what breaks a rule'], ['audit', 'audit: report only'], ['off', 'off']])),
         text('cfg-description', 'Description', 'not set'), text('cfg-extends', 'Parent file to inherit from', '../base-govern.json')], true));
     form.append(accordion('Languages', 'which may run in a block', [
-        el('div', { class: 'form-group' }, el('label', {}, 'Allowed (none chosen: every language)'), langGrid('lang-allowed')),
-        el('div', { class: 'form-group' }, el('label', {}, 'Blocked'), langGrid('lang-blocked'))]));
+        el('fieldset', { class: 'form-group' }, el('legend', {}, 'Allowed (none chosen: every language)'), langGrid('lang-allowed')),
+        el('fieldset', { class: 'form-group' }, el('legend', {}, 'Blocked'), langGrid('lang-blocked'))]));
     TABLE.sections.forEach(sec => {
         const body = [];
         if (sec.help) body.push(el('div', { class: 'help' }, sec.help));
         (sec.groups || []).forEach(g => body.push(el('div', { class: 'sub-section' }, g.title ? el('h4', {}, g.title) : null, el('div', { class: 'field-grid' }, g.fields.map(buildField)))));
         (sec.checks || []).forEach(c => body.push(buildCheck(c)));
         if (sec.dynamic) body.push(el('div', { id: 'list-' + sec.dynamic }),
-            el('button', { type: 'button', class: 'preset-btn', 'data-add': sec.dynamic, style: 'margin-top:12px', onclick: () => addEntry(sec.dynamic) }, '+ ' + LISTS[sec.dynamic].button));
+            el('button', { type: 'button', class: 'btn sm', 'data-add': sec.dynamic, onclick: () => addEntry(sec.dynamic) }, '+ ' + LISTS[sec.dynamic].button));
         form.append(accordion(sec.title, sec.sub, body));
     });
 }
@@ -1904,24 +2165,46 @@ function loadPreset(name) {
         c.parentElement.classList.toggle('checked', c.checked);
     });
     form.querySelectorAll('.entry').forEach(e => e.remove());
-    document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('active', b.dataset.preset === name && name !== ''));
+    document.querySelectorAll('[data-preset]').forEach(b => b.dataset.preset && b.setAttribute('aria-pressed', String(b.dataset.preset === name)));
     render();
 }
 
 build();
 document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => loadPreset(b.dataset.preset)));
-document.getElementById('btn-copy').addEventListener('click', async e => {
-    await navigator.clipboard.writeText(out.textContent);
-    e.target.textContent = 'Copied'; setTimeout(() => { e.target.textContent = 'Copy'; }, 1500);
-});
 document.getElementById('btn-download').addEventListener('click', () => {
     const a = el('a', { href: URL.createObjectURL(new Blob([out.textContent], { type: 'application/json' })), download: 'govern.json' });
     a.click(); URL.revokeObjectURL(a.href);
 });
 loadPreset('standard');
 
-const observer = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) e.target.classList.add('visible'); }), { threshold: 0.1 });
-document.querySelectorAll('.reveal').forEach(x => observer.observe(x));
+document.querySelectorAll('.examples pre').forEach(pre => pre.replaceChildren(...pre.textContent.split(/(?<=\n)/).flatMap(paint)));
+
+// ── Shared with the front page: the colour theme and the copy buttons ──
+const themeBtn = document.getElementById('themeBtn'), themeIcon = document.getElementById('themeIcon');
+const MOON = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+const SUN = '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>';
+const themeMark = () => { themeIcon.innerHTML = document.documentElement.dataset.theme === 'dark' ? SUN : MOON; };
+themeMark();
+themeBtn.addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  themeMark();
+  try { localStorage.setItem('naab-theme', next); } catch {}
+});
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-copy]'); if (!b) return;
+  const el = document.getElementById(b.dataset.copy);
+  const text = el.dataset.raw || el.textContent;
+  const orig = b.textContent;
+  const done = ok => {
+    b.textContent = ok ? 'Copied' : 'Select & copy';
+    b.classList.toggle('copied', ok);
+    setTimeout(() => { b.textContent = orig; b.classList.remove('copied'); }, 1600);
+  };
+  try { navigator.clipboard.writeText(text).then(() => done(true), () => done(false)); }
+  catch { done(false); }
+});
 </script>
 </body>
 </html>

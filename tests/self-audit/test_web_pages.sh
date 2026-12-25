@@ -19,6 +19,10 @@
 #          (c: one changed cell is reported)
 #   WP-07  in a browser: the front page draws all of it from its data with no script
 #          error (c: a page whose data is damaged is reported)
+#   WP-08  in a browser: the builder draws every section, each opens, and every button works
+#          with no script error (c: a builder whose sections do not open is reported)
+#   WP-09  the builder has the front page's colours and the same header and footer links
+#          (c: a changed colour and a changed link are reported)
 #
 # Kill table (observed 2026-12-23, one mistake planted in a page at a time):
 #   a setting under a wrong name                 WP-01 (WP-05: its file does not load clean)
@@ -75,7 +79,8 @@ print(n)
 PY
 )
 [ "$PLANTED" = 8 ] || fail "WP-00: only $PLANTED of 8 mistakes could be planted; the controls below mean nothing"
-sed 's/code_quality\.no_pii/code_quality.no_such_check/; s/naab-lang init</naab-lang --no-such-flag init</' \
+sed 's/code_quality\.no_pii/code_quality.no_such_check/; s/naab-lang init</naab-lang --no-such-flag init</
+     s/--accent: #0b57d9;/--accent: #0b57da;/; s/index.html#limits/index.html#limit/' \
     docs/governance.html > "$W/bad/docs/governance.html"
 
 OUT=$(facts page-table "$ROOT") && pass "WP-01: the builder's settings exist ($(tail -1 <<<"$OUT"))" || fail "WP-01" "$OUT"
@@ -114,19 +119,26 @@ N=$(grep -vc '^checked' <<<"$OUT")
 OUT=$(facts page-map "$ROOT") && pass "WP-06: the chart is the measured baseline ($(tail -1 <<<"$OUT"))" || fail "WP-06" "$OUT"
 OUT=$(facts page-map "$W/bad"); grep -q "node/exec as ccco" <<<"$OUT" && pass "WP-06c: control: one changed cell is reported" || fail "WP-06c" "$OUT"
 
+OUT=$(facts page-look "$ROOT") && pass "WP-09: the builder looks like the front page and links to the same places ($(tail -1 <<<"$OUT"))" || fail "WP-09" "$OUT"
+OUT=$(facts page-look "$W/bad"); grep -q "light colours" <<<"$OUT" && grep -q "headers link.*#limit'" <<<"$OUT" && ! grep -q "dark colours\|footers link" <<<"$OUT" \
+    && pass "WP-09c: control: a changed colour and a changed link are reported" || fail "WP-09c" "$OUT"
+
 CHROME=""
 for c in /opt/pw-browsers/chromium google-chrome chromium chromium-browser; do
     command -v "$c" >/dev/null && { CHROME="$c"; break; }
 done
 # dom FILE -> the page as the browser leaves it
 dom() { HOME="$W" timeout 60 "$CHROME" --headless --no-sandbox --disable-gpu --disable-background-networking --disable-component-update --host-resolver-rules='MAP * ~NOTFOUND' --user-data-dir="$W/profile" --dump-dom "file://$1" 2>/dev/null; }
-# drawn PAGE -> how many demos, chart cells and files it drew after clicking every button in turn,
-# and how many script errors it had
-drawn() {
+# clicked PAGE COUNTS -> what the page holds after clicking every button in turn, and how many
+# script errors it had. COUNTS is JavaScript; N(selector) counts elements.
+clicked() {
     sed "s#<head>#<head><script>window.E=0;addEventListener('error',()=>E++);matchMedia=()=>({matches:true});</script>#
-         s#</body>#<script>document.querySelectorAll('main button:not([data-copy])').forEach(b=>b.click());const N=s=>document.querySelectorAll(s).length;document.title='DRAWN demos='+N('\#keys button')+' cells='+N('\#map .q-group i')+' files='+N('\#tree button')+' errors='+E;</script></body>#" "$1" > "$W/front.html"
-    dom "$W/front.html" | grep -o 'DRAWN [a-z0-9= ]*' | head -1
+         s#</body>#<script>document.querySelectorAll('main button:not([data-copy],[id=btn-download])').forEach(b=>b.click());const N=s=>document.querySelectorAll(s).length;document.title='DRAWN '+$2+' errors='+E;</script></body>#" "$1" > "$W/clicked.html"
+    dom "$W/clicked.html" | grep -o 'DRAWN [a-z0-9= ]*' | head -1
 }
+drawn() { clicked "$1" "'demos='+N('\#keys button')+' cells='+N('\#map .q-group i')+' files='+N('\#tree button')"; }
+# One section starts open and is closed by its click; Clear and the presets come before the lists' Add buttons.
+drawn_builder() { clicked "$1" "'missing='+(TABLE.sections.length+2-N('.rule'))+' closed='+N('.rule-body[hidden]')+' entries='+N('.entry')"; }
 # built PRESET -> the page's govern.json after a click on that preset
 built() {
     sed "s#</body>#<script>document.querySelector('[data-preset=\"$1\"]').click(); document.title='CLICKED';</script></body>#" docs/governance.html > "$W/page.html"
@@ -139,9 +151,9 @@ sys.exit(1) if "CLICKED" not in dom or not m else print(html.unescape(re.sub(r"<
 PY
 }
 if [ -z "$CHROME" ]; then
-    skip "WP-05, WP-07 UNMEASURABLE: no Chrome or Chromium here"
+    skip "WP-05, WP-07, WP-08 UNMEASURABLE: no Chrome or Chromium here"
 elif ! built "" > "$W/b_clear.json" || ! python3 -m json.tool < "$W/b_clear.json" >/dev/null; then
-    skip "WP-05, WP-07 UNMEASURABLE: the browser did not render the page"
+    skip "WP-05, WP-07, WP-08 UNMEASURABLE: the browser did not render the page"
 else
     for p in standard minimal security checks; do built "$p" > "$W/b_$p.json"; done
     for p in clear standard minimal security checks; do
@@ -155,6 +167,10 @@ else
     [ "$OUT" = "DRAWN demos=6 cells=323 files=5 errors=0" ] && pass "WP-07: the front page draws its demos, chart and files, and every button works" || fail "WP-07" "$OUT"
     sed 's/"scenes": \[/"scenes": [,/' docs/index.html > "$W/damaged.html"
     OUT=$(drawn "$W/damaged.html"); [[ "$OUT" == "DRAWN demos=0"*"errors="[1-9]* ]] && pass "WP-07c: control: a page with damaged data is reported" || fail "WP-07c" "$OUT"
+    OUT=$(drawn_builder docs/governance.html)
+    [ "$OUT" = "DRAWN missing=0 closed=1 entries=3 errors=0" ] && pass "WP-08: the builder draws every section, each opens, and every button works" || fail "WP-08" "$OUT"
+    sed 's/box\.hidden = !box\.hidden/box.hidden = !bax.hidden/' docs/governance.html > "$W/stuck.html"
+    OUT=$(drawn_builder "$W/stuck.html"); [[ "$OUT" == "DRAWN missing=0 closed="1[0-9]*"errors="[1-9]* ]] && pass "WP-08c: control: a builder whose sections do not open is reported" || fail "WP-08c" "$OUT"
 fi
 
 echo ""
