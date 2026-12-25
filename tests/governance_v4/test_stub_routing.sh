@@ -28,6 +28,7 @@
 #   D9  path routes ignored (`for k in []`)          -> SR-10 SR-10c (A1 is spent early)
 #   D10 body routes tried before path routes         -> SR-10 SR-10c
 #   D11 path routes share one counter                -> SR-10
+#   D12 the launcher guesses a port, as before       -> SR-11 (SR-11c stays green)
 #
 # Each gate is isolated by at least one row (SR-01/SR-02 by D5, SR-04 by D3,
 # SR-05 by D4), so none of them is riding on a neighbour.
@@ -81,6 +82,8 @@ gate_def SR-09 EVIDENCE "every append to a shared log is made under the stub's l
 gate_def SR-09c CONTROL "the SR-09 scan flags an unlocked append in a planted copy"
 gate_def SR-10 ROUTING  "a path route answers by the request path, before a body route, with its own counter"
 gate_def SR-10c CONTROL "a request whose path matches no path route is routed by its body as before"
+gate_def SR-11 LAUNCH   "the launcher starts when the port it might guess is taken"
+gate_def SR-11c CONTROL "a launcher that guesses that port fails in the same harness"
 
 # ------------------------------------------------------------------
 # A minimal client: POST a body, print the model's text on one line.
@@ -443,6 +446,71 @@ else
     skip SR-10 "a path route answers by the request path" "stub failed to start"
     skip SR-10c "an unmatched path is routed by its body" "stub failed to start"
 fi
+
+# ------------------------------------------------------------------
+# SR-11 / SR-11c -- the launcher starts when the port it might guess is taken
+# ------------------------------------------------------------------
+# The launcher guessed `(RANDOM % 20000) + 20000` until 2026-12-25, and on a busy
+# machine all three guesses could be taken (test_failure_mode_map.sh lost a cell
+# that way). A listener holds one port of that range and RANDOM is pinned to the
+# guess that lands on it, so a launcher that guesses fails every time instead of
+# once in thousands. SR-11c runs a copy with the guess put back, through the same
+# harness: it must fail, and for the port.
+cat > "$TEST_TMP/hold_port.py" << 'PYEOF'
+import socket, sys, time
+for port in range(20000, 40000):
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", port))
+        s.listen(1)
+    except OSError:
+        s.close()
+        continue
+    with open(sys.argv[1], "w") as f:
+        f.write("%d\n" % port)
+    time.sleep(120)
+    break
+PYEOF
+launch_pinned() {  # $1=launcher $2=held port $3=workdir; prints "<rc> <port> <answer>"
+    (
+        source "$1"
+        STUB_HELPER_DIR="$SCRIPT_DIR/../helpers"
+        unset RANDOM; RANDOM=$(( $2 - 20000 ))
+        mkdir -p "$3"
+        if start_stub "$TEST_TMP/paths.json" "$3" 2>"$3/start.err"; then
+            echo "0 $STUB_PORT $(python3 "$TEST_TMP/post_path.py" "$STUB_PORT" "$PRI" "$BODY_N" 2>"$3/client.err")"
+        else
+            echo "1 $STUB_PORT -"
+        fi
+        stop_stub
+    )
+}
+python3 "$TEST_TMP/hold_port.py" "$TEST_TMP/held" 2>"$TEST_TMP/held.err" &
+HOLD_PID=$!
+for _ in $(seq 1 100); do [ -s "$TEST_TMP/held" ] && break; sleep 0.1; done
+HELD="$(cat "$TEST_TMP/held" 2>/dev/null)"
+if [ -z "$HELD" ]; then
+    skip SR-11 "the launcher starts when a guessed port is taken" "UNMEASURABLE: no port could be held"
+    skip SR-11c "a launcher that guesses fails here" "UNMEASURABLE: no port could be held"
+else
+    read -r P_RC P_PORT P_ANS <<< "$(launch_pinned "$SCRIPT_DIR/../helpers/stub_launch.sh" "$HELD" "$TEST_TMP/pin")"
+    if [ "$P_RC" = 0 ] && [ "$P_PORT" != "$HELD" ] && [ "$P_ANS" = P1 ]; then
+        pass SR-11 "the launcher starts on a free port, and STUB_PORT is where it answers"
+    else
+        fail SR-11 "the launcher did not start beside a taken port" \
+             "rc=$P_RC port=$P_PORT (held: $HELD) answer=$P_ANS; $(tail -1 "$TEST_TMP/pin/start.err" 2>/dev/null)"
+    fi
+    sed 's|agent_stub\.py" 0 |agent_stub.py" $(( (RANDOM % 20000) + 20000 )) |' \
+        "$SCRIPT_DIR/../helpers/stub_launch.sh" > "$TEST_TMP/guessing_launch.sh"
+    read -r G_RC G_PORT G_ANS <<< "$(launch_pinned "$TEST_TMP/guessing_launch.sh" "$HELD" "$TEST_TMP/pin_c")"
+    if [ "$G_RC" = 1 ] && grep -qE 'Errno|in use' "$TEST_TMP/pin_c/start.err"; then
+        pass SR-11c "a launcher that guesses the taken port fails here, for the port"
+    else
+        fail SR-11c "a guessing launcher did not fail on the taken port -- SR-11 measures nothing" \
+             "rc=$G_RC port=$G_PORT answer=$G_ANS; $(tail -1 "$TEST_TMP/pin_c/start.err" 2>/dev/null)"
+    fi
+fi
+kill "$HOLD_PID" 2>/dev/null; wait "$HOLD_PID" 2>/dev/null
 
 gate_print_summary
 gate_exit
