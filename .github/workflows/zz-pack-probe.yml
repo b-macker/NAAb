@@ -1,0 +1,78 @@
+# Temporary probe, never merged: can one executable carry NAAb and extra data on
+# each system? It only reports ("RESULT ..." lines) and changes nothing.
+name: Pack probe (temporary)
+on:
+  push:
+    branches: [ ccr-79385df3-1x2zdp ]
+    paths: [ '.github/workflows/zz-pack-probe.yml', '.github/probe/**' ]
+permissions:
+  contents: read
+jobs:
+  mac-build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - run: brew install cmake ninja openssl@3 sqlite3 pkg-config curl
+      - run: bash .github/scripts/package_unix.sh naab-macos-arm64
+      - run: mkdir m && tar xzf build/naab-macos-arm64.tar.gz -C m && bash .github/probe/mac.sh m
+      - run: tar cf mac.tar -C m naab-lang a3 p2 h.naab
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: mac.tar }
+  mac-other:
+    needs: mac-build
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: mac }
+      - run: |
+          tar xf mac.tar; sw_vers | tr '\n' ' '; echo
+          for f in naab-lang a3 p2; do if ./$f --no-governance h.naab 2>&1 | grep '^APP_OK$' >/dev/null; then r=runs; else r="does NOT run"; fi; echo "RESULT mac, another Mac | $f | $r; $(codesign --verify --strict $f 2>&1 | tr '\n' ' ')"; done
+  linux-static:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ ubuntu-24.04, ubuntu-22.04 ] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build pkg-config curl zip unzip autoconf automake libtool autoconf-archive
+      - run: $VCPKG_INSTALLATION_ROOT/vcpkg install "curl[core,openssl]" openssl sqlite3 libffi --triplet x64-linux
+      - run: |
+          I=$VCPKG_INSTALLATION_ROOT/installed/x64-linux
+          export PKG_CONFIG_PATH=$I/lib/pkgconfig
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-linux \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$I/lib -static-libstdc++ -static-libgcc"
+          ninja -C build naab-lang
+      - run: bash .github/probe/linux.sh build/naab-lang ${{ matrix.os }}
+  windows-static:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+      - run: |
+          Invoke-WebRequest https://github.com/b-macker/NAAb/releases/latest/download/naab-windows-x86_64.zip -OutFile rel.zip
+          Expand-Archive rel.zip rel
+          ./.github/probe/win.ps1 -Exe rel/naab-lang.exe -Label released -Deps rel
+        shell: pwsh
+      - run: |
+          choco install cmake ninja -y
+          vcpkg install sqlite3 openssl curl --triplet x64-windows-static
+      - shell: cmd
+        run: |
+          set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+          for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"
+          call "%VSINSTALL%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
+            -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static ^
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DABSL_MSVC_STATIC_RUNTIME=ON ^
+            -DENABLE_HARDENING=OFF || exit /b 1
+          ninja -C build naab-lang -j%NUMBER_OF_PROCESSORS% || exit /b 1
+          dumpbin /nologo /dependents build\naab-lang.exe
+      - run: ./.github/probe/win.ps1 -Exe build/naab-lang.exe -Label static
+        shell: pwsh
