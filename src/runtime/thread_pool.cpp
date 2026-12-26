@@ -48,9 +48,9 @@ ThreadPool::ThreadPool(size_t num_threads, size_t max_queue_size)
                     try {
                         task();
                     } catch (const std::exception& e) {
-                        fmt::print("[ThreadPool] Worker {} caught exception: {}\n", i, e.what());
+                        fmt::print(stderr, "[ThreadPool] Worker {} caught exception: {}\n", i, e.what());
                     } catch (...) {
-                        fmt::print("[ThreadPool] Worker {} caught unknown exception\n", i);
+                        fmt::print(stderr, "[ThreadPool] Worker {} caught unknown exception\n", i);
                     }
                 }
             }

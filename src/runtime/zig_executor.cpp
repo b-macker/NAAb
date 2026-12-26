@@ -111,7 +111,7 @@ bool ZigExecutor::execute(const std::string& code) {
     // Check sandbox permissions
     auto* sandbox = naab::security::ScopedSandbox::getCurrent();
     if (sandbox && !sandbox->getConfig().hasCapability(naab::security::Capability::BLOCK_CALL)) {
-        fmt::print("[ERROR] Sandbox violation: Zig execution denied\n");
+        fmt::print(stderr, "[ERROR] Sandbox violation: Zig execution denied\n");
         sandbox->logViolation("execute_zig", code, "BLOCK_CALL capability required");
         throw std::runtime_error("Zig execution denied by sandbox");
     }
@@ -119,14 +119,14 @@ bool ZigExecutor::execute(const std::string& code) {
     // V-RCE-011: Source safety check
     std::string unsafe_reason;
     if (!isZigSourceSafe(code, unsafe_reason)) {
-        fmt::print("[ERROR] Zig source rejected: {}\n", unsafe_reason);
+        fmt::print(stderr, "[ERROR] Zig source rejected: {}\n", unsafe_reason);
         return false;
     }
 
     // V-RCE-010: mkdtemp for secure temp directory, removed on every exit
     ScopedTempDir compile_dir(std::filesystem::temp_directory_path(), "naab_zig_");
     if (!compile_dir.valid()) {
-        fmt::print("[ERROR] Failed to create secure temp directory\n");
+        fmt::print(stderr, "[ERROR] Failed to create secure temp directory\n");
         return false;
     }
     std::filesystem::path temp_zig = compile_dir.path() / "src.zig";
@@ -137,7 +137,7 @@ bool ZigExecutor::execute(const std::string& code) {
 
         std::ofstream ofs(temp_zig);
         if (!ofs.is_open()) {
-            fmt::print("[ERROR] Failed to create temp Zig file\n");
+            fmt::print(stderr, "[ERROR] Failed to create temp Zig file\n");
             return false;
         }
         ofs << zig_code;
@@ -156,7 +156,7 @@ bool ZigExecutor::execute(const std::string& code) {
         );
 
         if (compile_exit != 0) {
-            fmt::print("[ERROR] Zig compilation failed (exit code {})\n", compile_exit);
+            fmt::print(stderr, "[ERROR] Zig compilation failed (exit code {})\n", compile_exit);
             stderr_buffer_.append(compile_stderr);
             return false;
         }
@@ -177,7 +177,7 @@ bool ZigExecutor::execute(const std::string& code) {
         }
 
         if (exec_exit != 0) {
-            fmt::print("[ERROR] Zig program failed (exit code {})\n", exec_exit);
+            fmt::print(stderr, "[ERROR] Zig program failed (exit code {})\n", exec_exit);
         }
 
         return (exec_exit == 0);
@@ -185,7 +185,7 @@ bool ZigExecutor::execute(const std::string& code) {
     } catch (const governance::GovernanceHardError&) {
         throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const std::exception& e) {
-        fmt::print("[ERROR] Zig execution failed: {}\n", e.what());
+        fmt::print(stderr, "[ERROR] Zig execution failed: {}\n", e.what());
         return false;
     }
 }
@@ -196,7 +196,7 @@ interpreter::NaabVal ZigExecutor::executeWithReturn(
     // Check sandbox permissions
     auto* sandbox = naab::security::ScopedSandbox::getCurrent();
     if (sandbox && !sandbox->getConfig().hasCapability(naab::security::Capability::BLOCK_CALL)) {
-        fmt::print("[ERROR] Sandbox violation: Zig execution denied\n");
+        fmt::print(stderr, "[ERROR] Sandbox violation: Zig execution denied\n");
         sandbox->logViolation("execute_zig_return", code, "BLOCK_CALL capability required");
         throw std::runtime_error("Zig execution denied by sandbox");
     }
@@ -240,23 +240,23 @@ interpreter::NaabVal ZigExecutor::executeWithReturn(
             // Add helpful hints for common Zig compilation errors
             if (error_msg.find("expected type") != std::string::npos ||
                 error_msg.find("mismatched types") != std::string::npos) {
-                fmt::print("\n  Hint: Zig type error.\n"
+                fmt::print(stderr, "\n  Hint: Zig type error.\n"
                            "  - Zig has strict compile-time type checking\n"
                            "  - Use explicit type annotations: const x: i32 = 5;\n"
                            "  - Use type coercion: @intCast(), @floatCast(), etc.\n"
                            "  - Check function return types match declarations\n\n");
             } else if (error_msg.find("use of undeclared identifier") != std::string::npos) {
-                fmt::print("\n  Hint: Zig identifier not declared.\n"
+                fmt::print(stderr, "\n  Hint: Zig identifier not declared.\n"
                            "  - Check spelling and imports\n"
                            "  - Use const for compile-time constants, var for runtime variables\n"
                            "  - Import standard library: const std = @import(\"std\");\n\n");
             } else if (error_msg.find("unable to evaluate constant expression") != std::string::npos) {
-                fmt::print("\n  Hint: Zig compile-time evaluation error.\n"
+                fmt::print(stderr, "\n  Hint: Zig compile-time evaluation error.\n"
                            "  - const values must be known at compile time\n"
                            "  - Use var for runtime-computed values\n"
                            "  - comptime keyword forces compile-time evaluation\n\n");
             } else if (error_msg.find("error:") != std::string::npos && error_msg.find("not handled") != std::string::npos) {
-                fmt::print("\n  Hint: Zig error not handled.\n"
+                fmt::print(stderr, "\n  Hint: Zig error not handled.\n"
                            "  - Zig requires explicit error handling with try or catch\n"
                            "  - Functions that can error use ! in signature: fn foo() !void\n"
                            "  - Use try before error-returning function calls\n\n");

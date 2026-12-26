@@ -1,0 +1,277 @@
+// See include/naab/app_image.h.
+//
+// Added bytes, in order: the length of the contents page (8 bytes, little
+// endian), the contents page (JSON), then each file's bytes in the order the
+// page lists them. The page names every file with its size and SHA-256, so one
+// signature over the page can later cover the whole app.
+
+#include "naab/app_image.h"
+
+#include "naab/atomic_file.h"
+#include "naab/bounded_jsonl.h"
+#include "naab/crypto_utils.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
+namespace naab {
+namespace app {
+namespace {
+
+constexpr int kFormat = 1;
+constexpr std::size_t kTag = 16;          // the text that finds the mark
+constexpr std::size_t kMarkSize = 64;     // tag, offset, size, SHA-256
+constexpr std::size_t kMaxPage = 16ULL * 1024 * 1024;
+
+// The mark, blank in naab-lang itself. `volatile` because it is filled in after
+// compiling: without it the compiler reads the zeros below and removes the check.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((used))
+#endif
+const volatile unsigned char kMark[kMarkSize] = {
+    'N', 'A', 'A', 'b', '-', 'a', 'p', 'p', '-', 'm', 'a', 'r', 'k', 0x01, 0xF7, 0x0A,
+};
+
+// The same tag, put together while running: a copy of it in this file's own
+// constants would make two in every executable, and build stops at two.
+std::string tag() {
+    static const unsigned char coded[kTag] = {
+        0x14, 0x1B, 0x1B, 0x38, 0x77, 0x3B, 0x2A, 0x2A, 0x77, 0x37, 0x3B, 0x28, 0x31, 0x5B, 0xAD, 0x50,
+    };
+    volatile unsigned char key = 0x5A;
+    std::string t(kTag, '\0');
+    for (std::size_t i = 0; i < kTag; ++i) t[i] = static_cast<char>(coded[i] ^ key);
+    return t;
+}
+
+std::uint64_t number(const std::string& bytes, std::size_t at) {
+    std::uint64_t n = 0;
+    for (std::size_t i = 8; i-- > 0;) n = (n << 8) | static_cast<unsigned char>(bytes[at + i]);
+    return n;
+}
+
+std::string eightBytes(std::uint64_t n) {
+    std::string b(8, '\0');
+    for (auto& byte : b) { byte = static_cast<char>(n & 0xFF); n >>= 8; }
+    return b;
+}
+
+std::string hashBytes(const std::string& data) {
+    const std::string hex = security::CryptoUtils::sha256(data);
+    std::string raw;
+    for (std::size_t i = 0; i + 1 < hex.size(); i += 2)
+        raw += static_cast<char>(std::stoi(hex.substr(i, 2), nullptr, 16));
+    return raw;
+}
+
+// Do the bytes after the mark's offset match what the mark says?
+Opened check(std::istream& in, std::uint64_t file_size, const std::string& mark) {
+    Opened o;
+    o.what = Opened::What::Damaged;
+    const std::uint64_t offset = number(mark, kTag), size = number(mark, kTag + 8);
+    if (offset > file_size || size > file_size - offset || offset + size != file_size) {
+        o.why = "its files are missing or cut short";
+        return o;
+    }
+    std::string data(static_cast<std::size_t>(size), '\0');
+    in.clear();
+    in.seekg(static_cast<std::streamoff>(offset));
+    in.read(&data[0], static_cast<std::streamsize>(size));
+    if (static_cast<std::uint64_t>(in.gcount()) != size) {
+        o.why = "its files cannot be read";
+        return o;
+    }
+    if (hashBytes(data) != mark.substr(kTag + 16)) {
+        o.why = "its files were changed after it was built";
+        return o;
+    }
+    try {
+        o.contents = unpack(data);
+    } catch (const std::exception& e) {
+        o.why = e.what();
+        return o;
+    }
+    o.what = Opened::What::App;
+    return o;
+}
+
+// A name inside an app: relative, "/" between folders, no way up, printable.
+bool goodName(const std::string& name) {
+    if (name.empty() || name.front() == '/' || name.back() == '/') return false;
+    std::string part;
+    for (std::size_t i = 0; i <= name.size(); ++i) {
+        if (i == name.size() || name[i] == '/') {
+            if (part.empty() || part == "." || part == "..") return false;
+            part.clear();
+            continue;
+        }
+        const unsigned char c = static_cast<unsigned char>(name[i]);
+        if (c < 0x20 || c == 0x7F) return false;
+        part += name[i];
+    }
+    return true;
+}
+
+}  // namespace
+
+std::string pack(const Contents& c) {
+    nlohmann::json page;
+    page["format"] = kFormat;
+    page["naab"] = c.naab_version;
+    page["program"] = c.program;
+    page["rules"] = c.rules;
+    page["files"] = nlohmann::json::array();
+    page["imports"] = nlohmann::json::array();
+    std::string bytes;
+    for (const auto& [name, text] : c.files) {
+        page["files"].push_back({{"name", name}, {"size", text.size()},
+                                 {"sha256", security::CryptoUtils::sha256(text)}});
+        bytes += text;
+    }
+    for (const auto& [from, name] : c.imports)
+        page["imports"].push_back({from.first, from.second, name});
+    const std::string head = page.dump();
+    return eightBytes(head.size()) + head + bytes;
+}
+
+Contents unpack(const std::string& data) {
+    const auto bad = [](const std::string& what) {
+        return std::runtime_error("its contents page is not one this NAAb can read (" + what + ")");
+    };
+    if (data.size() < 8) throw bad("too short");
+    const std::uint64_t head = number(data, 0);
+    if (head > kMaxPage || head > data.size() - 8) throw bad("its length");
+    const std::string text = data.substr(8, static_cast<std::size_t>(head));
+    if (!evidence::jsonNestingWithin(text, 8)) throw bad("nesting");
+    Contents c;
+    try {
+        const auto page = nlohmann::json::parse(text);
+        const int format = page.at("format").get<int>();
+        if (format != kFormat) throw bad("format " + std::to_string(format));
+        c.naab_version = page.at("naab").get<std::string>();
+        c.program = page.at("program").get<std::string>();
+        c.rules = page.at("rules").get<std::vector<std::string>>();
+        std::size_t at = 8 + static_cast<std::size_t>(head);
+        for (const auto& f : page.at("files")) {
+            const auto name = f.at("name").get<std::string>();
+            const auto size = f.at("size").get<std::uint64_t>();
+            if (!goodName(name)) throw bad("a file's name");
+            if (size > data.size() - at) throw bad("a file's size");
+            std::string file = data.substr(at, static_cast<std::size_t>(size));
+            at += static_cast<std::size_t>(size);
+            if (security::CryptoUtils::sha256(file) != f.at("sha256").get<std::string>())
+                throw bad("a file's SHA-256");
+            if (!c.files.emplace(name, std::move(file)).second) throw bad("two files of one name");
+        }
+        if (at != data.size()) throw bad("bytes no file claims");
+        for (const auto& i : page.at("imports")) {
+            const auto name = i.at(2).get<std::string>();
+            if (!c.files.count(name)) throw bad("an import leads nowhere");
+            c.imports[{i.at(0).get<std::string>(), i.at(1).get<std::string>()}] = name;
+        }
+    } catch (const nlohmann::json::exception&) {
+        throw bad("not the expected JSON");
+    }
+    if (!c.files.count(c.program)) throw bad("no program");
+    if (c.rules.empty()) throw bad("no rules");
+    for (const auto& r : c.rules)
+        if (!c.files.count(r)) throw bad("a rules file is missing");
+    return c;
+}
+
+Opened openSelf() {
+    Opened o;
+#if defined(__linux__)
+    std::string mark(kMarkSize, '\0');
+    bool blank = true;
+    for (std::size_t i = 0; i < kMarkSize; ++i) {
+        mark[i] = static_cast<char>(kMark[i]);
+        if (i >= kTag && mark[i] != 0) blank = false;
+    }
+    if (blank) return o;
+    std::ifstream in("/proc/self/exe", std::ios::binary | std::ios::ate);
+    if (!in.is_open()) {
+        o.what = Opened::What::Damaged;
+        o.why = "it cannot read its own file";
+        return o;
+    }
+    return check(in, static_cast<std::uint64_t>(in.tellg()), mark);
+#else
+    return o;
+#endif
+}
+
+Opened openFile(const std::string& path) {
+    Opened o;
+    std::error_code ec;
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in.is_open() || std::filesystem::is_directory(path, ec)) {
+        o.why = "it cannot be read";
+        return o;
+    }
+    const auto size = static_cast<std::uint64_t>(in.tellg());
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    in.seekg(0);
+    in.read(&bytes[0], static_cast<std::streamsize>(size));
+    // The first one: the files are added after the executable, and a program
+    // may hold the same text.
+    const std::size_t at = bytes.find(tag());
+    if (at == std::string::npos || size - at < kMarkSize) {
+        o.why = "it was not made by naab-lang build";
+        return o;
+    }
+    const std::string mark = bytes.substr(at, kMarkSize);
+    if (mark.find_first_not_of('\0', kTag) == std::string::npos) {
+        o.why = "it is NAAb itself, with nothing added";
+    } else {
+        o = check(in, size, mark);
+        bytes.resize(static_cast<std::size_t>(std::min<std::uint64_t>(number(mark, kTag), size)));
+    }
+    if (bytes.size() >= at + kMarkSize) std::memset(&bytes[at + kTag], 0, kMarkSize - kTag);
+    o.engine_sha256 = security::CryptoUtils::sha256(bytes);
+    return o;
+}
+
+bool write(const std::string& naab_lang, const std::string& data, const std::string& out,
+           std::string& error) {
+    std::string exe;
+    {
+        std::ifstream in(naab_lang, std::ios::binary);
+        exe.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    const std::string t = tag();
+    const std::size_t at = exe.find(t);
+    if (at == std::string::npos || exe.find(t, at + 1) != std::string::npos ||
+        exe.size() - at < kMarkSize) {
+        error = "this naab-lang cannot be made into an app: its mark was not found exactly once";
+        return false;
+    }
+    const std::string mark = eightBytes(exe.size()) + eightBytes(data.size()) + hashBytes(data);
+    exe.replace(at + kTag, mark.size(), mark);
+    std::error_code ec;
+    if (!runtime::writeFileAtomically(out, exe + data, ec)) {
+        error = "cannot write " + out + ": " + ec.message();
+        return false;
+    }
+#ifndef _WIN32
+    const mode_t mask = ::umask(0);
+    ::umask(mask);
+    if (::chmod(out.c_str(), 0777 & ~mask) != 0) {
+        error = "cannot make " + out + " executable";
+        return false;
+    }
+#endif
+    return true;
+}
+
+}  // namespace app
+}  // namespace naab

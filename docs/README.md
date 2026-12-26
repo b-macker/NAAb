@@ -35,6 +35,7 @@ Start with the [Quick Start](book/QUICK_START.md), or read the book from Chapter
 - [API reference](API_REFERENCE.md): every standard library function
 - [`govern-template.json`](govern-template.json): every governance setting, with its default
 - [Configuration builder](https://b-macker.github.io/NAAb/governance.html): make a `govern.json` in the browser
+- [One-file apps](one-file-apps.md): give someone a program with NAAb and its rules inside
 - [Architecture](ARCHITECTURE.md): how the engine is put together
 
 ## Security and Governance

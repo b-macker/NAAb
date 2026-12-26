@@ -124,7 +124,7 @@ bool GoExecutor::execute(const std::string& code) {
     // V-RCE-004: mkdtemp for exclusive, unpredictable temp directory, removed on every exit
     ScopedTempDir compile_dir(getGoSafeTempDir(), "naab_go_");
     if (!compile_dir.valid()) {
-        fmt::print("[ERROR] Failed to create secure temp directory\n");
+        fmt::print(stderr, "[ERROR] Failed to create secure temp directory\n");
         return false;
     }
     std::filesystem::path temp_go = compile_dir.path() / "src.go";
@@ -135,7 +135,7 @@ bool GoExecutor::execute(const std::string& code) {
 
         std::ofstream ofs(temp_go);
         if (!ofs.is_open()) {
-            fmt::print("[ERROR] Failed to create temp Go file\n");
+            fmt::print(stderr, "[ERROR] Failed to create temp Go file\n");
             return false;
         }
         ofs << go_code;
@@ -154,7 +154,7 @@ bool GoExecutor::execute(const std::string& code) {
         );
 
         if (compile_exit != 0) {
-            fmt::print("[ERROR] Go compilation failed (exit code {})\n", compile_exit);
+            fmt::print(stderr, "[ERROR] Go compilation failed (exit code {})\n", compile_exit);
             stderr_buffer_.append(compile_stderr);
             return false;
         }
@@ -175,7 +175,7 @@ bool GoExecutor::execute(const std::string& code) {
         }
 
         if (exec_exit != 0) {
-            fmt::print("[ERROR] Go program failed (exit code {})\n", exec_exit);
+            fmt::print(stderr, "[ERROR] Go program failed (exit code {})\n", exec_exit);
         }
 
         return (exec_exit == 0);
@@ -183,7 +183,7 @@ bool GoExecutor::execute(const std::string& code) {
     } catch (const governance::GovernanceHardError&) {
         throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const std::exception& e) {
-        fmt::print("[ERROR] Go execution failed: {}\n", e.what());
+        fmt::print(stderr, "[ERROR] Go execution failed: {}\n", e.what());
         return false;
     }
 }
@@ -194,7 +194,7 @@ interpreter::NaabVal GoExecutor::executeWithReturn(
     // V-RCE-004: mkdtemp for exclusive, unpredictable temp directory, removed on every exit
     ScopedTempDir compile_dir_r(getGoSafeTempDir(), "naab_go_");
     if (!compile_dir_r.valid()) {
-        fmt::print("[ERROR] Failed to create secure temp directory\n");
+        fmt::print(stderr, "[ERROR] Failed to create secure temp directory\n");
         return interpreter::NaabVal::makeNull();
     }
     std::filesystem::path temp_go = compile_dir_r.path() / "src.go";

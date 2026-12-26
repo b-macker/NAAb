@@ -97,7 +97,7 @@ bool RustExecutor::execute(const std::string& code) {
     // exit (this function has no try/catch, so a timeout used to leak it)
     ScopedTempDir compile_dir(getRustSafeTempDir(), "naab_rust_");
     if (!compile_dir.valid()) {
-        fmt::print("[ERROR] Failed to create secure temp directory\n");
+        fmt::print(stderr, "[ERROR] Failed to create secure temp directory\n");
         return false;
     }
     std::filesystem::path temp_rs = compile_dir.path() / "src.rs";
@@ -106,7 +106,7 @@ bool RustExecutor::execute(const std::string& code) {
     // Write code to temp file
     std::ofstream ofs(temp_rs);
     if (!ofs.is_open()) {
-        fmt::print("[ERROR] Failed to create temp Rust source file\n");
+        fmt::print(stderr, "[ERROR] Failed to create temp Rust source file\n");
         return false;
     }
     ofs << code;
@@ -124,7 +124,7 @@ bool RustExecutor::execute(const std::string& code) {
     );
 
     if (compile_exit != 0) {
-        fmt::print("[ERROR] Rust compilation failed:\n{}\n", compile_stderr);
+        fmt::print(stderr, "[ERROR] Rust compilation failed:\n{}\n", compile_stderr);
         return false;
     }
 
@@ -151,7 +151,7 @@ bool RustExecutor::execute(const std::string& code) {
     if (success) {
         // Rust program executed (silent)
     } else {
-        fmt::print("[ERROR] Rust program failed with code {}\n", exec_exit);
+        fmt::print(stderr, "[ERROR] Rust program failed with code {}\n", exec_exit);
     }
 
     return success;
@@ -171,7 +171,7 @@ interpreter::NaabVal RustExecutor::executeWithReturn(
     // exit (this function has no try/catch, so a timeout used to leak it)
     ScopedTempDir compile_dir(getRustSafeTempDir(), "naab_rust_");
     if (!compile_dir.valid()) {
-        fmt::print("[ERROR] Failed to create secure temp directory\n");
+        fmt::print(stderr, "[ERROR] Failed to create secure temp directory\n");
         return interpreter::NaabVal::makeNull();
     }
     std::filesystem::path temp_rs = compile_dir.path() / "src.rs";
@@ -395,7 +395,7 @@ interpreter::NaabVal RustExecutor::executeBlock(
     auto cache_it = function_cache_.find(cache_key);
     if (cache_it != function_cache_.end()) {
         func = cache_it->second;
-        fmt::print("[INFO] Using cached Rust function: {}\n", cache_key);
+        fmt::print(stderr, "[INFO] Using cached Rust function: {}\n", cache_key);
     } else {
         // Load library and get function
         void* lib_handle = loadLibrary(lib_path);
@@ -403,7 +403,7 @@ interpreter::NaabVal RustExecutor::executeBlock(
 
         // Cache for future calls
         function_cache_[cache_key] = func;
-        fmt::print("[INFO] Cached Rust function: {}\n", cache_key);
+        fmt::print(stderr, "[INFO] Cached Rust function: {}\n", cache_key);
     }
 
     // Convert C++ arguments to FFI
@@ -465,14 +465,14 @@ void RustExecutor::parseRustURI(const std::string& uri,
     lib_path = matches[1].str();
     func_name = matches[2].str();
 
-    fmt::print("[INFO] Parsed Rust URI: lib='{}', func='{}'\n", lib_path, func_name);
+    fmt::print(stderr, "[INFO] Parsed Rust URI: lib='{}', func='{}'\n", lib_path, func_name);
 }
 
 void* RustExecutor::loadLibrary(const std::string& lib_path) {
     // Check cache first
     auto cache_it = library_cache_.find(lib_path);
     if (cache_it != library_cache_.end()) {
-        fmt::print("[INFO] Using cached Rust library: {}\n", lib_path);
+        fmt::print(stderr, "[INFO] Using cached Rust library: {}\n", lib_path);
         return cache_it->second;
     }
 
@@ -488,7 +488,7 @@ void* RustExecutor::loadLibrary(const std::string& lib_path) {
 
     // Cache the handle
     library_cache_[lib_path] = handle;
-    fmt::print("[INFO] Loaded Rust library: {}\n", lib_path);
+    fmt::print(stderr, "[INFO] Loaded Rust library: {}\n", lib_path);
 
     return handle;
 }
@@ -520,7 +520,7 @@ NaabRustBlockFn RustExecutor::getFunction(void* lib_handle, const std::string& f
 
     // Cast to function pointer type
     NaabRustBlockFn func = reinterpret_cast<NaabRustBlockFn>(func_ptr);
-    fmt::print("[INFO] Resolved Rust function: {}\n", func_name);
+    fmt::print(stderr, "[INFO] Resolved Rust function: {}\n", func_name);
 
     return func;
 }
@@ -548,14 +548,14 @@ void RustExecutor::extractRustError() {
         error::StackFrame rust_frame("rust", error_message, error_file, error_line);
         error::StackTracer::pushFrame(rust_frame);
 
-        fmt::print("[TRACE] Rust frame: {} ({}:{})\n",
+        fmt::print(stderr, "[TRACE] Rust frame: {} ({}:{})\n",
             error_message, error_file, error_line);
 
         // Free error structure
         naab_rust_error_free(rust_error);
 
     } catch (const std::exception& ex) {
-        fmt::print("[WARN] Failed to extract Rust error: {}\n", ex.what());
+        fmt::print(stderr, "[WARN] Failed to extract Rust error: {}\n", ex.what());
     }
 }
 

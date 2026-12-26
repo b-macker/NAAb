@@ -227,7 +227,7 @@ std::string BlockLoader::loadBlockCode(const std::string& block_id) {
     // Check sandbox permissions for block loading
     auto* sandbox = security::ScopedSandbox::getCurrent();
     if (sandbox && !sandbox->canLoadBlock(block_id)) {
-        fmt::print("[ERROR] Sandbox violation: Block loading denied: {}\n", block_id);
+        fmt::print(stderr, "[ERROR] Sandbox violation: Block loading denied: {}\n", block_id);
         sandbox->logViolation("loadBlock", block_id, "BLOCK_LOAD capability required");
         throw std::runtime_error("Block loading denied by sandbox: " + block_id);
     }
@@ -240,7 +240,7 @@ std::string BlockLoader::loadBlockCode(const std::string& block_id) {
 
     // Check sandbox permissions for file reading
     if (sandbox && !sandbox->canRead(full_path)) {
-        fmt::print("[ERROR] Sandbox violation: File read denied: {}\n", full_path);
+        fmt::print(stderr, "[ERROR] Sandbox violation: File read denied: {}\n", full_path);
         sandbox->logViolation("readFile", full_path, "FS_READ capability required");
         throw std::runtime_error("File read denied by sandbox: " + full_path);
     }
@@ -280,7 +280,7 @@ void BlockLoader::recordBlockUsage(const std::string& block_id, int tokens_saved
     int rc = sqlite3_prepare_v2(pimpl_->db_, sql, -1, &stmt, nullptr);
     if (rc != SQLITE_OK) {
         // Non-fatal - just log
-        fmt::print("[WARN] Failed to record block usage: {}\n", block_id);
+        fmt::print(stderr, "[WARN] Failed to record block usage: {}\n", block_id);
         return;
     }
 
@@ -303,7 +303,7 @@ std::vector<BlockMetadata> BlockLoader::getTopBlocksByUsage(int limit) {
     sqlite3_stmt* stmt;
     int rc = sqlite3_prepare_v2(pimpl_->db_, sql, -1, &stmt, nullptr);
     if (rc != SQLITE_OK) {
-        fmt::print("[ERROR] Failed to prepare top blocks query: {}\n",
+        fmt::print(stderr, "[ERROR] Failed to prepare top blocks query: {}\n",
                    sqlite3_errmsg(pimpl_->db_));
         return top_blocks;
     }
@@ -338,7 +338,7 @@ std::map<std::string, int> BlockLoader::getLanguageStats() {
     sqlite3_stmt* stmt;
     int rc = sqlite3_prepare_v2(pimpl_->db_, sql, -1, &stmt, nullptr);
     if (rc != SQLITE_OK) {
-        fmt::print("[ERROR] Failed to prepare language stats query: {}\n",
+        fmt::print(stderr, "[ERROR] Failed to prepare language stats query: {}\n",
                    sqlite3_errmsg(pimpl_->db_));
         return stats;
     }
@@ -360,7 +360,7 @@ long long BlockLoader::getTotalTokensSaved() {
     sqlite3_stmt* stmt;
     int rc = sqlite3_prepare_v2(pimpl_->db_, sql, -1, &stmt, nullptr);
     if (rc != SQLITE_OK) {
-        fmt::print("[ERROR] Failed to prepare tokens saved query: {}\n",
+        fmt::print(stderr, "[ERROR] Failed to prepare tokens saved query: {}\n",
                    sqlite3_errmsg(pimpl_->db_));
         return 0;
     }
@@ -389,7 +389,7 @@ void BlockLoader::recordBlockPair(const std::string& block1_id, const std::strin
     char* err_msg = nullptr;
     int rc = sqlite3_exec(pimpl_->db_, create_sql, nullptr, nullptr, &err_msg);
     if (rc != SQLITE_OK) {
-        fmt::print("[WARN] Failed to create block_pairs table: {}\n", err_msg);
+        fmt::print(stderr, "[WARN] Failed to create block_pairs table: {}\n", err_msg);
         sqlite3_free(err_msg);
         return;
     }
@@ -404,7 +404,7 @@ void BlockLoader::recordBlockPair(const std::string& block1_id, const std::strin
     sqlite3_stmt* stmt;
     rc = sqlite3_prepare_v2(pimpl_->db_, sql, -1, &stmt, nullptr);
     if (rc != SQLITE_OK) {
-        fmt::print("[WARN] Failed to record block pair: {}\n", sqlite3_errmsg(pimpl_->db_));
+        fmt::print(stderr, "[WARN] Failed to record block pair: {}\n", sqlite3_errmsg(pimpl_->db_));
         return;
     }
 
@@ -431,7 +431,7 @@ std::vector<std::pair<std::string, std::string>> BlockLoader::getTopCombinations
     char* err_msg = nullptr;
     int rc = sqlite3_exec(pimpl_->db_, create_sql, nullptr, nullptr, &err_msg);
     if (rc != SQLITE_OK) {
-        fmt::print("[WARN] Failed to create block_pairs table: {}\n", err_msg);
+        fmt::print(stderr, "[WARN] Failed to create block_pairs table: {}\n", err_msg);
         sqlite3_free(err_msg);
         return combinations;
     }
@@ -444,7 +444,7 @@ std::vector<std::pair<std::string, std::string>> BlockLoader::getTopCombinations
     sqlite3_stmt* stmt;
     rc = sqlite3_prepare_v2(pimpl_->db_, sql, -1, &stmt, nullptr);
     if (rc != SQLITE_OK) {
-        fmt::print("[ERROR] Failed to prepare top combinations query: {}\n",
+        fmt::print(stderr, "[ERROR] Failed to prepare top combinations query: {}\n",
                    sqlite3_errmsg(pimpl_->db_));
         return combinations;
     }
@@ -474,7 +474,7 @@ versioning::SemanticVersion BlockMetadata::getSemanticVersion() const {
     try {
         return versioning::SemanticVersion::parse(version);
     } catch (const versioning::VersionParseException& e) {
-        fmt::print("[WARN] Invalid block version '{}' for {}: {}\n",
+        fmt::print(stderr, "[WARN] Invalid block version '{}' for {}: {}\n",
                    version, block_id, e.what());
         return versioning::SemanticVersion(1, 0, 0);
     }
@@ -491,7 +491,7 @@ bool BlockMetadata::isCompatibleWithRuntime() const {
 
         return runtime_ver.satisfiesRange(min_runtime_version);
     } catch (const versioning::VersionParseException& e) {
-        fmt::print("[WARN] Invalid min_runtime_version '{}' for {}: {}\n",
+        fmt::print(stderr, "[WARN] Invalid min_runtime_version '{}' for {}: {}\n",
                    min_runtime_version, block_id, e.what());
         return true;  // Allow if version is invalid
     }
@@ -514,7 +514,7 @@ bool BlockLoader::checkBlockCompatibility(const BlockMetadata& block) {
 
         // Check if runtime satisfies block's requirements
         if (!runtime_version.satisfiesRange(block.min_runtime_version)) {
-            fmt::print("[ERROR] Block {} (v{}) requires NAAb {}, but running v{}\n",
+            fmt::print(stderr, "[ERROR] Block {} (v{}) requires NAAb {}, but running v{}\n",
                        block.block_id, block.version,
                        block.min_runtime_version, NAAB_VERSION_STRING);
             return false;
@@ -522,7 +522,7 @@ bool BlockLoader::checkBlockCompatibility(const BlockMetadata& block) {
 
         return true;
     } catch (const versioning::VersionParseException& e) {
-        fmt::print("[WARN] Invalid version in block {}: {}\n",
+        fmt::print(stderr, "[WARN] Invalid version in block {}: {}\n",
                    block.block_id, e.what());
         return true;  // Allow on parse failure
     }

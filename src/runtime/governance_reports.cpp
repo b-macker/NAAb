@@ -12,6 +12,7 @@
 #include "naab/telemetry_forwarder.h"
 #include "naab/error_sanitizer.h"
 #include "naab/crypto_utils.h"
+#include "naab/project_files.h"
 #include "naab/language_registry.h"
 #include "naab/interpreter.h"
 #include "naab/analyzer/task_pattern_detector.h"
@@ -2471,6 +2472,9 @@ void GovernanceEngine::suggestBetterLanguage(
         confidence != "MEASURED" && confidence != "CALIBRATED") return;
     if (conf_cfg.suppress_unknown && confidence == "UNKNOWN") return;
 
+    // Advice on how to write the program: for its author, not for whoever runs it.
+    if (project::inApp()) return;
+
     // Format helper error similar to stdlib helper errors
     fmt::print("\n  Hint: Language optimization opportunity detected.\n\n");
     fmt::print("  Current language: {} (for {} task)\n", current_lang, task_type);
@@ -2606,7 +2610,9 @@ bool GovernanceEngine::loadCalibration() {
     if (calibration_loaded_.load(std::memory_order_relaxed)) return !calibration_data_.empty();
     const bool ok = [&]() -> bool {
         auto& cfg = rules().polyglot_optimization.calibration;
-        if (!cfg.enabled) return false;
+        // Not in an app: its scores go over the ones in the rules and can lift a
+        // refusal, and this file is one the person running it can write.
+        if (!cfg.enabled || project::inApp()) return false;
 
         // Expand ~ in path
         std::string path = cfg.calibration_path;

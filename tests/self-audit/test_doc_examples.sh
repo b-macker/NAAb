@@ -80,7 +80,7 @@ run_docs() {    # ARM NAME FILE...
 GUIDES=(README.md USER_GUIDE.md PROJECT_SETUP.md INSTALL.md SECURITY.md CONTRIBUTING.md CLAUDE-TEMPLATE.md docs/README.md
         docs/API_REFERENCE.md docs/ARCHITECTURE.md docs/SECURITY.md docs/SECURITY_GUIDE.md docs/GOVERNANCE-LIMITS.md
         docs/AI_POLYGLOT_GUIDANCE.md docs/behavioral-sequence-detection.md docs/language-tour.md
-        docs/writing-rules-naab-reads.md docs/polyglot/{nim,zig,julia,composition_patterns,optimization_guide,task_language_matrix}.md)
+        docs/writing-rules-naab-reads.md docs/one-file-apps.md docs/polyglot/{nim,zig,julia,composition_patterns,optimization_guide,task_language_matrix}.md)
 run_docs DE-01 "the book" docs/book/*.md
 run_docs DE-02 "the guides" "${GUIDES[@]}"
 

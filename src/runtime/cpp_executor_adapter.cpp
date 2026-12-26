@@ -221,7 +221,7 @@ bool CppExecutorAdapter::fail(const std::string& msg) {
         captured_output_.clear();  // execute() has printed it
         throw std::runtime_error(msg);
     }
-    fmt::print("[ERROR] {}\n", msg);
+    fmt::print(stderr, "[ERROR] {}\n", msg);
     return false;
 }
 
@@ -407,8 +407,8 @@ bool CppExecutorAdapter::execute(const std::string& code, CppExecutionMode mode)
     );
 
     // Print output immediately
-    if (!exec_stdout.empty()) fmt::print("{}", exec_stdout);
-    if (!exec_stderr.empty()) fmt::print("[C++ stderr]: {}", exec_stderr);
+    if (!exec_stdout.empty()) fmt::print(stderr, "{}", exec_stdout);
+    if (!exec_stderr.empty()) fmt::print(stderr, "[C++ stderr]: {}", exec_stderr);
 
     // Store output in buffer
     captured_output_ = exec_stdout;
@@ -507,7 +507,7 @@ interpreter::NaabVal CppExecutorAdapter::executeWithReturn(
                 captured_output_ += exec_stdout.substr(0, last_nl + 1);
             }
         }
-        if (!exec_stderr.empty()) fmt::print("[C++ stderr]: {}", exec_stderr);
+        if (!exec_stderr.empty()) fmt::print(stderr, "[C++ stderr]: {}", exec_stderr);
 
         // Trim trailing whitespace/newlines (C++ often adds trailing newlines via endl)
         std::string result = exec_stdout;

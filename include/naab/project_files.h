@@ -10,12 +10,15 @@
 // Not here: what a run writes and reads back (.naab_cache, telemetry,
 // baselines), guidance documents and project-context files, which have rules of
 // their own, and the scanner, which reads whatever --scan is pointed at.
+//
+// In an app made by `naab-lang build` the same files come from inside the app.
 
 #include <cstddef>
 #include <map>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace naab {
 namespace project {
@@ -64,6 +67,39 @@ private:
     Kept kept_;
     bool outermost_;
 };
+
+// ---- An app (naab/app_image.h) ----------------------------------------------
+//
+// Its files are named below the app's own file: /home/me/ask/main.naab, where
+// /home/me/ask is the app. Nothing on a disk can lie below a file, so such a name
+// is never a file of the person running it. The functions above answer for
+// these names from the app alone: one it does not hold is not there.
+
+struct Packed {
+    std::string root;                    // the app's own file
+    std::map<std::string, std::string> files;                 // name -> bytes
+    std::vector<std::string> rules;      // govern.json, then each file it extends, in order
+    // (folder of the importing file, the import as written) -> name
+    std::map<std::pair<std::string, std::string>, std::string> imports;
+};
+
+// From here on this process is that app. Called once, before any file is read.
+void runFrom(Packed app);
+
+// Is this process an app? Its own file; "" when it is not one.
+bool inApp();
+const std::string& appFile();
+
+// Is `path` the app's own file or a name below it?
+bool isPacked(const std::string& path);
+
+// The path of the app's govern.json.
+std::string packedRules();
+
+// Where `spec`, imported by a file in `folder`, leads; the file that the rules
+// file in `folder` extends. nullopt when the app holds none.
+std::optional<std::string> packedImport(const std::string& folder, const std::string& spec);
+std::optional<std::string> packedParentRules(const std::string& folder);
 
 }  // namespace project
 }  // namespace naab

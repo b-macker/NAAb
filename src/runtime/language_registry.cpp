@@ -25,7 +25,7 @@ void LanguageRegistry::registerExecutor(const std::string& language,
     }
 
     if (executors_.find(language) != executors_.end()) {
-        fmt::print("[WARN] Overwriting existing executor for language: {}\n", language);
+        fmt::print(stderr, "[WARN] Overwriting existing executor for language: {}\n", language);
     }
 
     executors_[language] = std::move(executor);
@@ -42,7 +42,7 @@ Executor* LanguageRegistry::getExecutor(const std::string& tag) {
     const std::string language = resolveTag(tag);
     auto it = executors_.find(language);
     if (it == executors_.end()) {
-        fmt::print("[ERROR] No executor found for language: {}\n", language);
+        fmt::print(stderr, "[ERROR] No executor found for language: {}\n", language);
         return nullptr;
     }
 

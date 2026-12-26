@@ -3508,6 +3508,8 @@ public:
     // start the guidance sources. For a caller that already knows the file
     // (`naab-gov ratchet`), so it loads the config as a run would.
     bool loadProjectConfig(const std::string& config_path, const std::string& start_dir);
+    // The rules inside the running app; discoverAndLoad() calls it in an app.
+    bool loadPackedConfig();
 private:
     bool loadFoundConfig(const std::string& config_path, const std::string& config_dir,
                          const std::string& start_dir);

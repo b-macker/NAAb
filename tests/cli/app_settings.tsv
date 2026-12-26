@@ -1,0 +1,123 @@
+# Every setting whose last word can name a file, a folder, a program or somewhere to
+# send to, and what an app made by `naab-lang build` does with it. test_build_app.sh
+# BA-15 compares the names with the engine's own list of settings, so a new one is
+# decided here before it ships.
+#
+#   carried   its value works in the app as in the folder; a file it names is inside
+#   refused   build stops and names it (notCarried() and keysWritten() in
+#             src/cli/app_build.cpp; BA-10, BA-19)
+#   written   NAAb writes this file when the app runs, in the folder it is run in
+#   person    the name of a variable or a file on the machine of whoever runs it
+#   unused    no run reads it: a server's, another command's, or an author's
+#   no-file   names no file and no program
+#
+# setting<TAB>kind<TAB>why
+agent_review.voice	refused	with agent_review: a review of the program is its author's
+agents.*.allowed_paths	carried	from the folder the app is run in
+agents.*.api_key_env	person	whoever runs it sets the variable; inspect names it
+agents.*.blocked_paths	carried	from the folder the app is run in
+api.key	refused	a key; no run reads it, but the app would show it
+api.keys	refused	keys; no run reads them, but the app would show them
+api.keys.[].key	refused	a key; no run reads it, but the app would show it
+api.tls_cert	unused	naab-lang api
+api.tls_client_ca	unused	naab-lang api
+api.tls_key	unused	naab-lang api; a path, not a key
+approval.approver_keys	refused	approvals are granted in the project, for its keys
+approval.store_path	refused	with approval.approver_keys; without them no approval counts
+audit.output_file	written	named by inspect
+audit.provenance.signing_key	refused	when sign_records uses it: a key file that stays with its author
+audit.provenance.signing_key_env	refused	when sign_records uses it
+audit.tamper_evidence.hmac_key	refused	a key
+audit.tamper_evidence.hmac_key_env	person	a variable; without it an enforced run does not start (A239)
+baselines	refused	results kept between runs
+baselines.hash_keys	no-file	how a result is compared
+baselines.path	refused	with baselines
+capabilities.filesystem.allow_absolute_paths	carried	a switch
+capabilities.filesystem.allow_hidden_files	carried	a switch
+capabilities.filesystem.allowed_paths	carried	from the folder the app is run in; inspect names them
+capabilities.filesystem.blocked_paths	carried	from the folder the app is run in
+capabilities.filesystem.max_files	no-file	a number no check reads
+capabilities.shell.allowed_commands	carried	names of commands, matched as text
+capabilities.shell.blocked_commands	carried	names of commands, matched as text
+code_quality.drift_detection.auto_save	refused	with code_quality.drift_detection
+code_quality.drift_detection.baseline_path	refused	with code_quality.drift_detection
+code_quality.drift_detection.check_script_location	refused	with code_quality.drift_detection
+code_quality.drift_detection.min_complexity_baseline	refused	with code_quality.drift_detection
+code_quality.drift_detection.require_baseline	refused	with code_quality.drift_detection
+code_quality.no_hardcoded_urls	carried	a check of the program's text
+contracts.functions.*.must_differentiate.[].key	no-file	a key of a result
+contracts.functions.*.must_produce.[].args	no-file	arguments of a function of the program
+contracts.functions.*.must_satisfy_args	no-file	arguments of a function of the program
+contracts.functions.*.must_vary.[].key	no-file	a key of a result
+contracts.functions.*.return_keys	no-file	keys of a result
+extends	carried	every file it names, however many levels
+governance.baseline_save	refused	with governance_baseline
+governance.check_baselines	refused	with baselines
+governance.default_env	carried	the name of an environment in the rules
+governance.record_baselines	refused	with baselines
+governance.report_json	written	named by inspect
+governance.report_junit	written	named by inspect
+governance.report_sarif	written	named by inspect
+governance.telemetry	written	named by inspect
+governance_baseline	refused	results kept between runs
+governance_baseline.path	refused	with governance_baseline
+governance_plugins	refused	files beside the rules
+governance_plugins.[].file	refused	with governance_plugins
+guidance.sources	refused	documents, databases, programs or addresses; the history source alone is let through, and has nothing to say in an app
+guidance.sources.*.auth_env	refused	with guidance
+guidance.sources.*.command	refused	with guidance
+guidance.sources.*.path	refused	with guidance
+guidance.sources.*.resources	refused	with guidance
+guidance.sources.*.url	refused	with guidance
+guidance.sources.[].auth_env	refused	with guidance
+guidance.sources.[].command	refused	with guidance
+guidance.sources.[].path	refused	with guidance
+guidance.sources.[].resources	refused	with guidance
+guidance.sources.[].url	refused	with guidance
+hooks.on_complete.args	refused	with hooks.on_complete
+hooks.on_complete.command	refused	a program of the author's
+hooks.on_complete.inherit_governance_keys	refused	with hooks.on_complete
+hooks.on_override.args	refused	with hooks.on_override
+hooks.on_override.command	refused	a program of the author's
+hooks.on_override.inherit_governance_keys	refused	with hooks.on_override
+hooks.on_violation.args	refused	with hooks.on_violation
+hooks.on_violation.command	refused	a program of the author's
+hooks.on_violation.inherit_governance_keys	refused	with hooks.on_violation
+hooks.post_check.args	refused	with hooks.post_check
+hooks.post_check.command	refused	a program of the author's
+hooks.post_check.inherit_governance_keys	refused	with hooks.post_check
+hooks.pre_check.args	refused	with hooks.pre_check
+hooks.pre_check.command	refused	a program of the author's
+hooks.pre_check.inherit_governance_keys	refused	with hooks.pre_check
+languages.per_language.*.banned_commands	carried	names of commands, matched as text
+manifest	refused	when required: a signed file beside the program
+meta.schema_validation.warn_unknown_keys	no-file	a switch
+output.explainer	unused	naab-gov explain
+output.file_output.report_json	written	named by inspect
+output.file_output.report_junit	written	named by inspect
+output.file_output.report_sarif	written	named by inspect
+output.voice	refused	it explains the program's mistakes to its author
+patch_check.protected_paths	unused	naab-gov patch-check
+patch_check.test_paths	unused	naab-gov patch-check
+polyglot_optimization.calibration	unused	an app reads none: the file is its user's, and its scores can lift a refusal (BA-28)
+polyglot_optimization.calibration.calibration_path	unused	with polyglot_optimization.calibration
+polyglot_optimization.profiling.profile_path	unused	written by the tree-walker only, which runs nothing under enforce
+polyglot_optimization.verification.drift_tracking.path	refused	results kept between runs
+project_context.ignore_files	refused	with project_context
+project_context.priority_source	refused	with project_context
+project_context.sources	refused	with project_context: instruction files around the program
+project_context.watch_files	refused	with project_context
+restrictions.polyglot_output.validate_json	no-file	read by nothing
+scoring_calibration	refused	weights kept between runs
+scoring_calibration.auto_save	refused	with scoring_calibration
+scoring_calibration.path	refused	with scoring_calibration
+security.blocked_commands	carried	names of commands, matched as text
+security.blocked_paths	carried	from the folder the app is run in
+taint_tracking.sources	no-file	names of functions
+telemetry	written	the run record, when it is on
+telemetry.output_file	written	named by inspect
+telemetry.tamper_evidence.hmac_key	refused	a key
+telemetry.tamper_evidence.hmac_key_env	person	a variable; without it an enforced run does not start (A239)
+telemetry.transcript.output_file	written	named by inspect
+telemetry.webhook_auth_env	person	a variable; without it an enforced run does not start (A239)
+telemetry.webhook_url	carried	the app says so, with the address, at every start

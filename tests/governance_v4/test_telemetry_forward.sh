@@ -393,6 +393,7 @@ if [ "$SINK_OK" = 1 ]; then
     # loss must be reported, with the count the file and the sink disagree by.
     FW5="$WORKDIR/fw5"; mkdir -p "$FW5"
     fwd_config "$FW5" "$(start_sink "$FW5" --slow-first 1500)" '
+        "forward_batch_size": 1,
         "forward_shutdown_drain_ms": 3000,
         "forward_timeout_ms": 20000,' ""
     printf 'main {\n    print("fw5")\n}\n' > "$FW5/final.naab"
@@ -419,6 +420,7 @@ if [ "$SINK_OK" = 1 ]; then
     # loss is reported as not accepted rather than as a timeout.
     FW6="$WORKDIR/fw6"; mkdir -p "$FW6"
     fwd_config "$FW6" "$(start_sink "$FW6" --slow-first 1500 --refuse-later)" '
+        "forward_batch_size": 1,
         "forward_shutdown_drain_ms": 3000,
         "forward_timeout_ms": 20000,' ""
     printf 'main {\n    print("fw6")\n}\n' > "$FW6/refused.naab"

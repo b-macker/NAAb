@@ -4,6 +4,7 @@
 
 #include "naab/inline_code_cache.h"
 #include "naab/paths.h"
+#include "naab/project_files.h"
 #include "naab/atomic_file.h"
 #include "naab/crypto_utils.h"
 #include <fmt/core.h>
@@ -26,7 +27,11 @@ InlineCodeCache::InlineCodeCache() {
     cache_root_ = naab::paths::cache_dir();
 
     try {
-        if (!fs::exists(cache_root_)) {
+        // Not in an app: whoever runs one did not ask for a folder in their
+        // home, so it is made when a compiled block is kept (getCacheDir()).
+        // naab-lang makes it at every start, and `blocks index` and `stats`
+        // need ~/.naab to exist (A376).
+        if (!project::inApp() && !fs::exists(cache_root_)) {
             fs::create_directories(cache_root_);
             // Created inline code cache (silent)
         }
@@ -267,7 +272,7 @@ void InlineCodeCache::removeEntry(const std::string& cache_key) {
             fs::remove(entry.source_path);
         }
     } catch (const std::exception& e) {
-        fmt::print("[ERROR] Failed to remove cache files: {}\n", e.what());
+        fmt::print(stderr, "[ERROR] Failed to remove cache files: {}\n", e.what());
     }
 
     // Remove from map
@@ -364,7 +369,7 @@ void InlineCodeCache::loadMetadata() {
         // Loaded cached entries (silent)
 
     } catch (const std::exception& e) {
-        fmt::print("[ERROR] Failed to load cache metadata: {}\n", e.what());
+        fmt::print(stderr, "[ERROR] Failed to load cache metadata: {}\n", e.what());
     }
 }
 
@@ -398,7 +403,7 @@ void InlineCodeCache::saveMetadata() {
         // Saved metadata (silent)
 
     } catch (const std::exception& e) {
-        fmt::print("[ERROR] Failed to save cache metadata: {}\n", e.what());
+        fmt::print(stderr, "[ERROR] Failed to save cache metadata: {}\n", e.what());
     }
 }
 

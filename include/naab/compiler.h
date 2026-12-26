@@ -50,6 +50,10 @@ public:
     // Names explicitly marked with `export` keyword during compilation.
     // If non-empty, importModule() should only expose these names.
     const std::unordered_set<std::string>& getExportedNames() const { return exported_names_; }
+    // Every import this compiler emitted, as written, in order (naab-lang build
+    // packs what they lead to). Taken where OP_IMPORT is emitted, so a new way
+    // to import cannot be missed.
+    const std::vector<std::string>& getImportSpecs() const { return import_specs_; }
 
     // Names created by `import "..." as name` or `use name` — module import bindings
     // that exported functions may reference. Must pass through the export filter.
@@ -141,6 +145,7 @@ private:
 
     // Names explicitly exported by the module (populated during visit(ExportStmt))
     std::unordered_set<std::string> exported_names_;
+    std::vector<std::string> import_specs_;
 
     // A244: the top-level `fn` (and `export fn`) names of the file being
     // compiled, filled before anything is compiled, so an assignment to one

@@ -229,7 +229,7 @@ bool naab::runtime::GenericSubprocessExecutor::execute(const std::string& code) 
     // Check sandbox permissions for command execution
     auto* sandbox = naab::security::ScopedSandbox::getCurrent();
     if (sandbox && !sandbox->getConfig().hasCapability(naab::security::Capability::BLOCK_CALL)) {
-        fmt::print("[ERROR] Sandbox violation: {} execution denied\n", language_id_);
+        fmt::print(stderr, "[ERROR] Sandbox violation: {} execution denied\n", language_id_);
         sandbox->logViolation("execute" + language_id_, code, "BLOCK_CALL capability required");
         throw std::runtime_error(fmt::format("{} execution denied by sandbox", language_id_));
     }
@@ -250,7 +250,7 @@ bool naab::runtime::GenericSubprocessExecutor::execute(const std::string& code) 
         // says why a name in the shared temp directory is not enough).
         ScopedTempDir block_dir(std::filesystem::temp_directory_path(), "naab_sub_");
         if (!block_dir.valid()) {
-            fmt::print("[ERROR] Failed to create a temp directory for {} execution\n", language_id_);
+            fmt::print(stderr, "[ERROR] Failed to create a temp directory for {} execution\n", language_id_);
             return false;
         }
         std::filesystem::path temp_file_path = block_dir.path() / ("block" + file_extension_);
@@ -258,7 +258,7 @@ bool naab::runtime::GenericSubprocessExecutor::execute(const std::string& code) 
         // Write code to temp file
         std::ofstream ofs(temp_file_path);
         if (!ofs.is_open()) {
-            fmt::print("[ERROR] Failed to create temp file for {} execution: '{}'\n", language_id_, temp_file_path.string());
+            fmt::print(stderr, "[ERROR] Failed to create temp file for {} execution: '{}'\n", language_id_, temp_file_path.string());
             return false;
         }
         ofs << withPrelude(language_id_, processed_code);
@@ -688,7 +688,7 @@ bool naab::runtime::GenericSubprocessExecutor::runCommand(const std::string& com
     if (success) {
         // Command executed (silent)
     } else {
-        fmt::print("[ERROR] GenericSubprocessExecutor-{} command failed with code {} (captured stderr: \'{}\')\n", language_id_, exit_code, stderr_buffer_local);
+        fmt::print(stderr, "[ERROR] GenericSubprocessExecutor-{} command failed with code {} (captured stderr: \'{}\')\n", language_id_, exit_code, stderr_buffer_local);
     }
     return success;
 }

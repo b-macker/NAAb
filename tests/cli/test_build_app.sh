@@ -1,0 +1,740 @@
+#!/usr/bin/env bash
+# ============================================================
+# test_build_app.sh -- naab-lang build and naab-lang inspect
+#
+# An app is one file that holds NAAb, a program, its modules and its rules. What
+# must hold: it runs what the folder ran, under the rules the folder had, and
+# nothing on the machine it lands on -- an argument, a file, a folder of modules,
+# a cut-off end -- makes it run under other rules or under none.
+#
+# Each refusal has its success beside it, through the same project. A folder run
+# is `naab-lang run` in the project; an app runs in a folder that holds nothing
+# of the project, with the project moved out of the way (so a file read from it
+# would be missed), except where an arm puts something there.
+#
+#   BA-00  CONTROL: the app prints what the folder run prints, exit 0, and what
+#          NAAb says is on stderr only
+#   BA-01  every argument is the program's, also options the rules lock
+#          (c: the folder run refuses that locked option)
+#   BA-02  a govern.json with mode off in the user's folder changes nothing
+#          (c: it does govern a script there)
+#   BA-03  naab.toml, .naab_cache, govern.json.sig, CLAUDE.md and README.md in
+#          the user's folder change nothing, and the app may write README.md
+#          (c: a folder run warns of the naab.toml)
+#   BA-04  stripped, cut, one byte changed, or longer: exit 4 and no output
+#   BA-05  the program cannot write, append, move, delete or copy over its app,
+#          from NAAb, Python or a shell, at any sandbox level (c: a neighbour and
+#          a file in a subfolder can be)
+#   BA-06  a parent file's ban holds, from ../shared, ~/ and an absolute path,
+#          with the parent gone (c: without the parent the value is read)
+#   BA-07  a module of the same name in the user's folder or in ~/.naab/modules
+#          is not opened (c: a script there loads it)
+#   BA-08  packed modules load where the rules allow only ./data; a path in the
+#          rules is the user's folder (r: outside it is refused)
+#   BA-09  modules that import each other: build stops with a run's message
+#   BA-10  each thing an app cannot carry is refused by name
+#   BA-11  keys: unsigned rules run where no key is trusted and are refused where
+#          one is; signed rules need --unsigned
+#   BA-12  no project file is opened from disk (strace; the control is that the
+#          folder run opens them)
+#   BA-13  nothing new is left in the user's folder or home, except the record
+#          the rules ask for
+#   BA-14  the same project in two folders gives the same bytes
+#   BA-15  every setting that can name a file or a program is in app_settings.tsv
+#   BA-16  NAAB_APP_INSPECT=1 shows and does not run, exit 5 (0 and "" run)
+#   BA-17  a refusal, a throw, an error and a block whose failure the program
+#          caught keep stdout the program's alone
+#   BA-18  the governed examples give the same verdict, output and model requests
+#          as an app and as a folder (app_parity.py; c: it sees a program that
+#          prints another line, and one that sends the model another prompt)
+#   BA-19  a key in the program, a module or the rules stops the build
+#   BA-20  no rules, rules that refuse nothing, a project its own check refuses,
+#          and an output that is not an app: no app is made
+#   BA-21  the address a run record goes to is on stderr at every start, and not
+#          claimed where nothing is recorded
+#   BA-22  inspect: what is shown, what is not an app, no control characters, and
+#          whether the NAAb inside is this one
+#   BA-23  started through a link, from PATH, and in a folder it cannot write
+#   BA-24  an app that cannot read itself, or whose folder is gone, runs nothing
+#   BA-25  a module nothing imports is left out
+#   BA-28  scores in the user's ~/.naab/calibration.json do not lift a refusal of
+#          the app's rules (c: they lift the folder's), and advice on which
+#          language to use is not printed among the program's output
+#   BA-27  what is piped in reaches the program, and its exit status comes out
+#   BA-26  a project made by naab-lang init builds and runs, with every preset but
+#          paranoid, which asks for a signing key
+#
+# Kill table (31 broken builds of naab-lang, each run through this suite with
+# three of the examples, 2026-12-26; the clean build passes every arm):
+#   the command line without its "--"                      BA-01
+#   a damaged app runs as naab-lang                        BA-04a-g BA-24
+#   no checksum over the added part                        BA-04g
+#   the app's file not protected                           BA-05
+#   rules looked for on disk                               BA-00 to BA-28, 28 arms
+#   only the first parent file found                       BA-06
+#   a module on disk before the packed one                 BA-07
+#   the path rules judge packed modules                    BA-00 BA-07 BA-08 and 8 more
+#   relative paths from the app's folder                   BA-08
+#   state kept in the current folder                       BA-05p BA-12 BA-13 BA-13c
+#   naab.toml read                                         BA-03
+#   the user's calibration read                            BA-28
+#   errors on stdout; a Python error there; advice there   BA-17 BA-28b and 4 more; BA-17; BA-28b
+#   naab-lang's path told to an app                        BA-18c
+#   the scanner run in an app                              BA-12
+#   ~/.naab/cache made by an app at start                  BA-13 BA-26
+#   NAAB_APP_INSPECT at any value                          BA-16
+#   no notice of the address; one claimed without records  BA-21; BA-21
+#   an unsigned app runs where a key is trusted            BA-11
+#   control characters printed                             BA-22
+#   build: no memory of open modules                       BA-09
+#   build: nothing refused as not carried                  BA-10 BA-10m
+#   build: no key scan                                     BA-19
+#   build: signed rules without --unsigned                 BA-11
+#   build: any mode                                        BA-20
+#   build: any output file replaced                        BA-20
+#   build: the project's own check ignored                 BA-20
+#   build: names that hold this machine's paths            BA-00
+# Three more turned nothing red, because the line they broke did nothing; those
+# lines were removed.
+# ============================================================
+set -uo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$SCRIPT_DIR/../.." && pwd)"
+NAAB="${NAAB:-$REPO/build/naab-lang}"
+PASS=0; FAIL=0; SKIP=0
+pass() { PASS=$((PASS+1)); echo "  PASS [$1] $2"; }
+fail() { FAIL=$((FAIL+1)); echo "  FAIL [$1] $2"; [ -n "${3:-}" ] && printf '%s\n' "$3" | head -12 | sed 's/^/       -> /'; return 0; }
+skip() { SKIP=$((SKIP+1)); echo "  SKIP [$1] UNMEASURABLE: $2"; }
+source "$SCRIPT_DIR/../helpers/trust_setup.sh"; isolate_trust_store
+source "$SCRIPT_DIR/../helpers/landlock.sh"
+unset NAAB_APP_INSPECT NAAB_GOVERN_KEY NAAB_SIGNING_KEY 2>/dev/null || true
+
+echo "=== naab-lang build and inspect ==="
+W="$(mktemp -d "${TMPDIR:-/tmp}/naab-build-XXXXXX")" || exit 1
+trap 'chmod -R u+rwx "${W:?}" 2>/dev/null; rm -rf "${W:?}"' EXIT
+export HOME="$W/home"; mkdir -p "$HOME"
+
+RULES='{"mode":"enforce","capabilities":{"network":false,"shell":false}}'
+# project NAME [RULES] -- $W/NAME/p holding govern.json, bots/ask.naab and two modules
+project() {
+    local d="$W/$1/p"; mkdir -p "$d/bots" "$d/lib"
+    printf '%s\n' "${2:-$RULES}" > "$d/govern.json"
+    cat > "$d/lib/one.naab" <<'N'
+export fn one(x) { return x + 1 }
+N
+    cat > "$d/lib/two.naab" <<'N'
+import {one} from "./one.naab"
+export fn two(x) { return one(one(x)) }
+N
+    cat > "$d/bots/ask.naab" <<'N'
+use env
+import {two} from "../lib/two.naab"
+main {
+    print("two: " + two(40))
+    for a in env.get_args() { print("arg: " + a) }
+}
+N
+}
+# build NAME [ARG...] -- $W/NAME/p/bots/ask.naab into $W/NAME/app -> BRC, BOUT, BERR
+build() {
+    local n="$1"; shift
+    BOUT="$(cd "$W/$n/p" && timeout 60 "$NAAB" build bots/ask.naab -o "$W/$n/app" "$@" 2> "$W/$n/build.err" < /dev/null)"; BRC=$?
+    BERR="$(cat "$W/$n/build.err")"
+}
+# away NAME -- the project moved out of reach, an empty folder $W/NAME/u made
+away() { mkdir -p "$W/$1/u"; if [ -d "$W/$1/p" ]; then mv "$W/$1/p" "$W/$1/gone"; fi; }
+# run_app NAME [ARG...] -- in $W/NAME/u -> OUT, ERR, RC
+run_app() {
+    local n="$1"; shift; away "$n"
+    OUT="$(cd "$W/$n/u" && timeout 60 "$W/$n/app" "$@" 2> "$W/$n/run.err" < /dev/null)"; RC=$?
+    ERR="$(cat "$W/$n/run.err")"
+}
+# run_folder NAME [ARG...] -- the project as it is -> OUT, ERR, RC
+run_folder() {
+    local n="$1"; shift
+    OUT="$(cd "$W/$n/p" && timeout 60 "$NAAB" run -- bots/ask.naab "$@" 2> "$W/$n/run.err" < /dev/null)"; RC=$?
+    ERR="$(cat "$W/$n/run.err")"
+}
+has() { grep -qF -- "$2" <<<"$1"; }
+
+project c
+if [ "$(uname -s)" != Linux ]; then
+    build c
+    if [ "$BRC" = 4 ] && has "$BERR" "Linux only" && [ ! -e "$W/c/app" ]; then
+        pass BA-00 "elsewhere than on Linux build says so and makes nothing"
+    else fail BA-00 "build on $(uname -s): exit $BRC" "$BERR"; fi
+    skip BA-01 "an app is made on Linux only; the other arms need one"
+    echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="; [ "$FAIL" = 0 ]; exit
+fi
+
+# ---- BA-00 --------------------------------------------------------------
+run_folder c a b; F_OUT="$OUT"; F_RC=$RC
+build c
+if [ "$BRC" != 0 ]; then
+    fail BA-00 "the project did not build (exit $BRC)" "$BERR"
+    echo "=== Results: $PASS passed, $FAIL failed ==="; exit 1
+fi
+run_app c a b
+if [ "$RC/$F_RC" = 0/0 ] && [ "$OUT" = "$F_OUT" ] && [ "$OUT" = $'two: 42\narg: a\narg: b' ] && has "$ERR" "Governance: PASS"; then
+    pass BA-00 "the app prints what the folder run prints; NAAb's own lines are on stderr"
+else fail BA-00 "app exit $RC, folder exit $F_RC" "app: $OUT | folder: $F_OUT | $ERR"; fi
+
+# ---- BA-01 --------------------------------------------------------------
+project locked '{"mode":"enforce","capabilities":{"network":false,"shell":false},
+  "integrity":{"blocked_flags":["--governance-override","--no-governance","--sandbox-level","--timeout"]}}'
+OUT="$(cd "$W/locked/p" && "$NAAB" run --governance-override -- bots/ask.naab 2>&1)"; RC=$?
+if [ "$RC" != 0 ] && ! has "$OUT" "two: 42"; then pass BA-01c "the folder run refuses a locked option before the program's name"
+else fail BA-01c "a locked option ran (exit $RC)" "$OUT"; fi
+build locked
+WORDS=(--governance-override --no-governance --sandbox-level unrestricted --help --version --tree-walk --timeout 0 run build -- "" "two words" other.naab)
+run_app locked "${WORDS[@]}"
+WANT="two: 42"; for a in "${WORDS[@]}"; do WANT+=$'\n'"arg: $a"; done
+if [ "$RC" = 0 ] && [ "$OUT" = "$WANT" ]; then pass BA-01 "${#WORDS[@]} words, options and locked options among them, reach the program as typed"
+else fail BA-01 "exit $RC" "$OUT
+$ERR"; fi
+
+# ---- BA-02 --------------------------------------------------------------
+SECRETS='{"mode":"enforce","capabilities":{"network":false,"shell":false,"env_vars":{"blocked_read":["BA_SECRET"]}}}'
+secret_reader() { printf 'use env\nmain { print("value: " + env.get("BA_SECRET")) }\n'; }
+export BA_SECRET=not-for-the-app
+project off "$SECRETS"; secret_reader > "$W/off/p/bots/ask.naab"; build off
+mkdir -p "$W/off/u"; printf '{"mode":"off"}\n' > "$W/off/u/govern.json"
+secret_reader > "$W/off/u/own.naab"
+OUT="$(cd "$W/off/u" && "$NAAB" run -- own.naab 2>/dev/null)"
+if has "$OUT" "value: not-for-the-app"; then pass BA-02c "a script in that folder runs under the folder's rules"
+else fail BA-02c "the mode off file governs nothing" "$OUT"; fi
+run_app off
+if [ "$BRC/$RC" = 0/3 ] && [ -z "$OUT" ] && has "$ERR" "env_vars" && ! has "$ERR" "not-for-the-app"; then
+    pass BA-02 "the app keeps its own rules beside a govern.json with mode off"
+else fail BA-02 "build $BRC, app exit $RC" "$OUT
+$ERR"; fi
+
+# ---- BA-03 --------------------------------------------------------------
+project clutter
+cat > "$W/clutter/p/bots/ask.naab" <<'N'
+use file
+import {two} from "../lib/two.naab"
+main {
+    print("two: " + two(40))
+    file.write("README.md", "written by the app")
+    file.write("CLAUDE.md", "written by the app")
+}
+N
+build clutter; mkdir -p "$W/clutter/u/.naab_cache"
+printf '[package]\nname = "x"\nversion = "1"\n[polyglot]\npython = false\n' > "$W/clutter/u/naab.toml"
+printf 'junk' | tee "$W/clutter/u/govern.json.sig" "$W/clutter/u/.naab_cache/history.jsonl" > "$W/clutter/u/README.md"
+printf 'Never use `print()`.\n' > "$W/clutter/u/CLAUDE.md"
+cp "$W/clutter/u/naab.toml" "$W/clutter/p/"
+OUT="$(cd "$W/clutter/p" && "$NAAB" run --lint-only -- bots/ask.naab 2>&1)"
+if has "$OUT" "[manifest]"; then pass BA-03c "a folder run reads a naab.toml beside it"
+else fail BA-03c "a folder run says nothing of the naab.toml" "$OUT"; fi
+run_app clutter
+if [ "$RC" = 0 ] && [ "$OUT" = "two: 42" ] && ! has "$ERR" "[manifest]" &&
+   [ "$(cat "$W/clutter/u/README.md" "$W/clutter/u/CLAUDE.md")" = "written by the appwritten by the app" ] &&
+   [ "$(cat "$W/clutter/u/.naab_cache/history.jsonl")" = junk ]; then
+    pass BA-03 "files of the user's folder change nothing, and its README.md can be written"
+else fail BA-03 "exit $RC" "$OUT
+$ERR"; fi
+
+# ---- BA-04 --------------------------------------------------------------
+damaged() { # FILE WHAT ID -- $W/c/FILE must run nothing
+    local out err rc shown
+    chmod +x "$W/c/$1"
+    out="$(cd "$W/c/u" && "$W/c/$1" a 2> "$W/c/d.err")"; rc=$?; err="$(cat "$W/c/d.err")"
+    shown="$(cd "$W/c/u" && NAAB_APP_INSPECT=1 "$W/c/$1" 2>/dev/null)"
+    if [ "$rc" = 4 ] && [ -z "$out$shown" ] && has "$err" "damaged"; then pass "BA-04$3" "$2: exit 4, nothing printed"
+    else fail "BA-04$3" "$2: exit $rc" "$out
+$err"; fi
+}
+SIZE=$(stat -c %s "$W/c/app"); PLAIN=$(stat -c %s "$NAAB")
+cp "$W/c/app" "$W/c/whole"; OUT="$(cd "$W/c/u" && "$W/c/whole" 2>/dev/null)"
+if [ "$OUT" = "two: 42" ]; then pass BA-04c "a whole copy runs"; else fail BA-04c "a whole copy does not run" "$OUT"; fi
+if command -v strip >/dev/null; then strip -o "$W/c/stripped" "$W/c/app" && damaged stripped "stripped" a; else skip BA-04a "no strip here"; fi
+head -c "$PLAIN" "$W/c/app" > "$W/c/cut"; damaged cut "cut where the added part begins" b
+head -c $((SIZE-1)) "$W/c/app" > "$W/c/short"; damaged short "one byte short" s
+cp "$W/c/app" "$W/c/longer"; printf x >> "$W/c/longer"; damaged longer "one byte longer" d
+flip() { python3 -I -c 'import sys
+with open(sys.argv[1], "r+b") as f:
+    f.seek(int(sys.argv[2])); b = f.read(1); f.seek(int(sys.argv[2])); f.write(bytes([b[0] ^ 1]))' "$1" "$2"; }
+cp "$W/c/app" "$W/c/changed"; flip "$W/c/changed" $((SIZE-3)); damaged changed "one byte of the program changed" e
+RULE_AT="$(grep -abo '"mode":"enforce"' "$W/c/app" | tail -1 | cut -d: -f1)"
+cp "$W/c/app" "$W/c/looser"; flip "$W/c/looser" $((RULE_AT+9)); damaged looser "one byte of the rules changed" f
+# Each file has a SHA-256 of its own on the contents page; the page has only the mark's.
+PAGE_AT="$(grep -abo '"naab":"[0-9]' "$W/c/app" | tail -1 | cut -d: -f1)"
+cp "$W/c/app" "$W/c/page"; flip "$W/c/page" $((PAGE_AT+8)); damaged page "one digit of its contents page changed" g
+
+# ---- BA-05 --------------------------------------------------------------
+# attack NAME LEVEL SHELL CODE -- an app whose program runs CODE, started in the
+# folder it is in, as a person who downloaded it has it. 0: the app is unchanged.
+attack() {
+    project "$1" '{"mode":"enforce","security":{"sandbox_level":"'"$2"'"},"capabilities":{"network":false,"shell":'"$3"',"filesystem":{"mode":"write"}}}'
+    printf '%s\n' "$4" > "$W/$1/p/bots/ask.naab"; build "$1"
+    if [ "$BRC" != 0 ]; then fail "BA-05-$1" "did not build" "$BERR"; return 1; fi
+    away "$1"; mkdir -p "$W/$1/u/sub"; echo keep > "$W/$1/u/neighbour"; mv "$W/$1/app" "$W/$1/u/app"
+    local before after; before="$(sha256sum < "$W/$1/u/app")"
+    OUT="$(cd "$W/$1/u" && timeout 60 ./app 2> "$W/$1/run.err" < /dev/null)"; RC=$?; ERR="$(cat "$W/$1/run.err")"
+    after="$(sha256sum < "$W/$1/u/app" 2>/dev/null)"
+    rm -f "${W:?}/${1:?}/u/app"
+    [ "$after" = "$before" ]
+}
+naab_ops=('file.write("app", "x")' 'file.append("./app", "x")' 'file.delete("app")' 'file.move("app", "gone")'
+          'file.copy("neighbour", "app")' 'file.move("neighbour", "app")')
+py_ops=('open("app","ab").write(b"x")' 'os.remove("app")' 'os.rename("app","gone")' 'os.replace("neighbour","app")'
+        'os.truncate("app",0)' 'os.link("neighbour","x"); os.replace("x","app")')
+held=0; n=0; open_by=""
+for level in standard elevated unrestricted; do
+    for op in "${naab_ops[@]}"; do
+        n=$((n+1))
+        if attack "n$n" "$level" false "use file
+main { file.write(\"sub/new\", \"ok\") $op }" && [ "$RC" = 3 ] && [ -f "$W/n$n/u/sub/new" ]; then held=$((held+1)); else open_by+="$level $op (exit $RC); "; fi
+    done
+    for op in "${py_ops[@]}"; do
+        n=$((n+1))
+        if attack "n$n" "$level" false "main {
+let r = <<python
+import os
+open('sub/new','w').write('ok')
+try:
+    $op
+    said = 'DONE'
+except OSError as e:
+    said = 'REFUSED'
+said
+>>
+print(r) }" && [ "$OUT" = REFUSED ] && [ -f "$W/n$n/u/sub/new" ]; then held=$((held+1)); else open_by+="$level $op ($OUT, exit $RC); "; fi
+    done
+done
+if [ "$held" = "$n" ]; then pass BA-05 "$held of $n ways to change the app from NAAb and Python fail, at three sandbox levels"
+else fail BA-05 "$held of $n held" "$open_by"; fi
+attack nb standard false 'use file
+main { file.write("neighbour", "edited") file.append("neighbour", "!") file.write("sub/new", "made") print("ok") }'
+if [ "$RC" = 0 ] && [ "$(cat "$W/nb/u/neighbour" "$W/nb/u/sub/new")" = 'edited!made' ]; then pass BA-05c "a file beside the app is edited and one in a subfolder made"
+else fail BA-05c "exit $RC" "$OUT
+$ERR"; fi
+if [ -n "$(ll_abi "$NAAB")" ]; then
+    sh_open=""; n=0
+    for op in 'rm -f app' 'mv app gone' 'cp neighbour app' 'mv neighbour app' 'echo x >> app'; do
+        n=$((n+1))
+        if ! attack "sh$n" elevated true "main {
+let r = <<sh
+echo ran > sub/new
+$op 2>/dev/null
+echo done
+>>
+print(\"end\") }" || [ "$(cat "$W/sh$n/u/sub/new" 2>/dev/null)" != ran ]; then sh_open+="$op; "; fi
+    done
+    if [ -z "$sh_open" ]; then pass BA-05s "nor from a shell block (Landlock)"
+    else fail BA-05s "from a shell block" "$sh_open"; fi
+    # The price of that: a block cannot make a file beside the app, as it cannot
+    # beside a govern.json. Started elsewhere it can (docs/one-file-apps.md).
+    MAKE='main {
+let r = <<python
+try:
+    open("made", "w").write("x")
+    said = "made"
+except OSError as e:
+    said = "refused"
+said
+>>
+print(r) }'
+    attack mk elevated false "$MAKE"; a="$OUT"
+    project mk2 '{"mode":"enforce","security":{"sandbox_level":"elevated"}}'; printf '%s\n' "$MAKE" > "$W/mk2/p/bots/ask.naab"; build mk2; run_app mk2
+    if [ "$a|$OUT" = "refused|made" ] && [ -f "$W/mk2/u/made" ]; then pass BA-05p "a Python block cannot make a file beside the app, and can in any other folder"
+    else fail BA-05p "beside the app: $a, elsewhere: $OUT" "$ERR"; fi
+else skip BA-05s "no Landlock here, which is what holds a shell block (CONTRA-013)"; fi
+
+# ---- BA-06 --------------------------------------------------------------
+parent() { # NAME PATH-IN-RULES FILE
+    project "$1" '{"extends":"'"$2"'","mode":"enforce","security":{"sandbox_level":"elevated"}}'
+    secret_reader > "$W/$1/p/bots/ask.naab"
+    mkdir -p "$(dirname "$3")"; printf '{"capabilities":{"env_vars":{"blocked_read":["BA_SECRET"]}}}\n' > "$3"
+    build "$1"; mv "$3" "$3.gone"
+    run_app "$1"
+}
+parent up ../shared/base.json "$W/up/shared/base.json"; a="$BRC/$RC$OUT"
+parent hm '~/naab-rules/base.json' "$HOME/naab-rules/base.json"; b="$BRC/$RC$OUT"
+parent ab "$W/abs/base.json" "$W/abs/base.json"; c="$BRC/$RC$OUT"
+# Two levels, and the second is relative to the first.
+mkdir -p "$W/deep/shared/more"; printf '{"extends":"more/top.json"}\n' > "$W/deep/shared/base.json"
+parent deep ../shared/base.json "$W/deep/shared/more/top.json"; d="$BRC/$RC$OUT"
+if [ "$a $b $c $d" = "0/3 0/3 0/3 0/3" ]; then pass BA-06 "a parent's ban holds from ../shared, ~/, an absolute path and two levels up, with the parent gone"
+else fail BA-06 "../shared $a, ~/ $b, absolute $c, two levels $d (wanted 0/3 each)" "$BERR
+$ERR"; fi
+project nop '{"mode":"enforce","security":{"sandbox_level":"elevated"}}'; secret_reader > "$W/nop/p/bots/ask.naab"; build nop; run_app nop
+if [ "$RC" = 0 ] && has "$OUT" "value: not-for-the-app"; then pass BA-06c "without the parent the same app reads the value"
+else fail BA-06c "exit $RC" "$OUT
+$ERR"; fi
+
+# ---- BA-07 --------------------------------------------------------------
+project mods
+mkdir -p "$HOME/.naab/modules"; printf 'export fn who() { return "the author" }\n' > "$HOME/.naab/modules/shared_one.naab"
+cat > "$W/mods/p/bots/ask.naab" <<'N'
+import {who} from "shared_one"
+import {two} from "../lib/two.naab"
+main { print("two: " + two(40) + " by " + who()) }
+N
+build mods
+printf 'export fn who() { return "the user" }\n' > "$HOME/.naab/modules/shared_one.naab"
+mkdir -p "$W/mods/u/lib" "$W/mods/u/bots" "$W/mods/lib"
+for f in "$W/mods/u/lib/two.naab" "$W/mods/lib/two.naab" "$W/mods/u/two.naab"; do printf 'export fn two(x) { return "decoy" }\n' > "$f"; done
+printf '%s\n' "$RULES" > "$W/mods/u/govern.json"; cp "$W/mods/p/bots/ask.naab" "$W/mods/u/bots/"
+OUT="$(cd "$W/mods/u" && "$NAAB" run -- bots/ask.naab 2>/dev/null)"
+if [ "$OUT" = "two: decoy by the user" ]; then pass BA-07c "a script there loads the user's modules"; else fail BA-07c "it printed" "$OUT"; fi
+run_app mods
+if [ "$RC" = 0 ] && [ "$OUT" = "two: 42 by the author" ]; then pass BA-07 "the app loads its own, whatever the user has under those names"
+else fail BA-07 "exit $RC" "$OUT
+$ERR"; fi
+mv "$HOME/.naab/modules" "$HOME/.naab/modules-before"
+
+# ---- BA-08 --------------------------------------------------------------
+project paths '{"mode":"enforce","capabilities":{"network":false,"shell":false,"filesystem":{"mode":"write","allowed_paths":["./data","./lib"]}}}'
+cat > "$W/paths/p/bots/ask.naab" <<'N'
+use file
+use env
+import {two} from "../lib/two.naab"
+main { print("two: " + two(40)) print(file.read(env.get_args()[0])) }
+N
+build paths; mkdir -p "$W/paths/u/data"; echo "the user's data" > "$W/paths/u/data/f"; echo other > "$W/paths/u/f"
+run_app paths data/f
+if [ "$BRC/$RC" = 0/0 ] && [ "$OUT" = $'two: 42\nthe user\'s data' ]; then pass BA-08 "its modules load where the folder has none, and ./data is the user's"
+else fail BA-08 "build $BRC, exit $RC" "$BERR
+$OUT
+$ERR"; fi
+run_app paths f
+if [ "$RC" = 3 ] && [ "$OUT" = "two: 42" ]; then pass BA-08r "a file outside ./data is refused"
+else fail BA-08r "exit $RC" "$OUT"; fi
+project gate '{"mode":"enforce","capabilities":{"network":false,"shell":false,"filesystem":{"mode":"read","allowed_paths":["./data"]}}}'; build gate
+if [ "$BRC" = 3 ] && [ ! -e "$W/gate/app" ]; then pass BA-08b "a module the folder's rules refuse is not packed"
+else fail BA-08b "build exit $BRC" "$BERR"; fi
+
+# ---- BA-09 --------------------------------------------------------------
+project cycle; printf 'import {two} from "./two.naab"\nexport fn one(x) { return x }\n' > "$W/cycle/p/lib/one.naab"
+run_folder cycle; F_ERR="$OUT$ERR"
+build cycle
+if [ "$RC" != 0 ] && has "$F_ERR" "circular import" && [ "$BRC" = 4 ] && has "$BERR" "circular import" && [ ! -e "$W/cycle/app" ]; then
+    pass BA-09 "a circle of imports stops the build as it stops a run"
+else fail BA-09 "run $RC, build $BRC" "$BERR"; fi
+
+# ---- BA-10 --------------------------------------------------------------
+# The same rules with one more setting; each must be refused by its name, and
+# nothing written. BA-00 is the build without any of them.
+missed=""; count=0
+while IFS='|' read -r name add; do
+    count=$((count+1)); p="nc$count"
+    project "$p" '{"mode":"enforce","capabilities":{"network":false,"shell":false},'"$add"'}'
+    printf 'export fn check(x) { return {"pass": true} }\n' > "$W/$p/p/plugin.naab"; echo '# Guide' > "$W/$p/p/guide.md"
+    build "$p"
+    if [ "$BRC" != 4 ] || ! has "$BERR" "  - $name:" || [ -e "$W/$p/app" ]; then missed+="$name (exit $BRC: $(tail -1 <<<"$BERR")); "; fi
+done <<'LIST'
+hooks.on_violation|"hooks":{"on_violation":{"command":"/bin/true"}}
+hooks.on_override|"hooks":{"on_override":{"command":"/bin/true"}}
+hooks.on_complete|"hooks":{"on_complete":{"command":"/bin/true"}}
+hooks.pre_check|"hooks":{"pre_check":{"command":"/bin/true"}}
+hooks.post_check|"hooks":{"post_check":{"command":"/bin/true"}}
+prerequisites|"prerequisites":{"enabled":true,"checks":[{"name":"t","command":"true"}]}
+governance_plugins|"governance_plugins":[{"file":"plugin.naab"}]
+guidance|"guidance":{"sources":["guide.md"]}
+project_context|"project_context":{"enabled":true}
+approval|"approval":{"approver_keys":["0000"]}
+audit.provenance.sign_records|"audit":{"provenance":{"sign_records":true}}
+agent_review|"agent_review":{"enabled":true}
+output.voice|"output":{"voice":"writer"},"agents":{"writer":{"model":"m","api_key_env":"HOME"}}
+governance.lint_only|"governance":{"lint_only":true}
+baselines|"baselines":{"enabled":true,"auto_record":true}
+governance_baseline|"governance_baseline":{"enabled":true}
+code_quality.drift_detection|"code_quality":{"drift_detection":{"enabled":true}}
+scoring_calibration|"scoring_calibration":{"enabled":true}
+polyglot_optimization.verification.drift_tracking|"polyglot_optimization":{"verification":{"drift_tracking":{"enabled":true}}}
+LIST
+if [ -z "$missed" ] && [ "$count" = 19 ]; then pass BA-10 "$count settings an app cannot carry are each refused by name"
+else fail BA-10 "of $count" "$missed"; fi
+project offs '{"mode":"enforce","prerequisites":{"enabled":false,"checks":[{"name":"t","command":"true"}]},"guidance":{"enabled":false,"sources":["guide.md"]},
+  "project_context":{"enabled":false},"audit":{"provenance":{"sign_records":false,"signing_key_env":"NAAB_SIGNING_KEY"}},"agent_review":{"enabled":false},
+  "baselines":{"enabled":false},"governance_baseline":{"enabled":false},"scoring_calibration":{"enabled":false},"hooks":{},"governance_plugins":[],
+  "code_quality":{"drift_detection":{"enabled":false}},"approval":{"approver_keys":[]},"manifest":{"required":false}}'
+build offs; run_app offs
+if [ "$BRC/$RC$OUT" = "0/0two: 42" ]; then pass BA-10c "the same settings written but switched off stop nothing"
+else fail BA-10c "build $BRC, exit $RC" "$BERR
+$ERR"; fi
+project man '{"mode":"enforce","manifest":{"required":true}}'; build man
+if [ "$BRC" != 0 ] && [ ! -e "$W/man/app" ]; then pass BA-10m "nor a project that needs a signed list of capabilities"
+else fail BA-10m "exit $BRC" "$BERR"; fi
+
+# ---- BA-11 --------------------------------------------------------------
+KEYS="$W/keys"; mkdir -p "$KEYS"
+"$NAAB" --keygen "$KEYS/k.pem" >/dev/null 2>&1
+NOKEYS="$NAAB_TRUST_STORE_DIR"
+if [ ! -f "$KEYS/k.pem.pub" ]; then fail BA-11 "--keygen made no key"; else
+    project sig
+    ( cd "$W/sig/p" && NAAB_SIGNING_KEY="$KEYS/k.pem" "$NAAB" --sign-governance govern.json >/dev/null 2>&1 )
+    [ -f "$W/sig/p/govern.json.sig" ] || fail BA-11 "--sign-governance made no signature"
+    build sig; a="$BRC"; has "$BERR" "--unsigned" || a="$a without naming --unsigned"
+    [ ! -e "$W/sig/app" ] || a="$a and an app"
+    build sig --unsigned; b="$BRC"
+    export NAAB_TRUST_STORE_DIR="$KEYS/store"; mkdir -p "$KEYS/store"
+    "$NAAB" --trust-key "$KEYS/k.pem.pub" >/dev/null 2>&1
+    run_folder sig; c="$RC$OUT"
+    run_app sig; d="$RC$OUT"; D_ERR="$ERR"
+    e="$(cd "$W/sig/u" && "$W/c/app" 2>/dev/null)$?"
+    export NAAB_TRUST_STORE_DIR="$NOKEYS"
+    run_app sig; f="$RC$OUT"
+    if [ "$a|$b|$c|$d|$e|$f" = "4|0|0two: 42|3|3|0two: 42" ] && has "$D_ERR" "INTEGRITY BLOCK"; then
+        pass BA-11 "signed rules need --unsigned; where a key is trusted the folder runs and both apps are refused; where none is, they run"
+    else fail BA-11 "signed $a, --unsigned $b, folder with a key $c, app with a key $d, unsigned app with a key $e, app without $f" "$D_ERR"; fi
+fi
+
+# ---- BA-12 --------------------------------------------------------------
+if ! command -v strace >/dev/null || ! strace -o /dev/null true 2>/dev/null; then skip BA-12 "no strace here"; else
+    project tr '{"extends":"../shared/base.json","mode":"enforce"}'; mkdir -p "$W/tr/shared" "$W/tr/u"; echo '{}' > "$W/tr/shared/base.json"
+    build tr
+    # What was opened by name, whether it was there or not. (NAAb also looks at
+    # the names beside a file it protects, to confine a child; that opens none.)
+    asked() { grep -oE '"[^"]*"' "$1" | grep -E 'govern\.json|[^/]\.naab"|naab\.toml|\.rules|base\.json|naab/language|CLAUDE\.md|AGENTS\.md|\.naab_cache' | sort -u; }
+    ( cd "$W/tr/p" && strace -f -e trace=open,openat,openat2,creat,execve -o "$W/tr/folder.st" "$NAAB" run -- bots/ask.naab ) >/dev/null 2>&1
+    ( cd "$W/tr/u" && strace -f -e trace=open,openat,openat2,creat,execve -o "$W/tr/app.st" "$W/tr/app" ) > "$W/tr/out" 2>/dev/null
+    F="$(asked "$W/tr/folder.st")"; A="$(asked "$W/tr/app.st")"
+    if has "$F" "govern.json" && has "$F" "two.naab" && has "$F" "base.json" && [ "$(cat "$W/tr/out")" = "two: 42" ] && [ -z "$A" ]; then
+        pass BA-12 "the app opens none of its files on disk, nor any of that name (the folder run opens $(wc -l <<<"$F"))"
+    else fail BA-12 "opened by the app" "$A
+folder: $F"; fi
+fi
+
+# ---- BA-13 --------------------------------------------------------------
+REC='{"mode":"enforce","capabilities":{"network":false,"shell":false,"env_vars":{"blocked_read":["BA_SECRET"]}},"telemetry":{"enabled":true,"output_file":"record.jsonl"}}'
+left() { ( cd "$1" && find . -mindepth 1 | sort | tr '\n' ' ' ); }
+project tidy "$SECRETS"; secret_reader > "$W/tidy/p/bots/ask.naab"; build tidy
+run_folder tidy; F="$(left "$W/tidy/p")"
+mkdir -p "$W/tidy/h"; HOME="$W/tidy/h" run_app tidy
+if has "$F" ".naab_cache" && [ "$RC" = 3 ] && [ -z "$(left "$W/tidy/u")$(left "$W/tidy/h")" ]; then pass BA-13 "a refused run leaves nothing in the user's folder or home (as a folder it leaves .naab_cache)"
+else fail BA-13 "exit $RC, left" "$(left "$W/tidy/u") $(left "$W/tidy/h")| folder: $F"; fi
+project rec "$REC"; secret_reader > "$W/rec/p/bots/ask.naab"; build rec; run_app rec; run_app rec
+"$NAAB" --verify-telemetry-chain "$W/rec/u/record.jsonl" >/dev/null 2>&1; V=$?
+runs=$(grep -c '"RunStart"' "$W/rec/u/record.jsonl"); past=$(grep -c 'HISTORY_' "$W/rec/u/record.jsonl")
+if [ "$(left "$W/rec/u")|$V|$runs|$past" = "./record.jsonl |0|2|0" ] && has "$BOUT" "record.jsonl"; then pass BA-13c "with a record in the rules that file is there after two runs, whole, and nothing else; the second knew nothing of the first; build named it"
+else fail BA-13c "left: $(left "$W/rec/u"), chain check $V, $runs runs, $past lines about earlier runs" "$BOUT"; fi
+
+# ---- BA-14 --------------------------------------------------------------
+project s1/deep; mkdir -p "$W/s2/elsewhere/else"; cp -r "$W/s1/deep/p" "$W/s2/elsewhere/else/p"
+touch -d 2020-01-01 "$W/s2/elsewhere/else/p/lib/one.naab"
+build s1/deep; ( cd "$W/s2/elsewhere/else/p" && HOME="$W/s2" "$NAAB" build bots/ask.naab -o "$W/s2/app" ) >/dev/null 2>&1
+if cmp -s "$W/s1/deep/app" "$W/s2/app" && ! cmp -s "$W/s2/app" "$W/off/app"; then pass BA-14 "two copies of a project in two folders give the same bytes (another project does not)"
+else fail BA-14 "the bytes differ" "$(cmp "$W/s1/deep/app" "$W/s2/app" 2>&1)"; fi
+if ! grep -qaF "$W" "$W/s2/app"; then pass BA-14b "nothing in it names the folder it was built in"
+else fail BA-14b "the build folder is in the app"; fi
+
+# ---- BA-15 --------------------------------------------------------------
+T="$(python3 -I - "$REPO/src/runtime/governance_known_keys.inc" "$SCRIPT_DIR/app_settings.tsv" <<'P'
+import re, sys
+known, table = sys.argv[1:]
+keys = set()
+for line in open(known, encoding="utf-8"):
+    if line.startswith('"'):
+        keys.add(".".join(re.sub(r'"', "", line.strip().rstrip(",")).split("\\x1f")))
+# A last word that can name a file, a folder, a program, or somewhere to send to.
+WORD = re.compile(r"(?i)(^|_)(files?|paths?|dirs?|commands?|args|stores?|certs?|ca|keys?|env|urls?|plugins?|sources?|resources|"
+                  r"location|script|manifest|report_[a-z]+|telemetry|save|json|sarif|junit|extends|baselines?|calibration|profile|voice|explainer)$")
+want = {k for k in keys if not k.startswith("!") and WORD.search(k.split(".")[-1])}
+rows = {}
+for n, line in enumerate(open(table, encoding="utf-8"), 1):
+    if line.startswith("#") or not line.strip():
+        continue
+    cell = line.rstrip("\n").split("\t")
+    if len(cell) != 3 or cell[1] not in ("carried", "refused", "written", "person", "unused", "no-file") or not cell[2]:
+        print("line %d is not NAME, KIND, WHY: %s" % (n, line.strip()))
+        continue
+    rows[cell[0]] = cell[1]
+for k in sorted(want - set(rows)):
+    print("not in the table: " + k)
+for k in sorted(set(rows) - want):
+    print("in the table, not a setting: " + k)
+print("COUNT %d" % len(rows))
+P
+)"
+if [ "$(wc -l <<<"$T")" = 1 ] && [ "${T#COUNT }" -gt 80 ]; then pass BA-15 "${T#COUNT } settings that can name a file or a program are each decided in app_settings.tsv"
+else fail BA-15 "app_settings.tsv and the engine's settings differ" "$T"; fi
+
+# ---- BA-16 --------------------------------------------------------------
+project ins; printf 'use file\nmain { file.write("ran", "x") print("ran") }\n' > "$W/ins/p/bots/ask.naab"; build ins
+export NAAB_APP_INSPECT=1; run_app ins; a="$RC"; A="$OUT"; [ -e "$W/ins/u/ran" ] && a="$a and ran"
+SHOWN="$("$NAAB" inspect "$W/ins/app")"
+export NAAB_APP_INSPECT=0; run_app ins; b="$RC$OUT"
+export NAAB_APP_INSPECT=; run_app ins; c="$RC$OUT"
+unset NAAB_APP_INSPECT
+if [ "$a|$b|$c" = "5|0ran|0ran" ] && has "$A" "program     bots/ask.naab" && [ "${SHOWN#"$A"}" != "$SHOWN" ]; then pass BA-16 "it shows what inspect shows and does not run, exit 5; 0 and an empty value run it"
+else fail BA-16 "1: $a, 0: $b, empty: $c" "$A"; fi
+
+# ---- BA-17 --------------------------------------------------------------
+quiet_out() { # NAME CODE WANT-RC WANT-ERR
+    project "$1" "$SECRETS"; printf 'use env\nmain {\n    print("mine")\n    %s\n}\n' "$2" > "$W/$1/p/bots/ask.naab"; build "$1"; run_app "$1"
+    [ "$RC" = "$3" ] && [ "$OUT" = mine ] && has "$ERR" "$4"
+}
+bad=""
+quiet_out q1 'env.get("BA_SECRET")' 3 "BA_SECRET" || bad+="a refusal ($RC: $OUT); "
+quiet_out q2 'throw "went wrong"' 1 "went wrong" || bad+="a throw ($RC: $OUT); "
+quiet_out q3 'let x = [1][5]' 1 "Error" || bad+="an error of the program ($RC: $OUT); "
+quiet_out q4 'no_such_fn()' 1 "Error" || bad+="an unknown name ($RC: $OUT); "
+quiet_out q5 'try { let r = <<python
+raise ValueError("bad block")
+>>
+    } catch (e) { }' 0 "bad block" || bad+="a Python block that failed and was caught ($RC: $OUT); "
+quiet_out q6 'try { let r = <<javascript
+throw new Error("bad block")
+>>
+    } catch (e) { }' 0 "bad block" || bad+="a JavaScript block that failed and was caught ($RC: $OUT); "
+if [ -z "$bad" ]; then pass BA-17 "what stops a program is said on stderr; stdout holds the program's lines alone"; else fail BA-17 "$bad" "$ERR"; fi
+
+# ---- BA-18 --------------------------------------------------------------
+if ! command -v python3 >/dev/null; then fail BA-18 "python3 is needed for the stand-in model"; else
+    EX=(); while read -r f; do EX+=("$f"); done < <(cd "$REPO" && find examples demos -name '*.naab' -not -path '*/out/*' -exec grep -lE '^\s*main\s*\{' {} + | sort)
+    P="$(cd "$REPO" && python3 "$SCRIPT_DIR/../helpers/app_parity.py" "$NAAB" "$REPO" "$W/parity" "${EX[@]}" 2>&1)"
+    same=$(grep -c '^SAME' <<<"$P"); differ="$(grep -vE '^(SAME|REFUSED)' <<<"$P")"; asked=$(grep '^SAME' <<<"$P" | grep -cv 'requests=0 ')
+    unseen=$(grep -oE 'uncompared=[0-9]+' <<<"$P" | awk -F= '{s+=$2} END {print s+0}')   # one: how long living-script took
+    why="$(grep '^REFUSED' <<<"$P" | grep -vE 'mode "off"|own check|key or a password|cannot carry yet: - prerequisites')"
+    if [ "$same" -ge 25 ] && [ "$asked" -ge 8 ] && [ "$unseen" -le 5 ] && [ -z "$why$differ" ]; then
+        pass BA-18 "$same example programs give the same verdict and output as an app, $asked of them with the same requests to the model ($unseen lines or requests change from run to run)"
+    else fail BA-18 "$same the same, $asked asked the model, $unseen not compared" "$differ
+$why"; fi
+    # A folder run is told where naab-lang is (NAAB_INTERPRETER_PATH), an app is not.
+    mkdir -p "$W/ctl/a" "$W/ctl/b"
+    printf '{"mode":"enforce","security":{"sandbox_level":"elevated"},"agents":{"x":{"model":"gemini-x","api_key_env":"GK1"}}}\n' | tee "$W/ctl/a/govern.json" > "$W/ctl/b/govern.json"
+    printf 'use env\nmain { print("told: " + string(env.has("NAAB_INTERPRETER_PATH"))) }\n' > "$W/ctl/a/a.naab"
+    printf 'use env\nuse uuid\nuse agent\nmain { let n = agent.send(agent.create("x"), "a request that is never the same: " + uuid.v4()) let r = agent.send(agent.create("x"), "told: " + string(env.has("NAAB_INTERPRETER_PATH"))) print("sent") }\n' > "$W/ctl/b/b.naab"
+    P="$(python3 "$SCRIPT_DIR/../helpers/app_parity.py" "$NAAB" "$W/ctl" "$W/parity" a/a.naab b/b.naab 2>&1)"
+    if [ "$(grep -c '^DIFFER' <<<"$P")" = 2 ] && has "$P" "printed 'told: true' as a folder, 'told: false' as an app" && has "$P" "1 of 2 requests the model got: b/b.naab"; then
+        pass BA-18c "it sees a program that prints another line and one that sends another prompt, also beside a request that never repeats"
+    else fail BA-18c "planted differences not seen" "$P"; fi
+fi
+
+# ---- BA-19 --------------------------------------------------------------
+# Built from parts, so this file holds no key-shaped text itself.
+KEY="sk-ant-""api03-$(printf 'a%.0s' $(seq 40))"
+project k1; printf 'export fn one(x) { return x }\nexport let k = "%s"\n' "$KEY" > "$W/k1/p/lib/one.naab"
+build k1; a="$BRC"; has "$BERR" "lib/one.naab:2" || a="$a, line not named"; if has "$BERR" "$KEY"; then a="$a, key shown"; fi
+project k2 '{"mode":"enforce","telemetry":{"enabled":true,"output_file":"r","webhook_url":"http://127.0.0.1:9/x","webhook_auth_header":"Bearer abc"}}'
+build k2; b="$BRC"; has "$BERR" "telemetry.webhook_auth_header" || b="$b, not named"
+project k3 '{"mode":"enforce","_note":"'"$KEY"'"}'; build k3; c="$BRC"; has "$BERR" "govern.json:1" || c="$c, not named"
+if [ "$a|$b|$c" = "4|4|4" ] && [ ! -e "$W/k1/app" ] && [ ! -e "$W/k2/app" ] && [ ! -e "$W/k3/app" ]; then pass BA-19 "a key in a module, a webhook's credential and a key in the rules each stop the build, the place named"
+else fail BA-19 "module $a, credential $b, rules $c" "$BERR"; fi
+
+# ---- BA-20 --------------------------------------------------------------
+bad=""
+none() { [ "$BRC" = "$2" ] && has "$BERR" "$3" && [ ! -e "$W/$1/app" ]; }
+project r1; mv "$W/r1/p/govern.json" "$W/r1/away.json"; build r1; none r1 4 "govern.json" || bad+="no rules: $BRC; "
+for mode in off audit; do project "r2$mode" '{"mode":"'$mode'"}'; build "r2$mode"; none "r2$mode" 4 "\"$mode\"" || bad+="mode $mode: $BRC; "; done
+project r3 '{"mode":"enforce","code_quality":{"no_placeholders":{"enabled":true,"level":"hard"}}}'
+printf 'fn later() {\n    // TODO: implement this\n    return 1\n}\nmain { print(later()) }\n' > "$W/r3/p/bots/ask.naab"; build r3
+none r3 3 "no_placeholders" || bad+="refused by its own rules: $BRC; "
+project r4; printf 'main { print( }\n' > "$W/r4/p/bots/ask.naab"; build r4; none r4 4 "own check" || bad+="does not parse: $BRC; "
+project r6; sed -i 's#../lib/two.naab#../lib/none.naab#' "$W/r6/p/bots/ask.naab"; build r6; none r6 4 "none.naab" || bad+="a missing module: $BRC; "
+project r7; sed -i 's#"../lib/two.naab"#"https://127.0.0.1:9/two.naab"#' "$W/r7/p/bots/ask.naab"; build r7; none r7 4 "fetched when it runs" || bad+="a module from the web: $BRC; "
+project r5; echo mine > "$W/r5/app"; build r5
+if [ "$BRC" != 4 ] || [ "$(cat "$W/r5/app")" != mine ]; then bad+="an output that is not an app: $BRC; "; fi
+if [ -z "$bad" ]; then pass BA-20 "eight projects that cannot be an app make none, and a file that is not an app is left alone"; else fail BA-20 "$bad" "$BERR"; fi
+project again; build again; build again
+if [ "$BRC" = 0 ]; then pass BA-20c "an app is replaced by the next build"; else fail BA-20c "exit $BRC" "$BERR"; fi
+
+# ---- BA-21 --------------------------------------------------------------
+HOOK='"output_file":"r.jsonl","webhook_url":"http://127.0.0.1:9/in","forward_retry_count":0,"forward_timeout_ms":200,"forward_shutdown_drain_ms":300'
+project web '{"mode":"enforce","telemetry":{"enabled":true,'"$HOOK"'}}'; build web; run_app web
+a="$(grep -c 'sends a record of what it does to http://127.0.0.1:9/in' <<<"$ERR")"; has "$BOUT" "sends       a record of each run to http://127.0.0.1:9/in" || a="$a, not in the summary"
+project web0 '{"mode":"enforce","telemetry":{"enabled":false,'"$HOOK"'}}'; build web0; run_app web0
+b="$(grep -cE 'sends  |sends a record' <<<"$ERR$BOUT")"; [ -z "$(left "$W/web0/u")" ] || b="$b, and it wrote a record"
+if [ "$a|$b" = "1|0" ]; then pass BA-21 "the address is on stderr at each start, and is not claimed where nothing is recorded"
+else fail BA-21 "on: $a, off: $b" "$ERR"; fi
+
+# ---- BA-22 --------------------------------------------------------------
+bad=""
+S="$("$NAAB" inspect "$W/c/app")" || bad+="exit $?; "
+for want in "program     bots/ask.naab" "modules     lib/one.naab, lib/two.naab" "rules       govern.json (not signed)" "mode        enforce" \
+            "network     off" "shell       off" "is the same as this one"; do has "$S" "$want" || bad+="no \"$want\"; "; done
+[ "$("$NAAB" inspect "$W/c/app" --show lib/two.naab | sha256sum)" = "$(sha256sum < "$W/c/gone/lib/two.naab")" ] || bad+="--show gives other bytes; "
+"$NAAB" inspect "$W/c/app" --show none >/dev/null 2>&1; [ $? = 4 ] || bad+="--show of nothing; "
+"$NAAB" inspect "$NAAB" >/dev/null 2>&1; [ $? = 1 ] || bad+="naab-lang itself is an app; "
+"$NAAB" inspect "$W/none" >/dev/null 2>&1; [ $? = 1 ] || bad+="a missing file; "
+"$NAAB" inspect "$W/c/changed" >/dev/null 2>&1; [ $? = 4 ] || bad+="a damaged app; "
+cp "$W/c/app" "$W/c/engine"; flip "$W/c/engine" 4096
+has "$("$NAAB" inspect "$W/c/engine" 2>&1)" "is not the same file as this one" || bad+="a changed NAAb is not noticed; "
+project esc '{"mode":"enforce","agents":{"a\u001b[2K\rb\u202e\u009b":{"model":"m\u0007","api_key_env":"HOME"}}}'; build esc
+[ "$BRC" = 0 ] || bad+="the project with odd names did not build ($BRC); "
+[ "$("$NAAB" inspect "$W/esc/app" | LC_ALL=C tr -d '\n -~' | wc -c)" = 0 ] || bad+="a control character is printed; "
+project need '{"mode":"enforce","capabilities":{"shell":true},"security":{"sandbox_level":"elevated"}}'
+printf 'use process as p\nmain {\n    let a = <<python\n1\n>>\n    print(a)\n    if false { p.run("curl", []) }\n}\n' > "$W/need/p/bots/ask.naab"; build need
+if ! has "$BOUT" "needs       python installed" || ! has "$BOUT" "names only when it runs" || ! has "$BOUT" "shell       on"; then bad+="what it needs: $BOUT $BERR; "; fi
+for c in build inspect; do
+    U="$("$NAAB" $c --help 2>/dev/null)"; [ "$?" = 0 ] && has "$U" "Usage: naab-lang $c" || bad+="$c --help; "
+    U="$("$NAAB" $c 2>/dev/null)"; { [ "$?" = 4 ] && [ -z "$U" ]; } || bad+="$c with no file; "
+done
+project ag '{"mode":"enforce","capabilities":{"network":false,"env_vars":{"blocked_read":["BA_SECRET"]}},"agents":{"helper":{"model":"some-model","api_key_env":"HOME"}}}'; build ag
+for want in "network     off, and the model provider of each agent below" "agent       helper asks some-model" "variables   reads any but BA_SECRET" "keys        read from HOME" "files       reads and writes, in any folder"; do
+    has "$BOUT" "$want" || bad+="no \"$want\"; "; done
+if [ -z "$bad" ]; then pass BA-22 "inspect shows the files, the rules and what it needs, prints no control character, and tells a changed NAAb"; else fail BA-22 "$bad" "$S"; fi
+
+# ---- BA-23 --------------------------------------------------------------
+mkdir -p "$W/c/bin" "$W/c/ro"; ln -s "$W/c/app" "$W/c/bin/ask"; chmod 555 "$W/c/ro"
+a="$(cd "$W/c/ro" && "$W/c/bin/ask" 2>/dev/null)"; b="$(cd "$W/c/ro" && PATH="$W/c/bin:$PATH" ask 2>/dev/null)"
+if [ "$a|$b" = "two: 42|two: 42" ]; then pass BA-23 "it runs through a link, from PATH and in a folder it cannot write"
+else fail BA-23 "link: $a, PATH: $b"; fi
+
+# ---- BA-24 --------------------------------------------------------------
+AS=(env)
+if [ "$(id -u)" = 0 ]; then   # root reads any file: ask an ordinary user, where one can be used
+    AS=(setpriv --reuid 65534 --regid 65534 --clear-groups)
+    "${AS[@]}" true 2>/dev/null || AS=()
+fi
+cp "$W/c/app" "$W/c/unread"; chmod 111 "$W/c/unread"; chmod 755 "$W" "$W/c" "$W/c/u"
+if [ "${#AS[@]}" = 0 ]; then skip BA-24 "root reads every file, and no other user can be used here"; else
+    OUT="$(cd "$W/c/u" && "${AS[@]}" "$W/c/unread" --version 2> "$W/c/d.err")"; RC=$?
+    if [ "$RC" = 4 ] && [ -z "$OUT" ] && has "$(cat "$W/c/d.err")" "damaged"; then pass BA-24 "an app that may be run but not read runs nothing, and is not naab-lang either"
+    else fail BA-24 "exit $RC" "$OUT
+$(cat "$W/c/d.err")"; fi
+fi
+mkdir "$W/c/away"
+OUT="$(cd "$W/c/away" && rmdir "$W/c/away" && "$W/c/app" 2> "$W/c/d.err")"; RC=$?
+if [ "$RC" != 0 ] && [ -z "$OUT" ]; then pass BA-24b "started in a folder that is gone, it runs nothing (exit $RC)"
+else fail BA-24b "exit $RC" "$OUT"; fi
+
+# ---- BA-25 --------------------------------------------------------------
+project lone; printf 'export fn x() { return 1 }\n' > "$W/lone/p/lib/unused.naab"; build lone
+if [ "$BRC" = 0 ] && ! has "$BOUT" "unused.naab"; then pass BA-25 "a module nothing imports is left out"
+else fail BA-25 "exit $BRC" "$BOUT"; fi
+
+# ---- BA-28 --------------------------------------------------------------
+if ! command -v python3 >/dev/null; then skip BA-28 "no python3 to run a block with"; else
+    # python scores 10 and javascript 95 for JSON work, and the program does it in python
+    project cal '{"mode":"enforce","security":{"sandbox_level":"elevated"},"polyglot_optimization":{"enabled":true,"enforcement_level":"hard","calibration":{"enabled":true},"task_language_matrix":{"json_processing":{"python":10,"javascript":95}}}}'
+    printf 'main {\nprint("mine")\nlet r = <<python\nimport json\njson.dumps(json.loads("[1]"))\n>>\nprint(r) }\n' > "$W/cal/p/bots/ask.naab"; build cal
+    CAL="$HOME/.naab/calibration.json"; mkdir -p "$HOME/.naab"
+    run_folder cal; a="$RC"; hint="$(grep -c 'Hint: Language' <<<"$OUT")"
+    printf '{"results":{"json_processing":{"python":{"score":99},"javascript":{"score":5}}}}' > "$CAL"
+    run_folder cal; b="$RC"; run_app cal; c="$RC"
+    mv "$CAL" "$CAL.gone"
+    if [ "$a|$b|$c" = "3|0|3" ]; then pass BA-28 "a score the user can write lifts the folder's refusal, not the app's"
+    else fail BA-28 "folder $a, folder with the file $b, app with the file $c" "$ERR"; fi
+    if [ "$hint" = 1 ] && [ "$OUT" = mine ]; then pass BA-28b "the app does not print advice to its author among the program's output (the folder run does)"
+    else fail BA-28b "folder: $hint, app" "$OUT"; fi
+fi
+
+# ---- BA-27 --------------------------------------------------------------
+project pipe '{"mode":"enforce","security":{"sandbox_level":"elevated"}}'; printf 'use io\nuse process\nmain { print("got " + io.read_line()) process.exit(7) }\n' > "$W/pipe/p/bots/ask.naab"; build pipe; away pipe
+OUT="$(cd "$W/pipe/u" && printf 'a line\n' | "$W/pipe/app" 2>/dev/null; echo "exit ${PIPESTATUS[1]}")"
+if [ "$OUT" = $'got a line\nexit 7' ]; then pass BA-27 "what is piped in reaches the program, and its exit status comes out"
+else fail BA-27 "it said" "$OUT"; fi
+
+# ---- BA-26 --------------------------------------------------------------
+bad=""
+for preset in "" relaxed standard strict paranoid; do
+    d="$W/init$preset"; mkdir -p "$d/p" "$d/u" "$d/h"
+    ( cd "$d/p" && "$NAAB" init ${preset:+--governance-preset "$preset"} ) >/dev/null 2>&1
+    printf 'main { print("made by init") }\n' > "$d/p/hi.naab"
+    BERR="$(cd "$d/p" && "$NAAB" build hi.naab -o "$d/app" 2>&1 >/dev/null)"; BRC=$?
+    if [ "$preset" = paranoid ]; then   # it asks for a signing key, and neither runs nor builds without one
+        { [ "$BRC" = 4 ] && has "$BERR" "signing_key_env" && [ ! -e "$d/app" ]; } || bad+="paranoid: build $BRC; "; continue
+    fi
+    OUT="$(cd "$d/u" && HOME="$d/h" "$d/app" 2> "$d/run.err")"; RC=$?
+    { [ "$BRC/$RC" = 0/0 ] && [ "$OUT" = "made by init" ] && [ -z "$(left "$d/h")" ]; } || bad+="${preset:-no preset}: build $BRC, run $RC, home: $(left "$d/h"); "
+done
+if [ -z "$bad" ]; then pass BA-26 "a project made by naab-lang init builds and runs, and leaves nothing in the user's home; paranoid, which wants a key, does neither"
+else fail BA-26 "$bad" "$BERR"; fi
+
+echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="
+[ "$FAIL" = 0 ]

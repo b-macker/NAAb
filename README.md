@@ -322,6 +322,10 @@ naab-lang app.naab --agent-id analyzer --governance-dashboard   # and print the 
 
 `guidance.sources` lists where the project's own knowledge lives: markdown documents, a SQLite database, an `https://` URL, a command or an MCP server. When governance observes something (an agent's first send, a drift signal, a failed validation, a violation), the matching section goes into the agent's next request or under the message shown in the terminal. The program may not write a source, and the text is checked for secrets before delivery. See [docs/plan-live-guidance.md](docs/plan-live-guidance.md).
 
+### One-file apps
+
+`naab-lang build app.naab` makes one file that holds NAAb, the program, its modules and its `govern.json`. Whoever gets it runs it without installing NAAb, and it runs under the rules inside, whatever is in their folder. `naab-lang inspect` shows what such a file holds without running it. Linux only for now: [One-file apps](docs/one-file-apps.md).
+
 ### MCP server
 
 `naab-lang mcp` serves governed execution over the Model Context Protocol on stdio, with the tools `naab_lease`, `naab_propose`, `naab_commit`, `naab_run`, `naab_verify_attestation` and `naab_guidance`. No user code runs in the server process: every call runs in a fresh worker. A refusal comes back with the reason the terminal shows (its `Why:` line and the project's guidance), and `naab_guidance` returns the project's guidance for a topic or rule; `"api": {"mcp_guidance": false}` removes that tool. It is not available on Windows yet. See [docs/plan-mcp-service.md](docs/plan-mcp-service.md).

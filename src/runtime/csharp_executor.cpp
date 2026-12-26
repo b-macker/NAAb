@@ -41,7 +41,7 @@ bool CSharpExecutor::execute(const std::string& code) {
     // V-RCE-010: mkdtemp for exclusive, unpredictable temp directory, removed on every exit
     ScopedTempDir compile_dir(std::filesystem::temp_directory_path(), "naab_cs_");
     if (!compile_dir.valid()) {
-        fmt::print("[ERROR] Failed to create secure temp directory\n");
+        fmt::print(stderr, "[ERROR] Failed to create secure temp directory\n");
         return false;
     }
     std::filesystem::path temp_cs = compile_dir.path() / "src.cs";
@@ -51,7 +51,7 @@ bool CSharpExecutor::execute(const std::string& code) {
         // Write code to temp file
         std::ofstream ofs(temp_cs);
         if (!ofs.is_open()) {
-            fmt::print("[ERROR] Failed to create temp C# file\n");
+            fmt::print(stderr, "[ERROR] Failed to create temp C# file\n");
             return false;
         }
         ofs << code;
@@ -71,7 +71,7 @@ bool CSharpExecutor::execute(const std::string& code) {
         );
 
         if (compile_exit != 0) {
-            fmt::print("[ERROR] C# compilation failed (exit code {})\n", compile_exit);
+            fmt::print(stderr, "[ERROR] C# compilation failed (exit code {})\n", compile_exit);
             stderr_buffer_.append(compile_stderr);
             return false;
         }
@@ -95,7 +95,7 @@ bool CSharpExecutor::execute(const std::string& code) {
         if (exec_exit == 0) {
             // C# program executed (silent)
         } else {
-            fmt::print("[ERROR] C# program failed (exit code {})\n", exec_exit);
+            fmt::print(stderr, "[ERROR] C# program failed (exit code {})\n", exec_exit);
         }
 
         return (exec_exit == 0);
@@ -103,7 +103,7 @@ bool CSharpExecutor::execute(const std::string& code) {
     } catch (const governance::GovernanceHardError&) {
         throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const std::exception& e) {
-        fmt::print("[ERROR] C# execution failed: {}\n", e.what());
+        fmt::print(stderr, "[ERROR] C# execution failed: {}\n", e.what());
         return false;
     }
 }

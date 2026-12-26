@@ -8714,6 +8714,9 @@ void GovernanceEngine::enforceMinimumLevels(GovernanceRules& r, const std::strin
 std::string GovernanceEngine::resolveExtendsPath(const std::string& extends_val,
                                                   const std::string& config_dir) {
     if (extends_val.empty()) return "";
+    // In an app the file this names is the next one of the chain, whatever the
+    // path was where the app was built. "" when it holds none: refused.
+    if (project::isPacked(config_dir)) return project::packedParentRules(config_dir).value_or("");
     // Absolute path
     if (extends_val[0] == '/') return extends_val;
     // Home-relative
@@ -11144,7 +11147,10 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
             visited.insert(std::filesystem::weakly_canonical(path).string());
             int max_depth = new_rules->meta.inheritance.max_depth;
             if (max_depth <= 0) max_depth = 5;
-            if (!loadWithExtends(resolved, 1, max_depth, visited, *new_rules, config_dir,
+            // What a relative path in the rules means: the config's folder,
+            // except in an app, where that is not a folder.
+            const std::string run_dir = project::isPacked(path) ? rule_paths_dir_ : config_dir;
+            if (!loadWithExtends(resolved, 1, max_depth, visited, *new_rules, run_dir,
                                  &chain_texts, &chain_paths)) {
                 return false;
             }
