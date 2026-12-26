@@ -4,6 +4,7 @@
 
 #include "naab/inline_code_cache.h"
 #include "naab/paths.h"
+#include "naab/project_files.h"
 #include "naab/atomic_file.h"
 #include "naab/crypto_utils.h"
 #include <fmt/core.h>
@@ -25,12 +26,21 @@ namespace fs = std::filesystem;
 InlineCodeCache::InlineCodeCache() {
     cache_root_ = naab::paths::cache_dir();
 
-    // The folder is made when a block is kept (getCacheDir()), not here: every
-    // start of naab-lang made it, whether or not anything was ever compiled.
     try {
+        // Not in an app: whoever runs one did not ask for a folder in their
+        // home, so it is made when a compiled block is kept (getCacheDir()).
+        // naab-lang makes it at every start, and `blocks index` and `stats`
+        // need ~/.naab to exist (A376).
+        if (!project::inApp() && !fs::exists(cache_root_)) {
+            fs::create_directories(cache_root_);
+            // Created inline code cache (silent)
+        }
+
+        // Load existing metadata
         loadMetadata();
-    } catch (const std::exception&) {
-        // Unreadable: blocks are compiled again.
+
+    } catch (const std::exception& e) {
+        // Failed to create cache directory (silent - will use temp files as fallback)
     }
 }
 
@@ -366,8 +376,6 @@ void InlineCodeCache::loadMetadata() {
 void InlineCodeCache::saveMetadata() {
     std::string metadata_path = getMetadataPath();
     std::lock_guard<std::mutex> lock(cache_mutex_);  // entries_ is iterated below
-    std::error_code none;
-    if (entries_.empty() && !fs::exists(cache_root_, none)) return;  // nothing was ever kept
 
     try {
         // Built in memory and installed whole, for the same reason as

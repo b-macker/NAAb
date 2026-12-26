@@ -14,7 +14,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The rules that run are always the rules that were signed (A372).** NAAb read `govern.json` once to load it and again to check its signature. Whoever could swap the file between the two reads got unsigned rules to run, with your key installed. Each file is now read once, at startup, for a parent it extends and on a reload.
 - **A folder given as the program is an error (A373).** It ran as an empty program and ended in `Governance: PASS`.
 - **What NAAb says about a block in another language goes to stderr (A375).** `[PY ADAPTER ERROR]`, `[JS Error]` and the like were mixed into the program's own output, even when the program caught the failure, so `naab-lang app.naab | jq` could break on them.
-- `naab-lang` no longer makes `~/.naab/cache` at every start, only when it keeps a compiled block (A376).
 - **`sha256sum -c naab-lang.sha256` works on the signed `naab-lang` from the next release on (A371).** The file named the build machine's path, so the check failed although the checksum was right.
 
 ### Added

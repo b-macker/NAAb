@@ -131,10 +131,13 @@ def compare(program):
     sides = {}
     port = free_port()   # one port, used in turn: it is in the rules both sides hold
     for name, app in (("folder", False), ("app", True), ("folder2", False)):
+        top = os.path.join(work, name)
         got = one_side(work, program, name, port, app)
+        # Gone as soon as it is read: a copy of the examples for each side of
+        # each program filled a disk.
+        shutil.rmtree(top, ignore_errors=True)
         if isinstance(got, str):
             return "%s: %s" % (got, program)
-        top = os.path.join(work, name)
         sides[name] = (got[0], paths_away(got[1], top), [paths_away(r, top) for r in got[2]])
     a, b, again = sides["folder"], sides["app"], sides["folder2"]
     if a[0] != b[0]:

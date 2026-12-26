@@ -81,7 +81,7 @@
 #   errors on stdout; a Python error there; advice there   BA-17 BA-28b and 4 more; BA-17; BA-28b
 #   naab-lang's path told to an app                        BA-18c
 #   the scanner run in an app                              BA-12
-#   ~/.naab/cache made at start                            BA-13 BA-26
+#   ~/.naab/cache made by an app at start                  BA-13 BA-26
 #   NAAB_APP_INSPECT at any value                          BA-16
 #   no notice of the address; one claimed without records  BA-21; BA-21
 #   an unsigned app runs where a key is trusted            BA-11
