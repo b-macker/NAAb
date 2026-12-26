@@ -25,9 +25,9 @@
 
 #pragma once
 
+#include "naab/project_files.h"
+
 #include <cctype>
-#include <fstream>
-#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -63,10 +63,9 @@ struct ParsedSource {
 // The pre-A45 behaviour, kept as the fallback when an engine has no parsed
 // text for a file: read it from disk. A file that cannot be opened gives null.
 inline std::shared_ptr<const ParsedSource> readSourceFile(const std::string& path) {
-    std::ifstream in(path);
-    if (!in.is_open()) return nullptr;
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    return std::make_shared<const ParsedSource>(std::move(text));
+    auto text = project::readText(path);
+    if (!text) return nullptr;
+    return std::make_shared<const ParsedSource>(std::move(*text));
 }
 
 inline bool isIdentChar(char c) {

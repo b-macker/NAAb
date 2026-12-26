@@ -29,6 +29,7 @@
 #include "naab/sandbox.h"
 #include "naab/subprocess_helpers.h"  // V-SC-006-ext: env scrub policy
 #include "naab/crypto_utils.h"       // run-identity fingerprint (E3)
+#include "naab/project_files.h"
 #include <nlohmann/json.hpp>
 #ifdef NAAB_CONFIG_MUTATION
 #include "naab/testing/config_mutation.h"
@@ -7998,14 +7999,15 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
     ReloadEvaluation ev;
     // An evaluation installs nothing, the process-wide JSON depth included.
     JsonDepthRestore json_depth_restore;
+    // What is parsed here is what its signature is checked over (A372).
+    const project::ReadOnce read_once;
 
-    std::ifstream ifs(path);
-    if (!ifs.is_open()) {
+    std::string text;
+    if (!readSignedFile(path, text)) {
         ev.outcome = Outcome::Unreadable;
         return ev;
     }
-    nlohmann::json j = nlohmann::json::parse(ifs);
-    ifs.close();
+    nlohmann::json j = nlohmann::json::parse(text);
 
     if (!checkJsonArrayWidth(j)) {
         ev.outcome = Outcome::TooWide;
@@ -8060,7 +8062,7 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
             if (max_depth <= 0) max_depth = 5;
             // Relative policy entries resolve against the loaded project, as
             // the ratchet resolves them (resolvePolicyPath).
-            const std::string run_dir = govern_json_dir_.empty() ? config_dir : govern_json_dir_;
+            const std::string run_dir = rule_paths_dir_.empty() ? config_dir : rule_paths_dir_;
             const bool hard_block_before = g_governance_hard_block.load();
             chain_ok = loadWithExtends(resolved, 1, max_depth, visited, ev.rules, run_dir,
                                        &ev.chain_texts, &ev.chain_paths);
@@ -8682,9 +8684,7 @@ void GovernanceEngine::enforceMinimumLevels(GovernanceRules& r) {
 void GovernanceEngine::enforceMinimumLevels(GovernanceRules& r, const std::string& config_path) {
     // F3: Signed configs cannot use AUDIT mode — override to ENFORCE
     if (r.mode == GovernanceMode::AUDIT && !config_path.empty()) {
-        std::string sig_path = config_path + ".sig";
-        std::error_code ec;
-        if (std::filesystem::exists(sig_path, ec)) {
+        if (project::isSigned(config_path)) {
             fprintf(stderr,
                 "[governance] WARNING: Signed govern.json has mode:audit — "
                 "overriding to ENFORCE.\n");
@@ -10908,15 +10908,14 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
     }
 
     // Load this config file
-    std::ifstream ifs(path);
-    if (!ifs.is_open()) {
-        fmt::print(stderr, "[governance] Cannot open extends base: {}\n", path);
-        return false;
-    }
-
     nlohmann::json j;
     try {
-        j = nlohmann::json::parse(ifs);
+        std::string text;
+        if (!readSignedFile(path, text)) {
+            fmt::print(stderr, "[governance] Cannot open extends base: {}\n", path);
+            return false;
+        }
+        j = nlohmann::json::parse(text);
     } catch (const std::exception& e) {
         fmt::print(stderr, "[governance] Parse error in extends base {}: {}\n", path, e.what());
         return false;
@@ -11098,10 +11097,15 @@ void GovernanceEngine::applyDefaultGuidance(bool has_guidance_key, GovernanceRul
 
 bool GovernanceEngine::loadFromFile(const std::string& path) {
     try {
-        std::ifstream ifs(path);
-        if (!ifs.is_open()) return false;
+        // One read of each file of the chain: what is parsed, what its signature
+        // is checked over and what the fingerprint hashes are the same bytes. Two
+        // reads let whoever swaps the file between them run rules nobody signed
+        // (A372).
+        const project::ReadOnce read_once;
+        std::string text;
+        if (!readSignedFile(path, text)) return false;
 
-        nlohmann::json j = nlohmann::json::parse(ifs);
+        nlohmann::json j = nlohmann::json::parse(text);
         // V-GOV-019 (R24): reject configs with any array wider than the cap.
         if (!checkJsonArrayWidth(j)) {
             fmt::print(stderr,
@@ -11127,11 +11131,6 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
         }
 
         // --- Policy distribution: resolve extends chain ---
-        // chain_files collects every file that contributed, so the run
-        // fingerprint below covers a parent policy change too — a child whose
-        // own bytes never moved still ran a different effective config.
-        std::set<std::string> chain_files;
-        chain_files.insert(std::filesystem::weakly_canonical(path).string());
         const TrustPolicyConfig own_trust = new_rules->trust_policy;
         if (!new_rules->extends_path.empty()) {
             auto config_dir = std::filesystem::path(path).parent_path().string();
@@ -11149,7 +11148,6 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
                                  &chain_texts, &chain_paths)) {
                 return false;
             }
-            chain_files = visited;   // every file that took part
             // X31: the check above judged this file's signature by its OWN
             // trust block, so a parent's max_signature_age_days never applied.
             // Judged again by the policy merged over every parent (the owner's
@@ -11163,15 +11161,18 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
         installed_chain_texts_ = std::move(chain_texts);
         installed_chain_paths_ = std::move(chain_paths);
 
-        // Run identity. std::set gives a deterministic traversal, and hashing
-        // CONTENT rather than paths keeps the fingerprint identical across
-        // checkouts of the same config.
+        // Run identity, over every file of the chain: a child whose own bytes
+        // never moved still ran a different config when its parent changed. The
+        // order is the canonical paths', and hashing CONTENT rather than paths
+        // keeps the fingerprint identical across checkouts of the same config.
         {
-            std::string acc;
-            for (const auto& f : chain_files) {
-                acc += security::CryptoUtils::sha256File(f);
-                acc += ";";
+            std::map<std::string, std::string> hashes;
+            for (const auto& f : installed_chain_paths_) {
+                hashes[std::filesystem::weakly_canonical(f).string()] = security::CryptoUtils::sha256(
+                    project::readBytes(f, project::kMaxRulesBytes + 1).value_or(""));
             }
+            std::string acc;
+            for (const auto& [f, hash] : hashes) acc += hash + ";";
             config_fingerprint_ = security::CryptoUtils::sha256(acc).substr(0, 16);
 
             // Mandate digest: agent name + system prompt, sorted by name so the

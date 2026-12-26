@@ -12,6 +12,7 @@
 #include "naab/analyzer/task_pattern_detector.h"
 #include "naab/language_descriptors.h"
 #include "naab/crypto_utils.h"
+#include "naab/project_files.h"
 #include "naab/code_spelling.h"
 #include "naab/literal_entry_match.h"
 #include "naab/import_allowlist.h"
@@ -4952,7 +4953,7 @@ void GovernanceEngine::noteGoldenCase(const std::string& func_name,
                                       const FunctionContract& contract,
                                       const std::string& passing_text) {
     namespace fs = std::filesystem;
-    if (!history_active_.load() || !run_history_ || govern_json_dir_.empty()) return;
+    if (!history_active_.load() || !run_history_ || state_dir_.empty()) return;
     const std::string rule = "contracts." + func_name + ".must_produce";
     const std::string file = historyRelativePath(source_file_for_history_);
     std::string refused_sha;
@@ -4962,7 +4963,7 @@ void GovernanceEngine::noteGoldenCase(const std::string& func_name,
             if (r.rule == rule && r.file == file && r.function == func_name) { refused_sha = r.sha256; break; }
     }
     if (refused_sha.size() != 64) return;
-    const fs::path stored = fs::path(govern_json_dir_) / ".naab_cache" / (refused_sha + ".subject.txt");
+    const fs::path stored = fs::path(state_dir_) / ".naab_cache" / (refused_sha + ".subject.txt");
     std::string refused_text;
     {
         std::ifstream in(stored, std::ios::binary);
@@ -8239,9 +8240,9 @@ std::vector<std::string> GovernanceEngine::validateSchema(const std::string& jso
     };
 
     try {
-        std::ifstream ifs(json_path);
-        if (!ifs.is_open()) return warnings;
-        auto j = nlohmann::json::parse(ifs);
+        const auto text = project::readText(json_path);
+        if (!text) return warnings;
+        auto j = nlohmann::json::parse(*text);
 
         // Common abbreviations and misspellings that Levenshtein can't catch
         static const std::unordered_map<std::string, std::string> KNOWN_ALIASES = {

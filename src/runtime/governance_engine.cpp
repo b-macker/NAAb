@@ -25,6 +25,7 @@
 #include "naab/agent_review.h"
 #include "naab/agent_provider.h"
 #include "naab/crypto_utils.h"
+#include "naab/project_files.h"
 #include "naab/code_spelling.h"
 #include "naab/literal_entry_match.h"
 #include "naab/trust_store.h"
@@ -997,7 +998,12 @@ bool GovernanceEngine::loadFoundConfig(const std::string& config_path,
                                        const std::string& config_dir,
                                        const std::string& start_dir) {
     {
+            // One folder today, and three questions about it: where the rules
+            // came from, what a relative path in them means, where NAAb keeps
+            // its state.
             govern_json_dir_ = config_dir;
+            rule_paths_dir_ = config_dir;
+            state_dir_ = config_dir;
             bool loaded = loadFromFile(config_path);
             if (!loaded) return false;
 
@@ -1348,10 +1354,10 @@ void GovernanceEngine::addGovernanceProtectedPaths(GovernanceRules& target_rules
     // (creating, replacing, deleting); reads stay allowed. Recorded whenever
     // the config is a file, whether caching is on or not: the directory
     // outlives the run, and a later run with caching on reads it. Grow-only.
-    if (!govern_json_dir_.empty()) {
+    if (!state_dir_.empty()) {
         std::error_code ec;
         auto dir = std::filesystem::absolute(
-            std::filesystem::path(govern_json_dir_) / ".naab_cache", ec);
+            std::filesystem::path(state_dir_) / ".naab_cache", ec);
         if (!ec) {
             const std::string d = dir.lexically_normal().string();
             std::lock_guard<std::mutex> lk(evidence_paths_mutex_);
@@ -2839,7 +2845,7 @@ bool GovernanceEngine::hasValidApproval(const std::string& rule_name,
     // Resolve store path relative to govern.json directory
     std::string store_path = rules().approval.store_path;
     if (!store_path.empty() && store_path[0] != '/') {
-        store_path = govern_json_dir_ + "/" + store_path;
+        store_path = rule_paths_dir_ + "/" + store_path;
     }
 
     std::lock_guard<std::mutex> lock(approval_mutex_);
@@ -3858,7 +3864,7 @@ std::string GovernanceEngine::resolvePolicyPath(const std::string& p) const {
         //   cwd = project dir   exit 3, blocked
         //   cwd = /tmp          exit 0, READ:SECRET_DATA
         //
-        // govern_json_dir_ is the project root the config was loaded from
+        // rule_paths_dir_ is the project root the config was loaded from
         // and is the only stable base available. Empty for inline configs,
         // where the old behaviour is kept because there is no project to
         // be relative to.
@@ -3869,8 +3875,8 @@ std::string GovernanceEngine::resolvePolicyPath(const std::string& p) const {
         // project root would resolve it to the project directory and
         // silently restore "matches everything". test_path_precedence.sh
         // PP-08/PP-09 caught exactly that.
-        if (!p.empty() && pp.is_relative() && !govern_json_dir_.empty()) {
-            pp = std::filesystem::path(govern_json_dir_) / pp;
+        if (!p.empty() && pp.is_relative() && !rule_paths_dir_.empty()) {
+            pp = std::filesystem::path(rule_paths_dir_) / pp;
         }
         return normSep(std::filesystem::weakly_canonical(pp).string());
     } catch (...) {
@@ -5381,13 +5387,8 @@ void GovernanceEngine::runAgentReview(const std::string& source) {
     config.fail_strategy = rules().agent_review.fail_strategy;
 
     // Include govern.json hash in cache key so config changes invalidate cache
-    std::string govern_path = govern_json_dir_ + "/govern.json";
-    std::ifstream gf(govern_path);
-    if (gf.is_open()) {
-        std::string govern_content((std::istreambuf_iterator<char>(gf)),
-                                    std::istreambuf_iterator<char>());
-        config.config_hash = security::CryptoUtils::sha256(govern_content);
-    }
+    if (const auto govern_content = project::readText(govern_json_dir_ + "/govern.json"))
+        config.config_hash = security::CryptoUtils::sha256(*govern_content);
 
     // Every text the reviewer models wrote is a model's output, and each was
     // shown the whole script: scanned like any model output -- secrets unless
@@ -5398,7 +5399,7 @@ void GovernanceEngine::runAgentReview(const std::string& source) {
         if (!piiFinding(text).empty()) return "PII";
         return "";
     };
-    auto result = runtime::runAgentReview(config, rules(), source, govern_json_dir_, withheld);
+    auto result = runtime::runAgentReview(config, rules(), source, state_dir_, withheld);
 
     if (result.cache_hit) {
         fprintf(stderr, "[governance] Agent review: cache hit (source + config unchanged)\n");
@@ -5525,20 +5526,15 @@ void GovernanceEngine::runGovernanceVoice() {
     std::string source_hash = security::CryptoUtils::sha256(source_);
     std::string config_hash;
     if (!govern_json_dir_.empty()) {
-        std::string govern_path = govern_json_dir_ + "/govern.json";
-        std::ifstream gf(govern_path);
-        if (gf.is_open()) {
-            std::string content((std::istreambuf_iterator<char>(gf)),
-                                 std::istreambuf_iterator<char>());
-            config_hash = security::CryptoUtils::sha256(content);
-        }
+        if (const auto content = project::readText(govern_json_dir_ + "/govern.json"))
+            config_hash = security::CryptoUtils::sha256(*content);
     }
     std::string cache_key = security::CryptoUtils::sha256(source_hash + config_hash);
 
     // Cache check. A hit goes through the same scan and print as a fresh guide.
     bool from_cache = false;
-    if (rules().output.voice_cache && !govern_json_dir_.empty()) {
-        std::string cpath = govern_json_dir_ + "/.naab_cache/" + cache_key + ".voice.json";
+    if (rules().output.voice_cache && !state_dir_.empty()) {
+        std::string cpath = state_dir_ + "/.naab_cache/" + cache_key + ".voice.json";
         std::ifstream cf(cpath);
         if (cf.is_open()) {
             try {
@@ -5634,8 +5630,8 @@ void GovernanceEngine::runGovernanceVoice() {
     governance_voiced_ = true;
 
     // Cache save (HMAC wrapper, same pattern as agent_review)
-    if (!from_cache && rules().output.voice_cache && !govern_json_dir_.empty()) {
-        std::string cache_dir = govern_json_dir_ + "/.naab_cache";
+    if (!from_cache && rules().output.voice_cache && !state_dir_.empty()) {
+        std::string cache_dir = state_dir_ + "/.naab_cache";
 #ifdef _WIN32
         _mkdir(cache_dir.c_str());
 #else
@@ -5655,7 +5651,7 @@ void GovernanceEngine::runGovernanceVoice() {
         wrapper["data"] = data_str;
         wrapper["hmac"] = hmac;
 
-        std::string cpath = govern_json_dir_ + "/.naab_cache/" + cache_key + ".voice.json";
+        std::string cpath = state_dir_ + "/.naab_cache/" + cache_key + ".voice.json";
         std::ofstream out(cpath);
         if (out.is_open()) {
             out << naab::text::dumpEvidence(wrapper, 2);
@@ -7163,9 +7159,14 @@ std::string GovernanceEngine::getKeyFingerprint() {
 }
 
 bool GovernanceEngine::readSignedFile(const std::string& path, std::string& content) {
-    std::ifstream ifs(path);  // text mode on purpose: see the declaration
-    if (!ifs.is_open()) return false;
-    content.assign(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
+    auto text = project::readText(path, project::kMaxRulesBytes + 1);  // text on purpose: see the declaration
+    if (!text) return false;
+    if (text->size() > project::kMaxRulesBytes) {
+        fprintf(stderr, "[governance] %s holds more than %zu MB and is not read.\n",
+                path.c_str(), project::kMaxRulesBytes / (1024 * 1024));
+        return false;
+    }
+    content = std::move(*text);
     return true;
 }
 
@@ -7335,12 +7336,17 @@ bool GovernanceEngine::verifySignatureImpl(
         return false;
     }
 
-    // Open .sig directly to avoid TOCTOU race between exists() and open()
-    std::ifstream sig_ifs(sig_path);
-    bool sig_exists = sig_ifs.is_open();
+    // Open .sig directly to avoid TOCTOU race between exists() and open(), and
+    // read no more than 4KB of it: an Ed25519 signature is ~96 bytes.
+    std::optional<std::string> sig_text;
+    try {
+        sig_text = project::readText(sig_path, 4096);
+    } catch (const std::ios_base::failure&) {
+        return false;  // there, and not readable: a folder
+    }
 
     // --- No .sig file ---
-    if (!sig_exists) {
+    if (!sig_text) {
         // Trust store has keys → BLOCK (core V-SC-009 security fix)
         if (have_trust_keys) {
             sigDiag(
@@ -7366,15 +7372,9 @@ bool GovernanceEngine::verifySignatureImpl(
         return true;
     }
 
-    // --- .sig exists: read and classify (capped at 4KB — Ed25519 sigs are ~96 bytes) ---
-    std::string stored_sig;
-    stored_sig.reserve(256);
-    char buf[4096];
-    sig_ifs.read(buf, sizeof(buf));
-    auto bytes_read = sig_ifs.gcount();
-    if (bytes_read <= 0) { sig_ifs.close(); return false; }
-    stored_sig.assign(buf, static_cast<size_t>(bytes_read));
-    sig_ifs.close();
+    // --- .sig exists: classify ---
+    std::string stored_sig = std::move(*sig_text);
+    if (stored_sig.empty()) return false;
     while (!stored_sig.empty() && (stored_sig.back() == '\n' || stored_sig.back() == '\r'))
         stored_sig.pop_back();
 
@@ -12263,12 +12263,12 @@ std::string GovernanceEngine::historyRelativePath(const std::string& file) const
 // whether or not those checks are on; bounded per subject and per run.
 void GovernanceEngine::storeSubjectText(const std::string& sha256, const std::string& text) {
     namespace fs = std::filesystem;
-    if (govern_json_dir_.empty() || sha256.size() != 64 || text.size() > naab::history::kSubjectMaxBytes)
+    if (state_dir_.empty() || sha256.size() != 64 || text.size() > naab::history::kSubjectMaxBytes)
         return;
     if (history_store_bytes_.load() + text.size() > naab::history::kSubjectRunBudget) return;
     if (!firstSecretPattern(text).empty() || piiPresentUngated(text)) return;
     std::error_code ec;
-    const fs::path dir = fs::path(govern_json_dir_) / ".naab_cache";
+    const fs::path dir = fs::path(state_dir_) / ".naab_cache";
     const fs::path dest = dir / (sha256 + ".subject.txt");
     if (fs::exists(dest, ec)) return;
     fs::create_directories(dir, ec);
@@ -12278,8 +12278,8 @@ void GovernanceEngine::storeSubjectText(const std::string& sha256, const std::st
 void GovernanceEngine::loadRunHistory() {
     namespace fs = std::filesystem;
     if (!s_allow_run_history.load() || !rules().history.enabled) return;
-    if (govern_json_dir_.empty()) return;   // an inline config has no .naab_cache to keep history in
-    const fs::path cache = fs::path(govern_json_dir_) / ".naab_cache";
+    if (state_dir_.empty()) return;   // an inline config has no .naab_cache to keep history in
+    const fs::path cache = fs::path(state_dir_) / ".naab_cache";
     const std::string telemetry_anchor = (cache / "history.anchor.json").string();
     const std::string private_anchor = (cache / "history.log.anchor.json").string();
     const auto& tel = rules().telemetry_output;

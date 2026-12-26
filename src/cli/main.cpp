@@ -67,6 +67,7 @@
 #include "naab/landlock.h"  // For governance report CLI flags
 #include "naab/run_limits.h"  // the CLI flags that may only tighten govern.json
 #include "naab/crypto_utils.h"   // V-SC-009: Ed25519 keygen
+#include "naab/project_files.h"
 #include "naab/trust_store.h"    // V-SC-009: Trust store management
 #include "naab/secure_file.h"    // V-SC-009: Secure file writes
 #include "naab/scanner.h"    // For --scan command
@@ -468,13 +469,16 @@ void initialize_executors() {
 }
 
 std::string read_file(const std::string& filename) {
-    std::ifstream file(filename);
-    if (!file.is_open()) {
-        throw std::runtime_error("Failed to open file: " + filename);
+    std::optional<std::string> text;
+    try {
+        text = naab::project::readText(filename);
+    } catch (const std::ios_base::failure&) {
+        // A folder opens and cannot be read. It used to run as an empty program
+        // and end in "Governance: PASS".
+        throw std::runtime_error("Failed to read file: " + filename);
     }
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    return buffer.str();
+    if (!text) throw std::runtime_error("Failed to open file: " + filename);
+    return std::move(*text);
 }
 
 void print_usage() {
@@ -2199,17 +2203,13 @@ int main(int argc, char** argv) {
                 // _has_authority declared in outer scope for VM-path reuse
                 {
                     std::string gov_dir = shared_governance.getGovernDir();
-                    std::string sig_path = gov_dir + "/govern.json.sig";
                     std::string gov_path = gov_dir + "/govern.json";
-                    std::error_code _ec;
-                    if (!gov_dir.empty() && std::filesystem::exists(sig_path, _ec)) {
-                        std::ifstream gf(gov_path);
-                        std::ifstream sf(sig_path);
-                        if (gf.is_open() && sf.is_open()) {
-                            std::string content((std::istreambuf_iterator<char>(gf)),
-                                                 std::istreambuf_iterator<char>());
-                            std::string stored_sig((std::istreambuf_iterator<char>(sf)),
-                                                    std::istreambuf_iterator<char>());
+                    if (!gov_dir.empty() && naab::project::isSigned(gov_path)) {
+                        const auto gov_text = naab::project::readText(gov_path);
+                        const auto sig_text = naab::project::readText(gov_path + ".sig");
+                        if (gov_text && sig_text) {
+                            const std::string& content = *gov_text;
+                            std::string stored_sig = *sig_text;
                             // Trim trailing newlines from sig
                             while (!stored_sig.empty() && (stored_sig.back() == '\n' || stored_sig.back() == '\r'))
                                 stored_sig.pop_back();
@@ -2270,7 +2270,7 @@ int main(int argc, char** argv) {
                     if (shared_governance.getMode() == naab::governance::GovernanceMode::ENFORCE) {
                         std::string gov_dir = shared_governance.getGovernDir();
                         bool config_is_signed = !gov_dir.empty() &&
-                            std::filesystem::exists(gov_dir + "/govern.json.sig");
+                            naab::project::isSigned(gov_dir + "/govern.json");
                         if (config_is_signed) {
                             auto implicitBlock = [&](const std::string& flag, bool was_used) {
                                 if (was_used && !shared_governance.isBlockedFlag(flag)) {
@@ -2947,7 +2947,7 @@ int main(int argc, char** argv) {
                     if (vm_governance.getMode() == naab::governance::GovernanceMode::ENFORCE) {
                         std::string gov_dir = vm_governance.getGovernDir();
                         bool config_is_signed = !gov_dir.empty() &&
-                            std::filesystem::exists(gov_dir + "/govern.json.sig");
+                            naab::project::isSigned(gov_dir + "/govern.json");
                         if (config_is_signed) {
                             auto implicitBlock = [&](const std::string& flag, bool was_used) {
                                 if (was_used && !vm_governance.isBlockedFlag(flag)) {

@@ -516,7 +516,7 @@ GovernanceEngine::ChildConfinementPlan GovernanceEngine::childConfinementPlan(
     // when an unrelated process adds a file beside a protected ancestor (a
     // shared /tmp), which must not restart a child; a file NAAb writes into
     // the project root is the case that must (Review 1).
-    const std::string proj = govern_json_dir_.empty() ? std::string() : canonicalOf(govern_json_dir_);
+    const std::string proj = rule_paths_dir_.empty() ? std::string() : canonicalOf(rule_paths_dir_);
     std::string dg = "abi=" + std::to_string(plan.abi) + ";net=" + std::to_string(plan.handled_net) + ";";
     for (auto port : plan.connect_ports) dg += std::to_string(port) + ",";
     dg += ";r=" + std::to_string(read_ok) + std::to_string(write_ok) + ";";
@@ -580,7 +580,7 @@ std::string GovernanceEngine::osConfinementShort() const {
 std::string GovernanceEngine::osConfinementSideEffect() {
     if (osConfinementStatus().empty() || ol::support().abi < 1) return "";
     (void)childConfinementPlan(ChildConfinementNeeds{});
-    const std::string proj = govern_json_dir_.empty() ? std::string() : canonicalOf(govern_json_dir_);
+    const std::string proj = rule_paths_dir_.empty() ? std::string() : canonicalOf(rule_paths_dir_);
     // Decision 26: every directory decision 3 leaves without the right, the
     // project's first. Naming the project's only hid the others: a project
     // under /tmp also leaves /tmp, its parents, $HOME and ~/.naab so

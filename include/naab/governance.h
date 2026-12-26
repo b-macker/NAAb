@@ -4722,8 +4722,10 @@ public:
     // binary mode while signFile read text, so on Windows a CRLF manifest was
     // signed over other bytes than the run checked and never verified (observed
     // on the Windows runner, #357). A caller that also parses the file parses
-    // what this returned, so the signature and the parse judge the same bytes.
-    // False when the file cannot be opened.
+    // what this returned, and holds a project::ReadOnce when the signature is
+    // checked by path, so the signature and the parse judge the same bytes: the
+    // config loader did neither until A372.
+    // False when the file cannot be opened, or holds more than kMaxRulesBytes.
     static bool readSignedFile(const std::string& path, std::string& content);
     bool isBlockedFlag(const std::string& flag) const;
     static std::string getKeyFingerprint();
@@ -5314,8 +5316,14 @@ private:
     // This mirror holds the value the engine actually tested, before any reset.
     std::atomic<int> deescalate_calm_observed_{0};
 
+    // The folders of the loaded config. loadFoundConfig() sets all three to the
+    // one that holds govern.json; empty for a config given as text or loaded by
+    // path alone. Use the one whose question you are asking.
+    std::string govern_json_dir_;   // Directory containing govern.json: it, its signature, what lies beside it
+    std::string rule_paths_dir_;    // What a relative path written in the rules is relative to
+    std::string state_dir_;         // Holds .naab_cache, what NAAb keeps between runs
+
     // Governance plugins
-    std::string govern_json_dir_;           // Directory containing govern.json
     // Lazy loading flag. A reload clears it, so a plugin file the new rules
     // add is loaded on the next check; files already loaded are skipped.
     std::atomic<bool> plugins_loaded_{false};
