@@ -19,6 +19,7 @@ static Packed s_app;
 void runFrom(Packed app) { s_app = std::move(app); }
 bool inApp() { return !s_app.root.empty(); }
 const std::string& appFile() { return s_app.root; }
+const PackedSignature& packedSignature() { return s_app.signature; }
 std::string packedRules() { return s_app.root + "/" + s_app.rules.at(0); }
 
 bool isPacked(const std::string& path) {
@@ -115,7 +116,7 @@ std::optional<std::string> readModule(const std::string& path) {
 }
 
 bool isSigned(const std::string& path) {
-    if (isPacked(path)) return packedFile(path + ".sig") != nullptr;
+    if (isPacked(path)) return !s_app.signature.text.empty();
     std::error_code ec;
     return std::filesystem::exists(path + ".sig", ec);
 }
