@@ -111,8 +111,14 @@ sign_with_gpg() {
 # ============================================================================
 # Function: Generate checksums
 # ============================================================================
+# Each file names the artifact alone, not the path it was given: a user has it
+# beside the checksum, and `sha256sum -c naab-lang.sha256` looked for
+# build/naab-lang there (A371).
 generate_checksums() {
     local artifact="$1"
+    local dir name
+    dir="$(dirname "${artifact}")"
+    name="$(basename "${artifact}")"
     local sha256_file="${artifact}.sha256"
     local sha512_file="${artifact}.sha512"
 
@@ -120,13 +126,13 @@ generate_checksums() {
 
     # SHA-256
     if command -v sha256sum &> /dev/null; then
-        sha256sum "${artifact}" > "${sha256_file}"
+        (cd "${dir}" && sha256sum "${name}") > "${sha256_file}"
         echo "  ✓ SHA-256: ${sha256_file}"
     fi
 
     # SHA-512
     if command -v sha512sum &> /dev/null; then
-        sha512sum "${artifact}" > "${sha512_file}"
+        (cd "${dir}" && sha512sum "${name}") > "${sha512_file}"
         echo "  ✓ SHA-512: ${sha512_file}"
     fi
 }

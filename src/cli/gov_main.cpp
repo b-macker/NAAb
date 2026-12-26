@@ -597,7 +597,8 @@ static int cmdCheck(const std::vector<std::string>& args) {
     if (!config_string.empty()) {
         loaded = engine.loadFromString(config_string);
         if (!loaded) {
-            std::cerr << "naab-gov check: failed to parse config string\n";
+            std::cerr << "naab-gov check: the config string could not be loaded: "
+                      << engine.getLastError() << "\n";
             return 4;
         }
     } else if (!config_path.empty()) {

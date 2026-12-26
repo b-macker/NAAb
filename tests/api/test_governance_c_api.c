@@ -103,6 +103,27 @@ static int test_load_invalid_config(void) {
     return 1;
 }
 
+/* --- Test: a config string that names a parent (A367) ---
+ * Text has no folder, so `extends` could not be resolved and the parent's rules
+ * were dropped without a word. Refused, naming the key; the config loaded
+ * before it stays in force. */
+static int test_config_string_extends(void) {
+    naab_gov_engine_t eng = naab_gov_create();
+    ASSERT(eng != NULL);
+    ASSERT(naab_gov_load_config_string(eng, TEST_CONFIG) == NAAB_GOV_OK);
+    naab_gov_error_t rc = naab_gov_load_config_string(eng,
+        "{\"version\":\"5.0\",\"mode\":\"off\",\"extends\":\"./parent.json\"}");
+    ASSERT(rc == NAAB_GOV_ERR_CONFIG);
+    const char* err = naab_gov_last_error(eng);
+    ASSERT(err != NULL && strstr(err, "extends") != NULL);
+    ASSERT(naab_gov_is_active(eng) == 1);
+    char* json = naab_gov_scan(eng, "python", "result = eval(input())", "t.py", 1);
+    ASSERT(json != NULL && strstr(json, "\"blocked\":true") != NULL);
+    naab_gov_free_string(json);
+    naab_gov_destroy(eng);
+    return 1;
+}
+
 /* --- Test: NULL arg handling --- */
 static int test_null_args(void) {
     ASSERT(naab_gov_load_config(NULL, "test") == NAAB_GOV_ERR_NULL_ARG);
@@ -421,6 +442,7 @@ int main(void) {
     TEST(version);
     TEST(load_config_string);
     TEST(load_invalid_config);
+    TEST(config_string_extends);
     TEST(null_args);
     TEST(scan_clean);
     TEST(scan_eval_blocked);

@@ -20,6 +20,8 @@ sudo mv naab-lang naab-gov /usr/local/bin/
 naab-lang --version
 ```
 
+`naab-licenses.txt`, in each of these files, holds NAAb's licence and those of the software built into it.
+
 On Linux the programs use a few common libraries. Most desktops have them; a server or a container may not. The downloads need Ubuntu 24.04, Debian 13, or another system at least as new:
 
 <!-- download-packages -->

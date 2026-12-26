@@ -553,7 +553,7 @@
     }
   },
 
-  "_comment_integrity": "Ed25519 signing of govern.json and drift baselines. Run naab-lang --keygen to generate keys. Set NAAB_SIGNING_KEY env var to sign. blocked_flags prevents LLMs from using dangerous CLI flags.",
+  "_comment_integrity": "Ed25519 signing of govern.json and drift baselines. Run naab-lang --keygen to generate keys. Set NAAB_SIGNING_KEY env var to sign. blocked_flags prevents LLMs from using dangerous CLI flags; words after the program's first argument are the program's own and are not judged.",
   "integrity": {
     "blocked_flags": ["--drift-baseline-save", "--governance-override"]
   },

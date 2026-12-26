@@ -240,17 +240,10 @@ class GovernanceEngine:
     def _encode(self, s: str) -> bytes:
         return s.encode("utf-8") if isinstance(s, str) else s
 
-    def _subprocess_scan(self, language: str, code: str, config=None) -> dict:
+    def _subprocess_scan(self, language: str, code: str) -> dict:
         """Run governance scan via naab-gov CLI subprocess."""
         cmd = [self._subprocess_bin, "check", "--language", language]
-        if config:
-            # Pass config inline via --config-string to avoid signature
-            # verification issues with temp files (Ed25519 .sig required
-            # when trusted keys are installed)
-            cfg_json = json.dumps(
-                config if isinstance(config, dict) else json.loads(config)
-            )
-            cmd.extend(["--config-string", cfg_json])
+        cmd.extend(self._subprocess_config or [])
         proc = subprocess.run(
             cmd, input=code, capture_output=True, text=True, timeout=30
         )
@@ -265,13 +258,27 @@ class GovernanceEngine:
         self._last_result = result
         return result
 
+    def _subprocess_load(self, args: list):
+        """Keep a config for the scans that follow, once naab-gov accepts it.
+
+        A file is passed by its path, never by its text: text has no folder, so
+        the config's `extends` parent could not be found, and nothing would
+        check the file's signature.
+        """
+        previous, self._subprocess_config = self._subprocess_config, args
+        try:
+            self._subprocess_scan("python", "x = 1\n")
+        except Exception:
+            self._subprocess_config = previous
+            raise
+        self._last_result = {}
+
     # --- Configuration ---
 
     def load_config(self, path: str):
         """Load governance policy from a govern.json file."""
         if self._subprocess_mode:
-            with open(path) as f:
-                self._subprocess_config = json.load(f)
+            self._subprocess_load(["--config", os.path.abspath(path)])
             return
         rc = self._lib.naab_gov_load_config(self._handle, self._encode(path))
         self._check_error(rc, "load_config")
@@ -284,8 +291,7 @@ class GovernanceEngine:
             while True:
                 candidate = d / "govern.json"
                 if candidate.is_file():
-                    with open(candidate) as f:
-                        self._subprocess_config = json.load(f)
+                    self._subprocess_load(["--config", str(candidate)])
                     return
                 parent = d.parent
                 if parent == d:
@@ -298,7 +304,7 @@ class GovernanceEngine:
     def load_config_dict(self, config: dict):
         """Load governance policy from a Python dict."""
         if self._subprocess_mode:
-            self._subprocess_config = config
+            self._subprocess_load(["--config-string", json.dumps(config)])
             return
         json_str = json.dumps(config)
         rc = self._lib.naab_gov_load_config_string(self._handle,
@@ -308,7 +314,7 @@ class GovernanceEngine:
     def load_config_string(self, json_config: str):
         """Load governance policy from a JSON string."""
         if self._subprocess_mode:
-            self._subprocess_config = json.loads(json_config)
+            self._subprocess_load(["--config-string", json_config])
             return
         rc = self._lib.naab_gov_load_config_string(self._handle,
                                                      self._encode(json_config))
@@ -330,7 +336,7 @@ class GovernanceEngine:
         Returns a dict with keys: blocked (bool), error (str), report (dict).
         """
         if self._subprocess_mode:
-            return self._subprocess_scan(language, code, self._subprocess_config)
+            return self._subprocess_scan(language, code)
         raw_ptr = self._lib.naab_gov_scan(
             self._handle,
             self._encode(language),
@@ -358,7 +364,7 @@ class GovernanceEngine:
         """
         if self._subprocess_mode:
             # Subprocess mode doesn't support single-check; run full scan
-            return self._subprocess_scan(language, code, self._subprocess_config)
+            return self._subprocess_scan(language, code)
         raw_ptr = self._lib.naab_gov_check(
             self._handle,
             self._encode(check_name),

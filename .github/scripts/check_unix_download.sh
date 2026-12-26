@@ -37,7 +37,14 @@ expect() {
 
 expect "naab-lang starts" 0 '^NAAb Block Assembly Language v[0-9]' ./naab-lang version
 expect "HTTPS is built in" 0 '^HTTPS for naab-lang api: available$' ./naab-lang version
-[ "$file" = "${file%.tar.gz}" ] || expect "naab-gov starts" 0 '[0-9]' ./naab-gov --version
+if [ "$file" != "${file%.tar.gz}" ]; then
+    expect "naab-gov starts" 0 '[0-9]' ./naab-gov --version
+    # The licence texts of NAAb and of the code inside the binaries (A368).
+    expect "it carries NAAb's licence" 0 'Copyright (c) [0-9]* Brandon Mackert' cat naab-licenses.txt
+    for part in Abseil QuickJS RE2 $([ "$(uname -s)" != Darwin ] || echo OpenSSL); do
+        expect "it carries the licence of $part" 0 "^$part\$" cat naab-licenses.txt
+    done
+fi
 
 mkdir plain governed
 printf '{"version": "5.0", "mode": "audit"}\n' > plain/govern.json

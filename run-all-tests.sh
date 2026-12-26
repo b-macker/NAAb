@@ -606,7 +606,8 @@ for dir in "${TEST_DIRS[@]}"; do
         done < <(find "$dir" -maxdepth 1 -name "*.naab" -type f -print0 | sort -z)
     elif [ "$dir" = "examples" ]; then
         # Exclude agent-governance (requires run.sh setup with test data)
-        # Exclude codebase_qa (interactive Q&A tool, requires stdin + live API key)
+        # Exclude codebase_qa (interactive Q&A tool: needs stdin and a model; its
+        #   behaviour is covered by tests/governance_v4/test_codebase_qa_example.sh)
         # Exclude governed_codegen (LLM codegen orchestrator, requires live API key)
         # Exclude runtime-boundary-demo (requires run.sh for govern.json setup)
         # Exclude agent_harness (requires run.sh to start the agent stub; its
@@ -2665,6 +2666,33 @@ elif [ -f "$CAP_LIST_RATCHET_SCRIPT" ]; then
     fi
 else
     echo "  test_capability_list_ratchet.sh: not found, skipping"
+fi
+
+CONFIG_TEXT_EXTENDS_SCRIPT="tests/governance_v4/test_config_text_extends.sh"
+if [ -f "$CONFIG_TEXT_EXTENDS_SCRIPT" ]; then
+    # A config given as text, or naming its parent in another type than a
+    # string, is refused rather than loaded without its parent (A367).
+    if run_shell_test "$CONFIG_TEXT_EXTENDS_SCRIPT" 2>&1; then
+        echo "  test_config_text_extends.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_config_text_extends.sh")
+    fi
+else
+    echo "  test_config_text_extends.sh: not found, skipping"
+fi
+
+CODEBASE_QA_SCRIPT="tests/governance_v4/test_codebase_qa_example.sh"
+if [ -f "$CODEBASE_QA_SCRIPT" ]; then
+    # examples/codebase_qa keeps a key it finds away from the model (A370).
+    if run_shell_test "$CODEBASE_QA_SCRIPT" 2>&1; then
+        echo "  test_codebase_qa_example.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_codebase_qa_example.sh")
+    fi
+else
+    echo "  test_codebase_qa_example.sh: not found, skipping"
 fi
 
 # A reload cannot loosen an `extends` PARENT through a declared-order key
@@ -5964,6 +5992,19 @@ if [ -f "$RELEASE_PUBLISHER_SCRIPT" ]; then
     fi
 else
     echo "  test_release_publisher.sh: not found, skipping"
+fi
+
+DOWNLOAD_LICENSES_SCRIPT="tests/self-audit/test_download_licenses.sh"
+if [ -f "$DOWNLOAD_LICENSES_SCRIPT" ]; then
+    # Every download carries NAAb's licence and those of the code built into it (A368).
+    if run_shell_test "$DOWNLOAD_LICENSES_SCRIPT" 2>&1; then
+        echo "  test_download_licenses.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_download_licenses.sh")
+    fi
+else
+    echo "  test_download_licenses.sh: not found, skipping"
 fi
 
 VERSION_CONSISTENCY_SCRIPT="tests/self-audit/test_version_consistency.sh"

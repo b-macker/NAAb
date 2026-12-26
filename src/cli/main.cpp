@@ -579,6 +579,34 @@ static std::string findFlagValue(const std::string& flag,
     return "";
 }
 
+// A13: refuse every flag the owner locked (integrity.blocked_flags) that this
+// command line uses. The answer comes from govern.json rather than from which
+// flags someone remembered to wire up: --sandbox-level, the one that can loosen
+// the sandbox, was lockable and never consulted. Matches "--flag" and
+// "--flag=value"; an empty entry matches nothing.
+//
+// naab_args_end: where the program's own arguments begin (argc when it has
+// none). NAAb reads no option from there on, so a word there cannot use one, and
+// `naab-lang app.naab ask --governance-override` was refused for a word meant
+// for app.naab (A369). Everything before it is judged, an option's value included.
+static void refuseLockedFlags(const naab::governance::GovernanceEngine& engine,
+                              int naab_args_end, char** argv) {
+    for (const auto& blocked : engine.getRules().integrity.blocked_flags) {
+        if (blocked.empty()) continue;
+        for (int i = 1; i < naab_args_end; ++i) {
+            const std::string arg = argv[i];
+            if (arg != blocked && arg.rfind(blocked + "=", 0) != 0) continue;
+            fprintf(stderr,
+                "[governance] INTEGRITY BLOCK: flag '%s' is locked by the project owner.\n"
+                "  This flag is listed in integrity.blocked_flags in govern.json.\n"
+                "  Help: Remove '%s' from your command to proceed.\n",
+                blocked.c_str(), blocked.c_str());
+            naab::governance::g_governance_hard_block = true;
+            break;
+        }
+    }
+}
+
 // Verify that pub_pem was signed by an existing trusted key.
 // sig_path is a file containing a base64 Ed25519 signature of pub_pem content.
 static bool verifyKeyAuthorization(const std::string& pub_pem,
@@ -1600,6 +1628,9 @@ int main(int argc, char** argv) {
         }
 
         // Parse flags first, then find filename (ISS-028)
+        // Where the program's own arguments begin: argv from here on is the
+        // program's, and NAAb reads no option there (refuseLockedFlags()).
+        int naab_args_end = argc;
         bool verbose = global_verbose;
         bool profile = global_profile;
         bool explain = global_explain;
@@ -1748,8 +1779,9 @@ int main(int argc, char** argv) {
             } else if (arg == "--") {
                 // V-LSP-004: end-of-flags — remaining args are positional
                 while (++i < argc) {
-                    if (filename.empty()) filename = argv[i];
-                    else script_args.push_back(argv[i]);
+                    if (filename.empty()) { filename = argv[i]; continue; }
+                    if (script_args.empty()) naab_args_end = i;
+                    script_args.push_back(argv[i]);
                 }
                 break;
             } else if (arg == "--help" || arg == "-h") {
@@ -1805,6 +1837,7 @@ int main(int argc, char** argv) {
                     // args belong to the script. This prevents NAAb flags
                     // (--profile, --verbose, etc.) from colliding with
                     // identically-named script flags.
+                    naab_args_end = i;
                     script_args.push_back(arg);
                     for (++i; i < argc; ++i) {
                         script_args.push_back(argv[i]);
@@ -2224,35 +2257,9 @@ int main(int argc, char** argv) {
                     checkBlocked("--governance-override", governance_override);
                     checkBlocked("--governance-baseline-save", governance_baseline_save);
 
-                    // A13: the five checkBlocked() calls above cover only flags
-                    // that happen to have a parsed bool. isBlockedFlag() consults
-                    // the operator's FULL list and nothing called it for anything
-                    // else, so any other flag an owner locked -- --sandbox-level
-                    // among them, the one that can loosen the sandbox -- was never
-                    // consulted. The lock silently did nothing for exactly the
-                    // flags worth locking.
-                    //
-                    // Sweep argv against the configured list so the answer comes
-                    // from govern.json rather than from which flags someone
-                    // remembered to wire up. Matches "--flag" and "--flag=value";
-                    // the hardcoded calls stay as defence in depth and are
-                    // harmless when they duplicate a hit (the block is a latch).
-                    for (const auto& blocked : shared_governance.getRules().integrity.blocked_flags) {
-                        if (blocked.empty()) continue;  // an empty entry matches nothing
-                        for (int ai = 1; ai < argc; ++ai) {
-                            const std::string arg = argv[ai];
-                            if (arg == blocked ||
-                                (arg.rfind(blocked + "=", 0) == 0)) {
-                                fprintf(stderr,
-                                    "[governance] INTEGRITY BLOCK: flag '%s' is locked by the project owner.\n"
-                                    "  This flag is listed in integrity.blocked_flags in govern.json.\n"
-                                    "  Help: Remove '%s' from your command to proceed.\n",
-                                    blocked.c_str(), blocked.c_str());
-                                naab::governance::g_governance_hard_block = true;
-                                break;
-                            }
-                        }
-                    }
+                    // The five calls above cover the flags with a parsed bool; the
+                    // rest of the owner's list is judged here (A13).
+                    refuseLockedFlags(shared_governance, naab_args_end, argv);
 
                     // Gap 13/16: In enforce mode with a signed govern.json,
                     // --no-governance and --governance-override are implicitly blocked
@@ -2930,35 +2937,9 @@ int main(int argc, char** argv) {
                     checkBlocked("--governance-baseline-save", governance_baseline_save);
                     checkBlocked("--no-governance", no_governance);
 
-                    // A13: the five checkBlocked() calls above cover only flags
-                    // that happen to have a parsed bool. isBlockedFlag() consults
-                    // the operator's FULL list and nothing called it for anything
-                    // else, so any other flag an owner locked -- --sandbox-level
-                    // among them, the one that can loosen the sandbox -- was never
-                    // consulted. The lock silently did nothing for exactly the
-                    // flags worth locking.
-                    //
-                    // Sweep argv against the configured list so the answer comes
-                    // from govern.json rather than from which flags someone
-                    // remembered to wire up. Matches "--flag" and "--flag=value";
-                    // the hardcoded calls stay as defence in depth and are
-                    // harmless when they duplicate a hit (the block is a latch).
-                    for (const auto& blocked : vm_governance.getRules().integrity.blocked_flags) {
-                        if (blocked.empty()) continue;  // an empty entry matches nothing
-                        for (int ai = 1; ai < argc; ++ai) {
-                            const std::string arg = argv[ai];
-                            if (arg == blocked ||
-                                (arg.rfind(blocked + "=", 0) == 0)) {
-                                fprintf(stderr,
-                                    "[governance] INTEGRITY BLOCK: flag '%s' is locked by the project owner.\n"
-                                    "  This flag is listed in integrity.blocked_flags in govern.json.\n"
-                                    "  Help: Remove '%s' from your command to proceed.\n",
-                                    blocked.c_str(), blocked.c_str());
-                                naab::governance::g_governance_hard_block = true;
-                                break;
-                            }
-                        }
-                    }
+                    // The five calls above cover the flags with a parsed bool; the
+                    // rest of the owner's list is judged here (A13).
+                    refuseLockedFlags(vm_governance, naab_args_end, argv);
 
                     // Gap 13/16: In enforce mode with a signed govern.json,
                     // --no-governance and --governance-override are implicitly blocked
