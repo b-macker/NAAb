@@ -15,7 +15,7 @@ Linux only for now: the app runs on Linux with the same kind of processor, and n
 - `govern.json`, and every file it `extends`.
 - Nothing else. A data file the program reads, or a script a block runs, is not packed. `build` prints what it packed, and what the program needs from the machine (Python, for example).
 
-Building the same project twice gives the same bytes, wherever the folder is.
+Building the same project twice gives the same bytes, wherever the folder is. In a signed app only the signature differs, for it holds the time.
 
 ## What it runs as
 
@@ -34,8 +34,40 @@ Building the same project twice gives the same bytes, wherever the folder is.
 - **a key or a password** in the program, a module or the rules. Anyone who has the app can read everything in it. Name a variable instead, and whoever runs the app sets it;
 - **settings one file cannot carry yet**: hooks, prerequisites, plugins, guidance sources, `project_context`, a required capability manifest, approvals, signed attestations, agent review, the governance voice, baselines and scoring calibration. Leaving one out would ship weaker rules than you wrote;
 - **a module imported from a web address**;
-- **signed rules**. An app cannot be signed yet, so `--unsigned` is needed to make one from a signed project;
+- **signed rules without your signing key**, unless you add `--unsigned`: a signed project should not turn into an unsigned app by accident;
+- **a signing key that cannot sign**, and rules that were changed after they were signed;
 - **an output file that exists and is not an app**.
+
+## Signing an app
+
+Make a key once, keep the private half to yourself, and name it when you build:
+
+```bash
+naab-lang --keygen my-key.pem                              # writes my-key.pem and my-key.pem.pub
+naab-lang --signing-key my-key.pem build codebase_qa.naab  # or put the path in NAAB_SIGNING_KEY
+```
+
+One signature covers the whole app: the program, its modules, the rules in their order, which file starts, and the NAAb inside. The key is the one you sign `govern.json` with.
+
+A signature protects the machines that know your public key. Give it to people in some other way than with the app, a web page of yours for example, and they install it once:
+
+```bash
+naab-lang --trust-key my-key.pem.pub
+```
+
+| The machine trusts | Your signed app | An app that is not signed, or signed by someone else |
+|---|---|---|
+| no key | runs, and says that it cannot check the signature | runs |
+| your key | runs | is refused |
+| only other keys | is refused | runs only if one of those keys signed it |
+
+**The app makes this check itself, when it starts.** That stops a changed program, rule or NAAb. It cannot stop a file that only pretends to be your app, built around a NAAb with the check taken out: a computer runs the program it is given. So check a file you were given once, with the NAAb that is already on the machine:
+
+```bash
+naab-lang inspect codebase_qa    # look for: This machine trusts the key it is signed with.
+```
+
+Trusting a key is a decision about the whole machine: from then on NAAb runs only rules and apps signed with a key it trusts. For everyone who uses a machine, put the key in `/etc/naab/trusted-keys` ([Security guide](SECURITY_GUIDE.md#6-signing)). If your rules set `trust.max_signature_age_days`, the app stops running that many days after you built it.
 
 ## Before you run someone else's app
 
@@ -45,13 +77,17 @@ naab-lang inspect ./app --show govern.json  # one file from it
 NAAB_APP_INSPECT=1 ./app                    # the same summary from the app itself, without running it
 ```
 
-`naab-lang inspect` does not run the app. It shows each permission at its widest: where a file the rules extend is stricter, the run allows less than is shown. It also says whether the NAAb inside is the same file as yours. If it is not, its rules are only as good as your trust in whoever gave it to you, and so is what `NAAB_APP_INSPECT` prints: that is the app talking about itself.
+`naab-lang inspect` does not run the app. It shows each permission at its widest: where a file the rules extend is stricter, the run allows less than is shown. It also says two things about who made it:
 
-On a machine that trusts a signing key, NAAb runs only signed rules, so an unsigned app is refused there.
+- **Whether this machine trusts the key it is signed with.** With a key you do not know, the signature says nothing: anyone can make a key.
+- **Whether the NAAb inside is the same file as yours.** If it is not, its rules are only as good as your trust in whoever signed it or gave it to you.
+
+What `NAAB_APP_INSPECT` prints is the app talking about itself. It names a key, and leaves the rest to `naab-lang inspect`.
 
 ## What it does not protect
 
-- **The rules bind the program, not the person who has the file.** An app that is cut short, stripped or changed by accident refuses to run (exit 4). Someone who sets out to change it can also repair its checksum: that is not a signature.
+- **The rules bind the program, not the person who has the file.** An app that is cut short, stripped or changed by accident refuses to run (exit 4). Someone who sets out to change it can repair its checksum and take the signature out. What they cannot do is sign it with your key, and that is what `naab-lang inspect` shows on a machine that trusts your key.
+- **An older app of yours stays signed.** If one had a mistake in it, a limit on the signature's age is what ends its life.
 - **It is not secret.** The program and the rules are inside as plain text.
 - **What the rules allow, it can do** to the files and accounts of whoever runs it, like any program.
 

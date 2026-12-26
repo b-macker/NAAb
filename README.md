@@ -324,7 +324,7 @@ naab-lang app.naab --agent-id analyzer --governance-dashboard   # and print the 
 
 ### One-file apps
 
-`naab-lang build app.naab` makes one file that holds NAAb, the program, its modules and its `govern.json`. Whoever gets it runs it without installing NAAb, and it runs under the rules inside, whatever is in their folder. `naab-lang inspect` shows what such a file holds without running it. Linux only for now: [One-file apps](docs/one-file-apps.md).
+`naab-lang build app.naab` makes one file that holds NAAb, the program, its modules and its `govern.json`. Whoever gets it runs it without installing NAAb, and it runs under the rules inside, whatever is in their folder. `naab-lang inspect` shows what such a file holds without running it. Build it with your signing key, and `inspect` also says, on a machine that trusts the key, whether the file is yours. Linux only for now: [One-file apps](docs/one-file-apps.md).
 
 ### MCP server
 

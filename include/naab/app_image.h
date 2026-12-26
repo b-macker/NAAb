@@ -22,6 +22,7 @@ namespace app {
 
 struct Contents {
     std::string naab_version;            // the NAAb that built it
+    std::string naab_sha256;             // the NAAb part, its mark blanked (Opened::engine_sha256)
     std::string program;                 // the name of the file that starts
     std::vector<std::string> rules;      // govern.json, then each file it extends, in order
     std::map<std::string, std::string> files;   // name -> bytes
@@ -29,25 +30,34 @@ struct Contents {
     // written) -> name. Settled when the app is built, so running it searches
     // no disk.
     std::map<std::pair<std::string, std::string>, std::string> imports;
+
+    // Filled in by unpack(). One signature covers the contents page, and with it
+    // the whole app: which program starts, the rules in their order, where each
+    // import leads, and the SHA-256 of every file and of the NAAb that runs them.
+    std::string signature;               // "ed25519:..."; "" when it is not signed
+    std::string signer;                  // the public key it was made with, as PEM
+    std::string signed_text;             // what it covers
 };
 
-// The bytes added to the executable. The same contents give the same bytes: no
-// time, user or folder is in them.
-std::string pack(const Contents& c);
+// The bytes added to the executable, signed when given a private key. Without
+// one, the same contents give the same bytes: no time, user or folder is in
+// them. Throws when the key cannot sign.
+std::string pack(const Contents& c, const std::string& private_key_pem = "");
 
 // The reverse. Throws std::runtime_error, saying what is wrong, on anything
-// that pack() does not write.
+// that pack() does not write, a signature that does not hold for the key beside
+// it included. Whether that key is one to trust is not decided here.
 Contents unpack(const std::string& data);
 
 struct Opened {
     enum class What {
         NotAnApp,   // a NAAb program without added files, or something else
-        Damaged,    // marked as an app, and its files are missing, cut or changed
+        Damaged,    // marked as an app, and any part of it is missing or changed
         App
     } what = What::NotAnApp;
     std::string why;        // for Damaged and NotAnApp, one line
     Contents contents;      // for App
-    std::string engine_sha256;   // openFile() only: the NAAb part, its mark blanked
+    std::string engine_sha256;   // the NAAb part, its mark blanked
 };
 
 // Is the running executable an app? Costs nothing when it is not one.
