@@ -24,6 +24,7 @@ The Linux and macOS downloads start whatever Python the machine has, and their P
 - `naab-lang version` says where Python blocks run, and why. Python 3.9 and older run as a separate program.
 - **The website has a new front page, and its policy builder looks the same (#447 to #449).** Everything the front page shows is a recorded run, and the test suite runs each one. Its install steps now describe these downloads.
 - The README opens with the new logo and the name the website uses, Agent Harness Language.
+- The README and the website link to the project's GitHub Sponsors page.
 
 ## [2.0.3] - 2026-12-24
 
