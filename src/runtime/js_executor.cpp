@@ -77,19 +77,19 @@ bool JsExecutor::execute(const std::string& code, JsExecutionMode mode) {
     try {
         limits::checkPolyglotBlockSize(code.size(), "JavaScript");
     } catch (const limits::InputSizeException& e) {
-        fmt::print("[ERROR] {}\n", e.what());
+        fmt::print(stderr, "[ERROR] {}\n", e.what());
         return false;
     }
 
     if (!isInitialized()) {
-        fmt::print("[ERROR] JavaScript runtime not initialized\n");
+        fmt::print(stderr, "[ERROR] JavaScript runtime not initialized\n");
         return false;
     }
 
     // Check sandbox permissions for code execution
     auto* sandbox = security::ScopedSandbox::getCurrent();
     if (sandbox && !sandbox->getConfig().hasCapability(security::Capability::BLOCK_CALL)) {
-        fmt::print("[ERROR] Sandbox violation: JavaScript execution denied\n");
+        fmt::print(stderr, "[ERROR] Sandbox violation: JavaScript execution denied\n");
         sandbox->logViolation("executeJavaScript", "<code>", "BLOCK_CALL capability required");
         return false;
     }
@@ -121,7 +121,7 @@ bool JsExecutor::execute(const std::string& code, JsExecutionMode mode) {
     // Check for errors
     if (JS_IsException(result)) {
         std::string error = getLastError();
-        fmt::print("[ERROR] JavaScript execution failed: {}\n", error);
+        fmt::print(stderr, "[ERROR] JavaScript execution failed: {}\n", error);
         JS_FreeValue(ctx_, result);
 
         // Check if it was a timeout
@@ -782,7 +782,7 @@ static JSValue toJSValue(JSContext* ctx, const interpreter::NaabVal& val, int de
         }
         return obj;
     } else {
-        fmt::print("[WARN] Unsupported type for JavaScript conversion\n");
+        fmt::print(stderr, "[WARN] Unsupported type for JavaScript conversion\n");
         return JS_UNDEFINED;
     }
 }
@@ -1050,7 +1050,7 @@ void JsExecutor::extractJavaScriptStackTrace() {
             error::StackFrame js_frame("javascript", function_name, filename, line_number);
             error::StackTracer::pushFrame(js_frame);
 
-            fmt::print("[TRACE] JavaScript frame: {} ({}:{})\n",
+            fmt::print(stderr, "[TRACE] JavaScript frame: {} ({}:{})\n",
                 function_name, filename, line_number);
         }
 
@@ -1059,7 +1059,7 @@ void JsExecutor::extractJavaScriptStackTrace() {
         JS_FreeValue(ctx_, exception);
 
     } catch (const std::exception& ex) {
-        fmt::print("[WARN] Failed to extract JavaScript traceback: {}\n", ex.what());
+        fmt::print(stderr, "[WARN] Failed to extract JavaScript traceback: {}\n", ex.what());
     }
 }
 

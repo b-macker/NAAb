@@ -90,6 +90,7 @@ ModuleResolver::ModuleResolver() {
 }
 
 void ModuleResolver::initializeSearchPaths() {
+    if (project::inApp()) return;  // an app's modules come from inside it (resolve())
     // Phase 3.2: Initialize default search paths
 
     // 1. Current directory naab_modules/ (will be added per-file)
@@ -109,6 +110,7 @@ void ModuleResolver::initializeSearchPaths() {
 }
 
 std::string ModuleResolver::canonicalizePath(const fs::path& path) {
+    if (project::isPacked(path.string())) return path.string();
     try {
         return fs::canonical(path).string();
     } catch (const fs::filesystem_error&) {
@@ -301,6 +303,15 @@ static void lookingFor(const fs::path& p) {
 std::optional<fs::path> ModuleResolver::resolve(
     const std::string& module_spec,
     const fs::path& current_file_dir) {
+
+    // In an app every import was settled when it was built. No disk is
+    // searched: a module of the same name in the folder the app runs in, or in
+    // the user's own ~/.naab/modules, would run under the author's rules.
+    if (project::inApp()) {
+        const auto packed = project::packedImport(current_file_dir.string(), module_spec);
+        if (packed) return fs::path(*packed);
+        return std::nullopt;
+    }
 
     // 0. URL imports: download and cache
     if (isUrl(module_spec)) {
@@ -520,10 +531,15 @@ std::unique_ptr<ast::Program> ModuleResolver::parseModuleFile(const fs::path& pa
     // capabilities.filesystem.mode:none / blocked_paths. A governance plugin
     // file is the operator's, not the program's import (A116).
     const bool operator_plugin = governance::GovernanceEngine::loadingPluginsOnThisThread();
+    // A module inside an app is not a file of the folder it runs in, which is
+    // what the path rules are about: `allowed_paths: ["./out"]` would refuse the
+    // app's own modules. naab-lang build loaded it under these same gates, so
+    // an app holds none that its project was not allowed to read.
+    const bool packed = project::isPacked(path.string());
     // Decision 25: a file a plugin load reads is protected like the plugin.
     if (operator_plugin) governance::GovernanceEngine::notePluginModuleRead(path.string());
     if (auto* gov = governance::GovernanceEngine::getCurrent();
-        gov && gov->isActive() && !operator_plugin) {
+        gov && gov->isActive() && !operator_plugin && !packed) {
         // The capability manifest pins modules (Bundle 11 PR 2): an unlisted
         // module is refused as a module, before the path gate.
         std::string m_err = gov->checkManifestModule(path.string(), nullptr);
@@ -543,7 +559,7 @@ std::unique_ptr<ast::Program> ModuleResolver::parseModuleFile(const fs::path& pa
     std::string source = std::move(*src);
     // ... and a listed one must be the text the manifest approved.
     if (auto* gov = governance::GovernanceEngine::getCurrent();
-        gov && gov->isActive() && !operator_plugin) {
+        gov && gov->isActive() && !operator_plugin && !packed) {
         std::string m_err = gov->checkManifestModule(path.string(), &source);
         if (!m_err.empty()) throw std::runtime_error(m_err);
     }

@@ -434,7 +434,7 @@ interpreter::NaabVal CppExecutor::executeBlock(
         return interpreter::NaabVal::makeNull();
     }
 
-    fmt::print("[EXEC] Executing C++ block: {}\n", block_id);
+    fmt::print(stderr, "[EXEC] Executing C++ block: {}\n", block_id);
 
     // Call the function
     execute();
@@ -595,7 +595,7 @@ interpreter::NaabVal CppExecutor::callFunction(
         error::StackFrame cpp_frame("cpp", ex.what(), "<cpp>", 0);
         error::StackTracer::pushFrame(cpp_frame);
 
-        fmt::print("[TRACE] C++ frame: {} (<cpp>:0)\n", ex.what());
+        fmt::print(stderr, "[TRACE] C++ frame: {} (<cpp>:0)\n", ex.what());
 
         // Re-throw with enriched stack trace
         throw std::runtime_error(fmt::format(
@@ -613,7 +613,7 @@ interpreter::NaabVal CppExecutor::callFunction(
 }
 
 void CppExecutor::clearCache() {
-    fmt::print("[INFO] Clearing C++ compilation cache...\n");
+    fmt::print(stderr, "[INFO] Clearing C++ compilation cache...\n");
 
     // Close all loaded libraries
     compiled_blocks_.clear();
@@ -628,9 +628,9 @@ void CppExecutor::clearCache() {
                 fs::remove(entry.path());
             }
         }
-        fmt::print("[INFO] Cache cleared successfully\n");
+        fmt::print(stderr, "[INFO] Cache cleared successfully\n");
     } catch (const std::exception& e) {
-        fmt::print("[WARN] Failed to clear cache: {}\n", e.what());
+        fmt::print(stderr, "[WARN] Failed to clear cache: {}\n", e.what());
     }
 }
 
@@ -642,10 +642,10 @@ void CppExecutor::registerFunctionSignature(
     auto it = compiled_blocks_.find(block_id);
     if (it != compiled_blocks_.end()) {
         it->second->function_signatures[function_name] = signature;
-        fmt::print("[INFO] Registered signature for {}::{}: {} ({})\n",
+        fmt::print(stderr, "[INFO] Registered signature for {}::{}: {} ({})\n",
             block_id, function_name, signature.return_type, signature.param_types.size());
     } else {
-        fmt::print("[WARN] Cannot register signature for unknown block: {}\n", block_id);
+        fmt::print(stderr, "[WARN] Cannot register signature for unknown block: {}\n", block_id);
     }
 }
 
@@ -724,10 +724,10 @@ std::string CppExecutor::buildLibraryFlags(const std::vector<std::string>& depen
             if (!it->second.empty()) {
                 flags << it->second << " ";
             }
-            fmt::print("[LIBS] Mapped '{}' -> '{}'\n", dep, it->second);
+            fmt::print(stderr, "[LIBS] Mapped '{}' -> '{}'\n", dep, it->second);
         } else {
             // Unknown dependency - try direct linker flag
-            fmt::print("[WARN] Unknown dependency '{}', trying -l{}\n", dep, dep);
+            fmt::print(stderr, "[WARN] Unknown dependency '{}', trying -l{}\n", dep, dep);
             flags << "-l" << dep << " ";
         }
     }
@@ -756,7 +756,7 @@ ffi_type* CppExecutor::mapTypeToFFI(const std::string& type_name) {
     }
 
     // Default to pointer for unknown types
-    fmt::print("[WARN] Unknown type '{}', defaulting to pointer\n", type_name);
+    fmt::print(stderr, "[WARN] Unknown type '{}', defaulting to pointer\n", type_name);
     return &ffi_type_pointer;
 }
 
@@ -853,7 +853,7 @@ interpreter::NaabVal CppExecutor::callWithFFI(
         return marshaller_.fromBool(static_cast<bool>(result.i));
     } else {
         // Pointer type - for now return as int
-        fmt::print("[WARN] Returning pointer type {} as int\n", signature.return_type);
+        fmt::print(stderr, "[WARN] Returning pointer type {} as int\n", signature.return_type);
         return marshaller_.fromInt(reinterpret_cast<intptr_t>(result.ptr));
     }
 }

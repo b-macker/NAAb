@@ -293,6 +293,7 @@ void Compiler::emitOp(OpCode op, int line) {
 }
 
 void Compiler::emitWide(OpCode op, uint32_t arg, int line) {
+    if (op == OpCode::OP_IMPORT) import_specs_.push_back(currentChunk().constants[arg].asString());
     currentChunk().emit(encodeWide(op, arg), line);
 }
 

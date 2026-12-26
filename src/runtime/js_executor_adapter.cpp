@@ -54,7 +54,7 @@ interpreter::NaabVal JsExecutorAdapter::executeWithReturn(
         return onThisThread([&](JsExecutor& js) { return js.evaluate(code); });
     } catch (const std::exception& e) {
         std::string error_msg = e.what();
-        fmt::print("[JS Error] {}\n", error_msg);
+        fmt::print(stderr, "[JS Error] {}\n", error_msg);
 
         // Set exit code to non-zero on error
         t_last_call.exit_code = 1;
@@ -62,17 +62,17 @@ interpreter::NaabVal JsExecutorAdapter::executeWithReturn(
 
         // Helper hints for common JS-in-polyglot errors
         if (error_msg.find("is not defined") != std::string::npos) {
-            fmt::print("\n  Hint: JavaScript variable not defined.\n"
+            fmt::print(stderr, "\n  Hint: JavaScript variable not defined.\n"
                        "  - Bound variables from NAAb use <<javascript[var1, var2] syntax\n"
                        "  - Check spelling and that the variable is listed in the binding list\n"
                        "  - Built-in objects like JSON, Math, Array are always available\n\n");
         } else if (error_msg.find("SyntaxError") != std::string::npos) {
-            fmt::print("\n  Hint: JavaScript syntax error in polyglot block.\n"
+            fmt::print(stderr, "\n  Hint: JavaScript syntax error in polyglot block.\n"
                        "  - NAAb wraps multi-line JS in an IIFE for return value capture\n"
                        "  - Avoid trailing comments (// ...) on the last expression line\n"
                        "  - For complex JS, consider using an external .js file via <<sh: node script.js\n\n");
         } else if (error_msg.find("is not a function") != std::string::npos) {
-            fmt::print("\n  Hint: Value is not callable.\n"
+            fmt::print(stderr, "\n  Hint: Value is not callable.\n"
                        "  - Check that bound variables have the expected type\n"
                        "  - NAAb arrays become JS arrays, dicts become objects\n"
                        "  - NAAb strings are passed as JS strings\n\n");

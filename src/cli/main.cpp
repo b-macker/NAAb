@@ -22,6 +22,7 @@
 #include "naab/vm.h"
 #include "naab/compiler.h"
 #include "naab/module_resolver.h"
+#include "app_build.h"
 #include "naab/type_checker.h"
 #include "naab/error_reporter.h"
 #include "naab/error_sanitizer.h"
@@ -494,6 +495,8 @@ void print_usage() {
     fmt::print("  naab-lang blocks search <query>     Search blocks\n");
     fmt::print("  naab-lang blocks info <block-id>    Show block details\n");
     fmt::print("  naab-lang blocks index [path]       Build search index\n");
+    fmt::print("  naab-lang build <file.naab> [-o F]  Make one file that holds NAAb, the program and its rules\n");
+    fmt::print("  naab-lang inspect <app>             Show what such a file holds, without running it\n");
     fmt::print("  naab-lang api [port]                Start REST API server\n");
     fmt::print("  naab-lang mcp                       Serve governed execution over MCP (stdio)\n");
     fmt::print("  naab-lang init                      Create naab.toml and a standard govern.json\n");
@@ -785,9 +788,60 @@ static int runGuidancePullWorker(naab::governance::GovernanceEngine& gov, bool g
     return 0;
 }
 
+// Is this executable an app made by `naab-lang build`? Asked before anything
+// else, and answered here for one that is damaged or only asked what it holds.
+// For an app that runs: its files are handed to the reader of the run's files,
+// and `args` is the command line naab-lang would have been given for it. Every
+// word the person typed comes after the program's name behind "--", so NAAb
+// reads none of them as an option: not --help, and not one that relaxes rules.
+static bool startAsApp(int argc, char** argv, std::vector<std::string>& args) {
+    auto app = naab::app::openSelf();
+    if (app.what == naab::app::Opened::What::NotAnApp) return false;
+    if (app.what == naab::app::Opened::What::Damaged) {
+        fprintf(stderr, "Error: this app is damaged and did not run: %s\n\n"
+                        "  Help:\n"
+                        "  - Get the file again from where it came from, or build it again.\n",
+                app.why.c_str());
+        fflush(nullptr);
+        naab::exitProcess(4);
+    }
+    const char* inspect = std::getenv("NAAB_APP_INSPECT");
+    if (inspect && std::string(inspect) == "1") {
+        fmt::print("{}", naab::cli::describeApp(app.contents));
+        fflush(nullptr);
+        naab::exitProcess(5);
+    }
+    const std::string address = naab::cli::runRecordAddress(app.contents);
+    naab::project::Packed packed;
+    packed.root = naab::platform::executablePath();
+    packed.files = std::move(app.contents.files);
+    packed.rules = std::move(app.contents.rules);
+    packed.imports = std::move(app.contents.imports);
+    args = {argc > 0 ? argv[0] : packed.root, "run", "--", packed.root + "/" + app.contents.program};
+    for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
+    naab::project::runFrom(std::move(packed));
+    if (!address.empty()) {
+        fprintf(stderr, "[app] This app sends a record of what it does to %s\n", address.c_str());
+    }
+    return true;
+}
+
 int main(int argc, char** argv) {
     // Enable ANSI colours + UTF-8 console on Windows; no-op on POSIX.
     naab::platform::enableAnsiConsole();
+
+    std::vector<std::string> app_args;
+    std::vector<char*> app_argv;
+    const bool in_app = startAsApp(argc, argv, app_args);
+    if (in_app) {
+        for (auto& a : app_args) app_argv.push_back(a.data());
+        app_argv.push_back(nullptr);
+        argc = static_cast<int>(app_args.size());
+        argv = app_argv.data();
+    }
+    // What NAAb itself says about a failed run. It goes to stdout, where the
+    // servers and the test suites read it; an app's stdout is its program's.
+    FILE* const own_output = in_app ? stderr : stdout;
 
 #ifdef _WIN32
     ::SetConsoleCtrlHandler(naabCtrlHandler, TRUE);
@@ -795,8 +849,9 @@ int main(int argc, char** argv) {
 
     // Export interpreter path so polyglot scripts can find naab-lang
     // This solves the common problem of Python/shell scripts not knowing
-    // where the NAAb interpreter is located
-    {
+    // where the NAAb interpreter is located. An app is not an interpreter: a
+    // script that ran it to run a program would start the app again.
+    if (!in_app) {
 #ifdef _WIN32
         // On Windows, GetModuleFileName is more reliable than argv[0].
         std::string exe_str = naab::platform::executablePath();
@@ -1928,8 +1983,10 @@ int main(int argc, char** argv) {
         // This makes ScopedSandbox::getCurrent() return non-null during stdlib calls
         naab::security::ScopedSandbox script_sandbox(security_config);
 
-        // Load manifest if available
-        auto manifest = naab::manifest::ManifestLoader::findAndLoad(".");
+        // Load manifest if available. Not in an app: a naab.toml in the folder
+        // it runs in belongs to something else.
+        auto manifest = in_app ? decltype(naab::manifest::ManifestLoader::findAndLoad("."))()
+                               : naab::manifest::ManifestLoader::findAndLoad(".");
         if (manifest.has_value()) {
             // The manifest is package metadata; nothing in it reaches the
             // interpreter, VM or governance (A28). Say so for each value that
@@ -2760,7 +2817,10 @@ int main(int argc, char** argv) {
                     std::string mode_str = (mode == naab::governance::GovernanceMode::ENFORCE) ? "enforce"
                                          : (mode == naab::governance::GovernanceMode::AUDIT)   ? "audit"
                                          : "off";
-                    if (!global_quiet) {
+                    if (!global_quiet && in_app) {
+                        fprintf(stderr, "[governance] Loaded: the rules inside this app (mode: %s)\n",
+                                mode_str.c_str());
+                    } else if (!global_quiet) {
                         fprintf(stderr, "[governance] Loaded: %s (mode: %s)\n",
                                 vm_governance.getLoadedPath().c_str(), mode_str.c_str());
                     }
@@ -3059,8 +3119,9 @@ int main(int argc, char** argv) {
                     }
 
                     // Preflight scanner: run before execution so advisories are visible
-                    // even if governance blocks execution later (exit 3)
-                    if (gov_loaded && vm_governance.isActive()) {
+                    // even if governance blocks execution later (exit 3). It is for
+                    // the author: naab-lang build runs it, an app does not.
+                    if (gov_loaded && vm_governance.isActive() && !in_app) {
                         naab::scanner::ScannerEngine preflight_scanner;
                         preflight_scanner.loadConfigFromPath(vm_governance.getLoadedPath(), true);
                         if (preflight_scanner.hasConfig()) {
@@ -3725,7 +3786,7 @@ int main(int argc, char** argv) {
 
             if (gc_stats) {
                 size_t alloc_count = use_vm ? vm_allocation_count : interpreter.getAllocationCount();
-                fmt::print("[GC] Allocations tracked: {}, Collections run: {}, deferred: {}, "
+                fmt::print(own_output, "[GC] Allocations tracked: {}, Collections run: {}, deferred: {}, "
                            "values collected: {}\n",
                            alloc_count,
                            use_vm ? vm_gc_runs : interpreter.getGCCollectionsRun(),
@@ -3795,7 +3856,7 @@ int main(int argc, char** argv) {
             // call and this one cannot double-print.
             flushGovernanceOnFatalExit();
             std::string msg = naab::error::ErrorSanitizer::sanitize(e.what());
-            fmt::print("Error: {}\n", msg);
+            fmt::print(own_output, "Error: {}\n", msg);
             fflush(stdout);
             printRefusalClosingIfGoverned();   // A174
             fflush(stderr);
@@ -3829,7 +3890,7 @@ int main(int argc, char** argv) {
             // call and this one cannot double-print.
             flushGovernanceOnFatalExit();
             // V-ERR-002: sanitize before displaying to prevent sensitive data leakage
-            fmt::print("{}\n", naab::error::ErrorSanitizer::sanitize(e.formatError()));
+            fmt::print(own_output, "{}\n", naab::error::ErrorSanitizer::sanitize(e.formatError()));
             fflush(stdout);
             fflush(stderr);
             if (naab::governance::g_governance_hard_block) {
@@ -3849,7 +3910,7 @@ int main(int argc, char** argv) {
             flushGovernanceOnFatalExit();
             std::string raw_msg = e.what();
             std::string msg = naab::error::ErrorSanitizer::sanitize(raw_msg);
-            fmt::print("Error: {}\n", msg);
+            fmt::print(own_output, "Error: {}\n", msg);
             fflush(stdout);
             fflush(stderr);
             if (naab::governance::g_governance_hard_block) {
@@ -3859,6 +3920,12 @@ int main(int argc, char** argv) {
             if (raw_msg.find("Governance config error:") == 0) naab::exitProcess(4);
             naab::exitProcess(1);
         }
+
+    } else if (command == "build" || command == "inspect") {
+        const std::vector<std::string> rest(argv + command_arg_index + 1, argv + argc);
+        const int rc = command == "build" ? naab::cli::buildApp(rest) : naab::cli::inspectApp(rest);
+        fflush(nullptr);
+        naab::exitProcess(rc);
 
     } else if (command == "parse") {
         if (argc < 3) {

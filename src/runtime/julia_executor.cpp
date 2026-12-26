@@ -100,7 +100,7 @@ bool JuliaExecutor::execute(const std::string& code) {
     // Check sandbox permissions
     auto* sandbox = naab::security::ScopedSandbox::getCurrent();
     if (sandbox && !sandbox->getConfig().hasCapability(naab::security::Capability::BLOCK_CALL)) {
-        fmt::print("[ERROR] Sandbox violation: Julia execution denied\n");
+        fmt::print(stderr, "[ERROR] Sandbox violation: Julia execution denied\n");
         sandbox->logViolation("execute_julia", code, "BLOCK_CALL capability required");
         throw std::runtime_error("Julia execution denied by sandbox");
     }
@@ -108,7 +108,7 @@ bool JuliaExecutor::execute(const std::string& code) {
     // V-RCE-010: mkdtemp for secure temp directory, removed on every exit
     ScopedTempDir compile_dir(std::filesystem::temp_directory_path(), "naab_julia_");
     if (!compile_dir.valid()) {
-        fmt::print("[ERROR] Failed to create secure temp directory\n");
+        fmt::print(stderr, "[ERROR] Failed to create secure temp directory\n");
         return false;
     }
     std::filesystem::path temp_jl = compile_dir.path() / "src.jl";
@@ -118,7 +118,7 @@ bool JuliaExecutor::execute(const std::string& code) {
 
         std::ofstream ofs(temp_jl);
         if (!ofs.is_open()) {
-            fmt::print("[ERROR] Failed to create temp Julia file\n");
+            fmt::print(stderr, "[ERROR] Failed to create temp Julia file\n");
             return false;
         }
         ofs << julia_code;
@@ -140,7 +140,7 @@ bool JuliaExecutor::execute(const std::string& code) {
         }
 
         if (exec_exit != 0) {
-            fmt::print("[ERROR] Julia program failed (exit code {})\n", exec_exit);
+            fmt::print(stderr, "[ERROR] Julia program failed (exit code {})\n", exec_exit);
         }
 
         return (exec_exit == 0);
@@ -148,7 +148,7 @@ bool JuliaExecutor::execute(const std::string& code) {
     } catch (const governance::GovernanceHardError&) {
         throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const std::exception& e) {
-        fmt::print("[ERROR] Julia execution failed: {}\n", e.what());
+        fmt::print(stderr, "[ERROR] Julia execution failed: {}\n", e.what());
         return false;
     }
 }
@@ -159,7 +159,7 @@ interpreter::NaabVal JuliaExecutor::executeWithReturn(
     // Check sandbox permissions
     auto* sandbox = naab::security::ScopedSandbox::getCurrent();
     if (sandbox && !sandbox->getConfig().hasCapability(naab::security::Capability::BLOCK_CALL)) {
-        fmt::print("[ERROR] Sandbox violation: Julia execution denied\n");
+        fmt::print(stderr, "[ERROR] Sandbox violation: Julia execution denied\n");
         sandbox->logViolation("execute_julia_return", code, "BLOCK_CALL capability required");
         throw std::runtime_error("Julia execution denied by sandbox");
     }
@@ -196,32 +196,32 @@ interpreter::NaabVal JuliaExecutor::executeWithReturn(
             // Add helpful hints for common Julia errors
             if (error_msg.find("UndefVarError") != std::string::npos ||
                 error_msg.find("not defined") != std::string::npos) {
-                fmt::print("\n  Hint: Julia variable not defined.\n"
+                fmt::print(stderr, "\n  Hint: Julia variable not defined.\n"
                            "  - Check spelling and imports\n"
                            "  - Julia is case-sensitive\n"
                            "  - Use 'using' to import packages: using Statistics\n"
                            "  - Variables must be defined before use\n\n");
             } else if (error_msg.find("MethodError") != std::string::npos ||
                        error_msg.find("no method matching") != std::string::npos) {
-                fmt::print("\n  Hint: Julia method error.\n"
+                fmt::print(stderr, "\n  Hint: Julia method error.\n"
                            "  - Check function argument types\n"
                            "  - Julia uses multiple dispatch - methods are matched by types\n"
                            "  - Use convert() for explicit type conversion\n"
                            "  - Example: convert(Float64, 5) converts int to float\n\n");
             } else if (error_msg.find("LoadError") != std::string::npos ||
                        error_msg.find("ArgumentError") != std::string::npos) {
-                fmt::print("\n  Hint: Julia package or argument error.\n"
+                fmt::print(stderr, "\n  Hint: Julia package or argument error.\n"
                            "  - Install packages: using Pkg; Pkg.add(\"PackageName\")\n"
                            "  - Standard library: Statistics, LinearAlgebra, Dates, etc.\n"
                            "  - Check function arguments match expected types\n\n");
             } else if (error_msg.find("syntax") != std::string::npos) {
-                fmt::print("\n  Hint: Julia syntax error.\n"
+                fmt::print(stderr, "\n  Hint: Julia syntax error.\n"
                            "  - Julia uses 'end' to close blocks (not braces)\n"
                            "  - Use '=' for assignment, '==' for comparison\n"
                            "  - Arrays use 1-based indexing: arr[1] (not arr[0])\n"
                            "  - Use 'function' keyword to define functions\n\n");
             } else if (error_msg.find("BoundsError") != std::string::npos) {
-                fmt::print("\n  Hint: Julia array index out of bounds.\n"
+                fmt::print(stderr, "\n  Hint: Julia array index out of bounds.\n"
                            "  - Julia uses 1-based indexing\n"
                            "  - Use length() to get array size\n"
                            "  - Use eachindex() to iterate safely\n\n");

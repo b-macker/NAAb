@@ -63,7 +63,7 @@ py::object CrossLanguageBridge::valueToPython(
         return structToPython(val.asStructConst());
     }
 
-    fmt::print("[WARN] Unsupported type for Python conversion\n");
+    fmt::print(stderr, "[WARN] Unsupported type for Python conversion\n");
     failed_conversions_++;
     return py::none();
 }
@@ -104,7 +104,7 @@ interpreter::NaabVal CrossLanguageBridge::pythonToValue(
         return interpreter::NaabVal::makeDict(pythonToDict(obj.cast<py::dict>()));
     }
 
-    fmt::print("[WARN] Unknown Python type, converting to None\n");
+    fmt::print(stderr, "[WARN] Unknown Python type, converting to None\n");
     failed_conversions_++;
     return interpreter::NaabVal::makeNull();
 }
@@ -271,7 +271,7 @@ JSValue CrossLanguageBridge::valueToJS(
         return structToJS(ctx, val.asStructConst());
     }
 
-    fmt::print("[WARN] Unsupported type for JavaScript conversion\n");
+    fmt::print(stderr, "[WARN] Unsupported type for JavaScript conversion\n");
     failed_conversions_++;
     return JS_UNDEFINED;
 }
@@ -390,7 +390,7 @@ interpreter::NaabVal CrossLanguageBridge::jsToValue(
         return interpreter::NaabVal::makeDict(std::move(dict));
     }
 
-    fmt::print("[WARN] Unsupported JavaScript type, returning null\n");
+    fmt::print(stderr, "[WARN] Unsupported JavaScript type, returning null\n");
     failed_conversions_++;
     return interpreter::NaabVal::makeNull();
 }

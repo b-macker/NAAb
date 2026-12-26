@@ -25,17 +25,12 @@ namespace fs = std::filesystem;
 InlineCodeCache::InlineCodeCache() {
     cache_root_ = naab::paths::cache_dir();
 
+    // The folder is made when a block is kept (getCacheDir()), not here: every
+    // start of naab-lang made it, whether or not anything was ever compiled.
     try {
-        if (!fs::exists(cache_root_)) {
-            fs::create_directories(cache_root_);
-            // Created inline code cache (silent)
-        }
-
-        // Load existing metadata
         loadMetadata();
-
-    } catch (const std::exception& e) {
-        // Failed to create cache directory (silent - will use temp files as fallback)
+    } catch (const std::exception&) {
+        // Unreadable: blocks are compiled again.
     }
 }
 
@@ -267,7 +262,7 @@ void InlineCodeCache::removeEntry(const std::string& cache_key) {
             fs::remove(entry.source_path);
         }
     } catch (const std::exception& e) {
-        fmt::print("[ERROR] Failed to remove cache files: {}\n", e.what());
+        fmt::print(stderr, "[ERROR] Failed to remove cache files: {}\n", e.what());
     }
 
     // Remove from map
@@ -364,13 +359,15 @@ void InlineCodeCache::loadMetadata() {
         // Loaded cached entries (silent)
 
     } catch (const std::exception& e) {
-        fmt::print("[ERROR] Failed to load cache metadata: {}\n", e.what());
+        fmt::print(stderr, "[ERROR] Failed to load cache metadata: {}\n", e.what());
     }
 }
 
 void InlineCodeCache::saveMetadata() {
     std::string metadata_path = getMetadataPath();
     std::lock_guard<std::mutex> lock(cache_mutex_);  // entries_ is iterated below
+    std::error_code none;
+    if (entries_.empty() && !fs::exists(cache_root_, none)) return;  // nothing was ever kept
 
     try {
         // Built in memory and installed whole, for the same reason as
@@ -398,7 +395,7 @@ void InlineCodeCache::saveMetadata() {
         // Saved metadata (silent)
 
     } catch (const std::exception& e) {
-        fmt::print("[ERROR] Failed to save cache metadata: {}\n", e.what());
+        fmt::print(stderr, "[ERROR] Failed to save cache metadata: {}\n", e.what());
     }
 }
 

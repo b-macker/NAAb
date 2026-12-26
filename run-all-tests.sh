@@ -2832,6 +2832,19 @@ else
     echo "  test_says_what_it_did.sh: not found, skipping"
 fi
 
+# One-file apps: naab-lang build and naab-lang inspect.
+BUILD_APP_SCRIPT="tests/cli/test_build_app.sh"
+if [ -f "$BUILD_APP_SCRIPT" ]; then
+    if run_shell_test "$BUILD_APP_SCRIPT" 2>&1; then
+        echo "  test_build_app.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_build_app.sh")
+    fi
+else
+    echo "  test_build_app.sh: not found, skipping"
+fi
+
 # Starting where the user cannot look or write: no abort, nothing on stdout,
 # no stray directory (playbook X11, X13). RED on 447b4676.
 STARTUP_UNWRITABLE_SCRIPT="tests/cli/test_startup_unwritable.sh"

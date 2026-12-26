@@ -974,6 +974,7 @@ bool GovernanceEngine::discoverAndLoad(const std::string& start_dir) {
     namespace fs = std::filesystem;
 
     last_error_.clear();
+    if (project::inApp()) return loadPackedConfig();
     fs::path dir(start_dir);
     while (true) {
         fs::path candidate = dir / "govern.json";
@@ -985,6 +986,27 @@ bool GovernanceEngine::discoverAndLoad(const std::string& start_dir) {
     }
     last_error_ = "not_found";
     return false;
+}
+
+// An app's rules come from inside it (naab/project_files.h), wherever a search
+// would have started: a govern.json in the folder it runs in is not looked for.
+// A path in the rules means that folder, and nothing is kept between runs.
+bool GovernanceEngine::loadPackedConfig() {
+    std::error_code ec;
+    const std::string here = std::filesystem::current_path(ec).string();
+    if (ec) {
+        // Without it a relative path in the rules would name nothing.
+        last_error_ = "the folder this app was started in is gone";
+        fprintf(stderr, "[governance] The folder this app was started in cannot be found: %s\n",
+                ec.message().c_str());
+        return false;
+    }
+    govern_json_dir_ = project::appFile();
+    rule_paths_dir_ = here;
+    state_dir_.clear();
+    if (!loadFromFile(project::packedRules())) return false;
+    addGovernanceProtectedPaths(getMutableRules());
+    return true;
 }
 
 bool GovernanceEngine::loadProjectConfig(const std::string& config_path,
@@ -1154,6 +1176,10 @@ void GovernanceEngine::addGovernanceProtectedPaths(GovernanceRules& target_rules
         }
         fs_cfg.blocked_paths.push_back(canon);
     };
+
+    // An app is one file that holds its rules, so protecting it protects them.
+    // Without this a program could put another file in the app's place.
+    if (project::inApp()) addProtectedPath(project::appFile());
 
     // Block govern.json and .sig sidecar (skip for inline configs with no file)
     if (!govern_json_dir_.empty()) {
@@ -7348,6 +7374,13 @@ bool GovernanceEngine::verifySignatureImpl(
     // --- No .sig file ---
     if (!sig_text) {
         // Trust store has keys → BLOCK (core V-SC-009 security fix)
+        if (have_trust_keys && project::isPacked(file_path)) {
+            sigDiag(
+                "[governance] INTEGRITY BLOCK: this app's rules are not signed, and this machine\n"
+                "  runs only rules signed by a key it trusts (the keys in %s).\n",
+                security::TrustStore::getStorePath().c_str());
+            return false;
+        }
         if (have_trust_keys) {
             sigDiag(
                 "[governance] INTEGRITY BLOCK: %s.sig missing but trusted Ed25519 keys are installed.\n"

@@ -146,7 +146,7 @@ bool NimExecutor::execute(const std::string& code) {
     // Check sandbox permissions
     auto* sandbox = naab::security::ScopedSandbox::getCurrent();
     if (sandbox && !sandbox->getConfig().hasCapability(naab::security::Capability::BLOCK_CALL)) {
-        fmt::print("[ERROR] Sandbox violation: Nim execution denied\n");
+        fmt::print(stderr, "[ERROR] Sandbox violation: Nim execution denied\n");
         sandbox->logViolation("execute_nim", code, "BLOCK_CALL capability required");
         throw std::runtime_error("Nim execution denied by sandbox");
     }
@@ -154,14 +154,14 @@ bool NimExecutor::execute(const std::string& code) {
     // V-RCE-011: Source safety check
     std::string unsafe_reason;
     if (!isNimSourceSafe(code, unsafe_reason)) {
-        fmt::print("[ERROR] Nim source rejected: {}\n", unsafe_reason);
+        fmt::print(stderr, "[ERROR] Nim source rejected: {}\n", unsafe_reason);
         return false;
     }
 
     // V-RCE-010: mkdtemp for secure temp directory, removed on every exit
     ScopedTempDir compile_dir(std::filesystem::temp_directory_path(), "naab_nim_");
     if (!compile_dir.valid()) {
-        fmt::print("[ERROR] Failed to create secure temp directory\n");
+        fmt::print(stderr, "[ERROR] Failed to create secure temp directory\n");
         return false;
     }
     std::filesystem::path temp_nim = compile_dir.path() / "src.nim";
@@ -172,7 +172,7 @@ bool NimExecutor::execute(const std::string& code) {
 
         std::ofstream ofs(temp_nim);
         if (!ofs.is_open()) {
-            fmt::print("[ERROR] Failed to create temp Nim file\n");
+            fmt::print(stderr, "[ERROR] Failed to create temp Nim file\n");
             return false;
         }
         ofs << nim_code;
@@ -190,7 +190,7 @@ bool NimExecutor::execute(const std::string& code) {
         );
 
         if (compile_exit != 0) {
-            fmt::print("[ERROR] Nim compilation failed (exit code {})\n", compile_exit);
+            fmt::print(stderr, "[ERROR] Nim compilation failed (exit code {})\n", compile_exit);
             stderr_buffer_.append(compile_stderr);
             return false;
         }
@@ -211,7 +211,7 @@ bool NimExecutor::execute(const std::string& code) {
         }
 
         if (exec_exit != 0) {
-            fmt::print("[ERROR] Nim program failed (exit code {})\n", exec_exit);
+            fmt::print(stderr, "[ERROR] Nim program failed (exit code {})\n", exec_exit);
         }
 
         return (exec_exit == 0);
@@ -219,7 +219,7 @@ bool NimExecutor::execute(const std::string& code) {
     } catch (const governance::GovernanceHardError&) {
         throw;  // decision 25: a HARD confinement refusal is not a failed block
     } catch (const std::exception& e) {
-        fmt::print("[ERROR] Nim execution failed: {}\n", e.what());
+        fmt::print(stderr, "[ERROR] Nim execution failed: {}\n", e.what());
         return false;
     }
 }
@@ -230,7 +230,7 @@ interpreter::NaabVal NimExecutor::executeWithReturn(
     // Check sandbox permissions
     auto* sandbox = naab::security::ScopedSandbox::getCurrent();
     if (sandbox && !sandbox->getConfig().hasCapability(naab::security::Capability::BLOCK_CALL)) {
-        fmt::print("[ERROR] Sandbox violation: Nim execution denied\n");
+        fmt::print(stderr, "[ERROR] Sandbox violation: Nim execution denied\n");
         sandbox->logViolation("execute_nim_return", code, "BLOCK_CALL capability required");
         throw std::runtime_error("Nim execution denied by sandbox");
     }
@@ -274,33 +274,33 @@ interpreter::NaabVal NimExecutor::executeWithReturn(
             // Add helpful hints for common Nim compilation errors
             if (error_msg.find("undeclared identifier") != std::string::npos ||
                 (error_msg.find("'") != std::string::npos && error_msg.find("' is undeclared") != std::string::npos)) {
-                fmt::print("\n  Hint: Nim variable or identifier not defined.\n"
+                fmt::print(stderr, "\n  Hint: Nim variable or identifier not defined.\n"
                            "  - Check spelling and imports\n"
                            "  - Nim is case-sensitive\n"
                            "  - Use 'var' for mutable variables, 'let' for immutable, 'const' for compile-time\n"
                            "  - Ensure the module is imported if using stdlib functions\n\n");
             } else if (error_msg.find("type mismatch") != std::string::npos) {
-                fmt::print("\n  Hint: Nim type error.\n"
+                fmt::print(stderr, "\n  Hint: Nim type error.\n"
                            "  - Nim has strict static typing\n"
                            "  - Use explicit type conversions: int(), float(), $\n"
                            "  - Example: let x: int = 5\n"
                            "  - Use $ operator to convert to string: echo $myInt\n\n");
             } else if (error_msg.find("could not import") != std::string::npos ||
                        error_msg.find("cannot open") != std::string::npos) {
-                fmt::print("\n  Hint: Nim module not found.\n"
+                fmt::print(stderr, "\n  Hint: Nim module not found.\n"
                            "  - Standard library modules: strutils, sequtils, os, math, etc.\n"
                            "  - Install packages: nimble install <package>\n"
                            "  - Check module name spelling (case-sensitive)\n"
                            "  - List stdlib modules: https://nim-lang.org/docs/lib.html\n\n");
             } else if (error_msg.find("expression expected") != std::string::npos ||
                        error_msg.find("invalid indentation") != std::string::npos) {
-                fmt::print("\n  Hint: Nim syntax error.\n"
+                fmt::print(stderr, "\n  Hint: Nim syntax error.\n"
                            "  - Nim uses significant indentation (like Python)\n"
                            "  - Use 2 or 4 spaces consistently (not tabs)\n"
                            "  - Blocks must be indented under proc/if/for/etc\n"
                            "  - Check for missing colons after proc/if statements\n\n");
             } else if (error_msg.find("undeclared field") != std::string::npos) {
-                fmt::print("\n  Hint: Nim object field not found.\n"
+                fmt::print(stderr, "\n  Hint: Nim object field not found.\n"
                            "  - Check field name spelling\n"
                            "  - Fields are case-sensitive\n"
                            "  - Use object.field syntax\n\n");

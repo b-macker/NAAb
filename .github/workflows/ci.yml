@@ -33,6 +33,7 @@ jobs:
             libcurl4-openssl-dev \
             pkg-config \
             python3-clang \
+            strace \
             valgrind
           # tsx, pinned, so test_typescript_memory_ceiling.sh runs here: without
           # it every TM arm SKIPs, and A146 (node 24 refusing a flag the
@@ -269,7 +270,7 @@ jobs:
           sudo apt-get install -y \
             cmake ninja-build libsqlite3-dev python3-dev \
             libssl-dev libffi-dev libcurl4-openssl-dev pkg-config \
-            python3-clang valgrind
+            python3-clang strace valgrind
           # tsx, pinned, so test_typescript_memory_ceiling.sh runs here: without
           # it every TM arm SKIPs, and A146 (node 24 refusing a flag the
           # executor passed to tsx) reached no CI job. The runner's node is
