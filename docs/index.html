@@ -33,7 +33,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "NAAb",
-  "softwareVersion": "2.0.3",
+  "softwareVersion": "2.0.4",
   "description": "NAAb is an agent harness language with a governance engine in its runtime. Put your rules in govern.json, and NAAb refuses bad steps before they happen.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Linux, macOS, Windows, Android",
@@ -839,7 +839,7 @@ html[data-theme="dark"] .share-bar .sw-n { background: #334155; }
           </g>
         </svg>
       </a>
-      <span class="ver-tag">v2.0.3</span>
+      <span class="ver-tag">v2.0.4</span>
     </div>
 
     <nav class="nav-links" aria-label="Main">
@@ -971,7 +971,7 @@ html[data-theme="dark"] .share-bar .sw-n { background: #334155; }
         </div>
       </div>
       <div class="console-foot">
-        <span>Real recorded runs of <strong>naab-lang 2.0.3</strong> on Linux under the single <code class="inline-code">govern.json</code> policy below. NAAb’s status lines are left out, and longer text is cut where you see “...”.</span>
+        <span>Real recorded runs of <strong>naab-lang 2.0.4</strong> on Linux under the single <code class="inline-code">govern.json</code> policy below. NAAb’s status lines are left out, and longer text is cut where you see “...”.</span>
         <a href="#policy" style="color:var(--accent);font-weight:500">Inspect full policy &darr;</a>
       </div>
     </div>
@@ -1575,7 +1575,7 @@ naab-lang init</code></pre>
         <h4>Project</h4>
         <ul>
           <li><a href="https://github.com/b-macker/NAAb">GitHub repository</a></li>
-          <li><a href="https://github.com/b-macker/NAAb/releases">Releases (v2.0.3)</a></li>
+          <li><a href="https://github.com/b-macker/NAAb/releases">Releases (v2.0.4)</a></li>
           <li><a href="https://github.com/b-macker/NAAb/blob/master/CHANGELOG.md">Changelog</a></li>
           <li><a href="https://github.com/b-macker/NAAb/discussions">Discussions</a></li>
         </ul>
@@ -2110,7 +2110,7 @@ function paint(line, mode = 'naab') {
    runs it against the binary. Text of several lines is a list of lines there. */
 const DATA = JSON.parse($('page-data').textContent, (k, v) => Array.isArray(v) && ['src', 'out', 'rule', 'code', 'c'].includes(k) ? v.join('\n') : v);
 
-/* Section 1: recorded naab-lang 2.0.3 runs */
+/* Section 1: recorded naab-lang 2.0.4 runs */
 const SCENES = DATA.scenes;
 
 /* Console controller */
@@ -2327,9 +2327,9 @@ showLang('poly');
 const REL = 'https://github.com/b-macker/NAAb/releases/latest/download/';
 const unix = f => `curl -LO ${REL}${f}\ntar xzf ${f}\nsudo mv naab-lang naab-gov /usr/local/bin/\nnaab-lang --version`;
 const OS = [
-  {n: 'Linux', c: unix('naab-linux-x86_64.tar.gz'), need: 'The 2.0.3 build needs Python 3.14’s shared library (libpython3.14.so.1.0). Without it, build from source.', p: 'Unpack both binaries and move them onto your PATH.'},
-  {n: 'Linux ARM', c: unix('naab-linux-aarch64.tar.gz'), need: 'The 2.0.3 build needs Python 3.12’s shared library (libpython3.12.so.1.0). Without it, build from source.', p: 'Unpack both binaries and move them onto your PATH.'},
-  {n: 'macOS', c: unix('naab-macos-arm64.tar.gz'), need: 'For Apple silicon. Requires Homebrew Python 3.15 and OpenSSL: brew install python@3.15 openssl@3', p: 'Unpack both binaries and move them onto your PATH.'},
+  {n: 'Linux', c: unix('naab-linux-x86_64.tar.gz'), need: 'Needs Ubuntu 24.04, Debian 13, or a system at least as new. On a server or in a container, first run: sudo apt-get install libcurl4 libffi8 libsqlite3-0 libssl3. Python blocks use your own Python, 3.10 or newer.', p: 'Unpack both binaries and move them onto your PATH.'},
+  {n: 'Linux ARM', c: unix('naab-linux-aarch64.tar.gz'), need: 'Needs Ubuntu 24.04, Debian 13, or a system at least as new. On a server or in a container, first run: sudo apt-get install libcurl4 libffi8 libsqlite3-0 libssl3. Python blocks use your own Python, 3.10 or newer.', p: 'Unpack both binaries and move them onto your PATH.'},
+  {n: 'macOS', c: unix('naab-macos-arm64.tar.gz'), need: 'For Apple silicon, macOS 15 or newer. Nothing else is needed. For Python blocks, use Homebrew’s Python rather than Apple’s: brew install python3', p: 'Unpack both binaries and move them onto your PATH.'},
   {n: 'Windows', c: `curl.exe -LO ${REL}naab-windows-x86_64.zip\nExpand-Archive naab-windows-x86_64.zip C:\\naab\nC:\\naab\\naab-lang.exe --version`, need: 'Keep every file from the zip together — the binaries need the adjacent DLLs. Then add C:\\naab to PATH.', p: 'Extract the archive into its own folder.', s: 'PowerShell'},
   {n: 'From source', c: `git clone --recursive https://github.com/b-macker/NAAb.git\ncd NAAb\ncmake -B build -DCMAKE_BUILD_TYPE=Release\ncmake --build build -j4\nsudo cp build/naab-lang build/naab-gov /usr/local/bin/`, need: 'Requires a C++17 compiler, CMake 3.16+, and SQLite, OpenSSL, and curl headers. See INSTALL.md for system packages.', p: 'Compile both binaries and copy them to /usr/local/bin.'}
 ];

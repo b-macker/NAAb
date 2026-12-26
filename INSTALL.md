@@ -113,7 +113,7 @@ cp build/naab-lang build/naab-gov $PREFIX/bin/
 ## Verify Installation
 
 ```bash
-naab-lang --version    # the version, e.g. "naab-lang 2.0.3"
+naab-lang --version    # the version, e.g. "naab-lang 2.0.4"
 naab-lang version      # the version, the build, the languages this machine can run, and its Python
 naab-gov --version
 ```

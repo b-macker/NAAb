@@ -1,4 +1,9 @@
-# NAAb — Stop AI Agents Before They Do Damage
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/naab-logo-dark.svg">
+  <img src="docs/assets/naab-logo-light.svg" alt="NAAb" height="56">
+</picture>
+
+# Agent Harness Language
 
 [![CI](https://github.com/b-macker/NAAb/actions/workflows/ci.yml/badge.svg)](https://github.com/b-macker/NAAb/actions/workflows/ci.yml)
 [![Sanitizers](https://github.com/b-macker/NAAb/actions/workflows/sanitizers.yml/badge.svg)](https://github.com/b-macker/NAAb/actions/workflows/sanitizers.yml)

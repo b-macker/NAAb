@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-26
+
+The Linux and macOS downloads start whatever Python the machine has, and their Python blocks return a value. Covers `v2.0.3..v2.0.4`: #445, #447 to #449, and the release itself.
+
 ### Fixed
 - **The Linux and macOS downloads start, whatever Python the machine has (A364).** `naab-lang` and `naab-gov` in v2.0.1 to v2.0.3 named one exact Python library as a library they cannot start without: Python 3.12 or 3.14's on Linux, Homebrew's 3.15 on macOS. Without it they did not start at all, with or without a Python block. No Python is linked now. NAAb loads the Python that `python3` names when it starts, 3.10 or later.
 - **A Python block returns its value in every download (A364).** In those files, and on Windows, a block that ended in an expression gave `null`. Where NAAb finds no Python library to load, and on Windows, the block still runs through `python3`, and now returns the same value as inside NAAb. `INSTALL.md` says how to tell which applies and how to change it.
@@ -18,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The macOS download works on macOS 15 and later.** v2.0.3's was built for macOS 26.
 - Building NAAb needs neither Python's development files nor `pybind11`.
 - `naab-lang version` says where Python blocks run, and why. Python 3.9 and older run as a separate program.
+- **The website has a new front page, and its policy builder looks the same (#447 to #449).** Everything the front page shows is a recorded run, and the test suite runs each one. Its install steps now describe these downloads.
+- The README opens with the new logo and the name the website uses, Agent Harness Language.
 
 ## [2.0.3] - 2026-12-24
 
