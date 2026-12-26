@@ -394,6 +394,7 @@ add_library(naab_security
     src/runtime/resource_limits.cpp
     src/runtime/input_validator.cpp
     src/runtime/crypto_utils.cpp
+    src/runtime/project_files.cpp           # The one reader of the program, its modules, the rules and their signatures
     src/runtime/audit_logger.cpp
     src/runtime/sandbox.cpp
     src/runtime/governance_engine.cpp        # Governance engine core (init, enforce, recordPass)
@@ -1500,6 +1501,7 @@ if(HAVE_GOOGLETEST)
         tests/unit/net_proxy_snapshot_test.cpp  # agent/telemetry proxy+CA fixed at load, not live env
         tests/unit/http_body_test.cpp  # http.post/put/patch send a list or dict as JSON (A352)
         tests/unit/declaration_source_test.cpp  # governance checks read the parsed text, both engines (A45)
+        tests/unit/project_files_test.cpp       # the one reader of the program, its modules, the rules and their signatures (A372)
         tests/unit/bsd_stdlib_events_test.cpp  # the BSD stdlib event table vs the compiled modules (A22)
         # A58: seven standalone test programs in the default target stopped
         # compiling at the NaabVal migration and nothing built or ran them;

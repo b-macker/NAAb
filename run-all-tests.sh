@@ -2682,6 +2682,20 @@ else
     echo "  test_config_text_extends.sh: not found, skipping"
 fi
 
+RULES_READ_ONCE_SCRIPT="tests/security/test_rules_read_once.sh"
+if [ -f "$RULES_READ_ONCE_SCRIPT" ]; then
+    # The rules a run loads are the text its signature was checked over: one read
+    # of each file, at startup, for an extends parent and on a reload (A372).
+    if run_shell_test "$RULES_READ_ONCE_SCRIPT" 2>&1; then
+        echo "  test_rules_read_once.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_rules_read_once.sh")
+    fi
+else
+    echo "  test_rules_read_once.sh: not found, skipping"
+fi
+
 CODEBASE_QA_SCRIPT="tests/governance_v4/test_codebase_qa_example.sh"
 if [ -f "$CODEBASE_QA_SCRIPT" ]; then
     # examples/codebase_qa keeps a key it finds away from the model (A370).

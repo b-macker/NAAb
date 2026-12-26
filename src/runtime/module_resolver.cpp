@@ -5,7 +5,7 @@
 #include "naab/paths.h"
 #include "naab/lexer.h"
 #include "naab/parser.h"
-#include "naab/bounded_read.h"
+#include "naab/project_files.h"
 #include "naab/governance.h"   // A23/A25: gate module network + filesystem reads
 #include "naab/sandbox.h"
 #include "naab/curl_egress.h"
@@ -536,7 +536,7 @@ std::unique_ptr<ast::Program> ModuleResolver::parseModuleFile(const fs::path& pa
 
     // V-RT-014 (R24): size-cap the read and reject symlinks (e.g. a malicious
     // workspace symlinking utils.naab -> /dev/zero would OOM the loader).
-    auto src = naab::readFileBounded(path.string());
+    auto src = naab::project::readModule(path.string());
     if (!src) {
         throw std::runtime_error("Failed to open module file: " + path.string());
     }

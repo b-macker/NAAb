@@ -3814,7 +3814,7 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
                                                const std::vector<CheckResult>& results,
                                                const std::function<FILE*()>& open) const {
     namespace fs = std::filesystem;
-    if ((!fp && !open) || govern_json_dir_.empty()) return 0;
+    if ((!fp && !open) || state_dir_.empty()) return 0;
     const auto& te = rules().telemetry_output.tamper_evidence;
     long long written = 0;
     // Bundle 22 PR 3: the private log (memory without telemetry) is sealed
@@ -3860,7 +3860,7 @@ long long GovernanceEngine::writeHistoryLocked(FILE* fp, const std::string& time
     };
 
     std::error_code path_ec;
-    const fs::path cache = fs::path(govern_json_dir_) / ".naab_cache";
+    const fs::path cache = fs::path(state_dir_) / ".naab_cache";
     const std::string tpath = priv ? history_private_log_
                                    : fs::absolute(rules().telemetry_output.output_file, path_ec)
                                          .lexically_normal().string();
