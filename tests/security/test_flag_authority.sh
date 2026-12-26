@@ -40,6 +40,12 @@
 #          blocked without a key, runs with the private key
 #   FA-11  no trusted key installed (any Ed25519 signature loads, with a
 #          warning): the key that signed the file gives no authority
+#   FA-12  the program's own arguments are not NAAb's (A369): a locked name after
+#          the program's first argument, or after `--`, reaches the program
+#   FA-13  locked, everywhere NAAb reads its options, an option's value
+#          included: blocked, beside program arguments too
+#   FA-14  CONTROL for FA-12: --governance-override as a program argument
+#          overrides nothing, while as NAAb's option it does
 # FA-03 and FA-05 need openssl to write a legacy signature; without it they
 # are UNMEASURABLE.
 #
@@ -48,6 +54,11 @@
 #   no trust-store check                            FA-11
 #   timestamp ignored in the payload                FA-04 FA-10
 #   the preflight never asks                        FA-04 FA-05 FA-10
+# and 2026-12-26:
+#   every word is judged, as before A369            FA-12
+#   only the first of the two sweeps narrowed       FA-12
+#   the program's words after `--` still judged     FA-12
+#   nothing after the file name is judged           FA-13
 # ============================================================
 set -uo pipefail
 
@@ -206,6 +217,47 @@ if ran; then
 else
     bad "FA-11" "control: a file signed with no trusted key installed should load (with a warning)" "rc=$RC $(grep -m1 -E 'BLOCK|Error' <<<"$OUT")"
 fi
+
+# FA-12/FA-13: which words are NAAb's. From the program's first argument on they
+# are the program's: NAAb reads no option there, and refusing one kept a program
+# from ever taking a word its owner had locked for NAAb.
+mkdir -p "$W/args"
+printf 'use env\nmain { print("RAN")\n print("ARGS " + string(env.get_args())) }\n' > "$W/args/t.naab"
+printf '%s\n' '{"version":"5.0","mode":"enforce","integrity":{"blocked_flags":["--governance-override","--sandbox-level"]}}' > "$W/args/govern.json"
+NAAB_SIGNING_KEY="$W/owner.pem" "$NAAB" --sign-governance "$W/args/govern.json" >/dev/null 2>&1
+got_args() { [ "$RC" = 0 ] && grep -qx 'RAN' <<<"$OUT" && grep -q "^ARGS .*$1" <<<"$OUT"; }
+bad12=""
+run "$W/args" "" t.naab ask --governance-override;        got_args governance-override || bad12="$bad12 [after an argument: rc=$RC]"
+run "$W/args" "" run t.naab ask --sandbox-level=elevated; got_args sandbox-level=elevated || bad12="$bad12 [--flag=value: rc=$RC]"
+run "$W/args" "" t.naab -- --governance-override;         got_args governance-override || bad12="$bad12 [after --: rc=$RC]"
+run "$W/args" "" -- t.naab ask --governance-override;     got_args governance-override || bad12="$bad12 [-- before the file: rc=$RC]"
+if [ -z "$bad12" ]; then ok "FA-12" "a locked name among the program's own arguments reaches the program"
+else bad "FA-12" "a word meant for the program was judged as NAAb's option" "$bad12"; fi
+
+bad13=""
+blk() { local what=$1; shift; run "$W/args" "" "$@"; blocked || bad13="$bad13 [$what: rc=$RC]"; }
+blk "before the file"            --governance-override t.naab ask
+blk "before run"                 --governance-override run t.naab ask
+blk "after the file"             t.naab --governance-override ask
+blk "after run and the file"     run t.naab --governance-override ask
+blk "two words"                  t.naab --sandbox-level elevated ask
+blk "beside the same word as an argument" t.naab --governance-override ask --governance-override
+blk "as another option's value"  t.naab --override-reason --governance-override ask
+if [ -z "$bad13" ]; then ok "FA-13" "a locked flag is blocked everywhere NAAb reads its options"
+else bad "FA-13" "a locked flag got past the lock" "$bad13"; fi
+
+# FA-14: a soft refusal, which the option overrides. An unsigned project with an
+# empty trust store: a signed one blocks the option for another reason.
+mkdir -p "$W/soft"
+printf 'use env\nmain { print("V " + env.get("FA_SOFT")) }\n' > "$W/soft/t.naab"
+printf '%s\n' '{"version":"5.0","mode":"enforce","security":{"sandbox_level":"elevated"},"capabilities":{"env_vars":{"allowed_read":["OTHER"]}}}' > "$W/soft/govern.json"
+soft() { OUT=$(cd "$W/soft" && env -u NAAB_GOVERN_KEY -u NAAB_SIGNING_KEY FA_SOFT=x NAAB_TRUST_STORE_DIR="$W/empty-trust" timeout 30 "$NAAB" "$@" 2>&1); RC=$?; }
+soft t.naab ask;                        s1=$RC
+soft t.naab --governance-override ask;  s2="$RC$(grep -c '^V x' <<<"$OUT")"
+soft t.naab ask --governance-override;  s3="$RC$(grep -c '^V x' <<<"$OUT")"
+if [ "$s1" = 3 ] && [ "$s2" = 01 ] && [ "$s3" = 30 ]; then
+    ok "FA-14" "control: as a program argument --governance-override overrides nothing; as NAAb's option it does"
+else bad "FA-14" "the option's place does not decide what it does" "none: $s1, option: $s2, program argument: $s3"; fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $UNM unmeasurable"

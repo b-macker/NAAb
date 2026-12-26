@@ -57,5 +57,15 @@ foreach ($r in $runs) {
         else { Write-Host "FAILED: $label exited $($res.Code)"; Write-Host $res.Out; $failed++ }
     }
 }
+if (-not $ExpectFail) {
+    # The licence texts of NAAb, of what is inside the binaries and of the DLLs
+    # beside them (A368).
+    $texts = Join-Path $dir 'naab-licenses.txt'
+    $lines = if (Test-Path $texts) { @(Get-Content $texts) } else { @() }
+    foreach ($part in @('NAAb', 'Abseil', 'RE2', 'openssl', 'curl', 'sqlite3', 'zlib')) {
+        if ($lines -ccontains $part) { Write-Host "ok: it carries the licence of $part" }
+        else { Write-Host "FAILED: it lacks the licence of $part"; $failed++ }
+    }
+}
 Remove-Item -Recurse -Force $dir
 if ($failed -ne 0) { exit 1 }

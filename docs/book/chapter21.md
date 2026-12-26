@@ -262,7 +262,7 @@ NAAb remembers refusals between runs and shows what changed when one is repaired
 
 ## 21.10 Sharing Rules
 
-`"extends": "../base-govern.json"` starts from another file. The child adds to it, and cannot loosen what the parent refuses. Its own limits, such as timeouts, are its own.
+`"extends": "../base-govern.json"` starts from another file. The child adds to it, and cannot loosen what the parent refuses. Its own limits, such as timeouts, are its own. The value is one path, as a string; a list is refused. So is `extends` in a config given as text (`naab-gov check --config-string`, `load_config_string()` in the language bindings), which has no folder to find the parent in: load that config by its path.
 
 `environments` holds changes for one place, such as `production`, and `--env production` applies them. An environment can only make the file stricter.
 

@@ -9,8 +9,10 @@
 # build directory, vcpkg's bin directory nor System32 stops the job, naming it:
 # a zip that would not start is never written. The MSVC runtime (VCRUNTIME140,
 # MSVCP140, ...) is not shipped: it is the Visual C++ Redistributable, which the
-# zip's README names. -BinariesOnly writes the binaries alone: the control
-# check_windows_zip.ps1 -ExpectFail runs, to show its clean PATH lacks the DLLs.
+# zip's README names. naab-licenses.txt holds the licence texts of all of it, and
+# a DLL whose licence cannot be found stops the job too. -BinariesOnly writes the
+# binaries alone: the control check_windows_zip.ps1 -ExpectFail runs, to show its
+# clean PATH lacks the DLLs.
 param(
     [Parameter(Mandatory = $true)][string]$BuildDir,
     [Parameter(Mandatory = $true)][string]$Zip,
@@ -71,6 +73,24 @@ if (-not $BinariesOnly) {
         ('provides ' + (($runtime.Values) -join ', ') + '.')
     )
     Set-Content -Path (Join-Path $stage 'README-windows.txt') -Value $readme -Encoding ascii
+
+    # The licence texts of NAAb, of the code inside the binaries and of each DLL
+    # beside them (A368). vcpkg records which port installed a file, and keeps
+    # that port's licence as share\PORT\copyright.
+    $ports = [ordered]@{}
+    foreach ($dll in $shipped.Values) {
+        $owner = Get-ChildItem (Join-Path $vcpkgRoot 'installed\vcpkg\info\*_x64-windows.list') |
+                     Select-String -Pattern ('^x64-windows/bin/' + [regex]::Escape($dll) + '$') |
+                     Select-Object -First 1
+        if (-not $owner) { throw "vcpkg names no port that installed $dll, so its licence is not known" }
+        $ports[($owner.Filename -split '_')[0]] = $true
+    }
+    $also = @()
+    foreach ($port in $ports.Keys) {
+        $also += @('--also', "$port=$(Join-Path $vcpkgRoot "installed\x64-windows\share\$port\copyright")")
+    }
+    & python (Join-Path $PSScriptRoot 'licenses.py') (Join-Path $stage 'naab-licenses.txt') @also
+    if ($LASTEXITCODE -ne 0) { throw 'the licence texts could not be written' }
 }
 
 if (Test-Path $Zip) { Remove-Item -Force $Zip }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds and packs a Linux or macOS download: build/NAME.tar.gz with naab-lang
-# and naab-gov, and its checksum. release.yml and ci.yml both call it, so the
-# file CI checks is made the way the released one is.
+# Builds and packs a Linux or macOS download: build/NAME.tar.gz with naab-lang,
+# naab-gov and naab-licenses.txt, and its checksum. release.yml and ci.yml both
+# call it, so the file CI checks is made the way the released one is.
 #
 #   package_unix.sh NAME        e.g. naab-linux-x86_64
 #
@@ -11,14 +11,19 @@
 set -euo pipefail
 name="$1"
 flags=()
+also=()     # what this download carries besides, for its licence texts (A368)
 if [ "$(uname -s)" = Darwin ]; then
-    flags=(-DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" -DOPENSSL_USE_STATIC_LIBS=TRUE)
+    openssl="$(brew --prefix openssl@3)"
+    flags=(-DOPENSSL_ROOT_DIR="$openssl" -DOPENSSL_USE_STATIC_LIBS=TRUE)
+    also=(--also "OpenSSL=$openssl/LICENSE.txt")
 fi
 cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja ${flags[@]+"${flags[@]}"}
 ninja -C build naab-lang naab-gov
 strip build/naab-lang build/naab-gov
+# Not named LICENSE: a user who unpacks this in a project would lose their own.
+python3 .github/scripts/licenses.py build/naab-licenses.txt ${also[@]+"${also[@]}"}
 cd build
-tar czf "$name.tar.gz" naab-lang naab-gov
+tar czf "$name.tar.gz" naab-lang naab-gov naab-licenses.txt
 if command -v sha256sum >/dev/null; then sha256sum "$name.tar.gz"; else shasum -a 256 "$name.tar.gz"; fi \
     > "$name.tar.gz.sha256"
 cat "$name.tar.gz.sha256"

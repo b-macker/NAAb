@@ -929,6 +929,13 @@ static void checkRestrictionTypes(const nlohmann::json& j) {
             refuse(base + "." + key, "true or false", node[key]);
     };
 
+    // extends names the parent whose rules this file adds to. Anything but a
+    // string was dropped, and every rule of the parent with it (A367): a list,
+    // `"extends": ["base.json"]`, loaded as a file with no parent. null and ""
+    // name none, and stay as they were.
+    if (j.contains("extends") && !j["extends"].is_string() && !j["extends"].is_null())
+        refuse("extends", "one path, as a string", j["extends"]);
+
     // Bundle 24 PR 3: security.os_confinement. "required" refuses a run that
     // would start a child process unconfined; a misspelling read as "auto"
     // would drop that without a word, so any other value refuses the config.
@@ -11351,6 +11358,18 @@ bool GovernanceEngine::loadFromString(const std::string& json_config) {
         nlohmann::json j = nlohmann::json::parse(json_config);
         if (!checkJsonArrayWidth(j)) {
             last_error_ = "Config rejected: JSON array exceeds element cap (V-GOV-019)";
+            return false;
+        }
+        // A config given as text has no folder, so its `extends` cannot be
+        // resolved -- and its parent's rules were dropped without a word
+        // (A367). Refused: the caller has the file, and loading it by path
+        // resolves the parent and checks both signatures.
+        if (j.is_object() && j.contains("extends") && j["extends"].is_string() &&
+            !j["extends"].get<std::string>().empty()) {
+            last_error_ = "\"extends\" cannot be used in a config given as text: it names a file "
+                          "relative to the config's own folder, and text has none. Its parent's "
+                          "rules would not be applied, so the config is refused. Load the config "
+                          "by its path instead, or write the parent's rules into it.";
             return false;
         }
         auto new_rules = std::make_shared<GovernanceRules>();

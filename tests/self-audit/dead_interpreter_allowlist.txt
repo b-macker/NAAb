@@ -70,3 +70,4 @@ tests/self-audit/test_setting_drop_tool.sh	tool	tests tools/testrunner/setting_d
 tests/self-audit/test_govern_diff_report.sh	tool	tests the PR comment's govern.json diff report (.github/scripts/govern_diff_report.sh) with the real naab-gov; never runs naab-lang
 tests/cli/test_readme_operator_tools.sh	tool	checks the README's operator-tools table against naab-gov --help and the REST section against rest_api.cpp; never runs naab-lang
 tests/self-audit/test_mode_values.sh	structural	greps configs in the tree for a level name written as mode; runs no binary
+tests/self-audit/test_download_licenses.sh	tool	tests .github/scripts/licenses.py and package_unix.sh, which make the downloads; never runs naab-lang

@@ -5,7 +5,7 @@
         "gemma_qa": {
             "provider": "gemini",
             "model": "gemma-4-31b-it",
-            "api_key_env": "GK1",
+            "api_key_env": "GEMINI_API_KEY",
             "max_tokens": 1024,
             "max_turns": 100,
             "max_total_tokens": 120000,
@@ -20,9 +20,8 @@
     },
     "capabilities": {
         "filesystem": {
-            "mode": "write",
-            "allow_absolute_paths": true,
-            "rationale": "Tool must read source files from any user-specified directory"
+            "mode": "read",
+            "rationale": "Reads source files from the directory the user names, and writes none"
         },
         "network": {
             "enabled": true,
@@ -31,6 +30,13 @@
         "shell": {
             "enabled": false,
             "rationale": "No shell execution needed in Q&A tool"
+        }
+    },
+    "code_quality": {
+        "no_secrets": {
+            "enabled": true,
+            "level": "hard",
+            "rationale": "The files go to the model's provider, so a key in one of them must not"
         }
     },
     "context_drift": {
