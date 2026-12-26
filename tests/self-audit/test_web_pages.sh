@@ -23,6 +23,8 @@
 #          with no script error (c: a builder whose sections do not open is reported)
 #   WP-09  the builder has the front page's colours and the same header and footer links
 #          (c: a changed colour and a changed link are reported)
+#   WP-10  in a browser, at window widths from 320 to 1440: the header's menu stays on one line
+#          and no link runs over the next (c: a full menu shown in too narrow a window is reported)
 #
 # Kill table (observed 2026-12-23, one mistake planted in a page at a time):
 #   a setting under a wrong name                 WP-01 (WP-05: its file does not load clean)
@@ -139,6 +141,34 @@ clicked() {
 drawn() { clicked "$1" "'demos='+N('\#keys button')+' cells='+N('\#map .q-group i')+' files='+N('\#tree button')"; }
 # One section starts open and is closed by its click; Clear and the presets come before the lists' Add buttons.
 drawn_builder() { clicked "$1" "'missing='+(TABLE.sections.length+2-N('.rule'))+' closed='+N('.rule-body[hidden]')+' entries='+N('.entry')"; }
+# header PAGE -> at how many widths the page was looked at, showed its full menu, and had a menu
+# link that wraps or whose text is wider than its box (the boxes shrink, so the text runs over
+# the next link), or a page wider than its window. The page is loaded once more in a frame, whose
+# width is the window its styles go by.
+header() {
+    { cat "$1"; cat <<'JS'; } > "$W/header.html"
+<script>
+if (top === self) {
+  const f = document.createElement("iframe");
+  f.srcdoc = document.documentElement.outerHTML;
+  f.onload = () => {
+    const d = f.contentDocument, links = [...d.querySelectorAll(".nav-links a")];
+    let widths = 0, full = 0, bad = 0;
+    for (let w = 320; w <= 1440; w += 5) {
+      f.style.cssText = `border:0;height:800px;width:${w}px`;
+      const shown = links.filter(a => a.offsetParent);
+      widths += f.contentWindow.innerWidth === w;
+      full += shown.length > 1;
+      bad += shown.some(a => a.offsetHeight > 30 || a.scrollWidth > a.clientWidth + 1) || d.documentElement.scrollWidth > w;
+    }
+    document.title = `HEADER widths=${widths} full=${full} bad=${bad}`;
+  };
+  document.body.append(f);
+}
+</script>
+JS
+    dom "$W/header.html" | grep -o 'HEADER widths=[0-9]* full=[0-9]* bad=[0-9]*' | head -1
+}
 # built PRESET -> the page's govern.json after a click on that preset
 built() {
     sed "s#</body>#<script>document.querySelector('[data-preset=\"$1\"]').click(); document.title='CLICKED';</script></body>#" docs/governance.html > "$W/page.html"
@@ -151,9 +181,9 @@ sys.exit(1) if "CLICKED" not in dom or not m else print(html.unescape(re.sub(r"<
 PY
 }
 if [ -z "$CHROME" ]; then
-    skip "WP-05, WP-07, WP-08 UNMEASURABLE: no Chrome or Chromium here"
+    skip "WP-05, WP-07, WP-08, WP-10 UNMEASURABLE: no Chrome or Chromium here"
 elif ! built "" > "$W/b_clear.json" || ! python3 -m json.tool < "$W/b_clear.json" >/dev/null; then
-    skip "WP-05, WP-07, WP-08 UNMEASURABLE: the browser did not render the page"
+    skip "WP-05, WP-07, WP-08, WP-10 UNMEASURABLE: the browser did not render the page"
 else
     for p in standard minimal security checks; do built "$p" > "$W/b_$p.json"; done
     for p in clear standard minimal security checks; do
@@ -171,6 +201,12 @@ else
     [ "$OUT" = "DRAWN missing=0 closed=1 entries=3 errors=0" ] && pass "WP-08: the builder draws every section, each opens, and every button works" || fail "WP-08" "$OUT"
     sed 's/box\.hidden = !box\.hidden/box.hidden = !bax.hidden/' docs/governance.html > "$W/stuck.html"
     OUT=$(drawn_builder "$W/stuck.html"); [[ "$OUT" == "DRAWN missing=0 closed="1[0-9]*"errors="[1-9]* ]] && pass "WP-08c: control: a builder whose sections do not open is reported" || fail "WP-08c" "$OUT"
+    for page in index governance; do
+        OUT=$(header "docs/$page.html")
+        [[ "$OUT" == "HEADER widths=225 full="[1-9]*" bad=0" ]] && pass "WP-10: $page.html: the menu fits at every width (${OUT#HEADER })" || fail "WP-10: $page.html" "$OUT"
+    done
+    sed 's/@media (max-width: 1000px)/@media (max-width: 600px)/' docs/index.html > "$W/early.html"
+    OUT=$(header "$W/early.html"); [[ "$OUT" == "HEADER widths=225 full="[1-9]*" bad="[1-9]* ]] && pass "WP-10c: control: a full menu in too narrow a window is reported (${OUT##* })" || fail "WP-10c" "$OUT"
 fi
 
 echo ""
