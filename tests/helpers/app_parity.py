@@ -4,22 +4,24 @@
     app_parity.py NAAB REPO WORKDIR PROGRAM...
 
 For each program (a path in REPO) the project that holds it -- the folder of
-its govern.json -- is copied twice. Every agent is pointed at a stand-in model
-(tests/helpers/agent_stub.py), one for each side with the same answers, so an
-agent program runs instead of stopping for want of a key. One copy is run with
-`naab-lang run`, the other is built and run as an app started in the same place.
+its govern.json -- is copied for each side. Every agent is pointed at a stand-in
+model (tests/helpers/agent_stub.py), one for each side with the same answers, so
+an agent program runs instead of stopping for want of a key. One copy is run with
+`naab-lang run`; the app is built from another and started in a fresh one.
 
 One line per program:
 
-    SAME     exit=E requests=N PROGRAM
+    SAME     exit=E requests=N lines=L uncompared=U PROGRAM
     DIFFER   what differs: PROGRAM
     REFUSED  why, in build's words: PROGRAM
 
 "Same" is the exit status, what the program printed, and the requests the model
-got, byte for byte. What NAAb says itself is left out: it goes to stdout for a
-folder and to stderr for an app. A line both sides change from run to run (a
-time, a random number) is found by running the folder a second time.
+got, byte for byte but for times and pytest's random names. What NAAb says itself
+is left out: it goes to stdout for a folder and to stderr for an app. The folder
+is run twice: a line or request its two runs do not agree on cannot be compared,
+and U counts those, so nothing is passed over without a word.
 """
+import collections
 import concurrent.futures
 import json
 import os
@@ -78,8 +80,14 @@ def one_side(work, program, name, port, app):
         env.pop(v, None)
     if app:
         made = os.path.join(top, "made")
-        built = subprocess.run([NAAB, "build", inner, "-o", made], cwd=here, env=env,
+        # From a copy of its own: build runs the project's check, which adds to
+        # the project's run record, and some of these programs read theirs.
+        source = os.path.join(top, "source")
+        shutil.copytree(project_of(program), source, symlinks=True)
+        point_at(source, port)
+        built = subprocess.run([NAAB, "build", inner, "-o", made], cwd=source, env=env,
                                stdin=subprocess.DEVNULL, capture_output=True)
+        shutil.rmtree(source)
         if built.returncode != 0:
             said = built.stderr.decode("utf-8", "replace").split("naab-lang build: ")[-1].splitlines()
             return "REFUSED  %s" % " ".join(l.strip() for l in said[:1] + [l for l in said if l.startswith("  - ")])
@@ -121,6 +129,7 @@ def paths_away(text, top):
     """This side's own folders, by what they are, and how long things took."""
     for a, b in ((os.path.join(top, "made"), "PROJECT"), (os.path.join(top, "project"), "PROJECT"), (top, "TOP")):
         text = text.replace(a, b)
+    text = re.sub(r"pytest-cache-files-\w+", "pytest-cache-files", text)   # a random name
     return re.sub(r"\b\d+(\.\d+)?(ms|s)\b", r"N\2", text)
 
 
@@ -143,20 +152,25 @@ def compare(program):
     if a[0] != b[0]:
         return "DIFFER   exit %s as a folder, %s as an app: %s" % (a[0], b[0], program)
 
-    def steady(one, two):
-        """Lines of `one` that a second identical run printed too."""
-        return [l for l, m in zip(one.splitlines(), two.splitlines()) if l == m]
     if len(a[1].splitlines()) != len(b[1].splitlines()):
         return "DIFFER   it printed %d lines as a folder, %d as an app: %s" % (
             len(a[1].splitlines()), len(b[1].splitlines()), program)
+    # What two folder runs do not agree on cannot be compared, and is counted.
+    unsteady = 0
     for l, m, n in zip(a[1].splitlines(), b[1].splitlines(), again[1].splitlines()):
+        unsteady += l != n
         if l == n and l != m:
             return "DIFFER   printed %r as a folder, %r as an app: %s" % (l[:80], m[:80], program)
     if len(a[2]) != len(b[2]):
         return "DIFFER   %d requests as a folder, %d as an app: %s" % (len(a[2]), len(b[2]), program)
-    if sorted(a[2]) == sorted(again[2]) != sorted(b[2]):   # calls made side by side arrive in any order
-        return "DIFFER   a request the model got: %s" % program
-    return "SAME     exit=%s requests=%d lines=%d %s" % (a[0], len(a[2]), len(a[1].splitlines()), program)
+    # Calls made side by side arrive in any order.
+    folder, app = collections.Counter(a[2]), collections.Counter(b[2])
+    steady = folder & collections.Counter(again[2])
+    if steady - app:
+        return "DIFFER   %d of %d requests the model got: %s" % (
+            sum((steady - app).values()), len(a[2]), program)
+    return "SAME     exit=%s requests=%d lines=%d uncompared=%d %s" % (
+        a[0], len(a[2]), len(a[1].splitlines()), unsteady + sum((folder - steady).values()), program)
 
 
 with concurrent.futures.ThreadPoolExecutor(4) as pool:

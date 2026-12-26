@@ -588,19 +588,20 @@ if ! command -v python3 >/dev/null; then fail BA-18 "python3 is needed for the s
     EX=(); while read -r f; do EX+=("$f"); done < <(cd "$REPO" && find examples demos -name '*.naab' -not -path '*/out/*' -exec grep -lE '^\s*main\s*\{' {} + | sort)
     P="$(cd "$REPO" && python3 "$SCRIPT_DIR/../helpers/app_parity.py" "$NAAB" "$REPO" "$W/parity" "${EX[@]}" 2>&1)"
     same=$(grep -c '^SAME' <<<"$P"); differ="$(grep -vE '^(SAME|REFUSED)' <<<"$P")"; asked=$(grep '^SAME' <<<"$P" | grep -cv 'requests=0 ')
+    unseen=$(grep -oE 'uncompared=[0-9]+' <<<"$P" | awk -F= '{s+=$2} END {print s+0}')   # one: how long living-script took
     why="$(grep '^REFUSED' <<<"$P" | grep -vE 'mode "off"|own check|key or a password|cannot carry yet: - prerequisites')"
-    if [ "$same" -ge 25 ] && [ "$asked" -ge 8 ] && [ -z "$why$differ" ]; then
-        pass BA-18 "$same example programs give the same verdict and output as an app, $asked of them with the same requests to the model"
-    else fail BA-18 "$same the same, $asked asked the model" "$differ
+    if [ "$same" -ge 25 ] && [ "$asked" -ge 8 ] && [ "$unseen" -le 5 ] && [ -z "$why$differ" ]; then
+        pass BA-18 "$same example programs give the same verdict and output as an app, $asked of them with the same requests to the model ($unseen lines or requests change from run to run)"
+    else fail BA-18 "$same the same, $asked asked the model, $unseen not compared" "$differ
 $why"; fi
     # A folder run is told where naab-lang is (NAAB_INTERPRETER_PATH), an app is not.
     mkdir -p "$W/ctl/a" "$W/ctl/b"
     printf '{"mode":"enforce","security":{"sandbox_level":"elevated"},"agents":{"x":{"model":"gemini-x","api_key_env":"GK1"}}}\n' | tee "$W/ctl/a/govern.json" > "$W/ctl/b/govern.json"
     printf 'use env\nmain { print("told: " + string(env.has("NAAB_INTERPRETER_PATH"))) }\n' > "$W/ctl/a/a.naab"
-    printf 'use env\nuse agent\nmain { let r = agent.send(agent.create("x"), "told: " + string(env.has("NAAB_INTERPRETER_PATH"))) print("sent") }\n' > "$W/ctl/b/b.naab"
+    printf 'use env\nuse uuid\nuse agent\nmain { let n = agent.send(agent.create("x"), "a request that is never the same: " + uuid.v4()) let r = agent.send(agent.create("x"), "told: " + string(env.has("NAAB_INTERPRETER_PATH"))) print("sent") }\n' > "$W/ctl/b/b.naab"
     P="$(python3 "$SCRIPT_DIR/../helpers/app_parity.py" "$NAAB" "$W/ctl" "$W/parity" a/a.naab b/b.naab 2>&1)"
-    if [ "$(grep -c '^DIFFER' <<<"$P")" = 2 ] && has "$P" "printed 'told: true' as a folder, 'told: false' as an app" && has "$P" "a request the model got: b/b.naab"; then
-        pass BA-18c "it sees a program that prints another line and one that sends another prompt"
+    if [ "$(grep -c '^DIFFER' <<<"$P")" = 2 ] && has "$P" "printed 'told: true' as a folder, 'told: false' as an app" && has "$P" "1 of 2 requests the model got: b/b.naab"; then
+        pass BA-18c "it sees a program that prints another line and one that sends another prompt, also beside a request that never repeats"
     else fail BA-18c "planted differences not seen" "$P"; fi
 fi
 
