@@ -33,6 +33,10 @@
 #          and one without upgrade notes refuses
 #   RL-09  the same step refuses a tag the tree does not declare, and a version
 #          with no section
+#   RL-10  scripts/sign-artifacts.sh, called as release.yml calls it with a
+#          stand-in for cosign, writes checksums that hold beside the file in
+#          another directory; CONTROL: not for a changed file (A371: 2.0.3's and
+#          2.0.4's named build/naab-lang, so `sha256sum -c` failed for everyone)
 #   RL-C1..C5  CONTROLS: each check above, run on a planted copy of the
 #          workflows, reports the planted fault
 #   RL-C6  CONTROL: the size check reports notes that would be cut
@@ -47,6 +51,8 @@
 #   ... no link in the short form                          RL-08
 #   ... a version with no section takes another's          RL-09
 #   release.yml: a tag the tree does not declare goes on   RL-09
+# RL-10 (2026-12-26): the script as 2.0.4 used it, and either of the two sums
+#   written with the path                                  RL-10
 #
 #
 # Vocabulary (screened): a step counts as publishing when it `uses:` one of
@@ -288,6 +294,23 @@ PY
     if grep -qF 'GitHub keeps' <<<"$(fits "$W/cl_long.md")"; then pass RL-C6 "CONTROL: notes that would be cut are reported"
     else fail RL-C6 "CONTROL: notes over GitHub's limit are not reported"; fi
 fi
+
+# --- RL-10: the signed file's checksums hold where a user has them ----------
+mkdir -p "$W/sign/build" "$W/sign/bin" "$W/user"
+cat > "$W/sign/bin/cosign" <<'SH'
+#!/bin/sh
+# Stand-in: writes the two files a signing makes, and accepts any verification.
+for a in "$@"; do case "$a" in --output-*=*) echo stand-in > "${a#*=}" ;; esac; done
+echo "stand-in cosign"
+SH
+chmod +x "$W/sign/bin/cosign"; echo "a program" > "$W/sign/build/naab-lang"
+OUT=$(cd "$W/sign" && PATH="$W/sign/bin:$PATH" SIGN_METHOD=cosign bash "${RL_SIGN:-$REPO/scripts/sign-artifacts.sh}" build/naab-lang 2>&1); RC=$?
+cp "$W/sign/build/"naab-lang* "$W/user/" 2>/dev/null
+sums() { (cd "$W/user" && sha256sum -c naab-lang.sha256 && sha512sum -c naab-lang.sha512) >/dev/null 2>&1 && echo hold || echo "do not hold"; }
+BESIDE=$(sums); echo changed >> "$W/user/naab-lang"; CHANGED=$(sums)
+if [ "$RC" = 0 ] && [ -s "$W/user/naab-lang.sig" ] && [ "$BESIDE" = hold ] && [ "$CHANGED" = "do not hold" ]; then
+    pass RL-10 "the signed file's checksums hold beside it in another directory, and not for a changed file"
+else fail RL-10 "a user cannot check the signed file" "exit $RC; beside the file they $BESIDE, for a changed file they $CHANGED"$'\n'"$(cat "$W/user/naab-lang.sha256" 2>&1)"$'\n'"$OUT"; fi
 
 # --- controls: each check reports a planted fault ---------------------------
 plant() {   # plant NAME PYTHON-SNIPPET -> a copy of the workflows with the fault

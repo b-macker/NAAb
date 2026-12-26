@@ -188,15 +188,15 @@ jobs:
         run: bash .github/scripts/check_linux_download.sh build/naab-lang
       - name: Install cosign
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
-      - name: Generate checksums
-        run: |
-          cd build
-          sha256sum naab-lang > naab-lang.sha256
-          sha512sum naab-lang > naab-lang.sha512
+      # Writes the signature, the certificate and both checksums.
       - name: Sign binary with cosign
         run: |
           chmod +x scripts/sign-artifacts.sh
           SIGN_METHOD=cosign ./scripts/sign-artifacts.sh build/naab-lang
+      - name: Check the checksums as a user does, beside the file
+        run: |
+          mkdir user && cp build/naab-lang build/naab-lang.sha256 build/naab-lang.sha512 user/
+          cd user && sha256sum -c naab-lang.sha256 && sha512sum -c naab-lang.sha512
       - uses: actions/upload-artifact@v4
         with:
           name: signed-binary

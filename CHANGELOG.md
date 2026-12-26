@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A config never loses its parent's rules without a word (A367).** `extends` in a config given as text (`naab-gov check --config-string`, `load_config_string()` in the language bindings) was ignored, and so was `extends` written as anything but one string. Both are now refused, with the reason. In the Python binding, where the shared library cannot be loaded, `load_config(path)` now holds the parent's rules and checks the file's signature; it did neither.
 - **An option locked with `integrity.blocked_flags` is no longer refused when it is the program's own argument (A369).** `naab-lang app.naab ask --governance-override` now reaches `app.naab`. The option itself is refused everywhere NAAb reads one, as before.
 - **`examples/codebase_qa` no longer sends a key it finds in your folder to the model (A370).** A folder that holds one is refused before any request. The example reads its key from `GEMINI_API_KEY`, not `GK1`, and may no longer write files.
+- **`sha256sum -c naab-lang.sha256` works on the signed `naab-lang` from the next release on (A371).** The file named the build machine's path, so the check failed although the checksum was right.
 
 ### Added
 - **Each download carries `naab-licenses.txt` (A368):** NAAb's licence and those of the software built into it.
