@@ -51,6 +51,9 @@ using nlohmann::json;
 namespace naab::cli {
 namespace {
 
+// Beside naab-lang in every download, and in an app that one of them built.
+constexpr const char* kLicences = "naab-licenses.txt";
+
 // Text from an app or a project, for the terminal: an app's author chose it, and
 // must not be able to move the cursor, or turn or hide a line of what inspect
 // prints. Characters beyond ASCII can do both (U+202E, U+009B), so none pass.
@@ -166,7 +169,7 @@ Needs needsOf(const app::Contents& c) {
     using T = lexer::TokenType;
     Needs n;
     for (const auto& [name, source] : c.files) {
-        if (std::find(c.rules.begin(), c.rules.end(), name) != c.rules.end()) continue;
+        if (name == kLicences || std::find(c.rules.begin(), c.rules.end(), name) != c.rules.end()) continue;
         std::vector<lexer::Token> t;
         try {
             t = lexer::Lexer(source).tokenize();
@@ -543,7 +546,12 @@ int build(const fs::path& program, const fs::path& out, bool leave_unsigned) {
             return stop(4, name + " holds what looks like a key or a password. Anyone can read what is in an app.");
     }
 
-    // 6. Written, then opened again as an app opens itself.
+    // 6. The licence texts of what is in every copy of NAAb. The downloads hold
+    //    them beside naab-lang; a NAAb built from source has none.
+    const auto licences = project::readBytes((fs::path(self).parent_path() / kLicences).string());
+    if (licences) c.files[kLicences] = *licences;
+
+    // 7. Written, then opened again as an app opens itself.
     std::string error;
     c.naab_sha256 = app::openFile(self).engine_sha256;
     if (!app::write(self, app::pack(c, signing_key), out.string(), error)) return stop(4, error);
@@ -556,6 +564,10 @@ int build(const fs::path& program, const fs::path& out, bool leave_unsigned) {
                static_cast<double>(fs::file_size(out, ec)) / 1e6, describeApp(again.contents));
     if (keys_here && !whyNotTrusted(again.contents).empty())
         fmt::print("\nIt does not run on this machine. {}\n", whyNotTrusted(again.contents));
+    if (!licences)
+        fmt::print("\nIt holds no licence texts, because there is no {} beside {}.\n"
+                   "Whoever you give an app to is owed them: the downloads of NAAb have that file.\n",
+                   kLicences, self);
     return 0;
 }
 
@@ -574,7 +586,8 @@ std::string describeApp(const app::Contents& c) {
     };
     std::vector<std::string> modules, rules;
     for (const auto& [name, source] : c.files)
-        if (name != c.program && std::find(c.rules.begin(), c.rules.end(), name) == c.rules.end())
+        if (name != c.program && name != kLicences &&
+            std::find(c.rules.begin(), c.rules.end(), name) == c.rules.end())
             modules.push_back(name);
     out += "Inside it\n";
     row("NAAb", plain(c.naab_version));
@@ -582,6 +595,7 @@ std::string describeApp(const app::Contents& c) {
     if (!modules.empty()) row("modules", list(modules));
     row("rules", list(c.rules));
     row("signed", signedOn(c));
+    if (c.files.count(kLicences)) row("licences", std::string("of NAAb and what is in it, in ") + kLicences);
 
     out += "\nIts rules, as its author wrote them\n";
     const std::string mode = text(first(chain, {"mode"}));

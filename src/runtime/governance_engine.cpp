@@ -5142,6 +5142,12 @@ void GovernanceEngine::scoreUnconsumedValidations() {
 void GovernanceEngine::flushGroupedAdvisories() {
     flushHeldLimitNotices();  // a run that ends before the history is read
     scoreUnconsumedValidations();
+    // Advice on how the program is written is for its author, who sees it when the
+    // project runs as a folder. An app's user cannot act on it.
+    if (project::inApp()) {
+        dup_call_summary_.clear();
+        ptc_functions_.clear();
+    }
     // 1. Grouped duplicate call warnings
     if (!dup_call_summary_.empty()) {
         std::string msg = "[ADVISORY] Duplicate calls (store results in variables):";

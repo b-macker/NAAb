@@ -2870,6 +2870,20 @@ else
     echo "  test_sign_app.sh: not found, skipping"
 fi
 
+# A383: NAAb finds the system's list of certificate authorities, and says so when
+# a machine has none.
+CA_LIST_SCRIPT="tests/cli/test_no_certificate_list.sh"
+if [ -f "$CA_LIST_SCRIPT" ]; then
+    if run_shell_test "$CA_LIST_SCRIPT" 2>&1; then
+        echo "  test_no_certificate_list.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_no_certificate_list.sh")
+    fi
+else
+    echo "  test_no_certificate_list.sh: not found, skipping"
+fi
+
 # A signature holds for the kind of file it was made for, and a machine with a
 # key refuses one it cannot check (A380, A382).
 SIGKINDS_SCRIPT="tests/governance_v4/test_signature_kinds.sh"

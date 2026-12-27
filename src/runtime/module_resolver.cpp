@@ -210,6 +210,7 @@ static bool downloadUrl(const std::string& url, const fs::path& dest, bool gover
     curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
     // The proxy the process started with, never the live environment.
     naab::net::applySnapshotProxy(curl, url);
+    naab::net::applySystemCa(curl);
     // isPrivateOrLoopbackHost() below reads the URL STRING; libcurl connects to
     // what the name RESOLVES to and follows redirects itself. Measured before
     // this gate, under an enforce config with network enabled: an import from

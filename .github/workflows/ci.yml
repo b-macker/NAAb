@@ -550,6 +550,25 @@ jobs:
         timeout-minutes: 15
         run: bash .github/scripts/check_linux_download.sh build/naab-linux-x86_64.tar.gz
 
+  # The same for the Linux download that needs nothing installed, and for the app
+  # made with it.
+  linux-portable:
+    name: Linux Portable Check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build and package
+        timeout-minutes: 40
+        run: bash .github/scripts/package_portable.sh naab-linux-x86_64-portable codebase_qa-linux-x86_64
+
+      - name: Run both on clean machines
+        timeout-minutes: 15
+        run: bash .github/scripts/check_portable.sh build/naab-linux-x86_64-portable.tar.gz build/codebase_qa-linux-x86_64
+
   vscode-extension:
     name: VS Code Extension Build
     runs-on: ubuntu-latest

@@ -17,7 +17,9 @@
 #   RL-04  the published files are the 17 v2.0.2 shipped (observed through
 #          GitHub's API): the four packages and their checksums, the signed
 #          binary with its checksums, signature and certificate, the SBOM in
-#          three forms, the provenance file
+#          three forms, the provenance file -- and, from the first release
+#          after v2.0.4 on, the Linux download that needs nothing installed and
+#          codebase_qa as an app, each for two processors, with its checksum
 #   RL-05  only create-release may write repository contents, and every job of
 #          every workflow declares its token permissions (an unset block gets
 #          the repository default, which can be write)
@@ -190,10 +192,10 @@ BAD=$(grep -E '^(UNBUILT|UPLOAD-NESTED|DOWNLOAD-PARTIAL)' <<<"$OUT" || true)
 if [ -z "$BAD" ]; then pass RL-03 "every published file is uploaded at an artifact root, and every artifact is downloaded"
 else fail RL-03 "a published file is not built, or would not be found" "$BAD"; fi
 
-EXPECTED="naab-lang naab-lang.pem naab-lang.sha256 naab-lang.sha512 naab-lang.sig naab-linux-aarch64.tar.gz naab-linux-aarch64.tar.gz.sha256 naab-linux-x86_64.tar.gz naab-linux-x86_64.tar.gz.sha256 naab-macos-arm64.tar.gz naab-macos-arm64.tar.gz.sha256 naab-sbom.cdx.json naab-sbom.spdx.json naab-sbom.txt naab-windows-x86_64.zip naab-windows-x86_64.zip.sha256 provenance.json"
+EXPECTED="codebase_qa-linux-aarch64 codebase_qa-linux-aarch64.sha256 codebase_qa-linux-x86_64 codebase_qa-linux-x86_64.sha256 naab-lang naab-lang.pem naab-lang.sha256 naab-lang.sha512 naab-lang.sig naab-linux-aarch64-portable.tar.gz naab-linux-aarch64-portable.tar.gz.sha256 naab-linux-aarch64.tar.gz naab-linux-aarch64.tar.gz.sha256 naab-linux-x86_64-portable.tar.gz naab-linux-x86_64-portable.tar.gz.sha256 naab-linux-x86_64.tar.gz naab-linux-x86_64.tar.gz.sha256 naab-macos-arm64.tar.gz naab-macos-arm64.tar.gz.sha256 naab-sbom.cdx.json naab-sbom.spdx.json naab-sbom.txt naab-windows-x86_64.zip naab-windows-x86_64.zip.sha256 provenance.json"
 GOT=$(sed -n 's/^ASSETS //p' <<<"$OUT")
-if [ "$GOT" = "$EXPECTED" ]; then pass RL-04 "the 17 files v2.0.2 shipped are published"
-else fail RL-04 "the published files differ from v2.0.2's" "$(diff <(tr ' ' '\n' <<<"$EXPECTED") <(tr ' ' '\n' <<<"$GOT"))"; fi
+if [ "$GOT" = "$EXPECTED" ]; then pass RL-04 "the 17 files v2.0.2 shipped and the 8 added since are published"
+else fail RL-04 "the published files are not the expected ones" "$(diff <(tr ' ' '\n' <<<"$EXPECTED") <(tr ' ' '\n' <<<"$GOT"))"; fi
 
 WRITE=$(grep '^WRITE ' <<<"$OUT" || true); UNSET=$(grep '^UNSET ' <<<"$OUT" || true)
 if [ "$WRITE" = "WRITE release.yml:create-release" ] && [ -z "$UNSET" ]; then

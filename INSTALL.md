@@ -8,6 +8,7 @@ Download the latest release from [GitHub Releases](https://github.com/b-macker/N
 |----------|------|
 | Linux x86_64 | `naab-linux-x86_64.tar.gz` |
 | Linux aarch64 | `naab-linux-aarch64.tar.gz` |
+| Linux, nothing to install first | `naab-linux-x86_64-portable.tar.gz`, `naab-linux-aarch64-portable.tar.gz` |
 | macOS arm64 | `naab-macos-arm64.tar.gz` |
 | Windows x86_64 | `naab-windows-x86_64.zip` |
 
@@ -29,6 +30,8 @@ On Linux the programs use a few common libraries. Most desktops have them; a ser
 sudo apt-get install libcurl4 libffi8 libsqlite3-0 libssl3
 ```
 <!-- end -->
+
+The `portable` files carry those libraries inside, and run on Ubuntu 22.04, Debian 12, Fedora and other systems from 2022 on. Apps you make with one need nothing installed either ([One-file apps](docs/one-file-apps.md)). The libraries inside are as new as the release, so take each NAAb release for their security fixes. A bare container may also lack the list of certificate authorities that every HTTPS address needs: `sudo apt-get install ca-certificates`.
 
 The macOS download needs macOS 15 or newer, and nothing else.
 

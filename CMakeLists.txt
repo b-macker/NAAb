@@ -728,6 +728,7 @@ target_include_directories(naab_packages PRIVATE
     ${PYTHON_INCLUDE_DIRS}
 )
 target_link_libraries(naab_packages
+    naab_security   # curl_egress.cpp
     fmt::fmt
     tomlplusplus::tomlplusplus
     ${NAAB_CURL_LIB}

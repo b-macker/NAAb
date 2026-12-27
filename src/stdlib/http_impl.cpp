@@ -324,6 +324,7 @@ interpreter::NaabVal performRequest(
     // with "Couldn't resolve proxy name" -- curl had gone to the program's
     // proxy. (test_operator_egress_env.sh EO-05.)
     naab::net::applySnapshotProxy(curl, url);
+    naab::net::applySystemCa(curl);
 
     // SSL/TLS settings
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
@@ -366,7 +367,7 @@ interpreter::NaabVal performRequest(
     if (res != CURLE_OK) {
         throw std::runtime_error(fmt::format(
             "HTTP request failed: {} ({})",
-            curl_easy_strerror(res),
+            naab::net::curlError(res),
             static_cast<int>(res)
         ));
     }

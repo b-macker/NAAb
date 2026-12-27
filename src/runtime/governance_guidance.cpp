@@ -1916,7 +1916,7 @@ FetchResult fetchHttps(const GuidanceDenialFn& policyDenial, const GuidanceSourc
     if (ctx.over_cap) return {"failed", "it is larger than " + std::to_string(cap / 1024) + " KB", ""};
     if (rc == CURLE_OPERATION_TIMEDOUT)
         return {"timeout", "it took longer than " + std::to_string(timeout_ms) + " ms", ""};
-    if (rc != CURLE_OK) return {"failed", curl_easy_strerror(rc), ""};
+    if (rc != CURLE_OK) return {"failed", naab::net::curlError(rc), ""};
     if (status >= 300 && status < 400) return {"refused", "it answered with a redirect, which is not followed", ""};
     if (status != 200) return {"failed", "it answered HTTP " + std::to_string(status), ""};
     return {"ok", "", std::move(ctx.body)};

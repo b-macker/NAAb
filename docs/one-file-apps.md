@@ -7,12 +7,27 @@ naab-lang build codebase_qa.naab -o codebase_qa
 ./codebase_qa ./my-project
 ```
 
-Linux only for now: the app runs on Linux with the same kind of processor, and needs the same system libraries as the `naab-lang` that made it ([INSTALL.md](../INSTALL.md) lists them for the downloads).
+Linux only for now, on the same kind of processor. An app needs the same system libraries as the `naab-lang` that made it. Make it with the `portable` download and it needs none, on Linux systems from 2022 on ([INSTALL.md](../INSTALL.md)).
+
+## Try one
+
+[`examples/codebase_qa`](../examples/codebase_qa) answers questions about the source files of a folder, with a Gemini model. It is on the release page as an app, from the first release after 2.0.4 on:
+
+```bash
+curl -LO https://github.com/b-macker/NAAb/releases/latest/download/codebase_qa-linux-x86_64
+chmod +x codebase_qa-linux-x86_64
+NAAB_APP_INSPECT=1 ./codebase_qa-linux-x86_64     # what is in it and what it may do
+export GEMINI_API_KEY=...                         # yours, from Google AI Studio
+cd ~/my-project && ~/Downloads/codebase_qa-linux-x86_64
+```
+
+It sends up to 20 files of that folder to Google. Its rules let it read that folder and no other, write nothing, and connect to nothing else. They refuse the run when one of those files holds something that looks like a key.
 
 ## What goes in
 
 - The program and every NAAb module it imports, however deep. The imports are settled when you build: the app never loads a module from the machine it runs on.
 - `govern.json`, and every file it `extends`.
+- `naab-licenses.txt`, the licence texts of NAAb and the software in it, which whoever gets a copy is owed. The downloads hold it beside `naab-lang`; `build` says so when it is not there.
 - Nothing else. A data file the program reads, or a script a block runs, is not packed. `build` prints what it packed, and what the program needs from the machine (Python, for example).
 
 Building the same project twice gives the same bytes, wherever the folder is. In a signed app only the signature differs, for it holds the time.

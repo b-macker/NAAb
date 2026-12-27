@@ -61,6 +61,52 @@ jobs:
           name: linux-aarch64
           path: build/naab-linux-aarch64.tar.gz*
 
+  # The Linux download that needs nothing installed, and codebase_qa as an app
+  # made with it. Their build runs in an Ubuntu 22.04 container.
+  build-linux-portable-x86_64:
+    name: Linux portable x86_64
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build and package
+        timeout-minutes: 40
+        run: bash .github/scripts/package_portable.sh naab-linux-x86_64-portable codebase_qa-linux-x86_64
+      - name: Run both on clean machines
+        timeout-minutes: 15
+        run: bash .github/scripts/check_portable.sh build/naab-linux-x86_64-portable.tar.gz build/codebase_qa-linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-portable-x86_64
+          path: |
+            build/naab-linux-x86_64-portable.tar.gz
+            build/naab-linux-x86_64-portable.tar.gz.sha256
+            build/codebase_qa-linux-x86_64
+            build/codebase_qa-linux-x86_64.sha256
+
+  build-linux-portable-aarch64:
+    name: Linux portable aarch64
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build and package
+        timeout-minutes: 40
+        run: bash .github/scripts/package_portable.sh naab-linux-aarch64-portable codebase_qa-linux-aarch64
+      - name: Run both on clean machines
+        timeout-minutes: 15
+        run: bash .github/scripts/check_portable.sh build/naab-linux-aarch64-portable.tar.gz build/codebase_qa-linux-aarch64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-portable-aarch64
+          path: |
+            build/naab-linux-aarch64-portable.tar.gz
+            build/naab-linux-aarch64-portable.tar.gz.sha256
+            build/codebase_qa-linux-aarch64
+            build/codebase_qa-linux-aarch64.sha256
+
   build-macos:
     name: macOS arm64
     # The oldest arm64 macOS GitHub offers: a binary built on macOS N is for N
@@ -241,7 +287,7 @@ jobs:
 
   create-release:
     name: Create GitHub Release
-    needs: [build-linux-x86_64, build-linux-aarch64, build-macos, build-windows, sbom, sign, provenance]
+    needs: [build-linux-x86_64, build-linux-aarch64, build-linux-portable-x86_64, build-linux-portable-aarch64, build-macos, build-windows, sbom, sign, provenance]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -276,6 +322,14 @@ jobs:
             naab-linux-x86_64.tar.gz.sha256
             naab-linux-aarch64.tar.gz
             naab-linux-aarch64.tar.gz.sha256
+            naab-linux-x86_64-portable.tar.gz
+            naab-linux-x86_64-portable.tar.gz.sha256
+            naab-linux-aarch64-portable.tar.gz
+            naab-linux-aarch64-portable.tar.gz.sha256
+            codebase_qa-linux-x86_64
+            codebase_qa-linux-x86_64.sha256
+            codebase_qa-linux-aarch64
+            codebase_qa-linux-aarch64.sha256
             naab-macos-arm64.tar.gz
             naab-macos-arm64.tar.gz.sha256
             naab-windows-x86_64.zip

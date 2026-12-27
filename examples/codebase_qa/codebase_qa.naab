@@ -5,6 +5,14 @@ use env
 use path
 use time
 
+// Answers questions about the source files of one folder, with a Gemini model.
+//
+//   naab-lang build codebase_qa.naab       makes one file, ./codebase_qa
+//   cd ~/my-project && path/to/codebase_qa
+//
+// It needs GEMINI_API_KEY. The rules beside this file let it read one folder:
+// for the app, the one it is started in; run as it is, this one.
+
 // Exact filename matches that always load first
 fn is_priority_file(name) {
     if name == "main.naab"   { return true }
@@ -193,6 +201,11 @@ fn build_context(dir) {
     return context
 }
 
+fn reason(e) {
+    if type(e) == "dict" { return string(e.get("message")) }
+    return string(e)
+}
+
 main {
     let args = env.get_args()
     let target_dir = "."
@@ -224,7 +237,7 @@ main {
     try {
         agent.send(handle, prime_msg)
     } catch (e) {
-        print("Failed to initialize agent: " + string(e))
+        print("The model did not answer: " + reason(e))
         primed = false
     }
 
@@ -284,7 +297,7 @@ main {
                 print("")
             }
         } catch (e) {
-            print("Agent error: " + string(e))
+            print("The model did not answer: " + reason(e))
         }
     }
 
