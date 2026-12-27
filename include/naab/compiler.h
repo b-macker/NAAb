@@ -55,10 +55,6 @@ public:
     // to import cannot be missed.
     const std::vector<std::string>& getImportSpecs() const { return import_specs_; }
 
-    // Names created by `import "..." as name` or `use name` — module import bindings
-    // that exported functions may reference. Must pass through the export filter.
-    const std::unordered_set<std::string>& getModuleImportBindings() const { return module_import_bindings_; }
-
 private:
     // Nested compiler state (one per function scope)
     struct CompilerState {
@@ -157,8 +153,6 @@ private:
     // an importer, an async VM's copy.
     std::unordered_set<std::string> declared_global_consts_;
 
-    // Module import bindings (populated during visit(ImportStmt) / visit(ModuleUseStmt))
-    std::unordered_set<std::string> module_import_bindings_;
     // The name each `use <stdlib module>` binds, and the module it names:
     // `use debug as d` is {"d": "debug"}. Read by debug.is_tainted's
     // compile-time case (F35).

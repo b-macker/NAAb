@@ -258,7 +258,7 @@ measured; it is not what shipped.
 
 ---
 
-## 4. The runner is lost during the shell suites (A363, 2026-12-24, open)
+## 4. The runner is lost during the shell suites (A363, 2026-12-24; two halves since 2026-12-27)
 
 **Finding (observed, GitHub's own records):** build-windows sometimes ends with "The
 hosted runner lost communication with the server". GitHub keeps no log of such a run.
@@ -296,8 +296,12 @@ after the tests):
   green runs nearest to it. So the machine stops doing work, or slows, some time before
   GitHub gives up, or GitHub waits that long. The records do not say which.
 
-**Not known:** which suite is running when it happens. The next step is to split the
-shell phase into several steps, so that GitHub's record names the part.
+**Not known:** which suite is running when it happens.
+
+**Since 2026-12-27** the shell suites run in two halves, on two machines at once. The five
+attempts lost on 2026-12-26 were 69 to 96 minutes old (observed); a half takes about 30.
+Whether that ends the losses is not known. A lost half is run again alone, and GitHub's
+record says which half it was.
 
 ---
 

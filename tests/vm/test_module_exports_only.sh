@@ -61,6 +61,8 @@
 #   P12 importModule() sets no module_functions             -> EO-10, EO-11, EO-12
 #   P13 the async copy drops module_functions               -> EO-12
 #   P14 one private record per name (the shape before)      -> EO-13
+#   (P11 to P13 name what A381 replaced on 2026-12-27: each file has a table of
+#   its own names now, and test_module_own_names.sh holds that table's mutants.)
 
 set -uo pipefail
 PASS=0; FAIL=0

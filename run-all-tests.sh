@@ -397,7 +397,13 @@ list_unit() {
 
 # --- Phase selection ----------------------------------------------------------
 #
-# NAAB_TEST_PHASE=all (default) | naab | shell
+# NAAB_TEST_PHASE=all (default) | naab | shell | shell-1 | shell-2
+#
+# shell-1 and shell-2 are the shell phase cut in two at one line of this file
+# (search for "phase_runs shell-2"), so that the Windows job can run them on two
+# machines: every machine it has lost was at least 49 minutes old (A363). They
+# are the whole shell phase between them, which test_parallel_runner.sh PR-12
+# checks. Move the cut when one half grows much longer than the other.
 #
 # Exists for CI diagnosability, not for skipping work. When a runner is killed
 # mid-job, GitHub uploads no logs — a 404 — but the per-step metadata (which
@@ -413,13 +419,19 @@ list_unit() {
 # non-zero on its own failures, so no failure can hide in an unrun phase.
 NAAB_TEST_PHASE="${NAAB_TEST_PHASE:-all}"
 case "$NAAB_TEST_PHASE" in
-    all|naab|shell) ;;
+    all|naab|shell|shell-1|shell-2) ;;
     *)
-        echo "Error: NAAB_TEST_PHASE must be all, naab, or shell (got: $NAAB_TEST_PHASE)" >&2
+        echo "Error: NAAB_TEST_PHASE must be all, naab, shell, shell-1 or shell-2 (got: $NAAB_TEST_PHASE)" >&2
         exit 1 ;;
 esac
-phase_runs() { [ "$NAAB_TEST_PHASE" = "all" ] || [ "$NAAB_TEST_PHASE" = "$1" ]; }
-if [ -n "${NAAB_TEST_LIST:-}" ] && [ "$NAAB_TEST_PHASE" != "shell" ]; then
+# "shell" runs both halves, and what is asked of "shell" is asked in each half.
+phase_runs() {
+    case "$NAAB_TEST_PHASE:$1" in
+        all:*|"$1:$1"|shell:shell-[12]|shell-[12]:shell) return 0 ;;
+    esac
+    return 1
+}
+if [ -n "${NAAB_TEST_LIST:-}" ] && [ "${NAAB_TEST_PHASE#shell}" = "$NAAB_TEST_PHASE" ]; then
     echo "Error: NAAB_TEST_LIST lists shell-phase units only; set NAAB_TEST_PHASE=shell" >&2
     exit 1
 fi
@@ -681,7 +693,7 @@ for f in tests/type_system/valid/*.naab; do
 done
 fi  # phase_runs naab
 
-if phase_runs shell; then
+if phase_runs shell-1; then
 # --- Property-Based Tests ---
 echo ""
 echo "═══════════════════════════════════════════════════════════"
@@ -726,7 +738,7 @@ else
     echo "  LSP test script or naab-lsp binary not found, skipping"
 fi
 
-fi  # phase_runs shell — closed here; the VM block below is a naab-phase block
+fi  # phase_runs shell-1 — closed here; the VM block below is a naab-phase block
 
 # --- Bytecode VM Tests ---
 # These are .naab programs re-run under --vm sharing TOTAL/PASSED with the main
@@ -774,7 +786,7 @@ else
 fi
 fi  # phase_runs naab (Bytecode VM Tests)
 
-if phase_runs shell; then
+if phase_runs shell-1; then
 # --- Report Format Tests ---
 echo ""
 echo "═══════════════════════════════════════════════════════════"
@@ -2858,6 +2870,20 @@ else
     echo "  test_sign_app.sh: not found, skipping"
 fi
 
+# A signature holds for the kind of file it was made for, and a machine with a
+# key refuses one it cannot check (A380, A382).
+SIGKINDS_SCRIPT="tests/governance_v4/test_signature_kinds.sh"
+if [ -f "$SIGKINDS_SCRIPT" ]; then
+    if run_shell_test "$SIGKINDS_SCRIPT" 2>&1; then
+        echo "  test_signature_kinds.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_signature_kinds.sh")
+    fi
+else
+    echo "  test_signature_kinds.sh: not found, skipping"
+fi
+
 # Starting where the user cannot look or write: no abort, nothing on stdout,
 # no stray directory (playbook X11, X13). RED on 447b4676.
 STARTUP_UNWRITABLE_SCRIPT="tests/cli/test_startup_unwritable.sh"
@@ -3875,6 +3901,18 @@ if [ -f "$MODEXP_SCRIPT" ]; then
     fi
 else
     echo "  test_module_exports_only.sh: not found, skipping"
+fi
+OWN_NAMES_SCRIPT="tests/vm/test_module_own_names.sh"
+if [ -f "$OWN_NAMES_SCRIPT" ]; then
+    # A381: two files that use one name each mean their own.
+    if run_shell_test "$OWN_NAMES_SCRIPT" 2>&1; then
+        echo "  test_module_own_names.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_module_own_names.sh")
+    fi
+else
+    echo "  test_module_own_names.sh: not found, skipping"
 fi
 FNIMM_SCRIPT="tests/vm/test_function_name_immutable.sh"
 if [ -f "$FNIMM_SCRIPT" ]; then
@@ -4925,6 +4963,8 @@ else
     echo "  test_tool_thread_vm.sh: not found, skipping"
 fi
 
+fi  # phase_runs shell-1
+if phase_runs shell-2; then
 # A provider's token counts cannot un-spend the run budget (A110)
 TOKEN_COUNT_SCRIPT="tests/governance_v4/test_reported_token_counts.sh"
 if [ -f "$TOKEN_COUNT_SCRIPT" ]; then
@@ -6870,7 +6910,7 @@ if [ -f "$CLOSING_LINES_SCRIPT" ]; then
 else
     echo "  test_closing_lines.sh: not found, skipping"
 fi
-fi  # phase_runs shell
+fi  # phase_runs shell-2
 
 # Report-only: interpreters a suite left running. A python3 was still alive at
 # the end of one Linux CI job (master run 37204130521) and never again in the

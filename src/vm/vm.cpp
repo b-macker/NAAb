@@ -245,6 +245,7 @@ interpreter::NaabVal VM::execute(CompiledFunction* main_fn) {
 
     CallFrame* frame = &frames_[frame_count_++];
     frame->function = main_fn;
+    frame->names = globals_.get();
     frame->closure = main_closure_.get();
     frame->ip = main_fn->chunk.code.data();
     frame->slots = stack_.get();
@@ -257,18 +258,18 @@ interpreter::NaabVal VM::execute(CompiledFunction* main_fn) {
         "int", "float", "string", "bool", "gc_collect", "__slice"
     };
     for (auto name : builtins) {
-        globals_[name] = interpreter::NaabVal::makeString(
-            std::string("__builtin__:") + name);
+        setGlobal(name, interpreter::NaabVal::makeString(
+            std::string("__builtin__:") + name));
     }
 
     // Register stdlib prelude modules (same as tree-walker's auto-import)
     // Skip names that conflict with builtins (string is both a module and a function)
     for (auto mod : naab::stdlib::kVmPreludeModules) {   // naab/stdlib_prelude.h
         // Don't overwrite block imports injected via setGlobal()
-        auto it = globals_.find(mod);
-        if (it != globals_.end() && it->second.isBlock()) continue;
-        globals_[mod] = interpreter::NaabVal::makeString(
-            std::string("__stdlib_module__:") + mod);
+        auto it = globals_->find(mod);
+        if (it != globals_->end() && it->second->value.isBlock()) continue;
+        setGlobal(mod, interpreter::NaabVal::makeString(
+            std::string("__stdlib_module__:") + mod));
     }
 
     // Wire up function evaluator for array.map_fn/filter_fn/reduce_fn callbacks
@@ -282,8 +283,8 @@ interpreter::NaabVal VM::execute(CompiledFunction* main_fn) {
 
         // Collect function names from globals for scope validation
         std::vector<std::string> func_names;
-        for (auto& [gname, gval] : globals_) {
-            if (gval.isVMClosure()) {
+        for (auto& [gname, slot] : *globals_) {
+            if (slot->value.isVMClosure()) {
                 func_names.push_back(gname);
             }
         }
@@ -1557,8 +1558,8 @@ interpreter::NaabVal VM::run() {
 
             VM_CASE(OP_GET_GLOBAL): {
                 const std::string& name = READ_CONSTANT_STRING(arg);
-                auto it = globals_.find(name);
-                if (it == globals_.end()) {
+                GlobalSlot* slot = findGlobal(frame, name);
+                if (!slot) {
                     std::string helper = withHelpHeading(getVariableHelper(name));
                     if (helper.empty()) {
                         runtimeError("Undefined variable '%s'", name.c_str());
@@ -1566,17 +1567,12 @@ interpreter::NaabVal VM::run() {
                         runtimeError("Undefined variable '%s'\n%s", name.c_str(), helper.c_str());
                     }
                 }
-                const interpreter::NaabVal* value = &it->second;
-                interpreter::NaabVal own_fn;
-                if (frame->function && frame->function->module_functions &&
-                    ownModuleFunction(*frame->function, name, it->second, own_fn)) {
-                    value = &own_fn;  // A231: the module's own, never another file's
-                } else if (!module_private_functions_.empty()) {
-                    refusePrivateModuleRead(name, it->second, frame);  // A216
+                if (!module_private_functions_.empty()) {
+                    refusePrivateModuleRead(name, slot->value, frame);  // A216
                 }
-                push(*value);
+                push(slot->value);
                 if (governance_ && governance_->isActive()) {
-                    bool tainted = governance_->isTainted(name) || containerTainted(*value);
+                    bool tainted = slot->tainted || containerTainted(slot->value);
                     peekTaint(0) = tainted;
                     // Restore lineage from governance engine's per-variable metadata
                     if (tainted && governance_->getRules().taint_tracking.lineage) {
@@ -1593,8 +1589,8 @@ interpreter::NaabVal VM::run() {
 
             VM_CASE(OP_SET_GLOBAL): {
                 const std::string& name = READ_CONSTANT_STRING(arg);
-                auto it = globals_.find(name);
-                if (it == globals_.end()) {
+                GlobalSlot* slot = findGlobal(frame, name);
+                if (!slot) {
                     std::string helper = withHelpHeading(getVariableHelper(name));
                     if (helper.empty()) {
                         runtimeError("Undefined variable '%s'", name.c_str());
@@ -1607,21 +1603,21 @@ interpreter::NaabVal VM::run() {
                 // later call of the name to other code. The compiler refuses
                 // the assignments it can see; this is the rest -- a module's
                 // function merged in by name, an async VM's copied globals.
-                if (it->second.isVMClosure()) {
-                    const auto& held = it->second.asVMClosureConst();
+                if (slot->value.isVMClosure()) {
+                    const auto& held = slot->value.asVMClosureConst();
                     if (held && held->function &&
                         naab::lang::holdsDeclarationOf(held->function->name, name)) {
                         runtimeError("%s", naab::lang::functionRebindError(name).c_str());
                     }
                 }
                 // A246: a constant -- a module's `export const` -- is bound
-                // once; an importer's or another module's assignment by name
-                // reached the module's own copy (the importer and the
-                // module share one table), so the module read the new value.
-                if (const_globals_.count(name)) {
+                // once; an importer's assignment by name reached the module's
+                // own (they share the slot), so the module read the new value.
+                if (slot->is_const) {
                     runtimeError("%s", naab::lang::constRebindError(name).c_str());
                 }
-                it->second = peek(0);
+                slot->value = peek(0);
+                slot->tainted = peekTaint(0);
                 if (governance_ && governance_->isActive()) {
                     if (peekTaint(0)) {
                         int gov_line = CURRENT_CHUNK().getLine(
@@ -1660,8 +1656,25 @@ interpreter::NaabVal VM::run() {
                         origin_arg_dg = lit->second.source_arg;
                     }
                 }
-                globals_[name] = pop();
-                if (frame->function->const_globals.count(name)) const_globals_.insert(name);  // A246
+                interpreter::NaabVal defined = pop();
+                own_names_.insert(name);
+                GlobalSlot* slot = nullptr;
+                if (last_import_ && imported_name_ == name) {
+                    // `import {name} from ...`: the module's own slot, so a
+                    // change the module makes to it is seen here.
+                    auto from = last_import_->names->find(name);
+                    if (from != last_import_->names->end()) {
+                        (*frame->names)[name] = from->second;
+                        slot = from->second.get();
+                        slot->tainted = slot->tainted || t;
+                    }
+                }
+                imported_name_.clear();
+                if (!slot) {
+                    slot = &bindGlobal(*frame->names, name, std::move(defined));
+                    slot->tainted = t;
+                }
+                if (frame->function->const_globals.count(name)) slot->is_const = true;  // A246
                 if (governance_ && governance_->isActive()) {
                     if (t) {
                         int gov_line = CURRENT_CHUNK().getLine(
@@ -2329,13 +2342,14 @@ interpreter::NaabVal VM::run() {
                     auto sn_it = dict.find("__struct_name__");
                     if (sn_it != dict.end() && sn_it->second.isString()) {
                         std::string qualified = sn_it->second.asString() + "." + method;
-                        auto git = globals_.find(qualified);
-                        if (git != globals_.end() && git->second.isVMClosure()) {
+                        const GlobalSlot* held = findGlobal(frame, qualified);
+                        if (held && held->value.isVMClosure()) {
                             checkNaabFunctionSink(CURRENT_CHUNK(),
                                 static_cast<int>(frame->ip - CURRENT_CHUNK().code.data()) - 1, argc,
                                 qualified);
-                            peek(argc) = git->second;
-                            if (!callValue(git->second, argc)) {
+                            const interpreter::NaabVal struct_method = held->value;
+                            peek(argc) = struct_method;
+                            if (!callValue(struct_method, argc)) {
                                 runtimeError("Struct method '%s' is not callable", qualified.c_str());
                             }
                             frame = &frames_[frame_count_ - 1];
@@ -2911,9 +2925,8 @@ interpreter::NaabVal VM::run() {
                         auto sn_it = dict.find("__struct_name__");
                         if (sn_it != dict.end() && sn_it->second.isString()) {
                             std::string qualified = sn_it->second.asString() + "." + name;
-                            auto git = globals_.find(qualified);
-                            if (git != globals_.end()) {
-                                push(git->second);
+                            if (const GlobalSlot* held = findGlobal(frame, qualified)) {
+                                push(held->value);
                             } else {
                                 // Field not a method — suggest .get() for dict access
                                 runtimeError("Dict has no method '%s'\n\n"
@@ -3727,7 +3740,8 @@ interpreter::NaabVal VM::run() {
                 named_runtimes_[name] = std::move(rt);
 
                 // Define as global string marker for .exec() dispatch
-                globals_[name] = interpreter::NaabVal::makeString("__NAAB_RUNTIME__:" + name);
+                bindGlobal(*frame->names, name,
+                           interpreter::NaabVal::makeString("__NAAB_RUNTIME__:" + name));
             }
                 VM_NEXT();
 
@@ -3735,19 +3749,13 @@ interpreter::NaabVal VM::run() {
                 // arg = constant index of module path string
                 std::string module_path = READ_CONSTANT_STRING(arg);
 
-                // Check module cache first
-                auto cache_it = module_cache_.find(module_path);
-                if (cache_it != module_cache_.end()) {
-                    // Merge all globals (for function execution deps)
-                    for (auto& [ename, eval] : *cache_it->second) {
-                        globals_[ename] = eval;
-                    }
-                    // Push public API as module dict (for mod.func() access)
-                    auto api_it = module_public_api_.find(module_path);
-                    auto& dict_src = (api_it != module_public_api_.end()) ? api_it->second : cache_it->second;
-                    push(interpreter::NaabVal::makeDict(
-                        std::unordered_map<std::string, interpreter::NaabVal>(*dict_src)));
-                    taintImportedModuleDict(module_path);
+                last_import_.reset();
+                imported_name_.clear();
+
+                // Loaded already?
+                auto loaded_it = modules_.find(module_path);
+                if (loaded_it != modules_.end()) {
+                    bindModule(loaded_it->second);
                     goto done_import;
                 }
 
@@ -3810,47 +3818,17 @@ interpreter::NaabVal VM::run() {
 
                 std::string canonical = modules::ModuleResolver::canonicalizePath(*resolved);
 
-                // Check cache with canonical path
-                cache_it = module_cache_.find(canonical);
-                if (cache_it != module_cache_.end()) {
-                    for (auto& [ename, eval] : *cache_it->second) {
-                        globals_[ename] = eval;
-                    }
-                    auto api_it = module_public_api_.find(canonical);
-                    auto& dict_src = (api_it != module_public_api_.end()) ? api_it->second : cache_it->second;
-                    push(interpreter::NaabVal::makeDict(
-                        std::unordered_map<std::string, interpreter::NaabVal>(*dict_src)));
-                    taintImportedModuleDict(canonical);
-                    goto done_import;
-                }
-
-                // Load, compile, and execute the module
-                // Returns all user globals; public API cached in module_public_api_
-                auto all_globals = importModule(canonical);
-                // Also cache under original path for future lookups
-                module_cache_[module_path] = all_globals;
-                if (module_public_api_.count(canonical)) {
-                    module_public_api_[module_path] = module_public_api_[canonical];
-                }
-                if (module_tainted_exports_.count(canonical)) {
-                    module_tainted_exports_[module_path] = module_tainted_exports_[canonical];
-                }
+                // Load, compile, and execute the module, unless another spelling
+                // of its path already did; remember it under this one too.
+                auto loaded = importModule(canonical);
+                modules_[module_path] = loaded;
 
                 // Re-register function evaluator — module VM may have overwritten it
                 // (module VM shares stdlib_ and its execute() sets the evaluator to
                 //  capture module VM's 'this', which becomes dangling after module VM dies)
                 wireArrayEvaluator();
 
-                // Merge ALL module globals into caller (exported functions need helpers, imports, etc.)
-                for (auto& [ename, eval] : *all_globals) {
-                    globals_[ename] = eval;
-                }
-
-                // Push PUBLIC API as module dict (encapsulation: only exported names visible via mod.func())
-                auto& api = module_public_api_.count(canonical) ? module_public_api_[canonical] : all_globals;
-                push(interpreter::NaabVal::makeDict(
-                    std::unordered_map<std::string, interpreter::NaabVal>(*api)));
-                taintImportedModuleDict(canonical);
+                bindModule(loaded);
             }
             done_import:
                 VM_NEXT();
@@ -3871,6 +3849,7 @@ interpreter::NaabVal VM::run() {
                         // Push extracted value on top (module stays below)
                         push(it->second);
                         if (export_tainted) peekTaint(0) = true;
+                        imported_name_ = name;  // for the OP_DEFINE_GLOBAL that follows
                     } else {
                         runtimeError("Module does not export '%s'", name.c_str());
                     }
@@ -3895,7 +3874,9 @@ interpreter::NaabVal VM::run() {
                     for (auto& [name, val] : dict) {
                         // Skip internal metadata keys
                         if (name.substr(0, 2) == "__") continue;
-                        globals_[name] = val;
+                        own_names_.insert(name);
+                        bindGlobal(*frame->names, name, val).tainted =
+                            importedExportTainted(module_val, name);
                         // A224: each name this binds carries its export's taint,
                         // by name, as OP_DEFINE_GLOBAL records a global's. A
                         // precaution: the compiler emits this opcode only for
@@ -4105,7 +4086,7 @@ static void deepCopyFunctionTree(
     copy->is_async = src->is_async;
     copy->source_file = src->source_file;
     copy->source_line = src->source_line;
-    copy->module_functions = src->module_functions;  // A231: names the originals
+    copy->module_id = src->module_id;  // the async VM has its own copy of that table
     copy->local_names = src->local_names;
     copy->local_ranges = src->local_ranges;
     copy->has_main_block = src->has_main_block;
@@ -4304,11 +4285,33 @@ bool VM::callValue(interpreter::NaabVal callee, int argc) {
             auto async_stdlib = std::make_shared<stdlib::StdLib>();
             std::string file = fn->source_file;
             // V-CONC-006: Deep-copy globals to isolate async thread from shared containers
-            std::unordered_map<std::string, interpreter::NaabVal> globals_copy;
-            for (auto& [k, v] : globals_) {
-                globals_copy[k] = v.deepCopy();
-            }
-            std::unordered_set<std::string> const_globals_copy = const_globals_;  // A246
+            // Every file's table, and two names that shared a slot share its copy.
+            // `held` keeps each copy's first value until the future goes, here: a
+            // value the worker replaces would otherwise be freed there, and a
+            // handle freed on another thread's behalf is never used again
+            // (naab_val.cpp), so a long run would use them up.
+            std::unordered_map<const GlobalSlot*, std::shared_ptr<GlobalSlot>> slot_copies;
+            std::vector<interpreter::NaabVal> held;
+            auto copyTable = [&slot_copies, &held](const GlobalTable& from) {
+                auto to = std::make_shared<GlobalTable>();
+                to->reserve(from.size());
+                for (auto& [k, slot] : from) {
+                    auto& copied = slot_copies[slot.get()];
+                    if (!copied) {
+                        copied = std::make_shared<GlobalSlot>();
+                        copied->value = slot->value.deepCopy();
+                        held.push_back(copied->value);
+                        copied->is_const = slot->is_const;  // A246
+                        copied->tainted = slot->tainted;
+                    }
+                    (*to)[k] = copied;
+                }
+                return to;
+            };
+            auto globals_copy = copyTable(*globals_);
+            std::unordered_map<uint32_t, std::shared_ptr<GlobalTable>> module_names_copy;
+            for (auto& [id, table] : module_names_) module_names_copy[id] = copyTable(*table);
+            slot_copies.clear();
 
             auto future_val = std::make_shared<interpreter::FutureValue>();
             auto return_taint = future_val->return_tainted;
@@ -4345,7 +4348,8 @@ bool VM::callValue(interpreter::NaabVal callee, int argc) {
             // collection in this VM in that window cleared them.
             interpreter::PendingEngine async_pending;
             auto shared_future = std::async(std::launch::async,
-                [closure_copy, args, arg_taint, return_taint, async_stdlib, file, globals_copy, const_globals_copy,
+                [closure_copy, args, arg_taint, return_taint, async_stdlib, file, globals_copy, module_names_copy,
+                 held = std::move(held),
                  private_fns_copy = module_private_functions_,
                  async_sandbox_config, async_governance, async_vm_governance,
                  owned_fns = async_owned_fns,
@@ -4362,6 +4366,19 @@ bool VM::callValue(interpreter::NaabVal callee, int argc) {
                     } async_governance_scope(async_governance);
                     interpreter::NaabVal safe_result;
                     {
+                        // After the async VM, however it ends: what this thread
+                        // wrote is freed on it, and `held` is again the one
+                        // reference to a first value (the collector takes an
+                        // unreachable value with more for garbage).
+                        struct ReleaseGlobals {
+                            GlobalTable& globals;
+                            std::unordered_map<uint32_t, std::shared_ptr<GlobalTable>>& modules;
+                            ~ReleaseGlobals() {
+                                for (auto& [name, slot] : globals) slot->value = interpreter::NaabVal();
+                                for (auto& [id, table] : modules)
+                                    for (auto& [name, slot] : *table) slot->value = interpreter::NaabVal();
+                            }
+                        } release_globals{*globals_copy, module_names_copy};
                         VM async_vm;
                         async_vm.setStdlib(async_stdlib.get());
                         // Its callbacks run on this VM, with the call's argument
@@ -4372,8 +4389,8 @@ bool VM::callValue(interpreter::NaabVal callee, int argc) {
                         async_vm.wireArrayEvaluator();
                         async_vm.setGovernance(async_vm_governance);
                         async_vm.setCurrentFile(file);
-                        async_vm.setGlobals(globals_copy);
-                        async_vm.setConstGlobals(const_globals_copy);  // A246
+                        async_vm.globals_ = globals_copy;
+                        async_vm.module_names_ = module_names_copy;
                         async_vm.module_private_functions_ = private_fns_copy;  // A216
                         auto result = async_vm.callNaabFunction(
                             interpreter::NaabVal::makeVMClosure(closure_copy), args,
@@ -4630,6 +4647,7 @@ bool VM::callFunction(VMClosure* closure, int argc) {
 
     CallFrame* new_frame = &frames_[frame_count_++];
     new_frame->function = fn;
+    new_frame->names = namesOf(fn);
     new_frame->closure = closure;
     new_frame->ip = fn->chunk.code.data();
     // The callee + args are already on the stack
@@ -4785,15 +4803,73 @@ interpreter::NaabVal VM::callNaabFunction(interpreter::NaabVal fn,
     return result;
 }
 
-void VM::taintImportedModuleDict(const std::string& module_key) {
-    if (!governance_ || !governance_->isActive()) return;
-    auto it = module_tainted_exports_.find(module_key);
-    if (it == module_tainted_exports_.end() || !it->second || it->second->empty()) return;
+std::unordered_map<std::string, interpreter::NaabVal> VM::getGlobals() const {
+    std::unordered_map<std::string, interpreter::NaabVal> out;
+    out.reserve(globals_->size());
+    for (auto& [name, slot] : *globals_) out.emplace(name, slot->value);
+    return out;
+}
+
+GlobalTable* VM::namesOf(const CompiledFunction* fn) const {
+    if (fn && fn->module_id != 0) {
+        auto it = module_names_.find(fn->module_id);
+        if (it != module_names_.end()) return it->second.get();
+    }
+    return globals_.get();
+}
+
+GlobalSlot* VM::findGlobal(const CallFrame* frame, const std::string& name) const {
+    if (frame->names != globals_.get()) {
+        auto own = frame->names->find(name);
+        if (own != frame->names->end()) return own->second.get();
+    }
+    auto it = globals_->find(name);
+    return it == globals_->end() ? nullptr : it->second.get();
+}
+
+GlobalSlot& VM::bindGlobal(GlobalTable& table, const std::string& name,
+                           interpreter::NaabVal value) {
+    auto slot = std::make_shared<GlobalSlot>();
+    slot->value = std::move(value);
+    GlobalSlot& bound = *slot;
+    table[name] = std::move(slot);
+    return bound;
+}
+
+// What every VM already has under its own name: the built-in functions and the
+// prelude's modules. The rest of a file's `use` names (csv, regex, ...) travel.
+static bool isPreludeMarker(const interpreter::NaabVal& val) {
+    if (!val.isString()) return false;
+    const std::string& sv = val.asString();
+    if (sv.compare(0, 12, "__builtin__:") == 0) return true;
+    if (sv.compare(0, 18, "__stdlib_module__:") != 0) return false;
+    static const std::unordered_set<std::string> prelude(
+        std::begin(naab::stdlib::kVmPreludeModules), std::end(naab::stdlib::kVmPreludeModules));
+    return prelude.count(sv.substr(18)) > 0;
+}
+
+void VM::bindModule(const std::shared_ptr<const LoadedModule>& module) {
+    // Every name of the module becomes readable here (a program calls a
+    // function of `use m` without its prefix), except where this file bound the
+    // name itself: `import {check} from "./a.naab"` means a's check, whatever a
+    // later import happens to declare (A381).
+    for (auto& [name, slot] : *module->names) {
+        if (own_names_.count(name) || isPreludeMarker(slot->value)) continue;
+        (*globals_)[name] = slot;
+    }
+    last_import_ = module;
+
+    push(interpreter::NaabVal::makeDict(
+        std::unordered_map<std::string, interpreter::NaabVal>(module->public_api)));
+
+    // A module dict holding a tainted export is a dict holding tainted data:
+    // tainted as a whole, as any such dict is (its other members read tainted,
+    // a call of one of its functions is decided by its arguments).
+    if (!governance_ || !governance_->isActive() || module->tainted_exports->empty()) return;
     const interpreter::NaabVal& dict = peek(0);
-    if (!dict.isDict()) return;
-    peekTaint(0) = true;  // the binding (OP_DEFINE_GLOBAL) records it by name
+    peekTaint(0) = true;  // the binding (OP_DEFINE_GLOBAL) records it
     tainted_containers_.insert_or_assign(dict.toLegacy().get(), dict);
-    module_dict_tainted_keys_[dict.toLegacy().get()] = {dict, it->second};
+    module_dict_tainted_keys_[dict.toLegacy().get()] = {dict, module->tainted_exports};
 }
 
 void VM::refusePrivateModuleRead(const std::string& name, const interpreter::NaabVal& value,
@@ -4830,24 +4906,6 @@ void VM::notePrivateModuleFunction(const std::string& name, const PrivateModuleF
     recs.push_back(rec);
 }
 
-bool VM::ownModuleFunction(const CompiledFunction& running, const std::string& name,
-                           const interpreter::NaabVal& current, interpreter::NaabVal& out) {
-    auto own = running.module_functions->find(name);
-    if (own == running.module_functions->end() || !own->second) return false;
-    // Only where ANOTHER FILE's function holds the slot. The module's own
-    // function there is read as before, and so is a value the module itself
-    // put there; this replaces nothing else.
-    if (!current.isVMClosure()) return false;
-    const auto& c = current.asVMClosureConst();
-    if (!c || !c->function || c->function == own->second) return false;
-    if (c->function->source_file == own->second->source_file) return false;
-    // A top-level function captures nothing, so a closure over it alone is
-    // the function the module defined.
-    out = interpreter::NaabVal::makeVMClosure(std::make_shared<VMClosure>(
-        own->second, std::vector<std::shared_ptr<ObjUpvalue>>{}));
-    return true;
-}
-
 bool VM::importedExportTainted(const interpreter::NaabVal& module_dict,
                                const std::string& name) const {
     if (!governance_ || !governance_->isActive() || !module_dict.isDict()) return false;
@@ -4856,12 +4914,11 @@ bool VM::importedExportTainted(const interpreter::NaabVal& module_dict,
            it->second.second->count(name) > 0;
 }
 
-std::shared_ptr<std::unordered_map<std::string, interpreter::NaabVal>>
-VM::importModule(const std::string& module_path) {
+std::shared_ptr<const VM::LoadedModule> VM::importModule(const std::string& module_path) {
     // Check cache
-    auto cache_it = module_cache_.find(module_path);
-    if (cache_it != module_cache_.end()) {
-        return cache_it->second;
+    auto loaded_it = modules_.find(module_path);
+    if (loaded_it != modules_.end()) {
+        return loaded_it->second;
     }
 
     // naab-29 D-03: Circular import detection
@@ -4894,7 +4951,16 @@ VM::importModule(const std::string& module_path) {
 
     // Capture explicitly exported names (if any) for post-execution filtering
     auto module_exported_names = module_compiler.getExportedNames();
-    auto module_import_bindings = module_compiler.getModuleImportBindings();
+
+    // Take ownership of compiled functions so VMClosure pointers remain valid.
+    // Each knows its file's number before anything runs: an async fn the module
+    // calls while it loads can hand back a closure (A381).
+    static std::atomic<uint32_t> next_module_id{1};
+    const uint32_t module_id = next_module_id++;
+    for (auto& fn : module_compiler.takeCompiledFunctions()) {
+        fn->module_id = module_id;
+        owned_functions_.push_back(std::move(fn));
+    }
 
     // Execute the module in a fresh VM
     VM module_vm;
@@ -4905,9 +4971,9 @@ VM::importModule(const std::string& module_path) {
     module_vm.module_loading_depth_ = module_loading_depth_ + 1;
 
     // Share the module cache so sub-imports can find already-loaded modules
-    module_vm.module_cache_ = module_cache_;
-    module_vm.module_public_api_ = module_public_api_;
-    module_vm.module_tainted_exports_ = module_tainted_exports_;
+    module_vm.modules_ = modules_;
+    module_vm.module_names_ = module_names_;
+    module_vm.module_names_[module_id] = module_vm.globals_;
     module_vm.module_private_functions_ = module_private_functions_;
     // naab-29 D-03: Share executing set for cycle detection
     module_vm.modules_executing_ = modules_executing_;
@@ -4917,72 +4983,40 @@ VM::importModule(const std::string& module_path) {
     // naab-29 D-03: Done executing this module
     modules_executing_->erase(module_path);
 
-    // Take ownership of compiled functions so VMClosure pointers remain valid
-    auto compiled_fns = module_compiler.takeCompiledFunctions();
-    std::vector<CompiledFunction*> module_fns;  // A231, below
-    module_fns.reserve(compiled_fns.size());
-    for (auto& fn : compiled_fns) {
-        module_fns.push_back(fn.get());
-        owned_functions_.push_back(std::move(fn));
-    }
     // Also take functions from the sub-VM (from any sub-imports it did)
     for (auto& fn : module_vm.owned_functions_) {
         owned_functions_.push_back(std::move(fn));
     }
 
-    // Collect module globals for two purposes:
-    // 1. all_globals: merged into caller's globals_ so exported functions can
-    //    reference helpers, imports, constants (execution dependency)
-    // 2. public_api: the module dict visible via `mod.func()` (encapsulation)
-    auto all_globals = std::make_shared<std::unordered_map<std::string, interpreter::NaabVal>>();
-    for (auto& [name, val] : module_vm.globals_) {
-        // Skip globals whose values are builtin/stdlib markers (prelude defaults)
-        if (val.isString()) {
-            const std::string& sv = val.asString();
-            if (sv.size() >= 12 && sv.substr(0, 12) == "__builtin__:") continue;
-            if (sv.size() >= 18 && sv.substr(0, 18) == "__stdlib_module__:") {
-                    // Only filter prelude modules (every VM already has them)
-                    // Let non-prelude use bindings (csv, regex, uuid, etc.) propagate
-                    static const std::unordered_set<std::string> prelude(
-                        std::begin(naab::stdlib::kVmPreludeModules),
-                        std::end(naab::stdlib::kVmPreludeModules));
-                    std::string mod_name = sv.substr(18);
-                    if (prelude.count(mod_name)) continue;
-                }
-        }
-        (*all_globals)[name] = val;
-    }
+    auto loaded = std::make_shared<LoadedModule>();
+    loaded->names = module_vm.globals_;
+    // The modules it imported in turn, and their names (its functions run here
+    // from now on, and so do theirs).
+    module_names_ = std::move(module_vm.module_names_);
+    for (auto& [path, sub] : module_vm.modules_) modules_[path] = sub;
 
-    // Build public API: only exported names + enum types (for module dict)
-    auto public_api = all_globals;  // Default: all globals visible (no export decls)
-    if (!module_exported_names.empty()) {
-        public_api = std::make_shared<std::unordered_map<std::string, interpreter::NaabVal>>();
-        for (auto& [name, val] : *all_globals) {
-            if (module_exported_names.count(name)) {
-                (*public_api)[name] = val;
-            } else if (val.isDict() && val.asDictConst().count("__enum_name__")) {
-                (*public_api)[name] = val;  // Enum types always visible
-            }
-        }
-    }
-
-    // A224: which exports hold tainted data, read where the module VM left
-    // them -- its globals' taint is recorded by name (OP_DEFINE_GLOBAL), and
-    // the module VM ends here. Read once, now; the engine's name set changes
-    // as the program runs. The container-identity half is a precaution, not
+    // Its public API, the dict behind `mod.func()`: only the exported names,
+    // and enum types; every name when it exports none.
+    // A224: which of them hold tainted data, read where the module VM left
+    // them. Read once, now. The container-identity half is a precaution, not
     // a route measured today: a module's top level runs only declarations,
     // so it cannot fill a container by mutation, the one way taint lives in
     // tainted_containers_ alone. If it ever can, the caller holds the same
     // values, so it takes their identities with them.
-    auto tainted_exports = std::make_shared<std::unordered_set<std::string>>();
-    if (governance_ && governance_->isActive()) {
-        for (auto& [name, val] : *public_api) {
-            if (governance_->isTainted(name) || module_vm.containerTainted(val))
-                tainted_exports->insert(name);
-        }
+    loaded->tainted_exports = std::make_shared<std::unordered_set<std::string>>();
+    const bool governed = governance_ && governance_->isActive();
+    for (auto& [name, slot] : *loaded->names) {
+        const interpreter::NaabVal& val = slot->value;
+        if (isPreludeMarker(val)) continue;
+        if (!module_exported_names.empty() && !module_exported_names.count(name) &&
+            !(val.isDict() && val.asDictConst().count("__enum_name__"))) continue;
+        loaded->public_api.emplace(name, val);
+        if (governed && (slot->tainted || module_vm.containerTainted(val)))
+            loaded->tainted_exports->insert(name);
+    }
+    if (governed)
         for (auto& [key, held] : module_vm.tainted_containers_)
             tainted_containers_.insert_or_assign(key, held);
-    }
 
     // A216: the module's unexported functions stay its own. Only when it
     // declares exports (with none, everything is public, as for the module
@@ -4993,52 +5027,16 @@ VM::importModule(const std::string& module_path) {
     for (auto& [name, recs] : module_vm.module_private_functions_)
         for (const auto& rec : recs) notePrivateModuleFunction(name, rec);
     if (!module_exported_names.empty()) {
-        for (auto& [name, val] : *all_globals) {
-            if (public_api->count(name) || !val.isVMClosure()) continue;
-            const auto& c = val.asVMClosureConst();
+        for (auto& [name, slot] : *loaded->names) {
+            if (loaded->public_api.count(name) || !slot->value.isVMClosure()) continue;
+            const auto& c = slot->value.asVMClosureConst();
             if (!c || !c->function || c->function->source_file != module_path) continue;
             notePrivateModuleFunction(name, {c->function, module_path});
         }
     }
 
-    // A246: the module's constants (its own `export const`, and those of the
-    // modules it imported) stay constant in the importer's table.
-    for (const auto& cname : module_vm.const_globals_)
-        if (all_globals->count(cname)) const_globals_.insert(cname);
-
-    // A231: the module's own functions resolve to themselves in its code,
-    // whatever another file merges into the same global names later (the
-    // importer's own functions, another module's helpers). Each is a
-    // top-level declaration, so it captures nothing.
-    {
-        auto own = std::make_shared<std::unordered_map<std::string, CompiledFunction*>>();
-        for (auto& [name, val] : *all_globals) {
-            if (!val.isVMClosure()) continue;
-            const auto& c = val.asVMClosureConst();
-            if (!c || !c->function || c->function->source_file != module_path ||
-                !c->upvalues.empty()) continue;
-            (*own)[name] = c->function;
-        }
-        std::shared_ptr<const std::unordered_map<std::string, CompiledFunction*>> shared_own = own;
-        for (CompiledFunction* fn : module_fns)
-            if (fn && fn->source_file == module_path) fn->module_functions = shared_own;
-    }
-
-    // Merge sub-module caches back
-    for (auto& [path, cached] : module_vm.module_cache_) {
-        module_cache_[path] = cached;
-    }
-    for (auto& [path, api] : module_vm.module_public_api_) {
-        module_public_api_[path] = api;
-    }
-    for (auto& [path, names] : module_vm.module_tainted_exports_) {
-        module_tainted_exports_[path] = names;
-    }
-
-    module_cache_[module_path] = all_globals;
-    module_public_api_[module_path] = public_api;
-    module_tainted_exports_[module_path] = tainted_exports;
-    return all_globals;
+    modules_[module_path] = loaded;
+    return loaded;
 }
 
 interpreter::NaabVal VM::callBuiltinMethod(interpreter::NaabVal& obj, const std::string& method,
@@ -5981,8 +5979,8 @@ std::string VM::getVariableHelper(const std::string& name) const {
     // Fall back to fuzzy matching via error_helpers (stdlib modules, Python operators,
     // common typos, Levenshtein distance)
     std::vector<std::string> candidates;
-    candidates.reserve(globals_.size());
-    for (const auto& [gname, _] : globals_) {
+    candidates.reserve(globals_->size());
+    for (const auto& [gname, _] : *globals_) {
         // Skip internal markers
         if (gname.find("__stdlib_module__:") == 0) continue;
         if (gname.find("__builtin__:") == 0) continue;
@@ -6251,8 +6249,8 @@ void VM::runContractSearchCases() {
     for (const auto& c : contract_search_cases_) {
         nlohmann::json rec;
         rec["index"] = index++;
-        auto git = globals_.find(c.function);
-        if (git == globals_.end() || !git->second.isVMClosure()) {
+        auto git = globals_->find(c.function);
+        if (git == globals_->end() || !git->second->value.isVMClosure()) {
             rec["outcome"] = "missing";
             emit({{"contract_search_case", rec}});
             continue;
@@ -6274,7 +6272,7 @@ void VM::runContractSearchCases() {
         }
         contract_search_frame_ = frame_count_;
         try {
-            interpreter::NaabVal r = callNaabFunction(git->second, args);
+            interpreter::NaabVal r = callNaabFunction(git->second->value, args);
             rec["outcome"] = "returned";
             rec["result"] = shown(renderContractValue(r));
         } catch (const ContractSearchStop& stop) {
@@ -6340,9 +6338,17 @@ std::string VM::stackTraceText() const {
 
 std::vector<interpreter::NaabVal> VM::gcRoots() const {
     std::vector<interpreter::NaabVal> roots;
-    roots.reserve(static_cast<size_t>(stack_top_ - stack_.get()) + globals_.size() + pending_errors_.size());
+    roots.reserve(static_cast<size_t>(stack_top_ - stack_.get()) + globals_->size() + pending_errors_.size());
     for (auto* p = stack_.get(); p < stack_top_; ++p) roots.push_back(*p);
-    for (auto& [k, v] : globals_) roots.push_back(v);
+    // Every file's names: a value only a module's function can still reach is
+    // in that module's table alone (A381).
+    std::unordered_set<const GlobalSlot*> seen;
+    auto add = [&](const GlobalTable& table) {
+        for (auto& [k, slot] : table)
+            if (seen.insert(slot.get()).second) roots.push_back(slot->value);
+    };
+    add(*globals_);
+    for (auto& [id, table] : module_names_) add(*table);
     for (auto& p : pending_errors_) roots.push_back(p.value);
     return roots;
 }

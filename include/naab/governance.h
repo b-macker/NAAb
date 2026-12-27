@@ -36,6 +36,7 @@
 #include "naab/behavioral_sequence.h"
 #include "naab/capability_manifest.h"
 #include "naab/shape.h"
+#include "naab/signed_text.h"
 
 namespace naab {
 class TelemetryForwarder;  // Forward declaration (telemetry_forwarder.h)
@@ -3665,7 +3666,7 @@ public:
 
     // --- VM integration for execution contracts (type-erased to avoid VM link dependency) ---
     using ContractCallFn = std::function<interpreter::NaabVal(interpreter::NaabVal, const std::vector<interpreter::NaabVal>&, bool)>;
-    using ContractGlobalsFn = std::function<const std::unordered_map<std::string, interpreter::NaabVal>&()>;
+    using ContractGlobalsFn = std::function<std::unordered_map<std::string, interpreter::NaabVal>()>;
     void setVMCallbacks(ContractCallFn call_fn, ContractGlobalsFn globals_fn) {
         vm_call_fn_ = std::move(call_fn);
         vm_globals_fn_ = std::move(globals_fn);
@@ -4706,14 +4707,14 @@ public:
     bool verifyFileSignatureQuiet(const std::string& file_path,
                                   const TrustPolicyConfig& policy,
                                   std::string& diagnostics) const;
-    bool verifyContentSignature(const std::string& file_path,
-                                 const std::string& content) const;
+    bool verifyContentSignature(const std::string& file_path, const std::string& content,
+                                security::SignedKind kind) const;
     // A verified signature's age under the trust policy (max_signature_age_days,
     // require_fresh_signature) at stale_signature_level. False: refuse it.
     bool signatureAgeAcceptable(const std::string& file_path, int64_t signed_at) const;
-    bool verifySignatureImpl(const std::string& file_path,
-                              const std::string& content) const;
-    static bool signFile(const std::string& file_path);
+    bool verifySignatureImpl(const std::string& file_path, const std::string& content,
+                             security::SignedKind kind) const;
+    static bool signFile(const std::string& file_path, security::SignedKind kind);
     // The bytes a signature covers, read the one way every signer and every
     // signature check reads them: signFile(), verifyFileSignature(), the drift
     // baseline and the capability manifest. Text mode, as signFile has always
