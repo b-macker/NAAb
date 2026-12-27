@@ -21,7 +21,7 @@ export GEMINI_API_KEY=...                         # yours, from Google AI Studio
 cd ~/my-project && ~/Downloads/codebase_qa-linux-x86_64
 ```
 
-It sends up to 20 files of that folder to Google. Its rules let it read that folder and no other, write nothing, and connect to nothing else. They refuse the run when one of those files holds something that looks like a key.
+It sends up to 20 files of that folder to Google. Its rules let it read that folder and no other, write nothing, and connect to nothing else. They refuse the run when one of those files holds something that looks like a key, or when the folder holds a link that leads out of it; the message names the link.
 
 ## What goes in
 

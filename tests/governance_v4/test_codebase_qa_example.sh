@@ -32,11 +32,14 @@
 #          something (context_drift and an agent's timeout_seconds did not)
 #   CQ-07  as an app it reads the folder it is started in and refuses another
 #          one (Linux: naab-lang build makes apps there only)
+#   CQ-08  a pipe named like a source file is passed over, and a file name or an
+#          answer is shown without its terminal codes
 #
 # Kill table (each mutant of govern.json run, 2026-12-26): no_secrets removed
 # CQ-01; mode write CQ-03; the old key variable every arm; the released file
 # with the new variable CQ-01 CQ-03 (2026-12-27: and CQ-05 to CQ-07);
-# allowed_paths removed CQ-05 CQ-07; timeout_seconds for timeout CQ-06. no_secrets at advisory survives by design:
+# allowed_paths removed CQ-05 CQ-07; timeout_seconds for timeout CQ-06; of the
+# program: a pipe read, a name or an answer shown raw, each CQ-08. no_secrets at advisory survives by design:
 # the engine raises it to soft, which refuses too (F3).
 # ============================================================
 set -uo pipefail
@@ -74,7 +77,7 @@ printf '{"responses": [{"content": "It adds two numbers.", "input_tokens": 5, "o
 # config g and the program p), pointed at a new stub. REQS counts the requests, SENT those that hold the key.
 ask() {
     local d="$W/arm/$1"; mkdir -p "$d/app" "$d/stub"; cp "$2"/* "$d/app/"
-    start_stub "$W/fixture.json" "$d/stub" || { OUT="the stub did not start"; RC=-1; REQS=-1; SENT=-1; return 1; }
+    start_stub "${FIXTURE:-$W/fixture.json}" "$d/stub" || { OUT="the stub did not start"; RC=-1; REQS=-1; SENT=-1; return 1; }
     python3 - "$EX" "$d/app" "$STUB_PORT" "$3" <<'PY'
 import json, sys
 ex, app, port, edit = sys.argv[1:]
@@ -82,7 +85,7 @@ g = json.load(open(ex + "/govern.json", encoding="utf-8"))
 p = open(ex + "/codebase_qa.naab", encoding="utf-8").read()
 for a in g["agents"].values():
     a["api_base"] = "http://127.0.0.1:" + port
-scope = {"g": g, "p": p}; exec(edit, scope)
+scope = {"g": g, "p": p, "app": app}; exec(edit, scope)
 json.dump(scope["g"], open(app + "/govern.json", "w", encoding="utf-8"))
 open(app + "/codebase_qa.naab", "w", encoding="utf-8").write(scope["p"])
 PY
@@ -124,6 +127,13 @@ OUT="$(cd "$W/rules" && timeout 60 "$NAAB" p.naab 2>&1)"
 warned="$(grep -i 'warning' <<<"$OUT")"
 if grep -q LOADED <<<"$OUT" && [ -z "$warned" ]; then pass CQ-06 "its rules load without a warning"
 else fail CQ-06 "a setting in its rules does nothing" "${warned:-$OUT}"; fi
+
+printf '{"responses": [{"content": "It adds \\u001b]52;c;eA==\\u0007caf\\u00e9 numbers.", "input_tokens": 5, "output_tokens": 5}]}\n' > "$W/codes.json"
+FIXTURE="$W/codes.json" ask odd "$W/clean" 'import os; os.mkfifo(app + "/pipe.py"); open(app + "/a\x1b[2Jb.py", "w").write("x = 1\n")'
+if [ "$RC" = 0 ] && [ "$REQS" -ge 2 ] && grep -qF 'a?[2Jb.py' <<<"$OUT" && grep -qF 'It adds ?]52;c;eA==?café numbers.' <<<"$OUT" &&
+   ! grep -q $'\033' <<<"$OUT"; then
+    pass CQ-08 "a pipe named like a source file is passed over, and neither a file name nor an answer can steer the terminal"
+else fail CQ-08 "an odd folder" "exit $RC, $REQS requests"$'\n'"$(tail -8 <<<"$OUT" | cat -v)"; fi
 
 if [ "$(uname -s)" = Linux ]; then
     mkdir -p "$W/app/src" "$W/app/stub"
