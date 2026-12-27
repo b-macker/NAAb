@@ -4,6 +4,15 @@ use string
 use env
 use path
 use time
+use regex
+
+// Answers questions about the source files of one folder, with a Gemini model.
+//
+//   naab-lang build codebase_qa.naab       makes one file, ./codebase_qa
+//   cd ~/my-project && path/to/codebase_qa
+//
+// It needs GEMINI_API_KEY. The rules beside this file let it read one folder:
+// for the app, the one it is started in; run as it is, this one.
 
 // Exact filename matches that always load first
 fn is_priority_file(name) {
@@ -164,7 +173,8 @@ fn build_context(dir) {
         let content = ""
         let readable = true
         try {
-            content = file.read(filepath)
+            // A pipe or a device can be named like a source file; reading one can wait forever.
+            if file.is_file(filepath) { content = file.read(filepath) } else { readable = false }
         } catch (e) {
             readable = false
         }
@@ -187,10 +197,20 @@ fn build_context(dir) {
 
     print("Loaded " + string(file_count) + " file(s) — " + string(total_chars) + " chars")
     for name in loaded_names {
-        print("  " + name)
+        print("  " + shown(name))
     }
 
     return context
+}
+
+// A file name or a model's answer without the codes that steer a terminal
+fn shown(text) {
+    return regex.replace(text, "[\\x00-\\x08\\x0b-\\x1f\\x7f]|\\xc2[\\x80-\\x9f]", "?")
+}
+
+fn reason(e) {
+    if type(e) == "dict" { return shown(string(e.get("message"))) }
+    return shown(string(e))
 }
 
 main {
@@ -224,7 +244,7 @@ main {
     try {
         agent.send(handle, prime_msg)
     } catch (e) {
-        print("Failed to initialize agent: " + string(e))
+        print("The model did not answer: " + reason(e))
         primed = false
     }
 
@@ -280,11 +300,11 @@ main {
                 print("(agent returned empty response)")
             } else {
                 print("")
-                print(answer)
+                print(shown(answer))
                 print("")
             }
         } catch (e) {
-            print("Agent error: " + string(e))
+            print("The model did not answer: " + reason(e))
         }
     }
 

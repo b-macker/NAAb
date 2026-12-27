@@ -60,6 +60,9 @@
 #   BA-28  scores in the user's ~/.naab/calibration.json do not lift a refusal of
 #          the app's rules (c: they lift the folder's), and advice on which
 #          language to use is not printed among the program's output
+#   BA-29  advice on how the program is written is the folder run's, not the app's
+#   BA-30  an app holds the licence texts that lie beside naab-lang, and build
+#          says so when there are none
 #   BA-27  what is piped in reaches the program, and its exit status comes out
 #   BA-26  a project made by naab-lang init builds and runs, with every preset but
 #          paranoid, which asks for a signing key
@@ -94,6 +97,11 @@
 #   build: any output file replaced                        BA-20
 #   build: the project's own check ignored                 BA-20
 #   build: names that hold this machine's paths            BA-00
+# Four more for BA-29 and BA-30 (2026-12-27):
+#   the style advice printed in an app                     BA-29
+#   the licence texts left out                             BA-30
+#   the licence texts read as a program                    BA-30
+#   build silent where there are none                      BA-30
 # Three more turned nothing red, because the line they broke did nothing; those
 # lines were removed.
 # ============================================================
@@ -716,6 +724,27 @@ if ! command -v python3 >/dev/null; then skip BA-28 "no python3 to run a block w
     if [ "$hint" = 1 ] && [ "$OUT" = mine ]; then pass BA-28b "the app does not print advice to its author among the program's output (the folder run does)"
     else fail BA-28b "folder: $hint, app" "$OUT"; fi
 fi
+
+# ---- BA-29 --------------------------------------------------------------
+project advice '{"mode":"enforce","code_quality":{"no_secrets":"hard"}}'; printf 'fn f(d) { return d.get("a") + d.get("a") + d.get("a") + d.get("a") }\nmain { print(f({"a": 1})) }\n' > "$W/advice/p/bots/ask.naab"; build advice
+run_folder advice; folder="$(grep -c 'Duplicate calls' <<<"$ERR")"; run_app advice
+if [ "$folder" = 1 ] && [ "$RC/$OUT" = 0/4 ] && ! has "$ERR" "[ADVISORY]"; then pass BA-29 "advice to the program's author is printed by the folder run and not by the app"
+else fail BA-29 "folder: $folder; app: exit $RC, $OUT" "$ERR"; fi
+
+# ---- BA-30 --------------------------------------------------------------
+project licences; mkdir "$W/licences/bin"; cp "$(readlink -f "$NAAB")" "$W/licences/bin/naab-lang"; OWN_NAAB="$NAAB"
+# A real one holds what no program does, a copyright sign for one: read as a
+# program, it would be one that starts something nobody can name.
+LICENCE_TEXT='Copyright (c) 2020 © one @ `two`'
+printf '%s\n' "$LICENCE_TEXT" > "$W/licences/bin/naab-licenses.txt"
+NAAB="$W/licences/bin/naab-lang"; build licences; with="$BOUT"
+shown="$("$NAAB" inspect "$W/licences/app" --show naab-licenses.txt)"
+rm "$W/licences/bin/naab-licenses.txt" "$W/licences/app"; build licences; without="$BOUT"; NAAB="$OWN_NAAB"
+if has "$with" "in naab-licenses.txt" && ! grep -qE '^  (modules .*naab-licenses|starts )' <<<"$with" && [ "$shown" = "$LICENCE_TEXT" ] &&
+   has "$without" "It holds no licence texts" && ! has "$without" "of NAAb and what is in it"; then
+    pass BA-30 "the licence texts beside naab-lang go into the app; without them build says so"
+else fail BA-30 "shown: $shown" "$with
+---- without: $without"; fi
 
 # ---- BA-27 --------------------------------------------------------------
 project pipe '{"mode":"enforce","security":{"sandbox_level":"elevated"}}'; printf 'use io\nuse process\nmain { print("got " + io.read_line()) process.exit(7) }\n' > "$W/pipe/p/bots/ask.naab"; build pipe; away pipe

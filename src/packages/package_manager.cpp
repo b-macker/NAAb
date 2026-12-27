@@ -3,6 +3,7 @@
 
 #include "naab/package_manager.h"
 #include "naab/child_groups.h"
+#include "naab/curl_egress.h"
 #include "naab/paths.h"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -89,6 +90,7 @@ std::string PackageManager::httpGet(const std::string& url) {
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+    naab::net::applySystemCa(curl);
     curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE,
                      static_cast<curl_off_t>(MAX_HTTP_RESPONSE_SIZE));
 
@@ -100,7 +102,7 @@ std::string PackageManager::httpGet(const std::string& url) {
     curl_easy_cleanup(curl);
 
     if (res != CURLE_OK) {
-        last_error_ = fmt::format("HTTP request failed: {}", curl_easy_strerror(res));
+        last_error_ = fmt::format("HTTP request failed: {}", naab::net::curlError(res));
         return "";
     }
 
@@ -149,6 +151,7 @@ bool PackageManager::httpDownloadFile(const std::string& url, const std::string&
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 10L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 120L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+    naab::net::applySystemCa(curl);
 
     CURLcode res = curl_easy_perform(curl);
     long http_code = 0;
@@ -160,7 +163,8 @@ bool PackageManager::httpDownloadFile(const std::string& url, const std::string&
 
     if (res != CURLE_OK || http_code < 200 || http_code >= 300) {
         fs::remove(dest);
-        last_error_ = fmt::format("Download failed: HTTP {}", http_code);
+        last_error_ = res != CURLE_OK ? fmt::format("Download failed: {}", naab::net::curlError(res))
+                                      : fmt::format("Download failed: HTTP {}", http_code);
         return false;
     }
 

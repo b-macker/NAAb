@@ -37,13 +37,58 @@ void applySnapshotCa(CURL* curl) {
         curl_easy_setopt(curl, CURLOPT_CAINFO, ca.c_str());
         return;
     }
-    // On Termux (Android) the system curl CA bundle is not at the standard
-    // path. F32: this used to be pinned UNCONDITIONALLY -- the author's platform
-    // compiled in as the default everywhere, which fails TLS on an ordinary
-    // Linux box. Used only where the file exists.
+    applySystemCa(curl);
+}
+
+#if defined(__linux__)
+namespace {
+// Whether libcurl was built with a list, or a directory of them, that is there.
+bool curlHasItsOwnCa() {
+    const curl_version_info_data* v = curl_version_info(CURLVERSION_NOW);
     std::error_code ec;
-    static const char* kTermuxCa = "/data/data/com.termux/files/usr/etc/tls/cert.pem";
-    if (std::filesystem::exists(kTermuxCa, ec) && !ec) curl_easy_setopt(curl, CURLOPT_CAINFO, kTermuxCa);
+#if LIBCURL_VERSION_NUM >= 0x074600   // 7.70.0
+    if (v && v->age >= CURLVERSION_SEVENTH)
+        return (v->cainfo && std::filesystem::exists(v->cainfo, ec)) ||
+               (v->capath && std::filesystem::is_directory(v->capath, ec) &&
+                !std::filesystem::is_empty(v->capath, ec));
+#endif
+    return true;   // it cannot say: leave its default alone
+}
+
+const char* systemCaList() {
+    // F32: a path is used only where the file exists.
+    static const char* const kPlaces[] = {
+        "/etc/ssl/certs/ca-certificates.crt",                  // Debian, Ubuntu, Arch, Gentoo
+        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",   // Fedora, Red Hat
+        "/etc/pki/tls/certs/ca-bundle.crt",                    // older Red Hat
+        "/etc/ssl/ca-bundle.pem",                              // openSUSE
+        "/etc/ssl/cert.pem",                                   // Alpine
+        "/data/data/com.termux/files/usr/etc/tls/cert.pem",    // Termux
+    };
+    std::error_code ec;
+    for (const char* place : kPlaces)
+        if (std::filesystem::file_size(place, ec) > 0 && !ec) return place;
+    return nullptr;
+}
+} // namespace
+#endif
+
+void applySystemCa([[maybe_unused]] CURL* curl) {
+#if defined(__linux__)
+    if (curlHasItsOwnCa()) return;
+    if (const char* place = systemCaList()) curl_easy_setopt(curl, CURLOPT_CAINFO, place);
+#endif
+}
+
+std::string curlError(CURLcode rc) {
+    std::string text = curl_easy_strerror(rc);
+#if defined(__linux__)
+    if ((rc == CURLE_PEER_FAILED_VERIFICATION || rc == CURLE_SSL_CACERT_BADFILE) &&
+        caInfoFromSnapshot(proxyCaSnapshot()).empty() && !curlHasItsOwnCa() && !systemCaList())
+        text += ". This machine has no list of certificate authorities, so no HTTPS address "
+                "can be checked: install its ca-certificates package";
+#endif
+    return text;
 }
 
 bool isPrivateIPv4(uint32_t ip) {

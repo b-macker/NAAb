@@ -136,7 +136,7 @@ static HttpResult httpPostRaw(
     curl_slist_free_all(headers);
 
     if (res != CURLE_OK) {
-        result.error = curl_easy_strerror(res);
+        result.error = naab::net::curlError(res);
         curl_easy_cleanup(curl);
         return result;
     }

@@ -10,26 +10,32 @@
             "max_turns": 100,
             "max_total_tokens": 120000,
             "temperature": 0.3,
-            "timeout_seconds": 120,
+            "timeout": 120,
             "system_prompt": "You are a code analysis assistant. The user will ask questions about a codebase. Answer concisely and accurately based only on the provided source files. If the answer cannot be determined from the provided code, say so explicitly. Do not speculate beyond what the code shows."
         }
     },
     "security": {
-        "sandbox_level": "elevated",
-        "rationale": "Tool reads source files from arbitrary user-specified directories"
+        "sandbox_level": "standard",
+        "rationale": "Reading one folder and asking a model need no more"
     },
     "capabilities": {
         "filesystem": {
             "mode": "read",
-            "rationale": "Reads source files from the directory the user names, and writes none"
+            "allowed_paths": ["."],
+            "rationale": "Reads the source files of one folder and writes none. In an app, that is the folder it is started in"
         },
         "network": {
-            "enabled": true,
-            "rationale": "Agent requires outbound API calls to Gemini"
+            "enabled": false,
+            "rationale": "The program itself opens no connection. The agent's requests go to its provider, named above"
         },
         "shell": {
             "enabled": false,
             "rationale": "No shell execution needed in Q&A tool"
+        },
+        "env_vars": {
+            "read": false,
+            "write": false,
+            "rationale": "NAAb reads the agent's key itself; the program needs no variable"
         }
     },
     "code_quality": {
@@ -39,27 +45,10 @@
             "rationale": "The files go to the model's provider, so a key in one of them must not"
         }
     },
-    "context_drift": {
-        "enabled": true,
-        "level": "advisory",
-        "coherence_threshold": 0.20,
-        "check_interval_turns": 5,
-        "fingerprint_window": 10,
-        "signals": {
-            "repeated_failures": true,
-            "circular_actions": true,
-            "scope_creep": true
-        },
-        "rationale": "Detect if conversation drifts away from codebase analysis into unrelated territory"
-    },
     "limits": {
         "execution": {
             "timeout_seconds": 3600,
             "rationale": "Interactive Q&A session may run for an extended period"
         }
-    },
-    "telemetry": {
-        "enabled": true,
-        "output_file": "telemetry.jsonl"
     }
 }
