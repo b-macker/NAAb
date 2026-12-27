@@ -332,19 +332,16 @@ struct CompiledFunction {
     // never fired on the default engine.
     bool has_main_block = false;
     // A246: names this chunk defines as constants at top level
-    // (`export const`); OP_DEFINE_GLOBAL records them in VM::const_globals_.
+    // (`export const`); OP_DEFINE_GLOBAL marks their slots (GlobalSlot).
     std::unordered_set<std::string> const_globals;
     std::string source_file;
     int source_line = 0;
 
-    // A231: the module's own top-level functions by name, set by
-    // VM::importModule() on every function compiled from that module's file;
-    // null for the main program's. Every module global is merged into the
-    // importer's one table, so another file's function of the same name can
-    // hold the slot where this module's own should be -- a private helper of
-    // another module, or the importer's -- and the module's code called that
-    // one. OP_GET_GLOBAL reads this first in a module's frame.
-    std::shared_ptr<const std::unordered_map<std::string, CompiledFunction*>> module_functions;
+    // Which file's top-level names this function's code means (A381): the
+    // number VM::importModule() gave the module it was compiled from, 0 for
+    // the main program. A number and not a table, because an async fn's VM
+    // holds its own copy of every table.
+    uint32_t module_id = 0;
 
     // Default parameter expressions (compiled as sub-chunks)
     std::vector<std::optional<Chunk>> default_chunks;
@@ -377,8 +374,25 @@ struct CompiledFunction {
 // CallFrame — one frame on the call stack
 // ============================================================================
 
+// ============================================================================
+// GlobalSlot — a top-level name's value
+// ============================================================================
+
+// Each file has a table of its own (A381): there was one table for the whole
+// program, so two modules that each declared `count` shared one variable, and a
+// program's `check()` ran whichever imported file's `check` came last. Files
+// that mean the same variable share the SLOT -- a module and whoever imports it
+// -- so a change the module makes to its variable is seen by both.
+struct GlobalSlot {
+    interpreter::NaabVal value;
+    bool is_const = false;  // A246: `export const`; an assignment is refused
+    bool tainted = false;   // by slot, not by name: names repeat across files
+};
+using GlobalTable = std::unordered_map<std::string, std::shared_ptr<GlobalSlot>>;
+
 struct CallFrame {
     CompiledFunction* function = nullptr;
+    GlobalTable* names = nullptr;        // The top-level names of the function's own file
     uint32_t* ip = nullptr;             // Instruction pointer
     interpreter::NaabVal* slots = nullptr;  // Base into value stack
     VMClosure* closure = nullptr;        // Closure with upvalues (if any)
@@ -484,11 +498,10 @@ public:
     void setSourceCode(const std::string& src) { source_code_ = src; }
     void setScriptArgs(const std::vector<std::string>& args) { script_args_ = args; }
     void setCurrentFile(const std::string& f) { current_file_ = f; }
-    void setGlobals(const std::unordered_map<std::string, interpreter::NaabVal>& g) { globals_ = g; }
-    // A246: the globals that are constants travel with copies of the globals.
-    void setConstGlobals(const std::unordered_set<std::string>& c) { const_globals_ = c; }
-    const std::unordered_set<std::string>& getConstGlobals() const { return const_globals_; }
-    void setGlobal(const std::string& name, interpreter::NaabVal val) { globals_[name] = std::move(val); }
+    // Before the program runs: a name main.cpp fills in (a block library's).
+    void setGlobal(const std::string& name, interpreter::NaabVal val) {
+        bindGlobal(*globals_, name, std::move(val));
+    }
     void setModuleResolver(modules::ModuleResolver* mr) { module_resolver_ = mr; }
     void setGovernanceVerbose(bool v) { governance_verbose_ = v; }
     governance::GovernanceEngine* getGovernance() const { return governance_; }
@@ -500,8 +513,8 @@ public:
     size_t gcCollectionsDeferred() const;
     size_t gcValuesCollected() const;
 
-    // Access globals for governance contract function lookup
-    const std::unordered_map<std::string, interpreter::NaabVal>& getGlobals() const { return globals_; }
+    // The program's own top-level names, for governance contract function lookup
+    std::unordered_map<std::string, interpreter::NaabVal> getGlobals() const;
 
     // Call a NAAb function from C++ (used by stdlib callbacks and governance contracts)
     // taint_all_args: when true, mark all arguments as tainted (for tool execution with LLM-generated args)
@@ -660,31 +673,47 @@ private:
     // raised first, not the end of the finally block.
     std::string carried_trace_;
 
-    // Globals
-    std::unordered_map<std::string, interpreter::NaabVal> globals_;
-    // A246: globals defined with `const` (a module's `export const`); an
-    // OP_SET_GLOBAL of one is refused.
-    std::unordered_set<std::string> const_globals_;
+    // The top-level names of the file this VM runs: the program's, or, in the
+    // VM importModule() makes, the module's.
+    std::shared_ptr<GlobalTable> globals_ = std::make_shared<GlobalTable>();
+    // The names of every module this VM has loaded, by CompiledFunction::module_id.
+    std::unordered_map<uint32_t, std::shared_ptr<GlobalTable>> module_names_;
+    // The names this file bound itself (an import's or a use's, its own
+    // declarations): what another import brings along never replaces them.
+    std::unordered_set<std::string> own_names_;
 
-    // Module cache: all user-defined globals (for merging into caller scope)
-    std::unordered_map<std::string, std::shared_ptr<std::unordered_map<std::string, interpreter::NaabVal>>> module_cache_;
-    // Public API cache: only exported names (for module dict access via mod.func())
-    std::unordered_map<std::string, std::shared_ptr<std::unordered_map<std::string, interpreter::NaabVal>>> module_public_api_;
-    // A224: per module path, the exported names whose values were tainted when
-    // the module finished running; and, per module dict this VM pushed (by
-    // identity, holding the dict alive), the same set, for a named import.
-    std::unordered_map<std::string, std::shared_ptr<std::unordered_set<std::string>>> module_tainted_exports_;
+    GlobalTable* namesOf(const CompiledFunction* fn) const;
+    // The slot `name` means in this frame: its own file's, else the program's
+    // (a block library's name, a name `use m` made visible); null when neither
+    // has one.
+    GlobalSlot* findGlobal(const CallFrame* frame, const std::string& name) const;
+    // Gives `name` a new slot: whoever shared the old one keeps it.
+    static GlobalSlot& bindGlobal(GlobalTable& table, const std::string& name,
+                                  interpreter::NaabVal value);
+
+    // A module this VM has loaded, by the path it was asked for.
+    struct LoadedModule {
+        std::shared_ptr<GlobalTable> names;  // every top-level name it has
+        // The exported names' values when it finished loading: `mod.func()`.
+        std::unordered_map<std::string, interpreter::NaabVal> public_api;
+        // A224: the exported names whose values were tainted then.
+        std::shared_ptr<std::unordered_set<std::string>> tainted_exports;
+    };
+    std::unordered_map<std::string, std::shared_ptr<const LoadedModule>> modules_;
+    // Makes the module's names visible to this file, and pushes its dict.
+    void bindModule(const std::shared_ptr<const LoadedModule>& module);
+    // What OP_IMPORT_NAME took last, for the OP_DEFINE_GLOBAL that names it:
+    // under its own name, the two files share the slot.
+    std::shared_ptr<const LoadedModule> last_import_;
+    std::string imported_name_;
+    // A224: per module dict this VM pushed (by identity, holding the dict
+    // alive), its tainted exports, for a named import.
     std::unordered_map<const void*, std::pair<interpreter::NaabVal,
         std::shared_ptr<std::unordered_set<std::string>>>> module_dict_tainted_keys_;
-    // A module dict holding a tainted export is a dict holding tainted data:
-    // tainted as a whole, as any such dict is (its other members read tainted,
-    // a call of one of its functions is decided by its arguments).
-    void taintImportedModuleDict(const std::string& module_key);
     // A216: a module's unexported functions, by global name, with the file
-    // that owns them. Every module global is merged into the importer's
-    // globals so the module's own functions can call its helpers by name
-    // (8669f246); a bare-name read of one of these from code that is not
-    // the owning module's is refused, as `m.hidden` already was. Every
+    // that owns them. An import makes every name of the module visible to the
+    // importer (8669f246); a bare-name read of one of these from code that is
+    // not the owning module's is refused, as `m.hidden` already was. Every
     // module's function of a name is kept, by its compiled function (no value
     // handle, so an async fn's copy reads it from its own thread): with one
     // record per name, a cached re-import put an earlier module's helper back
@@ -696,10 +725,6 @@ private:
     // the running frame's code is not that module's.
     void refusePrivateModuleRead(const std::string& name, const interpreter::NaabVal& value,
                                  const CallFrame* frame);
-    // A231: in a module's frame, the module's own function `name` when the
-    // shared slot holds another file's function (`current`); false otherwise.
-    static bool ownModuleFunction(const CompiledFunction& running, const std::string& name,
-                                  const interpreter::NaabVal& current, interpreter::NaabVal& out);
     bool importedExportTainted(const interpreter::NaabVal& module_dict, const std::string& name) const;
     // naab-29 D-03: Circular import detection — shared between parent/child VMs
     std::shared_ptr<std::unordered_set<std::string>> modules_executing_ = std::make_shared<std::unordered_set<std::string>>();
@@ -843,13 +868,12 @@ private:
     // the frame execution goes on in.
     CallFrame* deliverToHandler(const interpreter::NaabVal& value, bool tainted,
                                 std::exception_ptr error, std::string trace);
-    // The values the collector must treat as reachable: the stack, the
-    // globals and the errors pending a finally block.
+    // The values the collector must treat as reachable: the stack, every
+    // file's top-level names and the errors pending a finally block.
     std::vector<interpreter::NaabVal> gcRoots() const;
 
     // Module import
-    std::shared_ptr<std::unordered_map<std::string, interpreter::NaabVal>>
-        importModule(const std::string& module_path);
+    std::shared_ptr<const LoadedModule> importModule(const std::string& module_path);
 
     // Helper error messages (DX parity with tree-walker)
     std::string getVariableHelper(const std::string& name) const;

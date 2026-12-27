@@ -579,7 +579,7 @@ int cmdSign(const std::vector<std::string>& args) {
         std::cerr << "naab-gov manifest: " << args[0] << " is not a capability manifest: " << err << "\n";
         return 4;
     }
-    return governance::GovernanceEngine::signFile(args[0]) ? 0 : 1;
+    return governance::GovernanceEngine::signFile(args[0], security::SignedKind::CapabilityManifest) ? 0 : 1;
 }
 
 int cmdCheck(const std::vector<std::string>& args) {

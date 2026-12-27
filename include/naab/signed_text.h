@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace naab {
 namespace security {
@@ -49,6 +50,34 @@ inline std::string signText(const std::string& text, const std::string& private_
 inline bool signatureHolds(const std::string& text, const TextSignature& s, const std::string& public_pem) {
     return CryptoUtils::ed25519Verify(s.signed_at > 0 ? text + ":" + std::to_string(s.signed_at) : text,
                                       s.base64, public_pem);
+}
+
+// Which kind of file is signed. One key signs them all, and one kind must not
+// pass for another: a project's own signed drift baseline, copied over its
+// govern.json, loaded as signed rules with no rule in it (A380).
+enum class SignedKind { Rules, DriftBaseline, CapabilityManifest };
+
+// The texts a signature of a file of this kind may cover: the first is the one
+// NAAb signs. Rules are signed as they are, so every NAAb can check them. The
+// other kinds start with a line that says what they are; no JSON file starts
+// that way, so their signature holds for no rules file. A signature made before
+// that line was added covers the file alone and still holds for its own kind:
+// the readers refuse a file of the wrong shape (refuseSignedAsAnotherKind() in
+// governance_config.cpp for rules; a baseline must hold "files").
+inline std::vector<std::string> signedTexts(SignedKind kind, const std::string& content) {
+    switch (kind) {
+        case SignedKind::Rules: break;
+        case SignedKind::DriftBaseline: return {"A NAAb drift baseline\n" + content, content};
+        case SignedKind::CapabilityManifest: return {"A NAAb capability manifest\n" + content, content};
+    }
+    return {content};
+}
+
+inline bool signatureHolds(SignedKind kind, const std::string& content, const TextSignature& s,
+                           const std::string& public_pem) {
+    for (const auto& text : signedTexts(kind, content))
+        if (signatureHolds(text, s, public_pem)) return true;
+    return false;
 }
 
 }  // namespace security

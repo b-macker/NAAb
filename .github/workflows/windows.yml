@@ -10,8 +10,17 @@ on:
     branches: [ master, main ]
 
 jobs:
-  build-windows:
+  # The tests run in two halves, each on a machine of its own, side by side
+  # (A363): GitHub has lost this job's machine at 49 minutes or later, never
+  # earlier, and says only which step it was in. A half takes about 30 minutes,
+  # and a lost one is run again without the other.
+  windows-tests:
+    name: Windows tests (${{ matrix.part }} of 2)
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
 
     steps:
       - uses: actions/checkout@v4
@@ -161,6 +170,9 @@ jobs:
       #   shell suites 45m54s observed  -> 70 (2026-12-13, A206: nine
       #     successful runs on 2026-12-11/12 took 35.5-45.9 min; 45.9 + 10.5
       #     is 56.4, past 55, and runner time varies by ~10 min for one tree)
+      #   half of them: 45 (2026-12-27). The whole list took 34.3 minutes in
+      #     PR #454's last run and is cut where that run reached half of it; a
+      #     slow machine's 50 minutes would make a half of 25, and 25 + 10.5 is 36
       # The shell bound also has to clear one legitimate SHELL_TEST_TIMEOUT
       # (600s + 30s kill grace) firing inside an otherwise healthy run, or a
       # single hung suite would take the whole step down as a timeout and hide
@@ -188,14 +200,15 @@ jobs:
         run: ./.github/scripts/windows_machine_state.ps1 -Label before
 
       - name: CLI tests — NAAb programs
+        if: matrix.part == 1
         shell: msys2 {0}
         timeout-minutes: 15
         run: NAAB_TEST_PHASE=naab NAAB_TIMING_DIR=test-timing/naab bash tools/testtiming/run_timed.sh
 
       - name: CLI tests — shell suites
         shell: msys2 {0}
-        timeout-minutes: 70
-        run: NAAB_TEST_PHASE=shell NAAB_TIMING_DIR=test-timing/shell NAAB_SKIP_REPORT=test-timing/skips-windows.tsv bash tools/testtiming/run_timed.sh
+        timeout-minutes: 45
+        run: NAAB_TEST_PHASE=shell-${{ matrix.part }} NAAB_TIMING_DIR=test-timing/shell NAAB_SKIP_REPORT=test-timing/skips-windows.tsv bash tools/testtiming/run_timed.sh
 
       - name: Machine state after the tests (report-only)
         if: always()
@@ -208,10 +221,24 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-timing-windows
+          name: test-timing-windows-${{ matrix.part }}
           path: test-timing/
           if-no-files-found: ignore
           retention-days: 14
+
+  # master's branch protection requires a check named exactly this, so the name
+  # stays with the job that says both halves passed.
+  build-windows:
+    if: always()
+    needs: windows-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Both halves of the Windows tests passed
+        env:
+          RESULT: ${{ needs.windows-tests.result }}
+        run: |
+          echo "Windows tests: $RESULT"
+          [ "$RESULT" = success ]
 
   build-linux:
     runs-on: ubuntu-latest

@@ -43,6 +43,8 @@
 #          only=None, naab_phase=True
 #   PR-07  the real run-all-tests.sh list mode refuses any phase but shell, and
 #          lists the units this suite is registered among (itself included)
+#   PR-12  its shell-1 and shell-2 are the shell phase between them, and
+#   PR-12b the Windows job runs both, and the .naab programs (A363)
 # ============================================================
 set -uo pipefail
 
@@ -262,7 +264,24 @@ else
        && grep -q "^shell-skip124${T}" "$L" && grep -q "^python${T}" "$L"; then
         ok "PR-07" "list mode refuses the naab phase and lists $n units, every kind, this suite among them"
     else bad "PR-07" "list mode wrong" "naab-phase rc=$r1 shell rc=$r2 units=${n:-none}"; fi
+
+    # PR-12: the Windows job runs the shell phase in two halves (A363). Between
+    # them they are the whole phase, and each is a real part of it.
+    for h in 1 2; do ( cd "$REPO" && NAAB_TEST_PHASE=shell-$h NAAB_TEST_LIST="$W/half$h.tsv" bash run-all-tests.sh > "$W/h$h.out" 2>&1 ); done
+    h1=$(wc -l < "$W/half1.tsv" 2>/dev/null | tr -d ' '); h2=$(wc -l < "$W/half2.tsv" 2>/dev/null | tr -d ' ')
+    if [ "${h1:-0}" -ge 100 ] && [ "${h2:-0}" -ge 100 ] && cat "$W/half1.tsv" "$W/half2.tsv" | cmp -s - "$L"; then
+        ok "PR-12" "the two halves of the shell phase ($h1 + $h2 units) are the whole of it"
+    else bad "PR-12" "the halves of the shell phase are not the whole" "whole ${n:-none}, halves ${h1:-none} + ${h2:-none}"; fi
 fi
+# ... and the workflow runs each of them, and the .naab programs.
+WF="$REPO/.github/workflows/windows.yml"
+missing=""
+grep -qE 'NAAB_TEST_PHASE=shell-\$\{\{ matrix\.part \}\}' "$WF" || missing="$missing shell-\${{ matrix.part }}"
+grep -qE '^ *part: \[1, 2\]' "$WF" || missing="$missing part:[1,2]"
+grep -qE 'NAAB_TEST_PHASE=naab ' "$WF" || missing="$missing naab"
+grep -qE '^  build-windows:' "$WF" && grep -qE '^    needs: windows-tests' "$WF" || missing="$missing build-windows"
+if [ -z "$missing" ]; then ok "PR-12b" "windows.yml runs both halves and the .naab programs, under the required check's name"
+else bad "PR-12b" "windows.yml leaves out:$missing" ""; fi
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed, $SKIP skipped"

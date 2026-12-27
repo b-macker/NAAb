@@ -1584,7 +1584,8 @@ int main(int argc, char** argv) {
                 fprintf(stderr, "Error: No govern.json found to sign\n");
                 return 4;
             }
-            return naab::governance::GovernanceEngine::signFile(gov_path) ? 0 : 1;
+            return naab::governance::GovernanceEngine::signFile(
+                gov_path, naab::security::SignedKind::Rules) ? 0 : 1;
         } else if (arg == "--sign-baseline") {
             // Sign drift baseline (Ed25519 via NAAB_SIGNING_KEY, or legacy HMAC via NAAB_GOVERN_KEY)
             naab::governance::GovernanceEngine gov;
@@ -1594,7 +1595,8 @@ int main(int argc, char** argv) {
                 fprintf(stderr, "Error: No drift baseline path configured\n");
                 return 4;
             }
-            return naab::governance::GovernanceEngine::signFile(bp) ? 0 : 1;
+            return naab::governance::GovernanceEngine::signFile(
+                bp, naab::security::SignedKind::DriftBaseline) ? 0 : 1;
         } else if (arg == "--") {
             // V-LSP-004: end-of-flags sentinel — everything after is positional
             command_arg_index++;
@@ -3481,9 +3483,7 @@ int main(int argc, char** argv) {
                         [](naab::interpreter::NaabVal fn, const std::vector<naab::interpreter::NaabVal>& args, bool taint) {
                             return naab::vm::VM::callToolOnThreadVM(std::move(fn), args, taint);
                         },
-                        [&bytecode_vm]() -> const auto& {
-                            return bytecode_vm.getGlobals();
-                        }
+                        [&bytecode_vm]() { return bytecode_vm.getGlobals(); }
                     );
                 }
 
@@ -3524,9 +3524,7 @@ int main(int argc, char** argv) {
                         [&bytecode_vm](naab::interpreter::NaabVal fn, const std::vector<naab::interpreter::NaabVal>& args, bool taint) {
                             return bytecode_vm.callNaabFunction(fn, args, taint);
                         },
-                        [&bytecode_vm]() -> const auto& {
-                            return bytecode_vm.getGlobals();
-                        }
+                        [&bytecode_vm]() { return bytecode_vm.getGlobals(); }
                     );
                     std::string contract_err = vm_governance.runExecutionContracts();
                     vm_governance.clearVMCallbacks();

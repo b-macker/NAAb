@@ -7172,12 +7172,13 @@ bool GovernanceEngine::readSignedFile(const std::string& path, std::string& cont
     return true;
 }
 
-bool GovernanceEngine::signFile(const std::string& file_path) {
+bool GovernanceEngine::signFile(const std::string& file_path, security::SignedKind kind) {
     std::string content;
     if (!readSignedFile(file_path, content)) {
         fprintf(stderr, "[governance] Error: cannot read %s for signing\n", file_path.c_str());
         return false;
     }
+    const std::string signed_text = security::signedTexts(kind, content).front();
 
     std::string sig_content;
 
@@ -7187,7 +7188,7 @@ bool GovernanceEngine::signFile(const std::string& file_path) {
         // Authority Decay: timestamp is included in signed content to prevent forgery.
         // The signature covers content + ":" + timestamp, so the timestamp cannot be
         // modified without invalidating the signature.
-        sig_content = security::signText(content, sk_pem, static_cast<int64_t>(std::time(nullptr)));
+        sig_content = security::signText(signed_text, sk_pem, static_cast<int64_t>(std::time(nullptr)));
         if (sig_content.empty()) {
             fprintf(stderr, "[governance] Error: Ed25519 signing failed for %s\n"
                             "  Check that the signing key is a valid Ed25519 private key PEM.\n",
@@ -7205,7 +7206,7 @@ bool GovernanceEngine::signFile(const std::string& file_path) {
         }
         fprintf(stderr, "[governance] WARNING: Using legacy HMAC signing (deprecated).\n"
                         "  Migrate to Ed25519 for stronger integrity guarantees.\n");
-        sig_content = std::string(SIG_PREFIX_HMAC) + security::CryptoUtils::hmacSha256(content, key);
+        sig_content = std::string(SIG_PREFIX_HMAC) + security::CryptoUtils::hmacSha256(signed_text, key);
     }
 
     std::string sig_path = file_path + ".sig";
@@ -7311,7 +7312,7 @@ bool GovernanceEngine::signatureAgeAcceptable(const std::string& file_path,
 
 // V-SC-009: Unified signature verification (Ed25519 trust-anchored + HMAC legacy)
 bool GovernanceEngine::verifySignatureImpl(
-    const std::string& file_path, const std::string& file_text) const
+    const std::string& file_path, const std::string& file_text, security::SignedKind kind) const
 {
     std::string sig_path = file_path + ".sig";
     // An app has one signature, over its contents page, in place of one beside
@@ -7424,7 +7425,7 @@ bool GovernanceEngine::verifySignatureImpl(
                 const bool policy_key = security::TrustStore::keyAllows(key_meta, "policy");
                 if (!policy_key) {
                     if (non_policy_signer.empty() &&
-                        security::signatureHolds(content, signature, pem)) {
+                        security::signatureHolds(kind, content, signature, pem)) {
                         non_policy_signer = fingerprint;
                         for (const auto& p : key_meta.purposes)
                             non_policy_purposes += (non_policy_purposes.empty() ? "" : ",") + p;
@@ -7432,7 +7433,7 @@ bool GovernanceEngine::verifySignatureImpl(
                     continue;
                 }
                 ++policy_keys;
-                if (security::signatureHolds(content, signature, pem)) {
+                if (security::signatureHolds(kind, content, signature, pem)) {
                     verified = true;
                     break;
                 }
@@ -7465,13 +7466,24 @@ bool GovernanceEngine::verifySignatureImpl(
             return signatureAgeAcceptable(what, signature.signed_at);  // verified; now its age
         }
 
-        if (in_app && have_hmac_key) {
-            // This machine does have a key, and it cannot check this: whoever
-            // changed the app may have signed it again with a key of their own.
-            sigDiag(
-                "[governance] INTEGRITY BLOCK: this app is signed by key %s, and this machine\n"
-                "  has only a legacy key, which cannot check that.\n",
-                project::packedSignature().signer.c_str());
+        if (have_hmac_key) {
+            // This machine does have a key, and it cannot check this. Which kind
+            // of signature to look for is read from the file being judged, so
+            // going on let a changed govern.json pass with any text in the form
+            // of an Ed25519 signature (A382).
+            if (in_app) {
+                sigDiag(
+                    "[governance] INTEGRITY BLOCK: this app is signed by key %s, and this machine\n"
+                    "  has only a legacy key, which cannot check that.\n",
+                    project::packedSignature().signer.c_str());
+            } else {
+                sigDiag(
+                    "[governance] INTEGRITY BLOCK: %s has an Ed25519 signature, and this machine\n"
+                    "  has only a legacy key, which cannot check it.\n"
+                    "  Trust the signer's Ed25519 public key here, or have the file signed with\n"
+                    "  the legacy key.\n",
+                    file_path.c_str());
+            }
             return false;
         }
 
@@ -7514,8 +7526,11 @@ bool GovernanceEngine::verifySignatureImpl(
         ? stored_sig.substr(strlen(SIG_PREFIX_HMAC))
         : stored_sig;  // legacy: raw hex
 
-    std::string expected = security::CryptoUtils::hmacSha256(content, hmac_key);
-    if (!security::CryptoUtils::constantTimeCompare(expected, raw_sig)) {
+    bool hmac_holds = false;
+    for (const auto& text : security::signedTexts(kind, content))
+        if (security::CryptoUtils::constantTimeCompare(
+                security::CryptoUtils::hmacSha256(text, hmac_key), raw_sig)) hmac_holds = true;
+    if (!hmac_holds) {
         sigDiag(
             "[governance] INTEGRITY BLOCK: %s has been modified since it was signed.\n"
             "  The HMAC signature does not match the file contents. This file is protected —\n"
@@ -7580,13 +7595,13 @@ bool GovernanceEngine::verifyFileSignature(const std::string& file_path,
 bool GovernanceEngine::verifyFileSignature(const std::string& file_path) const {
     std::string content;
     if (!readSignedFile(file_path, content)) return false;
-    return verifySignatureImpl(file_path, content);
+    return verifySignatureImpl(file_path, content, security::SignedKind::Rules);
 }
 
 bool GovernanceEngine::verifyContentSignature(
-    const std::string& file_path, const std::string& content) const
+    const std::string& file_path, const std::string& content, security::SignedKind kind) const
 {
-    return verifySignatureImpl(file_path, content);
+    return verifySignatureImpl(file_path, content, kind);
 }
 
 // ============================================================================
@@ -7625,7 +7640,7 @@ std::string GovernanceEngine::requireCapabilityManifest(const std::string& progr
             "A manifest is approved by signing it with a key in the trust store.\n"
             "Install the approver's public key, then have the manifest signed.");
     }
-    if (!verifyContentSignature(mpath, content)) {
+    if (!verifyContentSignature(mpath, content, security::SignedKind::CapabilityManifest)) {
         return refuse("The capability manifest is not signed by a trusted key",
             std::string("The manifest changed after it was signed, or was never signed.\n") + kRedraft);
     }
@@ -7741,7 +7756,7 @@ std::string GovernanceEngine::checkDriftDetection(
     }
 
     // Verify baseline signature on the in-memory content
-    if (!verifyContentSignature(resolved, baseline_content)) {
+    if (!verifyContentSignature(resolved, baseline_content, security::SignedKind::DriftBaseline)) {
         std::string msg = "Drift baseline signature verification failed: " + resolved;
         enforce("drift_detection.integrity", cfg.level, msg);
         return "[governance] Drift detection FAILED:\n  " + msg + "\n";
@@ -7752,6 +7767,16 @@ std::string GovernanceEngine::checkDriftDetection(
     try { baseline = nlohmann::json::parse(baseline_content); }
     catch (...) {
         std::string msg = "Drift baseline is corrupt (passed signature but failed JSON parse)";
+        enforce("drift_detection.integrity", cfg.level, msg);
+        return "[governance] Drift detection FAILED:\n  " + msg + "\n";
+    }
+
+    // A380: a signature made before each kind was named says nothing about the
+    // kind, so a signed govern.json put here would pass as a baseline that knows
+    // no file. A baseline always holds "files" (saveDriftBaseline()).
+    if (!baseline.is_object() || !baseline.contains("files") || !baseline["files"].is_object()) {
+        std::string msg = "Drift baseline holds no record of any file: " + resolved +
+                          " is not a drift baseline";
         enforce("drift_detection.integrity", cfg.level, msg);
         return "[governance] Drift detection FAILED:\n  " + msg + "\n";
     }
@@ -8704,7 +8729,7 @@ void GovernanceEngine::saveDriftBaseline(
         ofs.close();
         // Auto-sign if any signing key is available
         if (hasSigningCapability()) {
-            signFile(resolved);
+            signFile(resolved, security::SignedKind::DriftBaseline);
         }
     }
 }

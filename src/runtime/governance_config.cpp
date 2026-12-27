@@ -1626,6 +1626,27 @@ static void checkImportAllowlists(const GovernanceRules& r) {
     }
 }
 
+// A file of another kind that NAAb signs with a project's key, put in place of
+// its rules (A380). Its signature is genuine -- one made before signatures named
+// the kind, or an evidence record's, which covers the record alone -- and it
+// holds no setting, so it loaded as signed rules that refuse nothing. A drift
+// baseline, a capability manifest, and the records a run writes to its telemetry
+// or an MCP reply. Whatever NAAb starts to sign as JSON needs a line here
+// (tests/governance_v4/test_signature_kinds.sh SK-00 counts the places).
+static void refuseSignedAsAnotherKind(const nlohmann::json& j) {
+    if (!j.is_object()) return;
+    const char* kind = nullptr;
+    if (j.contains("naab_manifest")) kind = "a capability manifest";
+    else if (j.contains("naab_mcp_attestation") ||
+             (j.contains("run_id") && (j.contains("event_type") || j.contains("action")))) kind = "a record of a run";
+    else if (j.contains("files") && j.contains("version") && j["version"].is_number()) kind = "a drift baseline";
+    if (!kind) return;
+    throw std::runtime_error(
+        std::string("This file holds no rules: it is ") + kind + ".\n"
+        "  A project's rules are read from govern.json and the files it extends. Put\n"
+        "  the project's own rules file back in its place.");
+}
+
 static void loadFromJson(const nlohmann::json& j, GovernanceRules& rules_) {
     // Take the one load-time environment snapshot (env_snapshot.h) -- the proxy,
     // CA bundle and environment every outbound connection and guidance command
@@ -1633,6 +1654,7 @@ static void loadFromJson(const nlohmann::json& j, GovernanceRules& rules_) {
     // (startup) load captures; a later reload is a no-op, which is correct -- a
     // reload runs after user code.
     naab::net::captureProxyCaSnapshotOnce();
+    refuseSignedAsAnotherKind(j);
     checkRestrictionTypes(j);
 #ifdef NAAB_CONFIG_MUTATION
     // Warn about what is actually loaded: a test build's dropped setting is gone.

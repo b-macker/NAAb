@@ -183,12 +183,24 @@ E1-E3 exist to pin that.
   (AS-01 result parity, AS-02 VM concurrency, AS-03 pins the tree-walker
   sequential -- it goes red the moment the branch becomes reachable).
 
+### IMPORT-VAR-001: an imported variable is shared on the VM, copied on the tree-walker (accepted 2026-12-27, A381)
+- **Is**: `import {count, inc} from "./m.naab"`, then `inc()` and `print(count)`:
+  the VM prints 1, the tree-walker 0. On the VM the two files share the
+  variable; the tree-walker copies its value when it is imported. After
+  `use m` the VM also reads a name of m without its prefix, and the tree-walker
+  does not.
+- **Decision**: accepted, unchanged. Existing programs run on the VM and may rely
+  on either; A381 changed only what happens when two files use one name.
+- **Regression test / detector**: `tests/vm/test_module_own_names.sh` OV-02 pins
+  the VM's side.
+
 ### TW-MISC-001: smaller tree-walker differences (accepted 2026-12-12, A76(c))
 - **Is**: on the tree-walker only -- the scanner's text report is announced on
   stdout ("Saved text report: quality-report.txt") and written to the working
   directory whenever it reports; `use json` is needed where the VM resolves the
   module without it; `array.reverse(a)` changes `a`; `a.unshift(x)` returns the
-  array (the VM: the new length).
+  array (the VM: the new length); a program's own function named like a
+  built-in (`len`) is also what the modules it imports call (A381).
 - **Decision**: accepted. The tree-walker runs under audit and off only
   (refused under enforce), and none of these decides a governance outcome.
 - **Regression test / detector**: none; recorded in docs/open-investigations.md A76.

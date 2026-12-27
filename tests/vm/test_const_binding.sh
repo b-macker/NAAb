@@ -60,6 +60,7 @@
 #   C1 emitSetVariable() without the const check   -> CB-01, CB-02, CB-03, CB-03c, CB-04, CB-04d, CB-07
 #   C2 VarDeclStmt local not marked is_const         -> CB-01, CB-02, CB-03, CB-03c, CB-07
 #   C3 destructured names not marked                 -> CB-04, CB-04d
+#   (const_globals_ is GlobalSlot::is_const since A381)
 #   C4 OP_SET_GLOBAL without the const_globals_ check -> CB-10, CB-10f, CB-11, CB-14
 #   C5 importModule() does not carry const_globals_  -> CB-10, CB-10f, CB-11, CB-14
 #   C6 tree-walker assignment without isConstBinding() -> CB-01t, CB-02t, CB-03t, CB-03ct, CB-04t,
