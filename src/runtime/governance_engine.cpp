@@ -62,6 +62,7 @@
 #  include <direct.h>
 #endif
 #include <fmt/core.h>
+#include "naab/safe_print.h"
 #include "naab/python_api.h"      // can this machine run Python in process?
 
 namespace naab {
@@ -5090,7 +5091,7 @@ void GovernanceEngine::emitAdvisory(const std::string& msg) {
         advisory_count_++;
     }
     // Print outside lock to avoid holding mutex during I/O
-    fmt::print(stderr, "{}\n", msg);
+    naab::safePrint(stderr, "{}\n", msg);
 }
 
 void GovernanceEngine::scoreUnconsumedValidations() {
@@ -5238,7 +5239,7 @@ void GovernanceEngine::flushGroupedAdvisories() {
 
     // 4. Suppression summary
     if (advisory_suppressed_ > 0 && rules().output.advisory_summary) {
-        fmt::print(stderr, "[ADVISORY] ... and {} more advisories suppressed "
+        naab::safePrint(stderr, "[ADVISORY] ... and {} more advisories suppressed "
                    "(increase output.max_advisories to see all)\n", advisory_suppressed_);
     }
 
@@ -5271,7 +5272,7 @@ void GovernanceEngine::flushGroupedAdvisories() {
                 if (!parts.empty()) parts += ", ";
                 parts += fmt::format("{} {}", n, st);
             }
-            fmt::print(stderr, "-- Shape {}: {} run{} ({}) --\n", shape, total,
+            naab::safePrint(stderr, "-- Shape {}: {} run{} ({}) --\n", shape, total,
                        total == 1 ? "" : "s", parts);
         }
     }
@@ -9170,7 +9171,7 @@ void GovernanceEngine::notePrerequisitesNotRun() const {
     const auto& p = rules().prerequisites;
     if (!p.enabled || p.checks.empty()) return;
     if (g_prerequisites_note_printed.exchange(true)) return;
-    fmt::print(stderr,
+    naab::safePrint(stderr,
                "[governance] Note: {} environment prerequisite check(s) not run: "
                "they run when a program runs (naab-lang run), and this command runs none.\n",
                p.checks.size());
@@ -10169,51 +10170,51 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
             const std::string hl = historyClosingLineFrom(check_results_);
             if (!hl.empty()) fputs(hl.c_str(), stderr);
         } catch (...) {}
-        fmt::print(stderr, "-- Governance: PASS ({}after-run audit: 0 findings) --\n",
+        naab::safePrint(stderr, "-- Governance: PASS ({}after-run audit: 0 findings) --\n",
                    during.empty() ? std::string() : during + "; ");
         return;
     }
 
     // Full report
-    fmt::print(stderr, "--- Governance Validation -----------------------------------------------\n");
+    naab::safePrint(stderr, "--- Governance Validation -----------------------------------------------\n");
 
     // Static Analysis summary
-    fmt::print(stderr, "  Static Analysis (pre-execution):\n");
+    naab::safePrint(stderr, "  Static Analysis (pre-execution):\n");
     int pass1_passed = pass1_checks - pass1_hard - pass1_soft - pass1_advisory;
-    fmt::print(stderr, "    {} checks run: {} passed, {} hard, {} soft, {} advisory\n",
+    naab::safePrint(stderr, "    {} checks run: {} passed, {} hard, {} soft, {} advisory\n",
                pass1_checks, pass1_passed, pass1_hard, pass1_soft, pass1_advisory);
 
     // Polyglot Output Audit
     if (!polyglot_executions.empty()) {
         std::map<std::string, int> lang_counts;
         for (const auto& rec : polyglot_executions) lang_counts[rec.language]++;
-        fmt::print(stderr, "\n  Polyglot Output Audit:\n");
+        naab::safePrint(stderr, "\n  Polyglot Output Audit:\n");
         std::string langs;
         for (const auto& [lang, count] : lang_counts) {
             if (!langs.empty()) langs += ", ";
             langs += lang + " (" + std::to_string(count) + ")";
         }
-        fmt::print(stderr, "    {} blocks executed: {}\n",
+        naab::safePrint(stderr, "    {} blocks executed: {}\n",
                    polyglot_executions.size(), langs);
 
         for (const auto* cr : pass2_results) {
             if (cr->category == "pass2_output" && !cr->passed) {
-                fmt::print(stderr, "    ! [advisory] {}\n", cr->message);
+                naab::safePrint(stderr, "    ! [advisory] {}\n", cr->message);
             }
         }
     }
 
     // Taint Flow Audit
     if (!taint_flows.empty()) {
-        fmt::print(stderr, "\n  Taint Flow Audit:\n");
+        naab::safePrint(stderr, "\n  Taint Flow Audit:\n");
         for (const auto* cr : pass2_results) {
             if (cr->category == "pass2_taint") {
-                fmt::print(stderr, "    {}\n", cr->message);
+                naab::safePrint(stderr, "    {}\n", cr->message);
             }
         }
         for (const auto& f : taint_flows) {
             std::string icon = (f.decision == "BLOCKED" || f.decision == "blocked") ? "OK" : "!";
-            fmt::print(stderr, "    {} {} -> {}: {}\n",
+            naab::safePrint(stderr, "    {} {} -> {}: {}\n",
                        icon, f.var_name,
                        f.sink_type.empty() ? "(no sink)" : f.sink_type,
                        f.decision);
@@ -10226,12 +10227,12 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
         for (const auto& f : cross_block_flows) {
             if (f.from_language != f.to_language) crossings++;
         }
-        fmt::print(stderr, "\n  Cross-Block Data Flow:\n");
-        fmt::print(stderr, "    {} block-to-block flows, {} language boundary crossings\n",
+        naab::safePrint(stderr, "\n  Cross-Block Data Flow:\n");
+        naab::safePrint(stderr, "    {} block-to-block flows, {} language boundary crossings\n",
                    cross_block_flows.size(), crossings);
         for (const auto* cr : pass2_results) {
             if (cr->category == "pass2_cross_block" && !cr->passed) {
-                fmt::print(stderr, "    ! [advisory] {}\n", cr->message);
+                naab::safePrint(stderr, "    ! [advisory] {}\n", cr->message);
             }
         }
     }
@@ -10241,10 +10242,10 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
     for (const auto* cr : pass2_results) {
         if (cr->category == "pass2_determinism" && !cr->passed) {
             if (!has_determinism) {
-                fmt::print(stderr, "\n  Determinism:\n");
+                naab::safePrint(stderr, "\n  Determinism:\n");
                 has_determinism = true;
             }
-            fmt::print(stderr, "    ! {}\n", cr->message);
+            naab::safePrint(stderr, "    ! {}\n", cr->message);
         }
     }
 
@@ -10256,13 +10257,13 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
             total_us += rec.duration_us;
             lang_time[rec.language] += rec.duration_us;
         }
-        fmt::print(stderr, "\n  Resource Usage:\n");
+        naab::safePrint(stderr, "\n  Resource Usage:\n");
         std::string time_breakdown;
         for (const auto& [lang, us] : lang_time) {
             if (!time_breakdown.empty()) time_breakdown += ", ";
             time_breakdown += lang + ": " + std::to_string(us / 1000) + "ms";
         }
-        fmt::print(stderr, "    Polyglot: {}ms total ({})\n", total_us / 1000, time_breakdown);
+        naab::safePrint(stderr, "    Polyglot: {}ms total ({})\n", total_us / 1000, time_breakdown);
     }
 
     // Side Effects
@@ -10270,9 +10271,9 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
         if (!side_effects.empty()) {
             std::map<std::string, int> effect_counts;
             for (const auto& se : side_effects) effect_counts[se.type]++;
-            fmt::print(stderr, "\n  Side Effects:\n");
+            naab::safePrint(stderr, "\n  Side Effects:\n");
             for (const auto& [type, count] : effect_counts) {
-                fmt::print(stderr, "    {} {}: {}\n", count, type,
+                naab::safePrint(stderr, "    {} {}: {}\n", count, type,
                            count == 1 ? side_effects.front().detail : "(multiple)");
             }
         }
@@ -10292,15 +10293,15 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
             }
         }
         if (contracts_total > 0 || any_empty) {
-            fmt::print(stderr, "\n  Semantic Correctness:\n");
+            naab::safePrint(stderr, "\n  Semantic Correctness:\n");
             if (contracts_total > 0) {
-                fmt::print(stderr, "    {}/{} contracts verified (-> JSON)\n",
+                naab::safePrint(stderr, "    {}/{} contracts verified (-> JSON)\n",
                            contracts_verified, contracts_total);
             }
             if (any_empty) {
                 for (const auto* cr : pass2_results) {
                     if (cr->rule_name == "pass2.empty_output" && !cr->passed) {
-                        fmt::print(stderr, "    ! [advisory] {}\n", cr->message);
+                        naab::safePrint(stderr, "    ! [advisory] {}\n", cr->message);
                     }
                 }
             }
@@ -10308,7 +10309,7 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
     }
 
     // Coverage
-    fmt::print(stderr, "\n  Coverage:\n    {}\n", computeCoverageReport());
+    naab::safePrint(stderr, "\n  Coverage:\n    {}\n", computeCoverageReport());
 
     // Verdict
     int total_violations = pass1_hard + pass1_soft + pass2_findings;
@@ -10317,9 +10318,9 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
         const std::string hl = historyClosingLineFrom(check_results_);
         if (!hl.empty()) fputs(("\n" + hl).c_str(), stderr);
     } catch (...) {}
-    fmt::print(stderr, "\n  Verdict: {} ({} hard, {} soft, {} advisory, {} runtime)\n",
+    naab::safePrint(stderr, "\n  Verdict: {} ({} hard, {} soft, {} advisory, {} runtime)\n",
                verdict, pass1_hard, pass1_soft, pass1_advisory, pass2_findings);
-    fmt::print(stderr, "-------------------------------------------------------------------------\n");
+    naab::safePrint(stderr, "-------------------------------------------------------------------------\n");
 }
 
 // ============================================================================

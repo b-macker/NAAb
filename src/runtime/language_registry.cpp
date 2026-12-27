@@ -6,6 +6,7 @@
 #include "naab/language_descriptors.h"
 #include "naab/python_api.h"   // why Python is not in this process
 #include <fmt/core.h>
+#include "naab/safe_print.h"
 #include <stdexcept>
 #include <algorithm>
 
@@ -25,7 +26,7 @@ void LanguageRegistry::registerExecutor(const std::string& language,
     }
 
     if (executors_.find(language) != executors_.end()) {
-        fmt::print(stderr, "[WARN] Overwriting existing executor for language: {}\n", language);
+        naab::safePrint(stderr, "[WARN] Overwriting existing executor for language: {}\n", language);
     }
 
     executors_[language] = std::move(executor);
@@ -42,7 +43,7 @@ Executor* LanguageRegistry::getExecutor(const std::string& tag) {
     const std::string language = resolveTag(tag);
     auto it = executors_.find(language);
     if (it == executors_.end()) {
-        fmt::print(stderr, "[ERROR] No executor found for language: {}\n", language);
+        naab::safePrint(stderr, "[ERROR] No executor found for language: {}\n", language);
         return nullptr;
     }
 

@@ -1078,8 +1078,17 @@ int main(int argc, char* argv[]) {
             return cmdContext(rest, argv[0]);
         }
     } catch (const naab::governance::GovernanceHardError& e) {
-        std::cerr << e.what() << "\n";
+        fprintf(stderr, "%s\n", e.what());
+        fflush(nullptr);
         naab::exitProcess(3);
+    } catch (const std::exception& e) {
+        fprintf(stderr, "Error: %s\n", e.what());
+        fflush(nullptr);
+        naab::exitProcess(1);
+    } catch (...) {
+        fprintf(stderr, "Error: unexpected internal error\n");
+        fflush(nullptr);
+        naab::exitProcess(1);
     }
 
     std::cerr << "naab-gov: unknown command: " << cmd << "\n"

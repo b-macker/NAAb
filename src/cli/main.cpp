@@ -80,6 +80,7 @@
 #include "naab/platform.h"
 #include "naab/mcp_server.h"   // `naab-lang mcp`
 #include <fmt/core.h>
+#include "naab/safe_print.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <sstream>
@@ -245,7 +246,7 @@ using naab::runlimits::sandboxLevelRank;  // naab/run_limits.h
 // warning in governance_config.cpp.
 static void warnUnknownConfiguredSandboxLevel(const std::string& configured) {
     if (configured.empty() || naab::runlimits::isSandboxLevel(configured)) return;
-    fmt::print(stderr,
+    naab::safePrint(stderr,
         "[governance] Warning: unknown security.sandbox_level \"{}\" — expected "
         "restricted|standard|elevated|unrestricted. No sandbox level was applied "
         "from govern.json.\n", configured);
@@ -302,14 +303,14 @@ static std::string selfExecutablePath(const char* argv0) {
 static bool osConfinementPreflight(naab::governance::GovernanceEngine& gov, bool quiet) {
     const std::string refusal = gov.osConfinementRequiredRefusal();
     if (!refusal.empty()) {
-        fmt::print(stderr, "{}", gov.osConfinementRequiredMessage(refusal));
+        naab::safePrint(stderr, "{}", gov.osConfinementRequiredMessage(refusal));
         return false;
     }
     if (!quiet) {
         const std::string status = gov.osConfinementStatus();
-        if (!status.empty()) fmt::print(stderr, "[governance] {}\n", status);
+        if (!status.empty()) naab::safePrint(stderr, "[governance] {}\n", status);
         const std::string effect = gov.osConfinementSideEffect();
-        if (!effect.empty()) fmt::print(stderr, "[governance] {}\n", effect);
+        if (!effect.empty()) naab::safePrint(stderr, "[governance] {}\n", effect);
     }
     return true;
 }
@@ -359,7 +360,7 @@ static void applyGovernanceSandbox(
         config.max_cpu_seconds = timeout;
         config.max_memory_mb = memory_limit;
         level_changed = true;
-        fmt::print(stderr,
+        naab::safePrint(stderr,
             "[governance] Sandbox: upgraded {} → standard "
             "(enforce mode; set security.sandbox_level in govern.json to override)\n", from);
     }
@@ -713,7 +714,7 @@ static int missingConfigExit(const std::filesystem::path& script_dir,
         return 3;
     }
     if (require_governance && !no_governance) {  // the flag's waiver
-        fmt::print(stderr,
+        naab::safePrint(stderr,
             "Error: No govern.json found in '{}' or any parent directory.\n"
             "  NAAb requires a govern.json by default.\n"
             "  Create one with: naab-lang init\n",
@@ -807,7 +808,7 @@ static bool startAsApp(int argc, char** argv, std::vector<std::string>& args) {
     }
     const char* inspect = std::getenv("NAAB_APP_INSPECT");
     if (inspect && std::string(inspect) == "1") {
-        fmt::print("{}", naab::cli::describeApp(app.contents));
+        naab::safePrint(stdout, "{}", naab::cli::describeApp(app.contents));
         fflush(nullptr);
         naab::exitProcess(5);
     }
@@ -828,7 +829,7 @@ static bool startAsApp(int argc, char** argv, std::vector<std::string>& args) {
     return true;
 }
 
-int main(int argc, char** argv) {
+static int naabMain(int argc, char** argv) {
     // Enable ANSI colours + UTF-8 console on Windows; no-op on POSIX.
     naab::platform::enableAnsiConsole();
 
@@ -1927,7 +1928,7 @@ int main(int argc, char** argv) {
         if (!filename.empty() && filename[0] == '-' && filename != "--") {
             if (filename == "-e" || filename == "--eval" || filename == "--exec" ||
                 filename == "-c" || filename == "--command") {
-                fmt::print(stderr,
+                naab::safePrint(stderr,
                     "Error: NAAb doesn't support inline code execution with '{}'.\n\n"
                     "  Help: Write your code to a file and run it:\n"
                     "    echo 'main {{ io.write(\"hello\") }}' > /tmp/eval.naab\n"
@@ -2654,18 +2655,18 @@ int main(int argc, char** argv) {
                 auto type_errors = type_checker.check(program_ptr);
                 if (!type_errors.empty()) {
                     if (strict_types) {
-                        fmt::print(stderr, "Type check failed ({} error{}):\n",
+                        naab::safePrint(stderr, "Type check failed ({} error{}):\n",
                             type_errors.size(), type_errors.size() == 1 ? "" : "s");
                         for (const auto& err : type_errors) {
-                            fmt::print(stderr, "  {}\n", err.toString());
+                            naab::safePrint(stderr, "  {}\n", err.toString());
                         }
                         fflush(stderr);
                         naab::exitProcess(1);
                     } else if (verbose) {
-                        fmt::print(stderr, "[typecheck] {} warning{}:\n",
+                        naab::safePrint(stderr, "[typecheck] {} warning{}:\n",
                             type_errors.size(), type_errors.size() == 1 ? "" : "s");
                         for (const auto& err : type_errors) {
-                            fmt::print(stderr, "  {}\n", err.toString());
+                            naab::safePrint(stderr, "  {}\n", err.toString());
                         }
                     }
                 }
@@ -2884,7 +2885,7 @@ int main(int argc, char** argv) {
                         security_config.max_cpu_seconds = timeout;
                         security_config.max_memory_mb = memory_limit;
                         upgraded_to_standard = true;
-                        fmt::print(stderr,
+                        naab::safePrint(stderr,
                             "[governance] Sandbox: upgraded {} → standard "
                             "(enforce mode; set security.sandbox_level in govern.json to override)\n",
                             clamped_from);
@@ -3510,7 +3511,7 @@ int main(int argc, char** argv) {
                 // Print profile report
                 if (profile) {
                     auto report = naab::profiling::Profiler::instance().generateReport();
-                    fmt::print(stderr, "{}", report.toString());
+                    naab::safePrint(stderr, "{}", report.toString());
                 }
 
                 // Pass 2: Post-execution validation audit (VM path)
@@ -3786,7 +3787,7 @@ int main(int argc, char** argv) {
 
             if (gc_stats) {
                 size_t alloc_count = use_vm ? vm_allocation_count : interpreter.getAllocationCount();
-                fmt::print(own_output, "[GC] Allocations tracked: {}, Collections run: {}, deferred: {}, "
+                naab::safePrint(own_output, "[GC] Allocations tracked: {}, Collections run: {}, deferred: {}, "
                            "values collected: {}\n",
                            alloc_count,
                            use_vm ? vm_gc_runs : interpreter.getGCCollectionsRun(),
@@ -3856,7 +3857,7 @@ int main(int argc, char** argv) {
             // call and this one cannot double-print.
             flushGovernanceOnFatalExit();
             std::string msg = naab::error::ErrorSanitizer::sanitize(e.what());
-            fmt::print(own_output, "Error: {}\n", msg);
+            naab::safePrint(own_output, "Error: {}\n", msg);
             fflush(stdout);
             printRefusalClosingIfGoverned();   // A174
             fflush(stderr);
@@ -3890,7 +3891,7 @@ int main(int argc, char** argv) {
             // call and this one cannot double-print.
             flushGovernanceOnFatalExit();
             // V-ERR-002: sanitize before displaying to prevent sensitive data leakage
-            fmt::print(own_output, "{}\n", naab::error::ErrorSanitizer::sanitize(e.formatError()));
+            naab::safePrint(own_output, "{}\n", naab::error::ErrorSanitizer::sanitize(e.formatError()));
             fflush(stdout);
             fflush(stderr);
             if (naab::governance::g_governance_hard_block) {
@@ -3910,7 +3911,7 @@ int main(int argc, char** argv) {
             flushGovernanceOnFatalExit();
             std::string raw_msg = e.what();
             std::string msg = naab::error::ErrorSanitizer::sanitize(raw_msg);
-            fmt::print(own_output, "Error: {}\n", msg);
+            naab::safePrint(own_output, "Error: {}\n", msg);
             fflush(stdout);
             fflush(stderr);
             if (naab::governance::g_governance_hard_block) {
@@ -5098,13 +5099,13 @@ int main(int argc, char** argv) {
             else if (arg == "--taint") taint_flag = true;
             else if (arg == "--governance-preset" || arg == "--languages") {
                 if (i + 1 >= argc) {
-                    fmt::print(stderr, "Error: {} needs a value. Nothing was written.\n\n", arg);
+                    naab::safePrint(stderr, "Error: {} needs a value. Nothing was written.\n\n", arg);
                     print_init_usage();
                     return 1;
                 }
                 (arg == "--languages" ? languages_override : preset) = argv[++i];
             } else {
-                fmt::print(stderr, "Error: init does not know the argument '{}'. "
+                naab::safePrint(stderr, "Error: init does not know the argument '{}'. "
                                    "Nothing was written.\n\n", arg);
                 print_init_usage();
                 return 1;
@@ -5114,7 +5115,7 @@ int main(int argc, char** argv) {
             std::string p = preset;
             for (auto& c : p) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (p != "relaxed" && p != "standard" && p != "strict" && p != "paranoid") {
-                fmt::print(stderr, "Error: unknown governance preset '{}' (relaxed, standard, "
+                naab::safePrint(stderr, "Error: unknown governance preset '{}' (relaxed, standard, "
                                    "strict or paranoid). Nothing was written.\n", preset);
                 return 1;
             }
@@ -5283,7 +5284,7 @@ int main(int argc, char** argv) {
             } else if (naab::manifest::createDefaultManifest("naab.toml")) {
                 fmt::print("✓ Created naab.toml\n");
             } else {
-                fmt::print(stderr, "✗ Failed to create naab.toml\n");
+                naab::safePrint(stderr, "✗ Failed to create naab.toml\n");
                 return 1;
             }
         }
@@ -5418,8 +5419,8 @@ int main(int argc, char** argv) {
         }
         std::string bench_dir = exe_dir + "/benchmarks";
         if (!fs::exists(bench_dir)) {
-            fmt::print(stderr, "Error: Benchmark directory not found: {}\n", bench_dir);
-            fmt::print(stderr, "  Expected at: {}\n", bench_dir);
+            naab::safePrint(stderr, "Error: Benchmark directory not found: {}\n", bench_dir);
+            naab::safePrint(stderr, "  Expected at: {}\n", bench_dir);
             naab::exitProcess(1);
         }
 
@@ -5540,7 +5541,7 @@ int main(int argc, char** argv) {
                         }
                     }
                     if (unsafe) {
-                        fmt::print(stderr, "  Skipping unsafe filename: {}\n", bench_file);
+                        naab::safePrint(stderr, "  Skipping unsafe filename: {}\n", bench_file);
                         continue;
                     }
 
@@ -5673,7 +5674,7 @@ int main(int argc, char** argv) {
 
         std::ofstream out(output_path);
         if (!out.is_open()) {
-            fmt::print(stderr, "Error: Could not write to {}\n", output_path);
+            naab::safePrint(stderr, "Error: Could not write to {}\n", output_path);
             naab::exitProcess(1);
         }
 
@@ -6017,7 +6018,7 @@ int main(int argc, char** argv) {
             if (a.rfind("--", 0) == 0 || a.rfind("-", 0) == 0) {
                 // Skip known flags silently; warn on unknown
                 if (a != "--verbose" && a != "-v" && a != "--governance-verbose") {
-                    fmt::print(stderr, "Warning: Unknown flag '{}' ignored\n", a);
+                    naab::safePrint(stderr, "Warning: Unknown flag '{}' ignored\n", a);
                 }
                 continue;
             }
@@ -6029,7 +6030,7 @@ int main(int argc, char** argv) {
             if (pm.installAll()) {
                 // installAll prints its own output
             } else {
-                fmt::print(stderr, "Error: {}\n", pm.getLastError());
+                naab::safePrint(stderr, "Error: {}\n", pm.getLastError());
                 fflush(nullptr);  // stdout too: _exit skips the flush
                 naab::exitProcess(1);
             }
@@ -6038,7 +6039,7 @@ int main(int argc, char** argv) {
                 if (pm.install(spec)) {
                     // install prints its own output
                 } else {
-                    fmt::print(stderr, "Error: {}\n", pm.getLastError());
+                    naab::safePrint(stderr, "Error: {}\n", pm.getLastError());
                     fflush(nullptr);  // stdout too: _exit skips the flush
                     naab::exitProcess(1);
                 }
@@ -6050,8 +6051,8 @@ int main(int argc, char** argv) {
         // naab-lang remove <package> — Remove installed package
         // ================================================================
         if (argc < 3) {
-            fmt::print(stderr, "Error: Missing package name\n");
-            fmt::print(stderr, "Usage: naab-lang remove <package-name>\n");
+            naab::safePrint(stderr, "Error: Missing package name\n");
+            naab::safePrint(stderr, "Usage: naab-lang remove <package-name>\n");
             fflush(nullptr);  // stdout too: _exit skips the flush
             naab::exitProcess(1);
         }
@@ -6060,7 +6061,7 @@ int main(int argc, char** argv) {
         if (pm.remove(name)) {
             // remove prints its own output
         } else {
-            fmt::print(stderr, "Error: {}\n", pm.getLastError());
+            naab::safePrint(stderr, "Error: {}\n", pm.getLastError());
             fflush(nullptr);  // stdout too: _exit skips the flush
             naab::exitProcess(1);
         }
@@ -6074,7 +6075,7 @@ int main(int argc, char** argv) {
         if (pm.update(name)) {
             // update prints its own output
         } else {
-            fmt::print(stderr, "Error: {}\n", pm.getLastError());
+            naab::safePrint(stderr, "Error: {}\n", pm.getLastError());
             fflush(nullptr);  // stdout too: _exit skips the flush
             naab::exitProcess(1);
         }
@@ -6108,8 +6109,8 @@ int main(int argc, char** argv) {
         // naab-lang info <user/repo> — Show package info
         // ================================================================
         if (argc < 3) {
-            fmt::print(stderr, "Error: Missing package spec\n");
-            fmt::print(stderr, "Usage: naab-lang info <user/repo>\n");
+            naab::safePrint(stderr, "Error: Missing package spec\n");
+            naab::safePrint(stderr, "Usage: naab-lang info <user/repo>\n");
             fflush(nullptr);  // stdout too: _exit skips the flush
             naab::exitProcess(1);
         }
@@ -6117,7 +6118,7 @@ int main(int argc, char** argv) {
         std::string spec = argv[2];
         auto pkg = pm.info(spec);
         if (pkg.name.empty()) {
-            fmt::print(stderr, "Error: {}\n", pm.getLastError());
+            naab::safePrint(stderr, "Error: {}\n", pm.getLastError());
             fflush(nullptr);  // stdout too: _exit skips the flush
             naab::exitProcess(1);
         }
@@ -6149,8 +6150,8 @@ int main(int argc, char** argv) {
         // naab-lang search <query> — Search package registry
         // ================================================================
         if (argc < 3) {
-            fmt::print(stderr, "Error: Missing search query\n");
-            fmt::print(stderr, "Usage: naab-lang search <query>\n");
+            naab::safePrint(stderr, "Error: Missing search query\n");
+            naab::safePrint(stderr, "Usage: naab-lang search <query>\n");
             fflush(nullptr);  // stdout too: _exit skips the flush
             naab::exitProcess(1);
         }
@@ -6195,7 +6196,7 @@ int main(int argc, char** argv) {
         // FIX 22: Helpful error for -e/-c/--eval flags from other languages
         if (command == "-e" || command == "--eval" || command == "--exec" ||
             command == "-c" || command == "--command") {
-            fmt::print(stderr,
+            naab::safePrint(stderr,
                 "Error: NAAb doesn't support inline code execution with '{}'.\n\n"
                 "  Help: Write your code to a file and run it:\n"
                 "    echo 'main {{ io.write(\"hello\") }}' > /tmp/eval.naab\n"
@@ -6226,4 +6227,22 @@ int main(int argc, char** argv) {
     // every stream first -- the comment above already claimed this was done.
     fflush(nullptr);
     naab::exitProcess(0);
+}
+
+int main(int argc, char** argv) {
+    try {
+        return naabMain(argc, argv);
+    } catch (const naab::governance::GovernanceHardError& e) {
+        naab::safePrint(stderr, "Error: {}\n", e.what());
+        fflush(nullptr);
+        naab::exitProcess(3);
+    } catch (const std::exception& e) {
+        naab::safePrint(stderr, "Error: {}\n", e.what());
+        fflush(nullptr);
+        naab::exitProcess(1);
+    } catch (...) {
+        naab::safePrint(stderr, "Error: unexpected internal error\n");
+        fflush(nullptr);
+        naab::exitProcess(1);
+    }
 }

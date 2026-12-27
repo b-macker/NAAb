@@ -20,6 +20,7 @@
 #include "naab/sandbox.h"
 #include <nlohmann/json.hpp>
 #include <fmt/core.h>
+#include "naab/safe_print.h"
 #include <stdexcept>
 #include <cstdlib>
 #include <random>
@@ -4837,7 +4838,7 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
         } catch (...) {
             json_valid_result = false;
             json_error_signal = "response_format:json parse failed";
-            fmt::print(stderr,
+            naab::safePrint(stderr,
                 "[hint] agent '{}' has response_format: \"json\" but response is not valid JSON\n",
                 config_name);
         }
@@ -7615,7 +7616,7 @@ static NaabVal agentPipeline(std::vector<NaabVal>& args) {
             stop["reason"] = NaabVal::makeString(
                 "output admissibility held this stage's reply, so it was not sent to the next stage");
             rd["pipeline_stopped"] = NaabVal::makeDict(std::move(stop));
-            fmt::print(stderr,
+            naab::safePrint(stderr,
                 "[governance] agent.pipeline stopped after stage {} of {}: output admissibility "
                 "held its reply, which is returned to the script instead of being sent on\n",
                 i + 1, handles.size());

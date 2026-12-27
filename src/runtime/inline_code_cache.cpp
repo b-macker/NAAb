@@ -8,6 +8,7 @@
 #include "naab/atomic_file.h"
 #include "naab/crypto_utils.h"
 #include <fmt/core.h>
+#include "naab/safe_print.h"
 #include <fstream>
 #include <sstream>
 #include <iomanip>
@@ -148,7 +149,7 @@ void InlineCodeCache::storeBinary(
     } catch (const std::exception& e) {
         // The block has already compiled; without the cache it compiles again
         // next time. On stderr: stdout is the program's.
-        fmt::print(stderr, "[cache] The compiled block was not kept: {}\n", e.what());
+        naab::safePrint(stderr, "[cache] The compiled block was not kept: {}\n", e.what());
     }
 }
 
@@ -272,7 +273,7 @@ void InlineCodeCache::removeEntry(const std::string& cache_key) {
             fs::remove(entry.source_path);
         }
     } catch (const std::exception& e) {
-        fmt::print(stderr, "[ERROR] Failed to remove cache files: {}\n", e.what());
+        naab::safePrint(stderr, "[ERROR] Failed to remove cache files: {}\n", e.what());
     }
 
     // Remove from map
@@ -369,7 +370,7 @@ void InlineCodeCache::loadMetadata() {
         // Loaded cached entries (silent)
 
     } catch (const std::exception& e) {
-        fmt::print(stderr, "[ERROR] Failed to load cache metadata: {}\n", e.what());
+        naab::safePrint(stderr, "[ERROR] Failed to load cache metadata: {}\n", e.what());
     }
 }
 
@@ -403,7 +404,7 @@ void InlineCodeCache::saveMetadata() {
         // Saved metadata (silent)
 
     } catch (const std::exception& e) {
-        fmt::print(stderr, "[ERROR] Failed to save cache metadata: {}\n", e.what());
+        naab::safePrint(stderr, "[ERROR] Failed to save cache metadata: {}\n", e.what());
     }
 }
 

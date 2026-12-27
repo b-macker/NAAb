@@ -6,6 +6,7 @@
 #include "naab/governance.h"
 #include <fmt/core.h>
 
+#include "naab/safe_print.h"
 namespace naab {
 namespace runtime {
 
@@ -39,11 +40,11 @@ interpreter::NaabVal PyExecutorAdapter::executeWithReturn(
         throw;  // decision 25: a HARD refusal stays one (not a catchable error)
     } catch (const std::exception& e) {
         std::string error_msg = e.what();
-        fmt::print(stderr, "[PY ADAPTER ERROR] {}\n", error_msg);
+        naab::safePrint(stderr, "[PY ADAPTER ERROR] {}\n", error_msg);
 
         // Add hints for common Python-in-polyglot errors
         if (error_msg.find("expected an indented block") != std::string::npos) {
-            fmt::print(stderr, "\n  Hint: Python indentation error inside polyglot block.\n"
+            naab::safePrint(stderr, "\n  Hint: Python indentation error inside polyglot block.\n"
                        "  NAAb strips common indentation from <<python blocks.\n"
                        "  Ensure your Python code has consistent indentation:\n"
                        "    ✗ Wrong (mixed indent levels relative to NAAb code):\n"
@@ -58,20 +59,20 @@ interpreter::NaabVal PyExecutorAdapter::executeWithReturn(
                        "      >>\n\n");
         } else if (error_msg.find("ModuleNotFoundError") != std::string::npos ||
                    error_msg.find("No module named") != std::string::npos) {
-            fmt::print(stderr, "\n  Hint: Python module not found inside polyglot block.\n"
+            naab::safePrint(stderr, "\n  Hint: Python module not found inside polyglot block.\n"
                        "  - Install missing packages: pip install <package>\n"
                        "  - For complex Python logic, consider using an external .py script\n"
                        "    and calling it via <<sh: python3 script.py\n\n");
         } else if (error_msg.find("FileNotFoundError") != std::string::npos ||
                    error_msg.find("No such file or directory") != std::string::npos) {
-            fmt::print(stderr, "\n  Hint: File not found in Python polyglot block.\n"
+            naab::safePrint(stderr, "\n  Hint: File not found in Python polyglot block.\n"
                        "  - Paths in <<python blocks are relative to the working directory\n"
                        "    where naab-lang was invoked, NOT the .naab file location.\n"
                        "  - Use os.path.abspath() to verify the resolved path.\n"
                        "  - NAAb sets NAAB_INTERPRETER_PATH and NAAB_LANGUAGE_DIR env vars.\n"
                        "    Access them with: os.environ['NAAB_INTERPRETER_PATH']\n\n");
         } else if (error_msg.find("SyntaxError") != std::string::npos) {
-            fmt::print(stderr, "\n  Hint: Python syntax error in polyglot block.\n"
+            naab::safePrint(stderr, "\n  Hint: Python syntax error in polyglot block.\n"
                        "  - Line numbers in the error may be OFFSET by variable bindings.\n"
                        "    NAAb prepends bound variables (e.g. <<python[var1]) as Python\n"
                        "    assignments before your code. If the error line doesn't match\n"
@@ -82,7 +83,7 @@ interpreter::NaabVal PyExecutorAdapter::executeWithReturn(
                        "  - Check for NAAb string interpolation conflicts ($ characters)\n"
                        "  - For complex Python, use an external .py script via <<sh\n\n");
         } else if (error_msg.find("NameError") != std::string::npos) {
-            fmt::print(stderr, "\n  Hint: Python variable not defined.\n"
+            naab::safePrint(stderr, "\n  Hint: Python variable not defined.\n"
                        "  - Bound variables from NAAb use <<python[var1, var2] syntax\n"
                        "  - Variables are injected as Python locals at the top of the block\n"
                        "  - Check spelling and that the variable is listed in the binding list\n\n");
