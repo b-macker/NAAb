@@ -817,6 +817,8 @@ static bool startAsApp(int argc, char** argv, std::vector<std::string>& args) {
     packed.files = std::move(app.contents.files);
     packed.rules = std::move(app.contents.rules);
     packed.imports = std::move(app.contents.imports);
+    packed.signature = {app.contents.signature, app.contents.signed_text,
+                        naab::security::CryptoUtils::ed25519Fingerprint(app.contents.signer)};
     args = {argc > 0 ? argv[0] : packed.root, "run", "--", packed.root + "/" + app.contents.program};
     for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
     naab::project::runFrom(std::move(packed));

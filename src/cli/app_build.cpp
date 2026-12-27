@@ -1,7 +1,8 @@
 // naab-lang build PROGRAM [-o FILE] [--unsigned]
 //     One file that holds NAAb, the program, the NAAb modules it imports and its
-//     rules. Exit 0 written; 3 the project's own rules refuse it; 4 anything else
-//     that stops the build. Nothing is written unless it is 0.
+//     rules, signed when NAAB_SIGNING_KEY names a key. Exit 0 written; 3 the
+//     project's own rules refuse it; 4 anything else that stops the build. Nothing
+//     is written unless it is 0.
 //
 // naab-lang inspect FILE [--show NAME]
 //     What such a file holds and runs under, without running it. Exit 0 shown;
@@ -30,13 +31,17 @@
 #include "naab/parser.h"
 #include "naab/paths.h"
 #include "naab/project_files.h"
+#include "naab/signed_text.h"
 #include "naab/stdlib.h"
+#include "naab/trust_store.h"
 
 #include <fmt/core.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <set>
 
@@ -361,6 +366,36 @@ private:
     }
 };
 
+std::string signedOn(const app::Contents& c) {
+    if (c.signature.empty()) return "no";
+    const auto signature = security::parseTextSignature(c.signature);
+    const std::time_t when = signature ? static_cast<std::time_t>(signature->signed_at) : 0;
+    char day[16] = "";
+    std::tm utc{};
+#ifdef _WIN32
+    ::gmtime_s(&utc, &when);
+#else
+    ::gmtime_r(&when, &utc);
+#endif
+    std::strftime(day, sizeof day, "%Y-%m-%d", &utc);
+    return std::string(day) + ", with key " + security::CryptoUtils::ed25519Fingerprint(c.signer);
+}
+
+// What this machine makes of the key: "" when it trusts it for rules, as a run
+// decides it in GovernanceEngine::verifySignatureImpl().
+std::string whyNotTrusted(const app::Contents& c) {
+    if (c.signature.empty()) return "It is not signed.";
+    if (!security::TrustStore::systemStoreProblem().empty())
+        return "This machine's key store cannot be used, so its signature cannot be checked.";
+    const auto signature = security::parseTextSignature(c.signature);
+    for (const auto& [fingerprint, pem] : security::TrustStore::loadKeys()) {
+        if (!signature || !security::signatureHolds(c.signed_text, *signature, pem)) continue;
+        if (security::TrustStore::keyAllows(security::TrustStore::loadKeyMetadata(fingerprint), "policy")) return "";
+        return "This machine does not trust the key it is signed with for rules.";
+    }
+    return "This machine does not know the key it is signed with, so the signature does not\nsay who made it.";
+}
+
 // stderr to the null device while this lives: the child has already printed what
 // loading these rules says.
 class Quiet {
@@ -388,8 +423,16 @@ int stop(int rc, const std::string& why) {
     return rc;
 }
 
-int build(const fs::path& program, const fs::path& out, bool unsigned_ok) {
+int build(const fs::path& program, const fs::path& out, bool leave_unsigned) {
     std::error_code ec;
+    // Asked first: a key that cannot sign must not end in an app without a signature.
+    std::string signing_key;
+    if (const char* path = std::getenv("NAAB_SIGNING_KEY"); path && *path && !leave_unsigned) {
+        signing_key = governance::GovernanceEngine::readSigningKeyForCLI();
+        if (security::CryptoUtils::ed25519PublicFromPrivate(signing_key).empty())
+            return stop(4, "NAAB_SIGNING_KEY names " + std::string(path) + ", which is not a private key made "
+                           "by naab-lang --keygen. Correct it, or build with --unsigned.");
+    }
     const std::string self = govcli::selfPath(nullptr);
 
     // 1. The project's own check, by the run's own code: everything a run
@@ -421,11 +464,25 @@ int build(const fs::path& program, const fs::path& out, bool unsigned_ok) {
     app::Contents c;
     c.naab_version = NAAB_VERSION_STRING;
     const auto& chain_files = gov.configChainFiles();
+    const std::string public_key = security::CryptoUtils::ed25519PublicFromPrivate(signing_key);
+    const bool keys_here = security::TrustStore::hasKeys();   // then the check above verified the rules
     bool is_signed = false;
     for (std::size_t i = 0; i < chain_files.size(); ++i) {
         const auto rules = project::readBytes(chain_files[i]);
         if (!rules) return stop(4, "cannot read " + chain_files[i]);
-        is_signed = is_signed || project::isSigned(chain_files[i]);
+        if (project::isSigned(chain_files[i])) {
+            is_signed = true;
+            // Rules changed after they were signed must not leave here signed again.
+            const auto beside = project::readText(chain_files[i] + ".sig", 4096);
+            const auto text = project::readText(chain_files[i]);
+            std::string stored = beside.value_or("");
+            while (!stored.empty() && (stored.back() == '\n' || stored.back() == '\r')) stored.pop_back();
+            const auto signature = security::parseTextSignature(stored);
+            if (!signing_key.empty() && !keys_here &&
+                !(text && signature && security::signatureHolds(*text, *signature, public_key)))
+                return stop(4, chain_files[i] + " was changed after it was signed, or signed with another key, "
+                               "and this machine has no trusted key to check it with. No app was made.");
+        }
         // Numbered, not named by their path: one can be at ~/ or anywhere else.
         const std::string name = i == 0 ? "govern.json"
             : ".rules/" + std::to_string(i) + "/" + fs::path(chain_files[i]).filename().string();
@@ -439,9 +496,9 @@ int build(const fs::path& program, const fs::path& out, bool unsigned_ok) {
     if (mode_name != "enforce" || gov.getMode() != governance::GovernanceMode::ENFORCE)
         return stop(4, "the rules are in mode \"" + plain(mode_name) + "\", which refuses nothing. "
                        "An app's rules must be in mode \"enforce\".");
-    if (is_signed && !unsigned_ok)
-        return stop(4, "these rules are signed, and this version cannot sign an app. "
-                       "Build with --unsigned to make one that is not signed.");
+    if (is_signed && signing_key.empty() && !leave_unsigned)
+        return stop(4, "these rules are signed, so the app should be too. Name your private key in "
+                       "NAAB_SIGNING_KEY, or build with --unsigned to make one that is not signed.");
 
     // 3. What one file cannot carry.
     std::string all;
@@ -488,7 +545,8 @@ int build(const fs::path& program, const fs::path& out, bool unsigned_ok) {
 
     // 6. Written, then opened again as an app opens itself.
     std::string error;
-    if (!app::write(self, app::pack(c), out.string(), error)) return stop(4, error);
+    c.naab_sha256 = app::openFile(self).engine_sha256;
+    if (!app::write(self, app::pack(c, signing_key), out.string(), error)) return stop(4, error);
     const auto again = app::openFile(out.string());
     if (again.what != app::Opened::What::App) {
         fs::remove(out, ec);
@@ -496,6 +554,8 @@ int build(const fs::path& program, const fs::path& out, bool unsigned_ok) {
     }
     fmt::print("{}: {:.1f} MB\n\n{}", plain(out.filename().string()),
                static_cast<double>(fs::file_size(out, ec)) / 1e6, describeApp(again.contents));
+    if (keys_here && !whyNotTrusted(again.contents).empty())
+        fmt::print("\nIt does not run on this machine. {}\n", whyNotTrusted(again.contents));
     return 0;
 }
 
@@ -520,7 +580,8 @@ std::string describeApp(const app::Contents& c) {
     row("NAAb", plain(c.naab_version));
     row("program", plain(c.program));
     if (!modules.empty()) row("modules", list(modules));
-    row("rules", list(c.rules) + " (not signed)");
+    row("rules", list(c.rules));
+    row("signed", signedOn(c));
 
     out += "\nIts rules, as its author wrote them\n";
     const std::string mode = text(first(chain, {"mode"}));
@@ -596,10 +657,10 @@ static int usage(const std::vector<std::string>& args, const char* text) {
 
 int buildApp(const std::vector<std::string>& args) {
     std::string program, out;
-    bool unsigned_ok = false, wrong = false;
+    bool leave_unsigned = false, wrong = false;
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (args[i] == "-o" && i + 1 < args.size()) out = args[++i];
-        else if (args[i] == "--unsigned") unsigned_ok = true;
+        else if (args[i] == "--unsigned") leave_unsigned = true;
         else if (!args[i].empty() && args[i][0] == '-') wrong = true;
         else if (program.empty()) program = args[i];
         else wrong = true;
@@ -607,8 +668,9 @@ int buildApp(const std::vector<std::string>& args) {
     if (wrong || program.empty())
         return usage(args, "Usage: naab-lang build PROGRAM [-o FILE] [--unsigned]\n"
                            "  Makes one file that holds NAAb, the program, its modules and its rules.\n"
+                           "  It is signed when NAAB_SIGNING_KEY names your private key.\n"
                            "  -o FILE      the file to make (the program's name without .naab)\n"
-                           "  --unsigned   make it from signed rules; the app is not signed\n");
+                           "  --unsigned   do not sign it\n");
 #ifndef __linux__
     return stop(4, "making an app works on Linux only for now");
 #endif
@@ -620,7 +682,7 @@ int buildApp(const std::vector<std::string>& args) {
     if (fs::exists(target, ec) && app::openFile(target.string()).what == app::Opened::What::NotAnApp)
         return stop(4, target.string() + " exists and is not an app, so it was left alone. "
                                          "Choose another name with -o.");
-    return build(path, target, unsigned_ok);
+    return build(path, target, leave_unsigned);
 }
 
 int inspectApp(const std::vector<std::string>& args) {
@@ -652,12 +714,16 @@ int inspectApp(const std::vector<std::string>& args) {
         return 0;
     }
     fmt::print("{}", describeApp(o.contents));
+    const std::string not_trusted = whyNotTrusted(o.contents);
+    fmt::print("\n{}\n", not_trusted.empty() ? "This machine trusts the key it is signed with." : not_trusted);
     // The rules above are only as good as the NAAb that applies them.
-    const bool same = o.engine_sha256 == app::openFile(govcli::selfPath(nullptr)).engine_sha256;
-    fmt::print("\n{}\n", same
-        ? "The NAAb inside is the same as this one, so it applies these rules as this one would."
-        : "The NAAb inside is not the same file as this one. Whether it applies these rules\n"
-          "cannot be told from here: run it only if you trust whoever gave it to you.");
+    if (o.engine_sha256 == app::openFile(govcli::selfPath(nullptr)).engine_sha256)
+        fmt::print("The NAAb inside is the same as this one, so it applies these rules as this one would.\n");
+    else if (not_trusted.empty())
+        fmt::print("The NAAb inside is not the same file as this one. It is the one its signer put there.\n");
+    else
+        fmt::print("The NAAb inside is not the same file as this one. Whether it applies these rules\n"
+                   "cannot be told from here: run it only if you trust whoever gave it to you.\n");
     return 0;
 }
 

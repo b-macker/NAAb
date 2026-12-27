@@ -147,6 +147,8 @@ NAAB_SIGNING_KEY=signing-key.pem naab-lang --sign-governance
 
 With a trusted key on the machine, an unsigned or changed `govern.json` stops the run. Without one, NAAb warns. For a shared machine, put the public key in `/etc/naab/trusted-keys`, owned by root and writable by root alone. That directory is then the only one that counts, for every user.
 
+The same key signs a one-file app. On a machine with a trusted key an app refuses to start without a trusted signature, and `naab-lang inspect` checks the file without running it: [One-file apps](one-file-apps.md#signing-an-app).
+
 ---
 
 ## 7. Records

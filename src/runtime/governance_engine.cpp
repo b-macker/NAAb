@@ -26,6 +26,7 @@
 #include "naab/agent_provider.h"
 #include "naab/crypto_utils.h"
 #include "naab/project_files.h"
+#include "naab/signed_text.h"
 #include "naab/code_spelling.h"
 #include "naab/literal_entry_match.h"
 #include "naab/trust_store.h"
@@ -7043,34 +7044,13 @@ std::string GovernanceEngine::resolveDriftBaselinePath() const {
 static const char* GOVERN_KEY_ENV = "NAAB_GOVERN_KEY";
 static const char* SIGNING_KEY_ENV = "NAAB_SIGNING_KEY";
 static const char* FINGERPRINT_DOMAIN = "NAAB_FINGERPRINT";
-static const char* SIG_PREFIX_ED25519 = "ed25519:";
 static const char* SIG_PREFIX_HMAC = "hmac:";
 
 // Detect signature type from .sig file content
 static std::string detectSignatureType(const std::string& sig) {
-    if (sig.rfind(SIG_PREFIX_ED25519, 0) == 0) return "ed25519";
+    if (security::parseTextSignature(sig)) return "ed25519";
     if (sig.rfind(SIG_PREFIX_HMAC, 0) == 0) return "hmac";
     return "legacy";  // raw hex, assume HMAC (backward compat)
-}
-
-// Parse an ed25519 envelope: "ed25519:<base64-sig>" or
-// "ed25519:<base64-sig>:<unix-timestamp>". With a timestamp the signature covers
-// content + ":" + timestamp (signFile()); without one, the content alone.
-// signed_at is 0 when there is no timestamp or it does not parse.
-static void parseEd25519Envelope(const std::string& stored_sig,
-                                 std::string& b64_sig, int64_t& signed_at) {
-    std::string remainder = stored_sig.substr(strlen(SIG_PREFIX_ED25519));
-    b64_sig = remainder;
-    signed_at = 0;
-    auto colon_pos = remainder.find(':');
-    if (colon_pos != std::string::npos) {
-        b64_sig = remainder.substr(0, colon_pos);
-        try {
-            signed_at = std::stoll(remainder.substr(colon_pos + 1));
-        } catch (...) {
-            // Malformed timestamp — ignore, treat as no timestamp
-        }
-    }
 }
 
 // Trust store check. Re-validates each call to detect mid-run deletion.
@@ -7143,7 +7123,8 @@ bool GovernanceEngine::signingKeySignedContent(const std::string& content,
     // returns "" for anything but a private key PEM.
     std::string pub_pem = security::CryptoUtils::ed25519PublicFromPrivate(readSigningKey());
     if (pub_pem.empty()) return false;
-    if (detectSignatureType(stored_sig) != "ed25519") return false;
+    const auto signature = security::parseTextSignature(stored_sig);
+    if (!signature) return false;
 
     // The key must be one the project trusts (verifySignatureImpl() has already
     // checked the file against the trust store; this keeps the answer about
@@ -7159,12 +7140,7 @@ bool GovernanceEngine::signingKeySignedContent(const std::string& content,
     }
     if (!trusted) return false;
 
-    std::string b64_sig;
-    int64_t signed_at = 0;
-    parseEd25519Envelope(stored_sig, b64_sig, signed_at);
-    const std::string payload = signed_at > 0
-        ? content + ":" + std::to_string(signed_at) : content;
-    return security::CryptoUtils::ed25519Verify(payload, b64_sig, pub_pem);
+    return security::signatureHolds(content, *signature, pub_pem);
 }
 
 std::string GovernanceEngine::getKeyFingerprint() {
@@ -7211,16 +7187,13 @@ bool GovernanceEngine::signFile(const std::string& file_path) {
         // Authority Decay: timestamp is included in signed content to prevent forgery.
         // The signature covers content + ":" + timestamp, so the timestamp cannot be
         // modified without invalidating the signature.
-        std::string timestamp_str = std::to_string(static_cast<int64_t>(std::time(nullptr)));
-        std::string signed_payload = content + ":" + timestamp_str;
-        std::string b64_sig = security::CryptoUtils::ed25519Sign(signed_payload, sk_pem);
-        if (b64_sig.empty()) {
+        sig_content = security::signText(content, sk_pem, static_cast<int64_t>(std::time(nullptr)));
+        if (sig_content.empty()) {
             fprintf(stderr, "[governance] Error: Ed25519 signing failed for %s\n"
                             "  Check that the signing key is a valid Ed25519 private key PEM.\n",
                     file_path.c_str());
             return false;
         }
-        sig_content = std::string(SIG_PREFIX_ED25519) + b64_sig + ":" + timestamp_str;
     } else {
         // Legacy HMAC fallback
         const char* key = std::getenv(GOVERN_KEY_ENV);
@@ -7338,9 +7311,15 @@ bool GovernanceEngine::signatureAgeAcceptable(const std::string& file_path,
 
 // V-SC-009: Unified signature verification (Ed25519 trust-anchored + HMAC legacy)
 bool GovernanceEngine::verifySignatureImpl(
-    const std::string& file_path, const std::string& content) const
+    const std::string& file_path, const std::string& file_text) const
 {
     std::string sig_path = file_path + ".sig";
+    // An app has one signature, over its contents page, in place of one beside
+    // each rules file: the page holds the SHA-256 of every file in the app
+    // (app_image.h), and unpack() has compared them.
+    const bool in_app = project::isPacked(file_path);
+    const std::string& content = in_app ? project::packedSignature().signed_text : file_text;
+    const std::string what = in_app ? "this app" : file_path;
     bool have_trust_keys = hasTrustStoreKeys();
     const char* hmac_key = std::getenv(GOVERN_KEY_ENV);
     bool have_hmac_key = hmac_key && *hmac_key;
@@ -7366,7 +7345,8 @@ bool GovernanceEngine::verifySignatureImpl(
     // read no more than 4KB of it: an Ed25519 signature is ~96 bytes.
     std::optional<std::string> sig_text;
     try {
-        sig_text = project::readText(sig_path, 4096);
+        if (!in_app) sig_text = project::readText(sig_path, 4096);
+        else if (project::isSigned(file_path)) sig_text = project::packedSignature().text;
     } catch (const std::ios_base::failure&) {
         return false;  // there, and not readable: a folder
     }
@@ -7374,11 +7354,10 @@ bool GovernanceEngine::verifySignatureImpl(
     // --- No .sig file ---
     if (!sig_text) {
         // Trust store has keys → BLOCK (core V-SC-009 security fix)
-        if (have_trust_keys && project::isPacked(file_path)) {
+        if (in_app && (have_trust_keys || have_hmac_key)) {
             sigDiag(
-                "[governance] INTEGRITY BLOCK: this app's rules are not signed, and this machine\n"
-                "  runs only rules signed by a key it trusts (the keys in %s).\n",
-                security::TrustStore::getStorePath().c_str());
+                "[governance] INTEGRITY BLOCK: this app is not signed, and this machine runs\n"
+                "  only what is signed by a key it trusts.\n");
             return false;
         }
         if (have_trust_keys) {
@@ -7414,9 +7393,7 @@ bool GovernanceEngine::verifySignatureImpl(
     std::string sig_type = detectSignatureType(stored_sig);
 
     if (sig_type == "ed25519") {
-        std::string b64_sig;
-        int64_t signed_at = 0;
-        parseEd25519Envelope(stored_sig, b64_sig, signed_at);
+        const auto signature = *security::parseTextSignature(stored_sig);
 
         if (have_trust_keys) {
             // Verify against each trusted key
@@ -7428,11 +7405,6 @@ bool GovernanceEngine::verifySignatureImpl(
                 return false;
             }
             bool verified = false;
-            // When timestamp is present, verify against content+timestamp (prevents forgery).
-            // Fall back to content-only verification for legacy signatures without timestamps.
-            std::string verify_payload = (signed_at > 0)
-                ? content + ":" + std::to_string(signed_at)
-                : content;
             // Only a key installed for policy verifies a governed file
             // (A298): a key trusted for approvals only could otherwise sign a
             // govern.json that grants what its approvals could not.
@@ -7452,7 +7424,7 @@ bool GovernanceEngine::verifySignatureImpl(
                 const bool policy_key = security::TrustStore::keyAllows(key_meta, "policy");
                 if (!policy_key) {
                     if (non_policy_signer.empty() &&
-                        security::CryptoUtils::ed25519Verify(verify_payload, b64_sig, pem)) {
+                        security::signatureHolds(content, signature, pem)) {
                         non_policy_signer = fingerprint;
                         for (const auto& p : key_meta.purposes)
                             non_policy_purposes += (non_policy_purposes.empty() ? "" : ",") + p;
@@ -7460,7 +7432,7 @@ bool GovernanceEngine::verifySignatureImpl(
                     continue;
                 }
                 ++policy_keys;
-                if (security::CryptoUtils::ed25519Verify(verify_payload, b64_sig, pem)) {
+                if (security::signatureHolds(content, signature, pem)) {
                     verified = true;
                     break;
                 }
@@ -7470,8 +7442,15 @@ bool GovernanceEngine::verifySignatureImpl(
                     "[governance] INTEGRITY BLOCK: %s is signed by key %s, which is not trusted\n"
                     "  for policy (its purposes: %s). Sign it with a key the operator trusts\n"
                     "  for policy.\n",
-                    file_path.c_str(), non_policy_signer.c_str(),
+                    what.c_str(), non_policy_signer.c_str(),
                     non_policy_purposes.empty() ? "none" : non_policy_purposes.c_str());
+                return false;
+            }
+            if (!verified && in_app) {
+                sigDiag(
+                    "[governance] INTEGRITY BLOCK: this app is signed by key %s, which this\n"
+                    "  machine does not trust.\n",
+                    project::packedSignature().signer.c_str());
                 return false;
             }
             if (!verified) {
@@ -7483,14 +7462,26 @@ bool GovernanceEngine::verifySignatureImpl(
                 return false;
             }
 
-            return signatureAgeAcceptable(file_path, signed_at);  // verified; now its age
+            return signatureAgeAcceptable(what, signature.signed_at);  // verified; now its age
+        }
+
+        if (in_app && have_hmac_key) {
+            // This machine does have a key, and it cannot check this: whoever
+            // changed the app may have signed it again with a key of their own.
+            sigDiag(
+                "[governance] INTEGRITY BLOCK: this app is signed by key %s, and this machine\n"
+                "  has only a legacy key, which cannot check that.\n",
+                project::packedSignature().signer.c_str());
+            return false;
         }
 
         // Ed25519 sig but no trust store keys.
         // If keys were present at startup but disappeared → tamper (caught above by trustStoreTampered()).
         // If keys were never present → unconfigured environment, warn and proceed.
-        if (signature_warned_files_.find(file_path) == signature_warned_files_.end()) {
-            signature_warned_files_.insert(file_path);
+        if (!signature_warned_files_.insert(what).second) return true;
+        if (in_app) {
+            sigDiag("[app] This app is signed, but this machine has no key to check the signature with.\n");
+        } else {
             sigDiag(
                 "[governance] WARNING: %s is Ed25519-signed but no trusted keys are installed.\n"
                 "  Signature cannot be verified.\n",

@@ -44,7 +44,8 @@ std::optional<std::string> readText(const std::string& path,
 // component (naab/bounded_read.h). nullopt when it cannot be read.
 std::optional<std::string> readModule(const std::string& path);
 
-// Is there a signature file beside `path`? Says nothing about whether it holds.
+// Is there a signature file beside `path`, or a signature over the app that
+// holds it? Says nothing about whether it holds.
 bool isSigned(const std::string& path);
 
 // While one of these lives, readBytes() and readText() open each file once on
@@ -75,12 +76,19 @@ private:
 // is never a file of the person running it. The functions above answer for
 // these names from the app alone: one it does not hold is not there.
 
+struct PackedSignature {
+    std::string text;          // "ed25519:..."; "" when the app is not signed
+    std::string signed_text;   // what it covers (app::Contents::signed_text)
+    std::string signer;        // the fingerprint of the key that made it
+};
+
 struct Packed {
     std::string root;                    // the app's own file
     std::map<std::string, std::string> files;                 // name -> bytes
     std::vector<std::string> rules;      // govern.json, then each file it extends, in order
     // (folder of the importing file, the import as written) -> name
     std::map<std::pair<std::string, std::string>, std::string> imports;
+    PackedSignature signature;
 };
 
 // From here on this process is that app. Called once, before any file is read.
@@ -92,6 +100,8 @@ const std::string& appFile();
 
 // Is `path` the app's own file or a name below it?
 bool isPacked(const std::string& path);
+
+const PackedSignature& packedSignature();
 
 // The path of the app's govern.json.
 std::string packedRules();

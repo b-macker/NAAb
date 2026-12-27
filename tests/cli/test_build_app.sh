@@ -645,7 +645,7 @@ else fail BA-21 "on: $a, off: $b" "$ERR"; fi
 # ---- BA-22 --------------------------------------------------------------
 bad=""
 S="$("$NAAB" inspect "$W/c/app")" || bad+="exit $?; "
-for want in "program     bots/ask.naab" "modules     lib/one.naab, lib/two.naab" "rules       govern.json (not signed)" "mode        enforce" \
+for want in "program     bots/ask.naab" "modules     lib/one.naab, lib/two.naab" "rules       govern.json" "signed      no" "mode        enforce" \
             "network     off" "shell       off" "is the same as this one"; do has "$S" "$want" || bad+="no \"$want\"; "; done
 [ "$("$NAAB" inspect "$W/c/app" --show lib/two.naab | sha256sum)" = "$(sha256sum < "$W/c/gone/lib/two.naab")" ] || bad+="--show gives other bytes; "
 "$NAAB" inspect "$W/c/app" --show none >/dev/null 2>&1; [ $? = 4 ] || bad+="--show of nothing; "
@@ -653,7 +653,10 @@ for want in "program     bots/ask.naab" "modules     lib/one.naab, lib/two.naab"
 "$NAAB" inspect "$W/none" >/dev/null 2>&1; [ $? = 1 ] || bad+="a missing file; "
 "$NAAB" inspect "$W/c/changed" >/dev/null 2>&1; [ $? = 4 ] || bad+="a damaged app; "
 cp "$W/c/app" "$W/c/engine"; flip "$W/c/engine" 4096
-has "$("$NAAB" inspect "$W/c/engine" 2>&1)" "is not the same file as this one" || bad+="a changed NAAb is not noticed; "
+E="$("$NAAB" inspect "$W/c/engine" 2>&1)"; [ $? = 4 ] && has "$E" "the NAAb inside is not the one it was built with" || bad+="a changed NAAb is not noticed; "
+# Another NAAb, with the contents page made to say so.
+python3 "$SCRIPT_DIR/../helpers/app_forge.py" "$W/c/app" "$W/c/engine" engine
+has "$("$NAAB" inspect "$W/c/engine" 2>&1)" "is not the same file as this one" || bad+="another NAAb is not noticed; "
 project esc '{"mode":"enforce","agents":{"a\u001b[2K\rb\u202e\u009b":{"model":"m\u0007","api_key_env":"HOME"}}}'; build esc
 [ "$BRC" = 0 ] || bad+="the project with odd names did not build ($BRC); "
 [ "$("$NAAB" inspect "$W/esc/app" | LC_ALL=C tr -d '\n -~' | wc -c)" = 0 ] || bad+="a control character is printed; "
@@ -667,7 +670,7 @@ done
 project ag '{"mode":"enforce","capabilities":{"network":false,"env_vars":{"blocked_read":["BA_SECRET"]}},"agents":{"helper":{"model":"some-model","api_key_env":"HOME"}}}'; build ag
 for want in "network     off, and the model provider of each agent below" "agent       helper asks some-model" "variables   reads any but BA_SECRET" "keys        read from HOME" "files       reads and writes, in any folder"; do
     has "$BOUT" "$want" || bad+="no \"$want\"; "; done
-if [ -z "$bad" ]; then pass BA-22 "inspect shows the files, the rules and what it needs, prints no control character, and tells a changed NAAb"; else fail BA-22 "$bad" "$S"; fi
+if [ -z "$bad" ]; then pass BA-22 "inspect shows the files, the rules and what it needs, prints no control character, and tells a changed NAAb and another one"; else fail BA-22 "$bad" "$S"; fi
 
 # ---- BA-23 --------------------------------------------------------------
 mkdir -p "$W/c/bin" "$W/c/ro"; ln -s "$W/c/app" "$W/c/bin/ask"; chmod 555 "$W/c/ro"

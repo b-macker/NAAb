@@ -1,9 +1,11 @@
 // The file format of an app made by naab-lang build (naab/app_image.h) and the
 // names its files get from the reader (naab/project_files.h). What an app does
-// when it runs is tests/cli/test_build_app.sh.
+// when it runs is tests/cli/test_build_app.sh and tests/cli/test_sign_app.sh.
 
 #include "naab/app_image.h"
+#include "naab/crypto_utils.h"
 #include "naab/project_files.h"
+#include "naab/signed_text.h"
 
 #include <gtest/gtest.h>
 
@@ -47,12 +49,16 @@ std::string whyRefused(const std::string& data) {
     return "";
 }
 
-// A data block with a contents page of our own.
-std::string withPage(const std::string& page, const std::string& bytes) {
+std::string withLength(const std::string& part) {
     std::string len(8, '\0');
-    std::size_t n = page.size();
+    std::size_t n = part.size();
     for (auto& byte : len) { byte = static_cast<char>(n & 0xFF); n >>= 8; }
-    return len + page + bytes;
+    return len + part;
+}
+
+// A data block with a contents page, and a signature, of our own.
+std::string withPage(const std::string& page, const std::string& bytes, const std::string& seal = "") {
+    return withLength(page) + withLength(seal) + bytes;
 }
 
 class AppFile : public ::testing::Test {
@@ -63,12 +69,15 @@ protected:
         // This test program links the mark, as naab-lang does.
         const auto self = fs::path("/proc/self/exe");
         if (!fs::exists(self)) GTEST_SKIP() << "an app is made on Linux only";
+        contents_ = sample();
+        contents_.naab_sha256 = naab::app::openFile(self.string()).engine_sha256;
         std::string error;
-        ASSERT_TRUE(naab::app::write(self.string(), naab::app::pack(sample()), app().string(), error)) << error;
+        ASSERT_TRUE(naab::app::write(self.string(), naab::app::pack(contents_), app().string(), error)) << error;
     }
     void TearDown() override { fs::remove_all(dir_); }
     fs::path app() const { return dir_ / "app"; }
     fs::path dir_;
+    Contents contents_;
 };
 
 }  // namespace
@@ -80,6 +89,73 @@ TEST(AppContents, ComeBackAsTheyWent) {
     EXPECT_EQ(back.rules, c.rules);
     EXPECT_EQ(back.files, c.files);
     EXPECT_EQ(back.imports, c.imports);
+    EXPECT_EQ(back.signature, "");
+}
+
+TEST(AppContents, OneSignatureOverThePage) {
+    std::string key, pub, other_key, other_pub;
+    ASSERT_TRUE(naab::security::CryptoUtils::ed25519Keygen(key, pub));
+    ASSERT_TRUE(naab::security::CryptoUtils::ed25519Keygen(other_key, other_pub));
+    const std::string data = naab::app::pack(sample(), key);
+    const Contents c = naab::app::unpack(data);
+    EXPECT_EQ(c.files, sample().files);
+    EXPECT_EQ(c.signer, pub);
+    const auto signature = naab::security::parseTextSignature(c.signature);
+    ASSERT_TRUE(signature);
+    EXPECT_GT(signature->signed_at, 0);
+    EXPECT_TRUE(naab::security::signatureHolds(c.signed_text, *signature, pub));
+    EXPECT_FALSE(naab::security::signatureHolds(c.signed_text, *signature, other_pub));
+    // What is signed says what it is: the page alone is not what the key signed.
+    const std::string page = c.signed_text.substr(c.signed_text.find('\n') + 1);
+    EXPECT_EQ(page.front(), '{');
+    EXPECT_FALSE(naab::security::signatureHolds(page, *signature, pub));
+
+    // The same page with its signature: read. A signature for another page, by
+    // another key than the one beside it, or over the page alone: not.
+    std::string bytes;
+    for (const auto& [name, text] : sample().files) bytes += text;
+    const auto seal = [](const std::string& s, const std::string& k) {
+        std::string pem;
+        for (const char ch : k) pem += ch == '\n' ? std::string("\\n") : std::string(1, ch);
+        return "{\"signature\":\"" + s + "\",\"key\":\"" + pem + "\"}";
+    };
+    EXPECT_EQ(whyRefused(withPage(page, bytes, seal(c.signature, pub))), "");
+    std::string changed = page;
+    changed.replace(changed.find("9.9"), 3, "9.8");
+    EXPECT_EQ(whyRefused(withPage(changed, bytes)), "");   // unsigned, the changed page is a good one
+    EXPECT_NE(whyRefused(withPage(changed, bytes, seal(c.signature, pub))).find("after it was signed"), std::string::npos);
+    EXPECT_NE(whyRefused(withPage(page, bytes, seal(c.signature, other_pub))).find("after it was signed"), std::string::npos);
+    EXPECT_NE(whyRefused(withPage(page, bytes, seal(naab::security::signText(page, key, 5), pub)))
+                  .find("after it was signed"), std::string::npos);
+    EXPECT_NE(whyRefused(withPage(page, bytes, seal("hmac:00", pub))).find("after it was signed"), std::string::npos);
+    EXPECT_NE(whyRefused(withPage(page, bytes, "{}")).find("JSON"), std::string::npos);
+    EXPECT_NE(whyRefused(withPage(page, bytes, std::string(5000, ' '))).find("signature's length"), std::string::npos);
+
+    EXPECT_THROW(naab::app::pack(sample(), pub), std::runtime_error);
+    EXPECT_THROW(naab::app::pack(sample(), "no key"), std::runtime_error);
+}
+
+TEST(TextSignature, TheTimeIsSignedAndOldFormsAreRead) {
+    std::string key, pub;
+    ASSERT_TRUE(naab::security::CryptoUtils::ed25519Keygen(key, pub));
+    using namespace naab::security;
+    auto s = parseTextSignature(signText("rules", key, 1700000000));
+    ASSERT_TRUE(s);
+    EXPECT_EQ(s->signed_at, 1700000000);
+    EXPECT_TRUE(signatureHolds("rules", *s, pub));
+    EXPECT_FALSE(signatureHolds("Rules", *s, pub));
+    s->signed_at += 1;
+    EXPECT_FALSE(signatureHolds("rules", *s, pub));
+    s->signed_at = 0;
+    EXPECT_FALSE(signatureHolds("rules", *s, pub));   // taking the time away does not make it an old one
+    // One made before signatures had a time covers the text alone.
+    const auto old = parseTextSignature("ed25519:" + CryptoUtils::ed25519Sign("rules", key));
+    ASSERT_TRUE(old);
+    EXPECT_EQ(old->signed_at, 0);
+    EXPECT_TRUE(signatureHolds("rules", *old, pub));
+    EXPECT_EQ(parseTextSignature("ed25519:AAAA:soon")->signed_at, 0);
+    EXPECT_FALSE(parseTextSignature("hmac:abcd"));
+    EXPECT_FALSE(parseTextSignature(""));
 }
 
 TEST(AppContents, SameContentsSameBytes) {
@@ -87,7 +163,7 @@ TEST(AppContents, SameContentsSameBytes) {
 }
 
 TEST(AppContents, RefusesWhatPackDoesNotWrite) {
-    const std::string ok = R"({"format":1,"naab":"1","program":"p","rules":["p"],"imports":[],"files":[{"name":"p","size":1,)"
+    const std::string ok = R"({"format":2,"naab":"1","naab_sha256":"0","program":"p","rules":["p"],"imports":[],"files":[{"name":"p","size":1,)"
         R"("sha256":"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"}]})";
     EXPECT_EQ(whyRefused(withPage(ok, "a")), "");   // the control: this page is a good one
     const auto changed = [&](const std::string& from, const std::string& to) {
@@ -97,7 +173,7 @@ TEST(AppContents, RefusesWhatPackDoesNotWrite) {
         page.replace(at, from.size(), to);
         return whyRefused(withPage(page, "a"));
     };
-    EXPECT_NE(changed("\"format\":1", "\"format\":2").find("format 2"), std::string::npos);
+    EXPECT_NE(changed("\"format\":2", "\"format\":1").find("format 1"), std::string::npos);
     EXPECT_NE(changed("\"size\":1", "\"size\":2").find("size"), std::string::npos);
     EXPECT_NE(changed("\"size\":1", "\"size\":0").find("SHA-256"), std::string::npos);
     EXPECT_NE(changed("ca978112", "ca978113").find("SHA-256"), std::string::npos);
@@ -127,7 +203,7 @@ TEST_F(AppFile, OpensWhole) {
 
 TEST_F(AppFile, CutChangedOrLongerIsDamaged) {
     const std::string whole = slurp(app());
-    const std::size_t added = naab::app::pack(sample()).size();
+    const std::size_t added = naab::app::pack(contents_).size();
     const auto what = [&](const std::string& bytes) {
         spill(dir_ / "x", bytes);
         return naab::app::openFile((dir_ / "x").string()).what;
@@ -141,6 +217,12 @@ TEST_F(AppFile, CutChangedOrLongerIsDamaged) {
         one[one.size() - back] = static_cast<char>(one[one.size() - back] ^ 1);
         EXPECT_EQ(what(one), Opened::What::Damaged) << back;
     }
+    // And in the NAAb it holds, the greater part of the file.
+    for (const std::size_t at : {std::size_t{9}, whole.size() / 2}) {
+        std::string one = whole;
+        one[at] = static_cast<char>(one[at] ^ 1);
+        EXPECT_EQ(what(one), Opened::What::Damaged) << at;
+    }
 }
 
 TEST_F(AppFile, AnAppInAnAppIsNotTwoMarks) {
@@ -150,7 +232,7 @@ TEST_F(AppFile, AnAppInAnAppIsNotTwoMarks) {
     const std::string half = "NAAb-app", whole = slurp(app());
     std::size_t at = whole.find(half + "-mark");
     ASSERT_NE(at, std::string::npos);
-    Contents c = sample();
+    Contents c = contents_;
     c.files["lib/x.naab"] = whole.substr(at, 64);
     std::string error;
     ASSERT_TRUE(naab::app::write("/proc/self/exe", naab::app::pack(c), (dir_ / "y").string(), error)) << error;

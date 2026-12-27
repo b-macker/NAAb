@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`sha256sum -c naab-lang.sha256` works on the signed `naab-lang` from the next release on (A371).** The file named the build machine's path, so the check failed although the checksum was right.
 
 ### Added
-- **`naab-lang build app.naab` makes a one-file app (Linux).** The file holds NAAb, the program, its modules and its `govern.json`. Whoever gets it runs it without installing NAAb, under the rules inside: no option, no file in their folder and no module on their machine changes them. `naab-lang inspect app` shows what an app holds without running it. Apps cannot be signed yet, and `build` refuses, by name, the settings an app cannot carry. See [One-file apps](docs/one-file-apps.md).
+- **`naab-lang build app.naab` makes a one-file app (Linux).** The file holds NAAb, the program, its modules and its `govern.json`. Whoever gets it runs it without installing NAAb, under the rules inside: no option, no file in their folder and no module on their machine changes them. `naab-lang inspect app` shows what an app holds without running it. `build` refuses, by name, the settings an app cannot carry. See [One-file apps](docs/one-file-apps.md).
+- **One-file apps can be signed.** `naab-lang --signing-key KEY build app.naab` signs the whole app with the key you sign `govern.json` with. On a machine that trusts a key, an app starts only when it is signed with it and nothing in it was changed. The app makes that check itself, so check a file you were given with `naab-lang inspect`, which says whether this machine trusts its key.
 - **Each download carries `naab-licenses.txt` (A368):** NAAb's licence and those of the software built into it.
 
 ## [2.0.4] - 2026-12-26

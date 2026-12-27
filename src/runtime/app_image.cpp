@@ -1,21 +1,23 @@
 // See include/naab/app_image.h.
 //
-// Added bytes, in order: the length of the contents page (8 bytes, little
-// endian), the contents page (JSON), then each file's bytes in the order the
-// page lists them. The page names every file with its size and SHA-256, so one
-// signature over the page can later cover the whole app.
+// Added bytes, in order: the contents page (JSON), the signature over it (JSON,
+// or nothing), each with its length before it (8 bytes, little endian), then each
+// file's bytes in the order the page lists them. The page names every file with
+// its size and SHA-256, so the one signature covers the whole app.
 
 #include "naab/app_image.h"
 
 #include "naab/atomic_file.h"
 #include "naab/bounded_jsonl.h"
 #include "naab/crypto_utils.h"
+#include "naab/signed_text.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -27,10 +29,16 @@ namespace naab {
 namespace app {
 namespace {
 
-constexpr int kFormat = 1;
+constexpr int kFormat = 2;
 constexpr std::size_t kTag = 16;          // the text that finds the mark
 constexpr std::size_t kMarkSize = 64;     // tag, offset, size, SHA-256
 constexpr std::size_t kMaxPage = 16ULL * 1024 * 1024;
+constexpr std::size_t kMaxSignature = 4096;
+
+// In front of the page in what is signed. The same key signs govern.json and
+// other files as they are, so without it an app's page and signature would pass
+// as a signed govern.json, one that sets no rule, and the other way round.
+constexpr const char* kSignedAs = "The contents page of a NAAb app\n";
 
 // The mark, blank in naab-lang itself. `volatile` because it is filled in after
 // compiling: without it the compiler reads the zeros below and removes the check.
@@ -123,10 +131,11 @@ bool goodName(const std::string& name) {
 
 }  // namespace
 
-std::string pack(const Contents& c) {
+std::string pack(const Contents& c, const std::string& private_key_pem) {
     nlohmann::json page;
     page["format"] = kFormat;
     page["naab"] = c.naab_version;
+    page["naab_sha256"] = c.naab_sha256;
     page["program"] = c.program;
     page["rules"] = c.rules;
     page["files"] = nlohmann::json::array();
@@ -140,7 +149,15 @@ std::string pack(const Contents& c) {
     for (const auto& [from, name] : c.imports)
         page["imports"].push_back({from.first, from.second, name});
     const std::string head = page.dump();
-    return eightBytes(head.size()) + head + bytes;
+    std::string seal;
+    if (!private_key_pem.empty()) {
+        const std::string signature =
+            security::signText(kSignedAs + head, private_key_pem, static_cast<std::int64_t>(std::time(nullptr)));
+        if (signature.empty()) throw std::runtime_error("the signing key is not an Ed25519 private key");
+        seal = nlohmann::json{{"signature", signature},
+                              {"key", security::CryptoUtils::ed25519PublicFromPrivate(private_key_pem)}}.dump();
+    }
+    return eightBytes(head.size()) + head + eightBytes(seal.size()) + seal + bytes;
 }
 
 Contents unpack(const std::string& data) {
@@ -158,9 +175,24 @@ Contents unpack(const std::string& data) {
         const int format = page.at("format").get<int>();
         if (format != kFormat) throw bad("format " + std::to_string(format));
         c.naab_version = page.at("naab").get<std::string>();
+        c.naab_sha256 = page.at("naab_sha256").get<std::string>();
         c.program = page.at("program").get<std::string>();
         c.rules = page.at("rules").get<std::vector<std::string>>();
         std::size_t at = 8 + static_cast<std::size_t>(head);
+        if (data.size() - at < 8) throw bad("too short");
+        const std::uint64_t seal = number(data, at);
+        at += 8;
+        if (seal > kMaxSignature || seal > data.size() - at) throw bad("its signature's length");
+        if (seal > 0) {
+            const auto s = nlohmann::json::parse(data.substr(at, static_cast<std::size_t>(seal)));
+            at += static_cast<std::size_t>(seal);
+            c.signature = s.at("signature").get<std::string>();
+            c.signer = s.at("key").get<std::string>();
+            c.signed_text = kSignedAs + text;
+            const auto signature = security::parseTextSignature(c.signature);
+            if (!signature || !security::signatureHolds(c.signed_text, *signature, c.signer))
+                throw std::runtime_error("it was changed after it was signed");
+        }
         for (const auto& f : page.at("files")) {
             const auto name = f.at("name").get<std::string>();
             const auto size = f.at("size").get<std::uint64_t>();
@@ -191,20 +223,17 @@ Contents unpack(const std::string& data) {
 Opened openSelf() {
     Opened o;
 #if defined(__linux__)
-    std::string mark(kMarkSize, '\0');
     bool blank = true;
-    for (std::size_t i = 0; i < kMarkSize; ++i) {
-        mark[i] = static_cast<char>(kMark[i]);
-        if (i >= kTag && mark[i] != 0) blank = false;
-    }
+    for (std::size_t i = kTag; i < kMarkSize; ++i)
+        if (kMark[i] != 0) blank = false;
     if (blank) return o;
-    std::ifstream in("/proc/self/exe", std::ios::binary | std::ios::ate);
-    if (!in.is_open()) {
+    // This much is known already: whatever is wrong with the file, it is an app.
+    o = openFile("/proc/self/exe");
+    if (o.what == Opened::What::NotAnApp) {
         o.what = Opened::What::Damaged;
         o.why = "it cannot read its own file";
-        return o;
     }
-    return check(in, static_cast<std::uint64_t>(in.tellg()), mark);
+    return o;
 #else
     return o;
 #endif
@@ -238,6 +267,10 @@ Opened openFile(const std::string& path) {
     }
     if (bytes.size() >= at + kMarkSize) std::memset(&bytes[at + kTag], 0, kMarkSize - kTag);
     o.engine_sha256 = security::CryptoUtils::sha256(bytes);
+    if (o.what == Opened::What::App && o.engine_sha256 != o.contents.naab_sha256) {
+        o.what = Opened::What::Damaged;
+        o.why = "the NAAb inside is not the one it was built with";
+    }
     return o;
 }
 
