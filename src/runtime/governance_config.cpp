@@ -1633,13 +1633,14 @@ static void checkImportAllowlists(const GovernanceRules& r) {
 // baseline, a capability manifest, and the records a run writes to its telemetry
 // or an MCP reply. Whatever NAAb starts to sign as JSON needs a line here
 // (tests/governance_v4/test_signature_kinds.sh SK-00 counts the places).
-static void refuseSignedAsAnotherKind(const nlohmann::json& j) {
-    if (!j.is_object()) return;
+// None of these keys is a setting, so none belongs in VALID_TOP_KEYS.
+static void refuseSignedAsAnotherKind(const nlohmann::json& file) {
+    if (!file.is_object()) return;
     const char* kind = nullptr;
-    if (j.contains("naab_manifest")) kind = "a capability manifest";
-    else if (j.contains("naab_mcp_attestation") ||
-             (j.contains("run_id") && (j.contains("event_type") || j.contains("action")))) kind = "a record of a run";
-    else if (j.contains("files") && j.contains("version") && j["version"].is_number()) kind = "a drift baseline";
+    if (file.contains("naab_manifest")) kind = "a capability manifest";
+    else if (file.contains("naab_mcp_attestation") ||
+             (file.contains("run_id") && (file.contains("event_type") || file.contains("action")))) kind = "a record of a run";
+    else if (file.contains("files") && file.contains("version") && file["version"].is_number()) kind = "a drift baseline";
     if (!kind) return;
     throw std::runtime_error(
         std::string("This file holds no rules: it is ") + kind + ".\n"
