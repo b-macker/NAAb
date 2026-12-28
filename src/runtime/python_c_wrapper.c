@@ -613,7 +613,12 @@ static const NaabPathEvent kPathEvents[] = {
 
 static int naab_audit_hook(const char* event, PyObject* args, void* userData) {
     (void)userData;
-    if (!audit_policy || !event) return 0;
+    // With lazy initialization (WS1.2), ScopedSandbox is already active while
+    // CPython boots its own encodings/stdlib before resolve_runtime_roots()
+    // populates the runtime root allowlist. Bundled apps boot with -I -S -B so
+    // no user code runs during boot; once python_initialized becomes 1, every
+    // user block event is enforced.
+    if (!python_initialized || !audit_policy || !event) return 0;
 
     const char* target = NULL;
     int relevant = 0;
@@ -786,8 +791,10 @@ int python_c_init(void) {
     // the interpreter from the start and cannot be displaced afterwards.
     PySys_AddAuditHook(naab_audit_hook, NULL);
 
-    // Initialize Python
-    naabPythonStart();
+    // Initialize Python (returns -1 cleanly on config/init failure)
+    if (naabPythonStart() != 0) {
+        return -1;
+    }
     main_ident = PyThread_get_thread_ident();
     // Read once, here, before any block runs: the module-search roots (a
     // block that changed sys.path before its first audited call used to have

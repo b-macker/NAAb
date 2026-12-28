@@ -21,8 +21,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`examples/codebase_qa` reads one folder (A385):** its own, or as an app the one it is started in. It could read any. To ask about another project, build it and start the app there. It passes over what is not a file, and prints names and answers without terminal codes.
 - **An app no longer prints advice on its program's style** to whoever runs it (A384).
 - **`sha256sum -c naab-lang.sha256` works on the signed `naab-lang` from the next release on (A371).** The file named the build machine's path, so the check failed although the checksum was right.
+- **Reading a pipe no longer waits for ever, whatever `--timeout` said (A386).** `file.read`, `file.read_lines`, `file.copy`, `io.read_file`, `csv.read` and `env.load_dotenv` refuse a pipe or a device; text piped to the program itself (`io.read_file("/dev/stdin")`) is read, under the time limit. A folder or link that is swapped while a file is being opened gains nothing: the rules judge the file that was opened.
+- **A refusal prints a strange file name as visible text (A387).** Control characters in it reached the terminal.
+- **`file.read` and `file.read_lines` follow a link that stays inside `allowed_paths`**, and judge what it leads to. They refused every link. Without `allowed_paths` they still do.
+- **A write lands only where the rules allow, whatever its name leads to by then (A390).** `io.write_file`, `csv.write`, `csv.write_dict`, `file.copy`, `log.set_output`, `file.create_dir` and, through a folder, `file.write`, `file.append` and `file.write_lines` checked the name and then opened it. A link or folder swapped in between led them to a blocked file. They now check the file they opened before they change it.
+- **`allow_symlinks: false` holds for every function that reads or writes a file.** `io.read_file`, `csv.read`, `env.load_dotenv`, `file.copy` and the writers followed a link all the same.
+- **NAAb no longer stops with a crash when its stderr is closed or full.**
+- **A one-file app takes less from the machine it runs on.** It starts Python only for a program that has a Python block, and then without the machine's own start-up files; it reads keys from environment variables only, and writes nothing to the home folder.
+- **Without a home folder NAAb no longer looks for trusted keys in `/tmp`.** It asks the system for the user's home, and has none if there is none.
 
 ### Added
+- **`file.is_symlink(path)`** says whether a path is a link, without following it.
+- **`capabilities.filesystem.reject_hardlinks`** refuses to read a file that has a second name.
+- **`capabilities.network.ignore_operator_proxy`** connects directly, whatever the proxy and certificate variables said at the start.
 - **`naab-lang build app.naab` makes a one-file app (Linux).** The file holds NAAb, the program, its modules and its `govern.json`. Whoever gets it runs it without installing NAAb, under the rules inside: no option, no file in their folder and no module on their machine changes them. `naab-lang inspect app` shows what an app holds without running it. `build` refuses, by name, the settings an app cannot carry. See [One-file apps](docs/one-file-apps.md).
 - **One-file apps can be signed.** `naab-lang --signing-key KEY build app.naab` signs the whole app with the key you sign `govern.json` with. On a machine that trusts a key, an app starts only when it is signed with it and nothing in it was changed. The app makes that check itself, so check a file you were given with `naab-lang inspect`, which says whether this machine trusts its key.
 - **A Linux download that needs nothing installed.** `naab-linux-x86_64-portable.tar.gz` and its `aarch64` twin carry curl, OpenSSL, SQLite and libffi inside, and run on Ubuntu 22.04, Debian 12, Fedora and other systems from 2022 on. Apps made with it need nothing either. The other Linux downloads are as they were.

@@ -489,6 +489,9 @@ public:
     interpreter::NaabVal execute(CompiledFunction* main_fn);
 
     // Configuration (mirrors Interpreter)
+    // Start Python on this thread, unless the rules refuse it: for a program or
+    // module whose text uses it (Compiler::usesPython()).
+    void startPython();
     void setGovernance(governance::GovernanceEngine* gov) { governance_ = gov; }
     void setStdlib(stdlib::StdLib* stdlib) { stdlib_ = stdlib; }
     void setDebugger(debugger::Debugger* dbg) { debugger_ = dbg; }

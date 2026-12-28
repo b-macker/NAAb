@@ -6,12 +6,14 @@
 #include "naab/stdlib_new_modules.h"
 #include "naab/interpreter.h"
 #include "naab/sandbox.h"
+#include "naab/safe_fs.h"
 #include "naab/governance.h"
 #include "naab/platform.h"
 #include "naab/utils/string_utils.h"
 #include <cstdlib>
 #include <string>
 #include <unordered_map>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <unordered_set>
@@ -329,18 +331,27 @@ interpreter::NaabVal EnvModule::call(
             }
         }
 
-        std::ifstream file(path);
-        if (!file.is_open()) {
+        auto read_res = security::safe_fs::readGovernedFile(path, "env.load_dotenv",
+                                                             security::safe_fs::Links::Follow);
+        if (!read_res.ok()) {
+            if (read_res.status == security::safe_fs::ReadStatus::SymlinkForbidden ||
+                read_res.status == security::safe_fs::ReadStatus::SymlinkEscape) {
+                throw std::runtime_error("load_dotenv() failed: " + read_res.error);
+            }
             if (strict) {
                 throw std::runtime_error("load_dotenv() failed to open file: " + path);
             }
-            // In lenient mode, return empty map if file doesn't exist
+            // Lenient: a file that cannot be read is an empty one, as it always
+            // was (a folder too). What the rules refuse has thrown already. A
+            // pipe or a device never gave an answer -- it waited (A386).
+            std::error_code dir_ec;
+            if (read_res.status == security::safe_fs::ReadStatus::NotRegularFile &&
+                !std::filesystem::is_directory(path, dir_ec)) {
+                throw std::runtime_error("load_dotenv() failed: " + read_res.error);
+            }
             return makeMap(std::unordered_map<std::string, std::string>());
         }
-
-        std::stringstream buffer;
-        buffer << file.rdbuf();
-        std::string content = buffer.str();
+        std::string content = std::move(read_res.content);
 
         auto env_vars = parseEnvFile(content);
 

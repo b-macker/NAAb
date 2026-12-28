@@ -30,6 +30,7 @@
 #include "naab/subprocess_helpers.h"  // V-SC-006-ext: env scrub policy
 #include "naab/crypto_utils.h"       // run-identity fingerprint (E3)
 #include "naab/project_files.h"
+#include "naab/terminal_sanitize.h"
 #include <nlohmann/json.hpp>
 #ifdef NAAB_CONFIG_MUTATION
 #include "naab/testing/config_mutation.h"
@@ -52,6 +53,7 @@
 
 
 
+#include "naab/safe_print.h"
 // Every language name read from govern.json goes through the language table
 // (naab/language_descriptors.h), so it is compared in the same vocabulary as
 // the block it is checked against. The checks receive the CANONICAL name
@@ -317,7 +319,7 @@ std::string GovernanceEngine::formatError(
         oss << "\n  Note: This is an advisory warning — execution will continue\n";
     }
 
-    return oss.str();
+    return naab::sanitizeTerminalText(oss.str(), /*escape_newlines=*/false);
 }
 
 // ============================================================================
@@ -981,13 +983,15 @@ static void checkRestrictionTypes(const nlohmann::json& j) {
             const auto& fs = cap["filesystem"];
             for (const char* k : {"allowed_paths", "blocked_paths", "allowed_extensions", "blocked_extensions"})
                 strList(fs, "capabilities.filesystem", k);
-            for (const char* k : {"allow_symlinks", "allow_hidden_files", "allow_absolute_paths"})
+            for (const char* k : {"allow_symlinks", "allow_hidden_files", "allow_absolute_paths", "reject_hardlinks"})
                 boolean(fs, "capabilities.filesystem", k);
             if (fs.contains("mode") && !fs["mode"].is_string())
                 refuse("capabilities.filesystem.mode", "a mode string", fs["mode"]);
         }
         if (cap.contains("network") && cap["network"].is_object()) {
             const auto& net = cap["network"];
+            for (const char* k : {"ignore_operator_proxy"})
+                boolean(net, "capabilities.network", k);
             for (const char* k : {"allowed_hosts", "blocked_hosts"}) {
                 strList(net, "capabilities.network", k);
                 // A147: a host entry is compared as the host itself or as a
@@ -2215,6 +2219,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
                 for (auto& p : net["allowed_ports"]) { if (p.is_number_integer()) nc.allowed_ports.push_back(p.get<int>()); }
             if (net.contains("allow_websockets") && net["allow_websockets"].is_boolean()) nc.allow_websockets = net["allow_websockets"].get<bool>();
             if (net.contains("allow_raw_sockets") && net["allow_raw_sockets"].is_boolean()) nc.allow_raw_sockets = net["allow_raw_sockets"].get<bool>();
+            if (net.contains("ignore_operator_proxy") && net["ignore_operator_proxy"].is_boolean()) { nc.ignore_operator_proxy = net["ignore_operator_proxy"].get<bool>(); rules_.explicitly_set.insert("capabilities.network.ignore_operator_proxy"); }
             parseRationale(net, nc.rationale);
         }
         if (cap.contains("filesystem") && cap["filesystem"].is_object()) {
@@ -2232,6 +2237,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
             if (fs.contains("allow_symlinks") && fs["allow_symlinks"].is_boolean()) fc.allow_symlinks = fs["allow_symlinks"].get<bool>();
             if (fs.contains("allow_hidden_files") && fs["allow_hidden_files"].is_boolean()) fc.allow_hidden_files = fs["allow_hidden_files"].get<bool>();
             if (fs.contains("allow_absolute_paths") && fs["allow_absolute_paths"].is_boolean()) fc.allow_absolute_paths = fs["allow_absolute_paths"].get<bool>();
+            if (fs.contains("reject_hardlinks") && fs["reject_hardlinks"].is_boolean()) { fc.reject_hardlinks = fs["reject_hardlinks"].get<bool>(); rules_.explicitly_set.insert("capabilities.filesystem.reject_hardlinks"); }
 
             // A16. These two are parsed AND ratcheted and read by no check.
             // The warning, on the RESTRICTIVE value only (both default true),
@@ -4675,7 +4681,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
                     // carry "text" contracts with regex_checks that never ran.
                     if (!agent.output_contract.format.empty() &&
                         agent.output_contract.format != "json") {
-                        fmt::print(stderr,
+                        naab::safePrint(stderr,
                             "[governance] Warning: agent \"{}\" output_contract.format \"{}\" "
                             "is not validated - only \"json\" is. Its required_fields, "
                             "field_types and regex_checks apply to JSON fields and do nothing "
@@ -4784,12 +4790,12 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
         // The two keys that make a shape enforce less than its name says get
         // one line each at load, so the choice is visible where it is made.
         if (!rules_.shapes.exclusive_actors && !rules_.shapes.shapes.empty()) {
-            fmt::print(stderr, "[governance] Notice: shapes.exclusive_actors is false -- a script "
+            naab::safePrint(stderr, "[governance] Notice: shapes.exclusive_actors is false -- a script "
                 "can create and drive a shape's agents directly, so a shape can be bypassed\n");
         }
         for (const auto& sh : rules_.shapes.shapes) {
             if (!sh.invalidate_downstream) {
-                fmt::print(stderr, "[governance] Notice: shape '{}' sets invalidate_downstream false "
+                naab::safePrint(stderr, "[governance] Notice: shape '{}' sets invalidate_downstream false "
                     "-- a field derived from a replaced value is kept and marked stale, not cleared\n",
                     sh.name);
             }
@@ -4845,7 +4851,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
                 if (val.is_number_integer()) {
                     int w = val.get<int>();
                     if (w < 0) {
-                        fmt::print(stderr, "[WARN] scoring.rule_weights.{} is negative ({}) — "
+                        naab::safePrint(stderr, "[WARN] scoring.rule_weights.{} is negative ({}) — "
                                    "will be clamped to 0\n", key, w);
                     }
                     rules_.scoring.rule_weights[key] = w;
@@ -4860,7 +4866,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
         rules_.scoring.threshold_mode   = sc.value("threshold_mode", "fixed");
         parseRationale(sc, rules_.scoring.rationale);
         if (rules_.scoring.yellow_threshold > rules_.scoring.red_threshold) {
-            fmt::print(stderr, "[WARN] scoring.yellow_threshold ({}) > red_threshold ({}) — "
+            naab::safePrint(stderr, "[WARN] scoring.yellow_threshold ({}) > red_threshold ({}) — "
                        "clamping yellow to red\n",
                        rules_.scoring.yellow_threshold, rules_.scoring.red_threshold);
             rules_.scoring.yellow_threshold = rules_.scoring.red_threshold;
@@ -4993,7 +4999,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
             if (dpe == "observe" || dpe == "declared") {
                 cfg.default_pattern_enforcement = dpe;
             } else {
-                fmt::print(stderr, "[governance] Warning: unknown "
+                naab::safePrint(stderr, "[governance] Warning: unknown "
                     "behavioral_sequences.default_pattern_enforcement \"{}\" — valid values are "
                     "\"observe\" and \"declared\"; keeping \"{}\"\n", dpe, cfg.default_pattern_enforcement);
             }
@@ -5031,7 +5037,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
                                 std::string type_part = token.substr(0, token.find(':'));
                                 std::string fix = deadEnumStepSpelling(type_part);
                                 if (!fix.empty()) {
-                                    fmt::print(stderr,
+                                    naab::safePrint(stderr,
                                         "[governance] Warning: behavioral_sequences pattern \"{}\": "
                                         "step \"{}\" matches no event type, so this pattern can "
                                         "never fire. Write \"{}\".\n",
@@ -5056,7 +5062,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
                 // is already reported per matcher). Report, do not refuse: a
                 // pattern that cannot fire changes no verdict.
                 if (!sp.steps.empty() && !empty_step_indices.empty()) {
-                    fmt::print(stderr,
+                    naab::safePrint(stderr,
                         "[governance] Warning: behavioral_sequences pattern \"{}\": step {} has no "
                         "matcher and can never match, so this pattern can never fire.\n",
                         sp.name.empty() ? std::string("(unnamed)") : sp.name,
@@ -5068,7 +5074,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
                     // the steps were written under another key ("steps"), which
                     // the unknown-key check reports without saying this.
                     ++stepless_patterns;
-                    fmt::print(stderr,
+                    naab::safePrint(stderr,
                         "[governance] Warning: behavioral_sequences pattern \"{}\" has no "
                         "steps (they go in \"sequence\") and can never fire.\n",
                         sp.name.empty() ? std::string("(unnamed)") : sp.name);
@@ -5080,7 +5086,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
             // can detect while `enabled: true` -- the built-ins it displaced
             // would have fired. Say so; which set applies is unchanged.
             if (stepless_patterns > 0) {
-                fmt::print(stderr,
+                naab::safePrint(stderr,
                     "[governance] Warning: behavioral_sequences.patterns lists {} pattern(s), "
                     "{} of them with no steps. A patterns list replaces the built-in "
                     "patterns, so the built-ins are not active either.\n",
@@ -5120,7 +5126,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
                         keep = &cfg.patterns[j]; drop = &cfg.patterns[i];
                     }
                     if (keep) {
-                        fmt::print(stderr,
+                        naab::safePrint(stderr,
                             "[governance] Warning: behavioral_sequences pattern \"{}\" is subsumed "
                             "by \"{}\" (same steps; \"{}\" fires whenever \"{}\" would, at an equal "
                             "or stricter level), so \"{}\" adds nothing.\n",
@@ -5154,7 +5160,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
                 // Named rather than silently ignored: an unrecognised value here
                 // would otherwise leave the operator believing they had switched
                 // the feed, which is the A1c failure shape.
-                fmt::print(stderr, "[governance] Warning: unknown context_drift.event_feed "
+                naab::safePrint(stderr, "[governance] Warning: unknown context_drift.event_feed "
                                    "\"{}\" — valid values are \"turn_bucket\" and "
                                    "\"since_last_check\"; keeping \"{}\"\n",
                            feed, cfg.event_feed);
@@ -6987,6 +6993,17 @@ static bool checkRatchetViolation(
     chkCap(old_r.capabilities.shell.allow_pipes, new_r.capabilities.shell.allow_pipes, "capabilities.shell.allow_pipes");
     chkCap(old_r.capabilities.shell.allow_redirects, new_r.capabilities.shell.allow_redirects, "capabilities.shell.allow_redirects");
 
+    // Hardening booleans (true = stricter): true -> false loosens, false -> true tightens.
+    auto chkHardening = [&](bool old_v, bool new_v, const char* name) {
+        if (old_v && !new_v) {
+            violations.push_back(fmt::format("{}: enabled -> disabled (loosened)", name));
+        } else if (!old_v && new_v) {
+            notices.push_back(fmt::format("{}: disabled -> enabled (tightened)", name));
+        }
+    };
+    chkHardening(old_r.capabilities.filesystem.reject_hardlinks, new_r.capabilities.filesystem.reject_hardlinks, "capabilities.filesystem.reject_hardlinks");
+    chkHardening(old_r.capabilities.network.ignore_operator_proxy, new_r.capabilities.network.ignore_operator_proxy, "capabilities.network.ignore_operator_proxy");
+
     // Filesystem mode: "none" < "read" < "write" (lower = stricter)
     auto fsModeRank = [](const std::string& m) -> int {
         if (m == "none") return 0;
@@ -8054,7 +8071,7 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
         ev.signature_checked = true;
         const bool sig_ok = verifyFileSignatureQuiet(path, ev.signature_diag);
         if (sig_ok && !ev.signature_diag.empty()) {
-            fmt::print(stderr, "{}", ev.signature_diag);  // e.g. a stale-signature warning
+            naab::safePrint(stderr, "{}", ev.signature_diag);  // e.g. a stale-signature warning
         }
         if (!sig_ok) {
             ev.outcome = Outcome::SignatureRefused;
@@ -8076,7 +8093,7 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
         const auto resolved = resolveExtendsPath(ev.rules.extends_path, config_dir);
         bool chain_ok = !resolved.empty();
         if (!chain_ok) {
-            fmt::print(stderr, "[governance] Cannot resolve extends: {}\n",
+            naab::safePrint(stderr, "[governance] Cannot resolve extends: {}\n",
                        ev.rules.extends_path);
         } else {
             std::set<std::string> visited;
@@ -8105,7 +8122,7 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
                 ev.outcome = Outcome::SignatureRefused;
                 return ev;
             }
-            if (!diag.empty()) fmt::print(stderr, "{}", diag);
+            if (!diag.empty()) naab::safePrint(stderr, "{}", diag);
         }
     }
 
@@ -8273,7 +8290,7 @@ bool GovernanceEngine::reloadIfChanged() {
         }
 
         if (ev.outcome == Outcome::TooWide) {
-            fmt::print(stderr, "[governance] Reload rejected: JSON array exceeds cap\n");
+            naab::safePrint(stderr, "[governance] Reload rejected: JSON array exceeds cap\n");
             loaded_mtime_ns_ = current_mtime;
             return false;
         }
@@ -8288,7 +8305,7 @@ bool GovernanceEngine::reloadIfChanged() {
                 if (reason.rfind(kBlockPrefix, 0) == 0) reason.erase(0, kBlockPrefix.size());
                 auto nl = reason.find('\n');
                 if (nl != std::string::npos) reason.erase(nl);
-                fmt::print(stderr,
+                naab::safePrint(stderr,
                     "[governance] Reload rejected: signature verification failed{}{}\n"
                     "  The run continues under the configuration already loaded.\n",
                     reason.empty() ? "" : " - ", reason);
@@ -8315,7 +8332,7 @@ bool GovernanceEngine::reloadIfChanged() {
             // Reported once per mtime, and the mtime is not cached: a parent
             // can be fixed or re-signed without the child changing.
             if (current_mtime != last_extends_fail_mtime_) {
-                fmt::print(stderr,
+                naab::safePrint(stderr,
                     "[governance] Reload rejected: the extends chain does not load.\n"
                     "  The run continues under the configuration already loaded.\n");
                 logAuditEvent("governance_reload_rejected", "governance_config",
@@ -8336,7 +8353,7 @@ bool GovernanceEngine::reloadIfChanged() {
                 if (!detail.empty()) detail += "; ";
                 detail += v;
             }
-            fmt::print(stderr, "[governance] Reload rejected: ratchet violation(s): {}\n", detail);
+            naab::safePrint(stderr, "[governance] Reload rejected: ratchet violation(s): {}\n", detail);
             logAuditEvent("governance_reload_rejected", "governance_config",
                 fmt::format("Ratchet violation: {}", detail));
             writeAgentTelemetry("CONFIG_ADJUSTMENT", {
@@ -8559,18 +8576,18 @@ bool GovernanceEngine::reloadIfChanged() {
         }
 
         // Dashboard notification
-        fmt::print(stderr, "[governance] Config reloaded mid-run: {} change(s) applied{}\n",
+        naab::safePrint(stderr, "[governance] Config reloaded mid-run: {} change(s) applied{}\n",
             notice_count,
             update_reason.empty() ? "" : " (" + update_reason + ")");
         // The one accepted change this run does not take on: "applied" above
         // would be false for it (X36).
         if (!sandbox_notice.empty())
-            fmt::print(stderr, "[governance]   {}\n", sandbox_notice);
+            naab::safePrint(stderr, "[governance]   {}\n", sandbox_notice);
 
         return true;
 
     } catch (const std::exception& e) {
-        fmt::print(stderr, "[governance] Reload failed: {}\n", e.what());
+        naab::safePrint(stderr, "[governance] Reload failed: {}\n", e.what());
         loaded_mtime_ns_ = current_mtime;
         return false;
     }
@@ -8886,6 +8903,14 @@ void GovernanceEngine::mergeRules(const GovernanceRules& base, GovernanceRules& 
     if (bc.network.https_only &&
         (parent_wins || !child.explicitly_set.count("capabilities.network.https_only"))) {
         cc.network.https_only = true;
+    }
+    if (bc.network.ignore_operator_proxy &&
+        (parent_wins || !child.explicitly_set.count("capabilities.network.ignore_operator_proxy"))) {
+        cc.network.ignore_operator_proxy = true;
+    }
+    if (bc.filesystem.reject_hardlinks &&
+        (parent_wins || !child.explicitly_set.count("capabilities.filesystem.reject_hardlinks"))) {
+        cc.filesystem.reject_hardlinks = true;
     }
 
     // --- Limits: child wins or parent wins, with gap-filling ---
@@ -9668,7 +9693,7 @@ static void floorFunctionScopes(const GovernanceRules& base, GovernanceRules& ch
             narrowed.erase(std::unique(narrowed.begin(), narrowed.end()), narrowed.end());
             std::string list;
             for (const auto& n : narrowed) list += (list.empty() ? "" : ", ") + n;
-            fmt::print(stderr,
+            naab::safePrint(stderr,
                 "[governance] Note: capabilities.functions: the extends parent grants less than "
                 "this config's entry for {}; only the actions both grant apply\n", list);
         }
@@ -10333,6 +10358,8 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
     // dropped them. Symlink imports allowed only when both allow them; the ports
     // an allow list where EMPTY means every port, so what both admit.
     cc.filesystem.allow_symlinks = cc.filesystem.allow_symlinks && bc.filesystem.allow_symlinks;
+    cc.filesystem.reject_hardlinks = cc.filesystem.reject_hardlinks || bc.filesystem.reject_hardlinks;
+    cc.network.ignore_operator_proxy = cc.network.ignore_operator_proxy || bc.network.ignore_operator_proxy;
     if (!bc.network.allowed_ports.empty()) {
         if (cc.network.allowed_ports.empty()) {
             cc.network.allowed_ports = bc.network.allowed_ports;
@@ -10921,7 +10948,7 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
     // Circular detection
     auto canonical = std::filesystem::weakly_canonical(path).string();
     if (visited.count(canonical)) {
-        fmt::print(stderr, "[governance] Circular extends detected: {}\n", canonical);
+        naab::safePrint(stderr, "[governance] Circular extends detected: {}\n", canonical);
         return false;
     }
     visited.insert(canonical);
@@ -10929,7 +10956,7 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
     // C4: max_depth passed from originating child — consistent throughout chain
     if (max_depth <= 0) max_depth = 5;
     if (depth > max_depth) {
-        fmt::print(stderr, "[governance] extends chain exceeds max_depth ({})\n", max_depth);
+        naab::safePrint(stderr, "[governance] extends chain exceeds max_depth ({})\n", max_depth);
         return false;
     }
 
@@ -10938,17 +10965,17 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
     try {
         std::string text;
         if (!readSignedFile(path, text)) {
-            fmt::print(stderr, "[governance] Cannot open extends base: {}\n", path);
+            naab::safePrint(stderr, "[governance] Cannot open extends base: {}\n", path);
             return false;
         }
         j = nlohmann::json::parse(text);
     } catch (const std::exception& e) {
-        fmt::print(stderr, "[governance] Parse error in extends base {}: {}\n", path, e.what());
+        naab::safePrint(stderr, "[governance] Parse error in extends base {}: {}\n", path, e.what());
         return false;
     }
 
     if (!checkJsonArrayWidth(j)) {
-        fmt::print(stderr, "[governance] extends base rejected: JSON array exceeds cap\n");
+        naab::safePrint(stderr, "[governance] extends base rejected: JSON array exceeds cap\n");
         return false;
     }
 
@@ -10958,7 +10985,7 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
 
     // Verify signature on base config (its age judged by its own trust policy)
     if (!verifyFileSignature(path, base_rules.trust_policy)) {
-        fmt::print(stderr, "[governance] extends base signature verification failed: {}\n", path);
+        naab::safePrint(stderr, "[governance] extends base signature verification failed: {}\n", path);
         g_governance_hard_block = true;
         return false;
     }
@@ -10974,7 +11001,7 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
         auto base_dir = std::filesystem::path(path).parent_path().string();
         auto resolved = resolveExtendsPath(base_rules.extends_path, base_dir);
         if (resolved.empty()) {
-            fmt::print(stderr, "[governance] Cannot resolve extends path in base: {}\n",
+            naab::safePrint(stderr, "[governance] Cannot resolve extends path in base: {}\n",
                        base_rules.extends_path);
             return false;
         }
@@ -10989,7 +11016,7 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
         // ancestors), which the check above could not see.
         if (trustPolicyDiffers(base_rules.trust_policy, own_trust) &&
             !verifyFileSignature(path, base_rules.trust_policy)) {
-            fmt::print(stderr, "[governance] extends base signature verification failed: {}\n", path);
+            naab::safePrint(stderr, "[governance] extends base signature verification failed: {}\n", path);
             g_governance_hard_block = true;
             return false;
         }
@@ -11018,7 +11045,7 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
     std::string floor_error;
     const GovernanceRules as_written = child_rules;
     if (!applyExtendsFloor(base_rules, child_rules, run_dir, floor_error)) {
-        fmt::print(stderr, "[governance] Config error in extends ({}): {}\n", path, floor_error);
+        naab::safePrint(stderr, "[governance] Config error in extends ({}): {}\n", path, floor_error);
         return false;
     }
     noteFlooredSettings(as_written, child_rules, path);
@@ -11056,7 +11083,7 @@ static void noteFlooredSettings(const GovernanceRules& written, const Governance
         ++shown;
     }
     if (names.size() > shown) list += fmt::format(" and {} more", names.size() - shown);
-    fmt::print(stderr,
+    naab::safePrint(stderr,
         "[governance] Note: the extends parent {} is stricter than this config on {}; "
         "the parent's setting applies\n",
         std::filesystem::path(parent_path).filename().string(), list);
@@ -11134,7 +11161,7 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
         nlohmann::json j = nlohmann::json::parse(text);
         // V-GOV-019 (R24): reject configs with any array wider than the cap.
         if (!checkJsonArrayWidth(j)) {
-            fmt::print(stderr,
+            naab::safePrint(stderr,
                        "[governance] Config rejected: JSON array exceeds {} elements "
                        "(V-GOV-019 cap)\n", MAX_GOV_ARRAY_ELEMS);
             return false;
@@ -11162,7 +11189,7 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
             auto config_dir = std::filesystem::path(path).parent_path().string();
             auto resolved = resolveExtendsPath(new_rules->extends_path, config_dir);
             if (resolved.empty()) {
-                fmt::print(stderr, "[governance] Cannot resolve extends: {}\n",
+                naab::safePrint(stderr, "[governance] Cannot resolve extends: {}\n",
                            new_rules->extends_path);
                 return false;
             }
@@ -11291,7 +11318,7 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
             for (const auto& san : rules().taint_tracking.sanitizers) {
                 if (!san.empty() && san.back() == '(' &&
                     builtin_casts.find(san) == builtin_casts.end()) {
-                    fmt::print(stderr, "[WARN] Sanitizer '{}' ends with '(' — with prefix matching, "
+                    naab::safePrint(stderr, "[WARN] Sanitizer '{}' ends with '(' — with prefix matching, "
                                "names like 'sprint(' or 'print(' will also match if they start with '{}'. "
                                "Consider using a prefix like 'sanitize_' instead.\n", san, san);
                 }
@@ -11299,7 +11326,7 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
             // Warn about empty scope patterns
             for (const auto& scope : rules().scopes) {
                 if (scope.glob_pattern.empty()) {
-                    fmt::print(stderr, "[WARN] A scope has an empty pattern — will match nothing.\n");
+                    naab::safePrint(stderr, "[WARN] A scope has an empty pattern — will match nothing.\n");
                 }
             }
             // A29(d): an enabled review that cannot run, or that scores with
@@ -11312,7 +11339,7 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
             // set runAgentReview() reads. Warnings only: what runs is unchanged.
             const auto& ar = rules().agent_review;
             if (ar.enabled && ar.detection.empty()) {
-                fmt::print(stderr,
+                naab::safePrint(stderr,
                     "[governance] Warning: agent_review is enabled but names no detection agents - "
                     "nothing is reviewed. List the agents to ask in \"detection\".\n");
             }
@@ -11324,7 +11351,7 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
                     enabled = enabled || sc.enabled;
                 }
                 if (!enabled) {
-                    fmt::print(stderr,
+                    naab::safePrint(stderr,
                         "[governance] Warning: agent_review scorer \"{}\" {} - the review scores "
                         "with the global scoring settings instead.\n",
                         ar.scorer, named ? "is disabled" : "names no scorers entry");
@@ -11353,7 +11380,7 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
             "  - Check for missing commas, brackets, or quotes\n"
             "  - Validate your JSON at jsonlint.com\n",
             path, e.what());
-        fmt::print(stderr, "[governance] {}\n", last_error_);
+        naab::safePrint(stderr, "[governance] {}\n", last_error_);
         return false;
     } catch (const nlohmann::json::type_error& e) {
         last_error_ = fmt::format(
@@ -11364,21 +11391,21 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
             "  - Check that arrays are [...] not single values\n"
             "  - Check that numbers are not quoted\n",
             path, e.what());
-        fmt::print(stderr, "[governance] {}\n", last_error_);
+        naab::safePrint(stderr, "[governance] {}\n", last_error_);
         return false;
     } catch (const nlohmann::json::exception& e) {
         last_error_ = fmt::format(
             "Governance config error: Invalid config in {}\n\n"
             "  JSON error: {}\n",
             path, e.what());
-        fmt::print(stderr, "[governance] {}\n", last_error_);
+        naab::safePrint(stderr, "[governance] {}\n", last_error_);
         return false;
     } catch (const std::exception& e) {
         last_error_ = fmt::format(
             "Governance config error: Failed to load {}\n\n"
             "  Error: {}\n",
             path, e.what());
-        fmt::print(stderr, "[governance] {}\n", last_error_);
+        naab::safePrint(stderr, "[governance] {}\n", last_error_);
         return false;
     }
 }

@@ -19,6 +19,7 @@
 //   4  — config error
 
 #include "naab/compiler.h"
+#include "naab/crypto_utils.h"
 #include "naab/governance.h"
 #include "naab/language_descriptors.h"
 #include "naab/lexer.h"
@@ -313,10 +314,22 @@ static int cmdLint(const std::vector<std::string>& args) {
         // override the scanner's governance policy this way.
         // Use --config-from-file to opt back into source-relative discovery
         // (useful in monorepos where each subdirectory owns its govern.json).
-        std::string dir = config_from_file
-            ? fs::path(fs::absolute(source_path)).parent_path().string()
-            : fs::current_path().string();
+        std::error_code dir_ec;
+        std::string dir;
+        if (config_from_file) {
+            dir = fs::path(fs::absolute(source_path, dir_ec)).parent_path().string();
+        } else {
+            dir = fs::current_path(dir_ec).string();
+        }
+        if (dir_ec) {
+            std::cerr << "naab-gov lint: Error: current working directory is unavailable (deleted or inaccessible)\n";
+            return 4;
+        }
         loaded = engine.discoverAndLoad(dir);
+        if (!loaded && engine.getLastError() == "cwd_unavailable") {
+            std::cerr << "naab-gov lint: Error: current working directory is unavailable (deleted or inaccessible)\n";
+            return 4;
+        }
         if (!loaded && engine.getLastError() != "not_found") {
             std::cerr << "naab-gov lint: govern.json was found but could not be loaded\n";
             return 4;
@@ -612,10 +625,20 @@ static int cmdCheck(const std::vector<std::string>& args) {
             return 4;
         }
     } else {
-        loaded = engine.discoverAndLoad(fs::current_path().string());
+        std::error_code chk_cwd_ec;
+        const std::string chk_cwd = fs::current_path(chk_cwd_ec).string();
+        if (chk_cwd_ec) {
+            std::cerr << "naab-gov check: Error: current working directory is unavailable (deleted or inaccessible)\n";
+            return 4;
+        }
+        loaded = engine.discoverAndLoad(chk_cwd);
         // No config is fine — pattern checks still run. A config that was
         // FOUND and did not load is not: a verdict reached without the
         // project's policy would read as the project's (A84).
+        if (!loaded && engine.getLastError() == "cwd_unavailable") {
+            std::cerr << "naab-gov check: Error: current working directory is unavailable (deleted or inaccessible)\n";
+            return 4;
+        }
         if (!loaded && engine.getLastError() != "not_found") {
             std::cerr << "naab-gov check: govern.json was found but could not be loaded\n";
             return 4;
@@ -986,6 +1009,7 @@ static int cmdRatchet(const std::vector<std::string>& args) {
 
 
 int main(int argc, char* argv[]) {
+    naab::security::lockdownOpenSslConfig();
     if (argc < 2) {
         printHelp();
         return 1;
@@ -1078,8 +1102,17 @@ int main(int argc, char* argv[]) {
             return cmdContext(rest, argv[0]);
         }
     } catch (const naab::governance::GovernanceHardError& e) {
-        std::cerr << e.what() << "\n";
+        fprintf(stderr, "%s\n", e.what());
+        fflush(nullptr);
         naab::exitProcess(3);
+    } catch (const std::exception& e) {
+        fprintf(stderr, "Error: %s\n", e.what());
+        fflush(nullptr);
+        naab::exitProcess(1);
+    } catch (...) {
+        fprintf(stderr, "Error: unexpected internal error\n");
+        fflush(nullptr);
+        naab::exitProcess(1);
     }
 
     std::cerr << "naab-gov: unknown command: " << cmd << "\n"

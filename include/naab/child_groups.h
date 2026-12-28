@@ -44,6 +44,14 @@ constexpr int kRegistrySlots = 256;
 // SIGXFSZ, which CPython's Py_Initialize() sets to SIG_IGN. Idempotent.
 void recordStartupDispositions();
 
+// Ignores SIGPIPE and SIGXFSZ, as CPython does when it starts. Python used to
+// start with naab-lang, so every run had this: a write to a closed pipe was an
+// error the program could end from, with its records written. Python now starts
+// at the first <<python>> block, and without this `naab-lang p.naab | head`
+// ended by signal. After recordStartupDispositions(), which is what
+// Spawn::inChild() gives a child back.
+void ignorePipeAndSizeSignals();
+
 #ifndef _WIN32
 // A277 (Bundle 24 PR 6). In a CHILD, between fork() and exec(): async-signal-
 // safe. Puts SIGPIPE and SIGXFSZ back to the default for each that was not

@@ -26,6 +26,7 @@ bool runHandlersInstalled() { return g_installed.load(std::memory_order_acquire)
 #ifdef _WIN32
 
 void recordStartupDispositions() {}
+void ignorePipeAndSizeSignals() {}
 void installRunHandlers() {}
 int registeredCount() { return 0; }
 
@@ -119,6 +120,14 @@ void restoreStartupSignals() {
         sigemptyset(&dfl.sa_mask);
         ::sigaction(kRestored[i], &dfl, nullptr);
     }
+}
+
+void ignorePipeAndSizeSignals() {
+    if (!g_recorded) return;   // children would inherit a disposition nobody restores
+    struct sigaction ign {};
+    ign.sa_handler = SIG_IGN;
+    sigemptyset(&ign.sa_mask);
+    for (int sig : kRestored) ::sigaction(sig, &ign, nullptr);
 }
 
 void installRunHandlers() {

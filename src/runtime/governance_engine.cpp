@@ -26,6 +26,7 @@
 #include "naab/agent_provider.h"
 #include "naab/crypto_utils.h"
 #include "naab/project_files.h"
+#include "naab/terminal_sanitize.h"
 #include "naab/signed_text.h"
 #include "naab/code_spelling.h"
 #include "naab/literal_entry_match.h"
@@ -62,6 +63,7 @@
 #  include <direct.h>
 #endif
 #include <fmt/core.h>
+#include "naab/safe_print.h"
 #include "naab/python_api.h"      // can this machine run Python in process?
 
 namespace naab {
@@ -977,9 +979,23 @@ bool GovernanceEngine::discoverAndLoad(const std::string& start_dir) {
     last_error_.clear();
     if (project::inApp()) return loadPackedConfig();
     fs::path dir(start_dir);
+    if (start_dir.empty() || start_dir == ".") {
+        std::error_code cwd_ec;
+        fs::path cwd = fs::current_path(cwd_ec);
+        if (cwd_ec) {
+            last_error_ = "cwd_unavailable";
+            fprintf(stderr, "[governance] Current working directory is unavailable: %s\n",
+                    cwd_ec.message().c_str());
+            return false;
+        }
+        dir = cwd;
+    }
     while (true) {
         fs::path candidate = dir / "govern.json";
-        if (fs::exists(candidate)) return loadFoundConfig(candidate.string(), dir.string(), start_dir);
+        std::error_code ex_ec;
+        if (fs::exists(candidate, ex_ec) && !ex_ec) {
+            return loadFoundConfig(candidate.string(), dir.string(), start_dir);
+        }
 
         fs::path parent = dir.parent_path();
         if (parent == dir) break;  // Reached root
@@ -997,8 +1013,8 @@ bool GovernanceEngine::loadPackedConfig() {
     const std::string here = std::filesystem::current_path(ec).string();
     if (ec) {
         // Without it a relative path in the rules would name nothing.
-        last_error_ = "the folder this app was started in is gone";
-        fprintf(stderr, "[governance] The folder this app was started in cannot be found: %s\n",
+        last_error_ = "cwd_unavailable";
+        fprintf(stderr, "[governance] Current working directory is unavailable: %s\n",
                 ec.message().c_str());
         return false;
     }
@@ -2989,6 +3005,24 @@ std::string GovernanceEngine::refuseAgentCreation(int active, int limit) {
             lookupRationale("exposure_tracking"), "", ""));
 }
 
+std::string GovernanceEngine::refuseHardLink(const std::string& op_name, const std::string& path) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // nothing was handed to the program
+    clearTrace();
+    addTrace("the opened file has more than one name -> refused");
+    const std::string safe = naab::sanitizeTerminalText(path, /*escape_newlines=*/true);
+    const std::string& fn_at = currentFunction();
+    return enforce("capabilities.filesystem.reject_hardlinks", EnforcementLevel::HARD,
+        formatError(EnforcementLevel::HARD,
+            "File has more than one name (a hard link): " + safe,
+            fn_at.empty() ? std::string() : ("in function '" + fn_at + "'"),
+            "capabilities.filesystem.reject_hardlinks",
+            "The same file has another name somewhere on this disk, and the path rules\n"
+            "cannot see which. This project refuses to read such a file.\n"
+            "Read a copy of it instead.",
+            op_name + "(\"" + safe + "\")",
+            op_name + "(\"a_copy_of_it.txt\")"));
+}
+
 std::string GovernanceEngine::refuseOutputContract(const std::string& agent,
                                                    const std::string& format,
                                                    const std::string& violation,
@@ -3513,7 +3547,7 @@ std::string GovernanceEngine::filesystemAccessMode(const std::string& module,
     if (module == "file") {
         if (method == "read" || method == "read_lines" || method == "exists" ||
             method == "size" || method == "list_dir" || method == "is_file" ||
-            method == "is_dir") return "read";
+            method == "is_dir" || method == "is_symlink") return "read";
         return "write";
     }
     if (module == "csv") {
@@ -3911,9 +3945,12 @@ std::string GovernanceEngine::resolvePolicyPath(const std::string& p) const {
     }
 }
 
-std::string GovernanceEngine::checkPathAccess(const std::string& filepath, const std::string& mode) {
+std::string GovernanceEngine::checkPathAccess(const std::string& filepath, const std::string& mode,
+                                              const std::string& op_name,
+                                              bool follow_final_symlink) {
     ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
-    return checkPathAccessImpl(filepath, mode, /*decide_only=*/false);
+    return checkPathAccessImpl(filepath, mode, /*decide_only=*/false, /*program_access=*/true,
+                               op_name, follow_final_symlink);
 }
 
 // The project path policy as a plain verdict: "" when allowed, otherwise a
@@ -4000,9 +4037,12 @@ std::string GovernanceEngine::runtimeReadDenial(const std::string& filepath,
 std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                                                   const std::string& mode,
                                                   bool decide_only,
-                                                  bool program_access) {
+                                                  bool program_access,
+                                                  const std::string& op_name,
+                                                  bool follow_final_symlink) {
     ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     if (!decide_only) clearTrace();
+    const std::string call_label = op_name.empty() ? ("file." + mode) : op_name;
     // Every refusal below goes through deny(): enforcing callers get enforce()
     // exactly as before; decide_only callers get the short reason instead.
     auto deny = [&](const std::string& rule, EnforcementLevel lvl,
@@ -4048,7 +4088,21 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
     try {
         std::filesystem::path target(filepath);
         if (!filepath.empty() && target.is_relative()) target = std::filesystem::absolute(target);
-        canon = std::filesystem::weakly_canonical(target).string();
+        if (!follow_final_symlink) {
+            // For lstat-only operations (file.is_symlink): canonicalize the
+            // parent directory so symlinked ancestor dirs cannot escape, while
+            // keeping the final link name unresolved (Finding 10c).
+            std::filesystem::path norm = target.lexically_normal();
+            std::filesystem::path parent = norm.parent_path();
+            std::filesystem::path leaf = norm.filename();
+            if (!parent.empty() && !leaf.empty() && leaf != "." && leaf != "..") {
+                canon = (std::filesystem::weakly_canonical(parent) / leaf).string();
+            } else {
+                canon = std::filesystem::weakly_canonical(norm).string();
+            }
+        } else {
+            canon = std::filesystem::weakly_canonical(target).string();
+        }
     } catch (...) {
         canon = filepath;
     }
@@ -4210,12 +4264,15 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
 
     // `.naab_cache/` is engine state the engine reads back: a planted entry
     // could stand in for a review that never ran (A169). Every program write
+    const std::string safe_filepath = naab::sanitizeTerminalText(filepath, /*escape_newlines=*/true);
+    const std::string safe_canon = naab::sanitizeTerminalText(canon_n, /*escape_newlines=*/true);
+
     // under it -- or to the directory itself -- is refused. Reads stay
     // allowed. Subprocess languages do not reach this gate (CONTRA-013).
     if (mode == "write" && isEngineStateDir(canon_n)) {
         return deny("governance.state_files", EnforcementLevel::HARD,
             formatError(EnforcementLevel::HARD,
-                "Writing into the governance cache is blocked: " + filepath,
+                "Writing into the governance cache is blocked: " + safe_filepath,
                 currentFunction().empty() ? std::string()
                                           : ("in function '" + currentFunction() + "'"),
                 "governance.state_files",
@@ -4224,7 +4281,7 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                 "Write your own output to another directory.",
                 "file.write(\".naab_cache/x.json\", text)",
                 "file.write(\"output/x.json\", text)"),
-            "governance cache is not writable by the program: " + filepath);
+            "governance cache is not writable by the program: " + safe_filepath);
     }
 
     // Policy entries are resolved by resolvePolicyPath(), which the reload
@@ -4244,23 +4301,25 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
         std::string raw_list;
         for (const auto& ap : fs_paths.allowed_paths) {
             if (!resolved_list.empty()) { resolved_list += ", "; raw_list += ", "; }
-            resolved_list += canonAndNorm(ap);
-            raw_list += ap;
+            resolved_list += naab::sanitizeTerminalText(canonAndNorm(ap), /*escape_newlines=*/true);
+            raw_list += naab::sanitizeTerminalText(ap, /*escape_newlines=*/true);
         }
         // Show first allowed path as example
         std::string example_path = fs_paths.allowed_paths.empty()
             ? "allowed/path/file.txt"
-            : fs_paths.allowed_paths[0] + "file.txt";
+            : naab::sanitizeTerminalText(
+                (std::filesystem::path(fs_paths.allowed_paths[0]) / "file.txt").generic_string(),
+                /*escape_newlines=*/true);
         return deny("capabilities.filesystem.path", EnforcementLevel::HARD,
             formatError(EnforcementLevel::HARD,
-                "File path not in allowed paths: " + filepath,
-                "Resolved to: " + canon_n + "\n  Allowed (resolved): " + resolved_list,
+                "File path not in allowed paths: " + safe_filepath,
+                "Resolved to: " + safe_canon + "\n  Allowed (resolved): " + resolved_list,
                 "capabilities.filesystem.allowed_paths",
                 "This path is not under any allowed directory.\n"
                 "Only paths under these directories are accessible: " + raw_list,
-                "file." + mode + "(\"" + filepath + "\", ...)",
-                "file." + mode + "(\"" + example_path + "\", ...)"),
-            "not in allowed paths: " + filepath);
+                call_label + "(\"" + safe_filepath + "\", ...)",
+                call_label + "(\"" + example_path + "\", ...)"),
+            "not in allowed paths: " + safe_filepath);
     }
 
     if (project.result == PathVerdict::Result::Blocked) {
@@ -4271,17 +4330,18 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
         const std::string& fn_at = currentFunction();
         std::string where = fn_at.empty() ? std::string()
                                           : ("in function '" + fn_at + "'");
+        const std::string safe_rule = naab::sanitizeTerminalText(project.rule, /*escape_newlines=*/true);
         return deny("capabilities.filesystem.path", EnforcementLevel::HARD,
             formatError(EnforcementLevel::HARD,
-                "File path blocked by governance: " + filepath,
+                "File path blocked by governance: " + safe_filepath,
                 where,
                 "capabilities.filesystem.blocked_paths",
-                "This path is under the blocked entry \"" + project.rule + "\".\n"
+                "This path is under the blocked entry \"" + safe_rule + "\".\n"
                 "It is blocked by the project's governance configuration.\n"
                 "Use a path under an allowed directory (e.g., ./data or ./output).",
-                "file." + mode + "(\"" + filepath + "\", ...)",
-                "file." + mode + "(\"./data/my_file.txt\", ...)"),
-            "blocked by governance: " + filepath);
+                call_label + "(\"" + safe_filepath + "\", ...)",
+                call_label + "(\"./data/my_file.txt\", ...)"),
+            "blocked by governance: " + safe_filepath);
     }
 
     // Layer 3+4: Agent role path restrictions
@@ -4294,32 +4354,39 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                 PathPrecedence::DenyWins, canonAndNorm);
 
             if (overlay.result == PathVerdict::Result::Blocked) {
+                const std::string safe_orule = naab::sanitizeTerminalText(overlay.rule, /*escape_newlines=*/true);
                 return deny("agent_role.path", EnforcementLevel::HARD,
                     formatError(EnforcementLevel::HARD,
-                        "Agent '" + effectiveAgentId() + "' blocked from path: " + filepath,
+                        "Agent '" + effectiveAgentId() + "' blocked from path: " + safe_filepath,
                         "",
                         "agents." + effectiveAgentId() + ".blocked_paths",
-                        "This path is under the role's blocked entry \"" + overlay.rule + "\".\n"
+                        "This path is under the role's blocked entry \"" + safe_orule + "\".\n"
                         "Your agent role does not permit access to this path.\n"
                         "Use a path within your agent's allowed directories.",
-                        "file." + mode + "(\"" + filepath + "\", ...)",
+                        call_label + "(\"" + safe_filepath + "\", ...)",
                         !role.allowed_paths.empty()
-                            ? "file." + mode + "(\"" + role.allowed_paths[0] + "/my_file.txt\", ...)"
-                            : "file." + mode + "(\"./data/my_file.txt\", ...)"),
-                    "blocked for this agent role: " + filepath);
+                            ? call_label + "(\"" + naab::sanitizeTerminalText(
+                                (std::filesystem::path(role.allowed_paths[0]) / "my_file.txt").generic_string(),
+                                /*escape_newlines=*/true) + "\", ...)"
+                            : call_label + "(\"./data/my_file.txt\", ...)"),
+                    "blocked for this agent role: " + safe_filepath);
             }
             if (overlay.result == PathVerdict::Result::NotAllowlisted) {
                 return deny("agent_role.path", EnforcementLevel::HARD,
                     formatError(EnforcementLevel::HARD,
-                        "Agent '" + effectiveAgentId() + "' not allowed to access: " + filepath,
+                        "Agent '" + effectiveAgentId() + "' not allowed to access: " + safe_filepath,
                         "",
                         "agents." + effectiveAgentId() + ".allowed_paths",
                         fmt::format("Your agent role restricts file access to: {}",
                             [&]() { std::string l; for (const auto& p : role.allowed_paths) {
-                                if (!l.empty()) l += ", "; l += p; } return l; }()),
-                        "file." + mode + "(\"" + filepath + "\", ...)",
-                        "file." + mode + "(\"" + role.allowed_paths[0] + "/my_file.txt\", ...)"),
-                    "not in this agent role's allowed paths: " + filepath);
+                                if (!l.empty()) l += ", ";
+                                l += naab::sanitizeTerminalText(p, /*escape_newlines=*/true);
+                            } return l; }()),
+                        call_label + "(\"" + safe_filepath + "\", ...)",
+                        call_label + "(\"" + naab::sanitizeTerminalText(
+                            (std::filesystem::path(role.allowed_paths[0]) / "my_file.txt").generic_string(),
+                            /*escape_newlines=*/true) + "\", ...)"),
+                    "not in this agent role's allowed paths: " + safe_filepath);
             }
             break;
         }
@@ -4352,7 +4419,7 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                     std::string("manifest.") + list_name,
                     std::string("The program's approved capability manifest does not list this path under ") +
                         list_name + ".\nThe person who approves the manifest adds it and signs it again.",
-                    "file." + mode + "(\"" + filepath + "\", ...)",
+                    call_label + "(\"" + filepath + "\", ...)",
                     "use a path the manifest lists"),
                 std::string("not in the capability manifest's ") + list_name + ": " + filepath);
         }
@@ -5090,7 +5157,7 @@ void GovernanceEngine::emitAdvisory(const std::string& msg) {
         advisory_count_++;
     }
     // Print outside lock to avoid holding mutex during I/O
-    fmt::print(stderr, "{}\n", msg);
+    naab::safePrint(stderr, "{}\n", msg);
 }
 
 void GovernanceEngine::scoreUnconsumedValidations() {
@@ -5238,7 +5305,7 @@ void GovernanceEngine::flushGroupedAdvisories() {
 
     // 4. Suppression summary
     if (advisory_suppressed_ > 0 && rules().output.advisory_summary) {
-        fmt::print(stderr, "[ADVISORY] ... and {} more advisories suppressed "
+        naab::safePrint(stderr, "[ADVISORY] ... and {} more advisories suppressed "
                    "(increase output.max_advisories to see all)\n", advisory_suppressed_);
     }
 
@@ -5271,7 +5338,7 @@ void GovernanceEngine::flushGroupedAdvisories() {
                 if (!parts.empty()) parts += ", ";
                 parts += fmt::format("{} {}", n, st);
             }
-            fmt::print(stderr, "-- Shape {}: {} run{} ({}) --\n", shape, total,
+            naab::safePrint(stderr, "-- Shape {}: {} run{} ({}) --\n", shape, total,
                        total == 1 ? "" : "s", parts);
         }
     }
@@ -9170,7 +9237,7 @@ void GovernanceEngine::notePrerequisitesNotRun() const {
     const auto& p = rules().prerequisites;
     if (!p.enabled || p.checks.empty()) return;
     if (g_prerequisites_note_printed.exchange(true)) return;
-    fmt::print(stderr,
+    naab::safePrint(stderr,
                "[governance] Note: {} environment prerequisite check(s) not run: "
                "they run when a program runs (naab-lang run), and this command runs none.\n",
                p.checks.size());
@@ -9354,6 +9421,7 @@ std::vector<AttestationResult> GovernanceEngine::runAttestation() {
 // a <<python>> block is a separate process. Written as a lambda inside
 // CONTRA-013 (Bundle 17, F-03) and moved here unchanged (Bundle 24 PR 2).
 bool separateProcessLanguageReachable(const GovernanceRules& r) {
+    if (project::inApp() && !project::appNeedsSubprocess()) return false;
     if (r.sandbox_level_config == "restricted") return false;
     if (!r.shell_allowed || !r.capabilities.shell.enabled) return false;
     auto inProcess = [](const std::string& rt) {
@@ -9380,6 +9448,7 @@ bool separateProcessLanguageReachable(const GovernanceRules& r) {
 // Python can be loaded (a <<python>> block is then a separate process, above),
 // under `restricted`, or where the language lists refuse python.
 bool embeddedPythonReachable(const GovernanceRules& r) {
+    if (project::inApp() && !project::appNeedsPython()) return false;
     if (r.sandbox_level_config == "restricted") return false;
     if (naab::lang::languageListBlocks(r.languages.blocked, "python")) return false;
     if (!r.languages.allowed.empty() && !naab::lang::languageListAdmits(r.languages.allowed, "python"))
@@ -10169,51 +10238,51 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
             const std::string hl = historyClosingLineFrom(check_results_);
             if (!hl.empty()) fputs(hl.c_str(), stderr);
         } catch (...) {}
-        fmt::print(stderr, "-- Governance: PASS ({}after-run audit: 0 findings) --\n",
+        naab::safePrint(stderr, "-- Governance: PASS ({}after-run audit: 0 findings) --\n",
                    during.empty() ? std::string() : during + "; ");
         return;
     }
 
     // Full report
-    fmt::print(stderr, "--- Governance Validation -----------------------------------------------\n");
+    naab::safePrint(stderr, "--- Governance Validation -----------------------------------------------\n");
 
     // Static Analysis summary
-    fmt::print(stderr, "  Static Analysis (pre-execution):\n");
+    naab::safePrint(stderr, "  Static Analysis (pre-execution):\n");
     int pass1_passed = pass1_checks - pass1_hard - pass1_soft - pass1_advisory;
-    fmt::print(stderr, "    {} checks run: {} passed, {} hard, {} soft, {} advisory\n",
+    naab::safePrint(stderr, "    {} checks run: {} passed, {} hard, {} soft, {} advisory\n",
                pass1_checks, pass1_passed, pass1_hard, pass1_soft, pass1_advisory);
 
     // Polyglot Output Audit
     if (!polyglot_executions.empty()) {
         std::map<std::string, int> lang_counts;
         for (const auto& rec : polyglot_executions) lang_counts[rec.language]++;
-        fmt::print(stderr, "\n  Polyglot Output Audit:\n");
+        naab::safePrint(stderr, "\n  Polyglot Output Audit:\n");
         std::string langs;
         for (const auto& [lang, count] : lang_counts) {
             if (!langs.empty()) langs += ", ";
             langs += lang + " (" + std::to_string(count) + ")";
         }
-        fmt::print(stderr, "    {} blocks executed: {}\n",
+        naab::safePrint(stderr, "    {} blocks executed: {}\n",
                    polyglot_executions.size(), langs);
 
         for (const auto* cr : pass2_results) {
             if (cr->category == "pass2_output" && !cr->passed) {
-                fmt::print(stderr, "    ! [advisory] {}\n", cr->message);
+                naab::safePrint(stderr, "    ! [advisory] {}\n", cr->message);
             }
         }
     }
 
     // Taint Flow Audit
     if (!taint_flows.empty()) {
-        fmt::print(stderr, "\n  Taint Flow Audit:\n");
+        naab::safePrint(stderr, "\n  Taint Flow Audit:\n");
         for (const auto* cr : pass2_results) {
             if (cr->category == "pass2_taint") {
-                fmt::print(stderr, "    {}\n", cr->message);
+                naab::safePrint(stderr, "    {}\n", cr->message);
             }
         }
         for (const auto& f : taint_flows) {
             std::string icon = (f.decision == "BLOCKED" || f.decision == "blocked") ? "OK" : "!";
-            fmt::print(stderr, "    {} {} -> {}: {}\n",
+            naab::safePrint(stderr, "    {} {} -> {}: {}\n",
                        icon, f.var_name,
                        f.sink_type.empty() ? "(no sink)" : f.sink_type,
                        f.decision);
@@ -10226,12 +10295,12 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
         for (const auto& f : cross_block_flows) {
             if (f.from_language != f.to_language) crossings++;
         }
-        fmt::print(stderr, "\n  Cross-Block Data Flow:\n");
-        fmt::print(stderr, "    {} block-to-block flows, {} language boundary crossings\n",
+        naab::safePrint(stderr, "\n  Cross-Block Data Flow:\n");
+        naab::safePrint(stderr, "    {} block-to-block flows, {} language boundary crossings\n",
                    cross_block_flows.size(), crossings);
         for (const auto* cr : pass2_results) {
             if (cr->category == "pass2_cross_block" && !cr->passed) {
-                fmt::print(stderr, "    ! [advisory] {}\n", cr->message);
+                naab::safePrint(stderr, "    ! [advisory] {}\n", cr->message);
             }
         }
     }
@@ -10241,10 +10310,10 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
     for (const auto* cr : pass2_results) {
         if (cr->category == "pass2_determinism" && !cr->passed) {
             if (!has_determinism) {
-                fmt::print(stderr, "\n  Determinism:\n");
+                naab::safePrint(stderr, "\n  Determinism:\n");
                 has_determinism = true;
             }
-            fmt::print(stderr, "    ! {}\n", cr->message);
+            naab::safePrint(stderr, "    ! {}\n", cr->message);
         }
     }
 
@@ -10256,13 +10325,13 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
             total_us += rec.duration_us;
             lang_time[rec.language] += rec.duration_us;
         }
-        fmt::print(stderr, "\n  Resource Usage:\n");
+        naab::safePrint(stderr, "\n  Resource Usage:\n");
         std::string time_breakdown;
         for (const auto& [lang, us] : lang_time) {
             if (!time_breakdown.empty()) time_breakdown += ", ";
             time_breakdown += lang + ": " + std::to_string(us / 1000) + "ms";
         }
-        fmt::print(stderr, "    Polyglot: {}ms total ({})\n", total_us / 1000, time_breakdown);
+        naab::safePrint(stderr, "    Polyglot: {}ms total ({})\n", total_us / 1000, time_breakdown);
     }
 
     // Side Effects
@@ -10270,9 +10339,9 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
         if (!side_effects.empty()) {
             std::map<std::string, int> effect_counts;
             for (const auto& se : side_effects) effect_counts[se.type]++;
-            fmt::print(stderr, "\n  Side Effects:\n");
+            naab::safePrint(stderr, "\n  Side Effects:\n");
             for (const auto& [type, count] : effect_counts) {
-                fmt::print(stderr, "    {} {}: {}\n", count, type,
+                naab::safePrint(stderr, "    {} {}: {}\n", count, type,
                            count == 1 ? side_effects.front().detail : "(multiple)");
             }
         }
@@ -10292,15 +10361,15 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
             }
         }
         if (contracts_total > 0 || any_empty) {
-            fmt::print(stderr, "\n  Semantic Correctness:\n");
+            naab::safePrint(stderr, "\n  Semantic Correctness:\n");
             if (contracts_total > 0) {
-                fmt::print(stderr, "    {}/{} contracts verified (-> JSON)\n",
+                naab::safePrint(stderr, "    {}/{} contracts verified (-> JSON)\n",
                            contracts_verified, contracts_total);
             }
             if (any_empty) {
                 for (const auto* cr : pass2_results) {
                     if (cr->rule_name == "pass2.empty_output" && !cr->passed) {
-                        fmt::print(stderr, "    ! [advisory] {}\n", cr->message);
+                        naab::safePrint(stderr, "    ! [advisory] {}\n", cr->message);
                     }
                 }
             }
@@ -10308,7 +10377,7 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
     }
 
     // Coverage
-    fmt::print(stderr, "\n  Coverage:\n    {}\n", computeCoverageReport());
+    naab::safePrint(stderr, "\n  Coverage:\n    {}\n", computeCoverageReport());
 
     // Verdict
     int total_violations = pass1_hard + pass1_soft + pass2_findings;
@@ -10317,9 +10386,9 @@ void GovernanceEngine::printValidationReport(const AuditDataSnapshot& audit) {
         const std::string hl = historyClosingLineFrom(check_results_);
         if (!hl.empty()) fputs(("\n" + hl).c_str(), stderr);
     } catch (...) {}
-    fmt::print(stderr, "\n  Verdict: {} ({} hard, {} soft, {} advisory, {} runtime)\n",
+    naab::safePrint(stderr, "\n  Verdict: {} ({} hard, {} soft, {} advisory, {} runtime)\n",
                verdict, pass1_hard, pass1_soft, pass1_advisory, pass2_findings);
-    fmt::print(stderr, "-------------------------------------------------------------------------\n");
+    naab::safePrint(stderr, "-------------------------------------------------------------------------\n");
 }
 
 // ============================================================================

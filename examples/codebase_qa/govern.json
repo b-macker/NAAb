@@ -22,11 +22,13 @@
         "filesystem": {
             "mode": "read",
             "allowed_paths": ["."],
+            "reject_hardlinks": true,
             "rationale": "Reads the source files of one folder and writes none. In an app, that is the folder it is started in"
         },
         "network": {
             "enabled": false,
-            "rationale": "The program itself opens no connection. The agent's requests go to its provider, named above"
+            "ignore_operator_proxy": true,
+            "rationale": "The program itself opens no connection. The agent's requests go directly to its provider, named above"
         },
         "shell": {
             "enabled": false,

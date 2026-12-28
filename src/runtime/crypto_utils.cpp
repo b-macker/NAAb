@@ -1,10 +1,13 @@
 #include "naab/crypto_utils.h"
+#include <openssl/crypto.h>
+#include <openssl/ssl.h>
 #include <openssl/sha.h>
 #include <openssl/hmac.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/bio.h>
 #include <openssl/err.h>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <iomanip>
@@ -14,6 +17,31 @@
 
 namespace naab {
 namespace security {
+
+void lockdownOpenSslConfig() noexcept {
+#ifdef _WIN32
+    ::_putenv_s("OPENSSL_CONF", "");
+    ::_putenv_s("OPENSSL_MODULES", "");
+    ::_putenv_s("OPENSSL_ENGINES", "");
+    ::_putenv_s("OPENSSL_CONF_INCLUDE", "");
+#else
+    ::unsetenv("OPENSSL_CONF");
+    ::unsetenv("OPENSSL_MODULES");
+    ::unsetenv("OPENSSL_ENGINES");
+    ::unsetenv("OPENSSL_CONF_INCLUDE");
+#endif
+    OPENSSL_init_crypto(OPENSSL_INIT_NO_LOAD_CONFIG, nullptr);
+    OPENSSL_init_ssl(OPENSSL_INIT_NO_LOAD_CONFIG, nullptr);
+}
+
+#if defined(__GNUC__) && !defined(_WIN32)
+// Run before default-priority C++ static constructors and before main() so even
+// app_image::openSelf() / NAAB_APP_INSPECT=1 never triggers OPENSSL_CONF dlopen.
+__attribute__((constructor(101)))
+static void naabOpenSslPreMainLockdown() noexcept {
+    lockdownOpenSslConfig();
+}
+#endif
 
 std::string CryptoUtils::sha256(const std::string& data) {
     unsigned char hash[SHA256_DIGEST_LENGTH];

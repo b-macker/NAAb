@@ -24,6 +24,10 @@ public:
     virtual interpreter::NaabVal executeWithReturn(
         const std::string& code) = 0;
 
+    // Start what the first block would start, on the calling thread
+    // (LanguageRegistry::prepare()). Most executors start nothing ahead.
+    virtual void prepare() {}
+
     // Call a function in the executor
     virtual interpreter::NaabVal callFunction(
         const std::string& function_name,
@@ -90,6 +94,12 @@ public:
 
     // Get executor for a language (returns nullptr if not found)
     Executor* getExecutor(const std::string& language);
+
+    // Start a language's runtime ahead of its first block, which may come on a
+    // side thread: CPython belongs to the thread that starts it. Runs no block
+    // and refuses nothing; what fails here fails again at the block, which
+    // reports it.
+    void prepare(const std::string& language);
 
     // Check if a language is supported
     bool isSupported(const std::string& language) const;

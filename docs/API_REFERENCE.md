@@ -472,6 +472,7 @@ are accessible. Use `--sandbox-level elevated` for broad file access.
 | `delete` | `path: string` | null | Delete a file |
 | `is_file` | `path: string` | bool | True if path is a regular file |
 | `is_dir` | `path: string` | bool | True if path is a directory |
+| `is_symlink` | `path: string` | bool | True if path is a symbolic link; the link is not followed |
 | `list_dir` | `path: string` | list | List directory contents (filenames) |
 | `create_dir` | `path: string` | null | Create directory (and parents) |
 | `read_lines` | `path: string` | list | Read file as list of lines |

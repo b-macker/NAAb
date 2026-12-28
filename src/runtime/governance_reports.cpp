@@ -41,6 +41,7 @@
 #include "naab/subprocess_helpers.h"
 #include <fmt/core.h>
 
+#include "naab/safe_print.h"
 // The evidence files' cross-process lock. Every writer of a chained file takes
 // it before reading the tail and keeps it until its line is flushed (A164), so
 // two processes cannot seal onto one predecessor. POSIX: flock on the writer's
@@ -165,20 +166,20 @@ void GovernanceEngine::logAuditEvent(const std::string& event_type,
             ofs << naab::text::dumpEvidence(entry) << "\n";
             if (ofs.fail()) {
                 audit_write_failures_.fetch_add(1, std::memory_order_relaxed);
-                fmt::print(stderr, "[governance] AUDIT WRITE FAILURE: write to {} failed\n",
+                naab::safePrint(stderr, "[governance] AUDIT WRITE FAILURE: write to {} failed\n",
                            output_file);
             }
         } else {
             audit_write_failures_.fetch_add(1, std::memory_order_relaxed);
-            fmt::print(stderr, "[governance] AUDIT WRITE FAILURE: cannot open {}\n",
+            naab::safePrint(stderr, "[governance] AUDIT WRITE FAILURE: cannot open {}\n",
                        output_file);
         }
     } catch (const std::exception& e) {
         audit_write_failures_.fetch_add(1, std::memory_order_relaxed);
-        fmt::print(stderr, "[governance] AUDIT WRITE FAILURE: {}\n", e.what());
+        naab::safePrint(stderr, "[governance] AUDIT WRITE FAILURE: {}\n", e.what());
     } catch (...) {
         audit_write_failures_.fetch_add(1, std::memory_order_relaxed);
-        fmt::print(stderr, "[governance] AUDIT WRITE FAILURE: unknown error\n");
+        naab::safePrint(stderr, "[governance] AUDIT WRITE FAILURE: unknown error\n");
     }
 }
 
@@ -873,7 +874,7 @@ void GovernanceEngine::fireHook(const HookConfig& hook,
     if (!prerequisitesAllowed()) {
         static std::atomic<bool> noted{false};
         if (!noted.exchange(true))
-            fmt::print(stderr,
+            naab::safePrint(stderr,
                        "[governance] Note: a governance hook was not run: hooks run when a "
                        "program runs (naab-lang run), and this command runs none.\n");
         return;

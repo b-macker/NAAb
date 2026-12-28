@@ -578,6 +578,22 @@ std::string runRecordAddress(const app::Contents& c) {
     return runRecords(chain).empty() ? "" : plain(text(first(chain, {"telemetry", "webhook_url"})));
 }
 
+AppNeeds appNeeds(const app::Contents& c) {
+    const Needs n = needsOf(c);
+    AppNeeds out;
+    out.python = n.computed || n.languages.count("python") > 0;
+    out.subprocess = n.computed || !n.programs.empty();
+    if (!out.subprocess) {
+        for (const auto& l : n.languages) {
+            if (!builtIn(l) && l != "python") {
+                out.subprocess = true;
+                break;
+            }
+        }
+    }
+    return out;
+}
+
 std::string describeApp(const app::Contents& c) {
     const auto chain = rulesAsWritten(c);
     std::string out;
@@ -608,8 +624,13 @@ std::string describeApp(const app::Contents& c) {
                                             : text(first(chain, {"capabilities", "filesystem", "mode"}));
         if (v && v->is_boolean()) m = v->get<bool>() ? "write" : "none";
         const auto allowed = strings(first(chain, {"capabilities", "filesystem", "allowed_paths"}));
+        const json* rh = first(chain, {"capabilities", "filesystem", "reject_hardlinks"});
+        const bool reject_hl = rh && rh->is_boolean() && rh->get<bool>();
         std::string what = m == "none" ? "none" : m == "read" ? "reads" : "reads and writes";
-        if (m != "none") what += allowed.empty() ? ", in any folder" : " in " + list(allowed);
+        if (m != "none") {
+            what += allowed.empty() ? ", in any folder" : " in " + list(allowed);
+            what += reject_hl ? ", rejects hard links" : " (hard links follow OS permissions)";
+        }
         row("files", what);
     }
     std::set<std::string> seen, keys;
@@ -628,9 +649,15 @@ std::string describeApp(const app::Contents& c) {
     }
     {
         const auto hosts = strings(first(chain, {"capabilities", "network", "allowed_hosts"}));
+        const json* iop = first(chain, {"capabilities", "network", "ignore_operator_proxy"});
+        const bool ignore_proxy = iop && iop->is_boolean() && iop->get<bool>();
         std::string what = switchedOff(chain, "network") ? "off" : hosts.empty() ? "any address" : list(hosts);
         // The network switch is about what the program does itself.
         if (!agents.empty() && what != "any address") what += ", and the model provider of each agent below";
+        if (what != "off") {
+            what += ignore_proxy ? " (direct; ignores launch-time proxy/CA)"
+                                 : " (honors launch-time proxy/CA env)";
+        }
         row("network", what);
     }
     row("shell", switchedOff(chain, "shell") ? "off" : "on: it can start other programs");
@@ -646,7 +673,7 @@ std::string describeApp(const app::Contents& c) {
 
     out += "\nWhoever runs it\n";
     row("folder", "a path in the rules means the folder it is started in");
-    if (!keys.empty()) row("keys", "read from " + list({keys.begin(), keys.end()}));
+    if (!keys.empty()) row("keys", "read from " + list({keys.begin(), keys.end()}) + " (env var only; ignores ~/.naab/keys)");
     const Needs needs = needsOf(c);
     std::vector<std::string> programs(needs.programs.begin(), needs.programs.end());
     std::vector<std::string> languages;

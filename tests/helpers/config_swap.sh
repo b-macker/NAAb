@@ -58,9 +58,13 @@
 # request race: a stale one finishing an earlier request deletes the next
 # request's files and touches .swap_done, so the program is told a swap
 # happened that never did (measured: .sig swapped, govern.json not, about 1
-# run in 12 as a non-root user). One operator per directory (a pidfile there),
-# plus a registry keyed by the top-level shell's $$ -- unchanged in subshells --
-# so cleanup can reach every operator this test started.
+# run in 12 as a non-root user). One operator per directory, found in a registry
+# keyed by the top-level shell's $$ -- unchanged in subshells -- so cleanup can
+# reach every operator this test started. The registry names the directory too:
+# it was a pidfile IN the directory, and a suite that deletes the directory
+# before each arm (test_bounded_healing.sh) deleted that note and left the old
+# operator running (BH-05 on GitHub, 2026-12-28; two operators answered "done"
+# over the wrong files in 64 of 250 swaps, one in none of 250).
 _swap_registry() { echo "${TMPDIR:-/tmp}/.naab-swap-ops.$$"; }
 
 _swap_kill() {  # $1 = pid
@@ -74,14 +78,16 @@ stop_swap_operators() {
     local reg p
     reg=$(_swap_registry)
     [ -f "$reg" ] || return 0
-    while read -r p; do [ -n "$p" ] && _swap_kill "$p"; done < "$reg"
+    while IFS=$'\t' read -r p _; do [ -n "$p" ] && _swap_kill "$p"; done < "$reg"
     rm -f "$reg"
 }
 
 start_swap_operator() {  # $1 = directory the program runs in
-    local d="$1" old
-    if [ -f "$d/.swap_operator.pid" ]; then
-        read -r old < "$d/.swap_operator.pid" && _swap_kill "$old"
+    local d="$1" old at
+    if [ -f "$(_swap_registry)" ]; then
+        while IFS=$'\t' read -r old at; do
+            [ "$at" = "$d" ] && _swap_kill "$old"
+        done < "$(_swap_registry)"
     fi
     rm -f "$d/.swap_req" "$d/.swap_req.ready" "$d/.swap_done"
     rm -rf "${d:?}/.swapq"; mkdir -p "$d/.swapq"
@@ -115,8 +121,7 @@ start_swap_operator() {  # $1 = directory the program runs in
             sleep 0.05
         done
     ) >/dev/null 2>&1 &
-    echo "$!" > "$d/.swap_operator.pid"
-    echo "$!" >> "$(_swap_registry)"
+    printf '%s\t%s\n' "$!" "$d" >> "$(_swap_registry)"
 }
 
 # swap_unread OUTPUT -- 0 when this is Windows and the run shows no sign of

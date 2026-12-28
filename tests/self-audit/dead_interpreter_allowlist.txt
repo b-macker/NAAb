@@ -30,6 +30,7 @@ tests/governance_v4/test_stub_routing.sh	tool	tests the agent stub server's requ
 examples/living-script_v3/run.sh --self-test	tool	each living-script gate against its own pass and fail fixture; no interpreter
 tests/self-audit/test_prescan_canaries.sh	tool	tests the stage-0 prescan scanner by injecting canaries into src/
 tests/self-audit/test_shell_path_handoff.sh	tool	checks shell-to-Python path handoff in the test tooling
+tests/self-audit/test_config_swap_helper.sh	tool	tests tests/helpers/config_swap.sh, the shell operator that swaps a config; never runs naab-lang
 tests/self-audit/test_test_timing.sh	tool	tests tools/testtiming against a stand-in repo
 tests/self-audit/test_parallel_runner.sh	tool	tests tools/testrunner/parallel.py against a stand-in repo
 tests/self-audit/test_dead_interpreter_gate.sh	tool	tests this gate's classification on authored results

@@ -1689,6 +1689,18 @@ else
     echo "  test_state_field_screen.sh: not found, skipping"
 fi
 
+SWAPHELPER_SCRIPT="tests/self-audit/test_config_swap_helper.sh"
+if [ -f "$SWAPHELPER_SCRIPT" ]; then
+    if run_shell_test "$SWAPHELPER_SCRIPT" 2>&1; then
+        echo "  test_config_swap_helper.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_config_swap_helper.sh")
+    fi
+else
+    echo "  test_config_swap_helper.sh: not found, skipping"
+fi
+
 MODEVAL_SCRIPT="tests/self-audit/test_mode_values.sh"
 if [ -f "$MODEVAL_SCRIPT" ]; then
     # No config in the tree writes a level name as its mode (A295 class).
@@ -2720,6 +2732,32 @@ if [ -f "$CODEBASE_QA_SCRIPT" ]; then
 else
     echo "  test_codebase_qa_example.sh: not found, skipping"
 fi
+
+# What the file readers refuse: a pipe, a changed folder, a second name
+# (test_safe_fs_toctou.sh; that ordinary use still works is
+# tests/governance_v4/test_ordinary_file_use.sh, run by the sweep below). Where a
+# write lands when a link leads there (test_links_and_writes.sh). What a one-file app takes from the machine
+# around it (test_app_boundary.sh), what a refusal prints
+# (test_refusal_sanitize_and_inspect.sh) and a stderr that is closed or full
+# (test_stderr_closed.sh).
+for HARDENED_SCRIPT in \
+    tests/security/test_safe_fs_toctou.sh \
+    tests/security/test_links_and_writes.sh \
+    tests/cli/test_app_boundary.sh \
+    tests/cli/test_refusal_sanitize_and_inspect.sh \
+    tests/cli/test_stderr_closed.sh; do
+    HARDENED_NAME="$(basename "$HARDENED_SCRIPT")"
+    if [ ! -f "$HARDENED_SCRIPT" ]; then
+        echo "  $HARDENED_NAME: not found, skipping"
+    elif $IS_WINDOWS; then
+        echo "  $HARDENED_NAME: skipped (pipes, links and one-file apps: POSIX only)"
+    elif run_shell_test "$HARDENED_SCRIPT" 2>&1; then
+        echo "  $HARDENED_NAME: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("$HARDENED_NAME")
+    fi
+done
 
 # A reload cannot loosen an `extends` PARENT through a declared-order key
 # (banned_commands, banned_functions, custom_rules, blocklist_extra, ...), and a

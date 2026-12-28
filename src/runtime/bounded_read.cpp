@@ -17,10 +17,9 @@ namespace naab {
 std::optional<std::string> readFileBounded(const std::string& path,
                                            std::size_t max_bytes) {
 #ifndef _WIN32
-    // V-RT-015: atomic open — O_NOFOLLOW rejects symlinks at the kernel level,
-    // and fstat on the returned fd verifies the same inode is a regular file.
-    // This eliminates the lstat-then-ifstream TOCTOU race.
-    int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    // V-RT-015 + WS3 (A386): O_NOFOLLOW rejects symlinks, O_NONBLOCK prevents
+    // hanging on FIFOs/devices, and fstat on the returned fd verifies S_ISREG.
+    int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return std::nullopt;
     struct FdGuard { int f; ~FdGuard() { if (f >= 0) ::close(f); } } guard{fd};
 

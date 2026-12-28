@@ -21,7 +21,7 @@ export GEMINI_API_KEY=...                         # yours, from Google AI Studio
 cd ~/my-project && ~/Downloads/codebase_qa-linux-x86_64
 ```
 
-It sends up to 20 files of that folder to Google. Its rules let it read that folder and no other, write nothing, and connect to nothing else. They refuse the run when one of those files holds something that looks like a key, or when the folder holds a link that leads out of it; the message names the link.
+It sends up to 20 files of that folder to Google. Its rules let it read that folder and no other (with hard links rejected via `reject_hardlinks: true`), write nothing, and connect directly to Google (ignoring launch-time proxy/CA variables via `ignore_operator_proxy: true`). They refuse the run when one of those files holds something that looks like a key, or when a source-named symlink leads out of the folder (a linked folder that leads out is passed over, and a link that stays inside is followed).
 
 ## What goes in
 
@@ -36,10 +36,12 @@ Building the same project twice gives the same bytes, wherever the folder is. In
 
 - **Every argument is the program's.** `./app --help` and `./app --governance-override` reach your program; no option of NAAb's can be given to an app.
 - **The rules inside are the only rules.** A `govern.json`, `naab.toml` or `CLAUDE.md` in the folder where the app is started changes nothing. The rules cannot change while it runs.
-- **A path in the rules means the folder the app is started in.** `"allowed_paths": ["./data"]` is the `data` folder of whoever runs it.
+- **A path in the rules means the folder the app is started in.** `"allowed_paths": ["./data"]` is the `data` folder of whoever runs it. A link that leads out of the folder, a pipe and a device are refused, and the rules judge the file that was opened, so a name swapped in between gains nothing. Set `capabilities.filesystem.reject_hardlinks: true` to also reject hard-linked files (`st_nlink > 1`); otherwise standard OS hard-link permissions apply.
+- **Keys come from the declared environment variable only.** A one-file app never reads `~/.naab/keys/` or writes `~/.naab/cache` or `~/.naab/logs`.
+- **Network proxy, TLS, and startup environment.** By default, operator launch-time proxy and CA variables (`HTTPS_PROXY`, `SSL_CERT_FILE`, `CURL_CA_BUNDLE`) are honored so corporate proxies work, and `inspect` states this explicitly. Set `capabilities.network.ignore_operator_proxy: true` to require direct connections using system CAs only. OpenSSL config/module hooks (`OPENSSL_CONF`, `OPENSSL_MODULES`, `OPENSSL_ENGINES`) and `SSLKEYLOGFILE` are disabled unconditionally, and apps without Python blocks never load `libpython` or read Python environment variables.
 - **The program cannot change its own app.** Its file is protected as `govern.json` is in a folder. So where Linux confines blocks in other languages, a Python or shell block cannot create a file right beside the app: start it from another folder, or have the block write to a subfolder. NAAb's own `file.write` can.
 - **It keeps nothing.** No `.naab_cache` and no history between runs. If your rules ask for a run record or a report, that file is written in the folder it is started in.
-- **What NAAb says goes to stderr**, so `./app | jq` sees only what the program prints. An app whose rules send its record to a web address says so, with the address, every time it starts.
+- **What NAAb says goes to stderr**, so `./app | jq` sees only what the program prints. Refusal messages strip terminal control codes and Unicode BiDi overrides. An app whose rules send its record to a web address says so, with the address, every time it starts.
 
 ## What build refuses
 

@@ -54,6 +54,11 @@ public:
     // packs what they lead to). Taken where OP_IMPORT is emitted, so a new way
     // to import cannot be missed.
     const std::vector<std::string>& getImportSpecs() const { return import_specs_; }
+    // Whether the text compiled holds a <<python>> block, a python runtime, or
+    // the word "python" as a string (what codegen.run() is given): whoever runs
+    // it starts Python first, on its own thread (startPythonFor()). A name put
+    // together as the program runs is not seen; Python then starts at the call.
+    bool usesPython() const { return uses_python_; }
 
 private:
     // Nested compiler state (one per function scope)
@@ -142,6 +147,7 @@ private:
     // Names explicitly exported by the module (populated during visit(ExportStmt))
     std::unordered_set<std::string> exported_names_;
     std::vector<std::string> import_specs_;
+    bool uses_python_ = false;
 
     // A244: the top-level `fn` (and `export fn`) names of the file being
     // compiled, filled before anything is compiled, so an assignment to one
