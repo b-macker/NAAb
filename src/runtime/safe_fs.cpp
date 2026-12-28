@@ -985,6 +985,7 @@ ListDirResult listGovernedDirectory(const std::string& path, const std::string& 
         res.error = "Error reading directory: " + path + " (" + std::strerror(read_err) + ")";
         return res;
     }
+    std::sort(res.entries.begin(), res.entries.end());   // the system's order differs from run to run
     res.status = ReadStatus::Ok;
     return res;
 #else
@@ -1008,6 +1009,7 @@ ListDirResult listGovernedDirectory(const std::string& path, const std::string& 
         res.error = ec.message();
         return res;
     }
+    std::sort(res.entries.begin(), res.entries.end());
     res.status = ReadStatus::Ok;
     return res;
 #endif

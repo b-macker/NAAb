@@ -12,7 +12,7 @@ main {
 }
 ```
 
-`io.read_line()` reads one line of input.
+`io.read_line()` reads one line of input. It answers `""` for an empty line and at the end of the input; `io.at_end()` tells the two apart.
 
 ## 9.2 Files
 

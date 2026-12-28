@@ -211,7 +211,8 @@ std::string ErrorSanitizer::sanitizeFilePaths(const std::string& msg) {
             int components = 0;
             for (auto pit = fs_path.end(); pit != fs_path.begin() && components < 3; --pit) {
                 if (pit != fs_path.end()) {
-                    relative_path = *pit / relative_path;
+                    // Nothing to join the last one to: "name" / "" is "name/".
+                    relative_path = components == 0 ? *pit : *pit / relative_path;
                     components++;
                 }
             }

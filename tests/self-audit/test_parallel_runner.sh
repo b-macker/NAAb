@@ -45,6 +45,11 @@
 #          lists the units this suite is registered among (itself included)
 #   PR-12  its shell-1 and shell-2 are the shell phase between them, and
 #   PR-12b the Windows job runs both, and the .naab programs (A363)
+#   PR-13  the blocks the Windows job runs a half in are the whole half between
+#          them, whichever half it is
+#   PR-14  a block runs its own units and names no other, fails with one of its
+#          own and not with another block's (c: the whole phase fails); a block
+#          past the last unit, or one that cannot be read, is an error
 # ============================================================
 set -uo pipefail
 
@@ -59,13 +64,13 @@ skip() { SKIP=$((SKIP+1)); echo "  SKIP [$1] $2"; }
 echo "=== The parallel runner reports what ran, faithfully ==="
 
 if ! command -v python3 >/dev/null 2>&1 || ! command -v timeout >/dev/null 2>&1; then
-    for id in PR-01 PR-02 PR-03 PR-03c PR-04 PR-05 PR-05c PR-06 PR-06c PR-07 PR-08 PR-09 PR-09c PR-10 PR-10c PR-11 PR-11c; do
+    for id in PR-01 PR-02 PR-03 PR-03c PR-04 PR-05 PR-05c PR-06 PR-06c PR-07 PR-08 PR-09 PR-09c PR-10 PR-10c PR-11 PR-11c PR-13 PR-14; do
         skip "$id" "python3 or timeout unavailable (UNMEASURABLE)"; done
     echo ""; echo "Results: $PASS passed, $FAIL failed, $SKIP skipped"; exit 0
 fi
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
-        for id in PR-01 PR-02 PR-03 PR-03c PR-04 PR-05 PR-05c PR-06 PR-06c PR-07 PR-08 PR-09 PR-09c PR-10 PR-10c PR-11 PR-11c; do
+        for id in PR-01 PR-02 PR-03 PR-03c PR-04 PR-05 PR-05c PR-06 PR-06c PR-07 PR-08 PR-09 PR-09c PR-10 PR-10c PR-11 PR-11c PR-13 PR-14; do
             skip "$id" "the runner is POSIX-only (UNMEASURABLE here)"; done
         echo ""; echo "Results: $PASS passed, $FAIL failed, $SKIP skipped"; exit 0 ;;
 esac
@@ -272,7 +277,34 @@ else
     if [ "${h1:-0}" -ge 100 ] && [ "${h2:-0}" -ge 100 ] && cat "$W/half1.tsv" "$W/half2.tsv" | cmp -s - "$L"; then
         ok "PR-12" "the two halves of the shell phase ($h1 + $h2 units) are the whole of it"
     else bad "PR-12" "the halves of the shell phase are not the whole" "whole ${n:-none}, halves ${h1:-none} + ${h2:-none}"; fi
+
+    blocks="$(sed -n 's/.* NAAB_TEST_UNITS=\([0-9-]*\) .*/\1/p' "$REPO/.github/workflows/windows.yml")"; got=""
+    for h in 1 2; do
+        : > "$W/blocks$h.tsv"
+        for b in $blocks; do ( cd "$REPO" && NAAB_TEST_PHASE=shell-$h NAAB_TEST_UNITS=$b NAAB_TEST_LIST="$W/blocks$h.tsv" bash run-all-tests.sh >/dev/null 2>&1 ) || got+=" shell-$h/$b:error"; done
+        cmp -s "$W/blocks$h.tsv" "$W/half$h.tsv" || got+=" shell-$h:$(wc -l < "$W/blocks$h.tsv")"
+    done
+    if [ -z "$got" ] && [ "$(wc -w <<<"$blocks")" -ge 2 ]; then ok "PR-13" "the blocks $(tr '\n' ' ' <<<"$blocks")are each half whole ($h1 and $h2 units)"
+    else bad "PR-13" "the Windows job's blocks are not its halves:$got" "blocks: ${blocks:-none}, halves ${h1:-none} + ${h2:-none}"; fi
 fi
+
+# --- PR-14: the real runner over three planted suites, the second one failing ----------------
+B="$W/blocks"; mkdir -p "$B/build" "$B/tests/helpers" "$B/tests/governance_v4" "$B/home"
+cp "$REPO/run-all-tests.sh" "$B/"; cp "$REPO"/tests/helpers/*.sh "$B/tests/helpers/"
+printf '#!/bin/sh\nexit 0\n' > "$B/build/naab-lang"; chmod +x "$B/build/naab-lang"
+for i in 1 2 3; do printf 'touch ran%s; [ %s != 2 ]\n' $i $i > "$B/tests/governance_v4/test_planted$i.sh"; done
+printf 'touch ran3; [ -z "${NAAB_TEST_UNITS:-}" ]\n' > "$B/tests/governance_v4/test_planted3.sh"   # a suite may start this runner itself
+printf 'touch ran1; sleep 15 > /dev/null 2>&1 &\n' > "$B/tests/governance_v4/test_planted1.sh"   # what it leaves running must not hold the step
+block() {  # UNITS [PHASE] -> what it exits with, which ran, which it names
+    rm -f "$B"/ran?
+    out="$(cd "$B" && HOME="$B/home" NAAB_TEST_PHASE="${2:-shell-2}" NAAB_TEST_UNITS="$1" timeout 120 bash run-all-tests.sh 2>&1 </dev/null)"; rc=$?
+    ran="$(cd "$B" && ls ran? 2>/dev/null | tr -d 'ran\n')"; named="$(grep -o 'planted[0-9]' <<<"$out" | tr -dc '0-9\n' | sort -u | tr -d '\n')"
+    got+=" [$1]$rc/$ran/$named"
+}
+got=""; block ""; before=$SECONDS; block 1-1; [ $((SECONDS - before)) -lt 12 ] || got+="slow"; block 2-2; block 3-; block 1-2; block 4-; block 0-5; block x; block 1-2 naab
+if [ "$got" = " []1/123/123 [1-1]0/1/1 [2-2]1/2/2 [3-]0/3/3 [1-2]1/12/12 [4-]1// [0-5]1// [x]1// [1-2]1//" ]; then
+    ok "PR-14" "a block runs its own suites, names no other, and is judged by them alone; an empty or unreadable one is an error"
+else bad "PR-14" "blocks: exit/ran/named" "$got"; fi
 # ... and the workflow runs each of them, and the .naab programs.
 WF="$REPO/.github/workflows/windows.yml"
 missing=""

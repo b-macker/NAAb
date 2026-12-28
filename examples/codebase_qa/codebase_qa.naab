@@ -282,9 +282,10 @@ fn collect_files(root_dir) {
 
 // Reads source files and assembles a content-safe framed context string
 fn build_context(dir) {
-    const MAX_FILE_SIZE = 4000
     const MAX_FILES = 20
     const MAX_CONTEXT_CHARS = 40000
+    const FIRST_SHARE = 4000      // what each file gets before the rest is shared out
+    const FRAME = 40              // a file's label and fences, beside its name
     const MAX_SKIPPED_SHOWN = 10
 
     let scan = collect_files(dir)
@@ -293,29 +294,61 @@ fn build_context(dir) {
         return {"context": "", "error": dir_err}
     }
 
+    // Which files: in order, while each can have its first share
     let candidates = scan.get("files")
-    let context = ""
-    let file_count = 0
-    let total_chars = 0
-    let loaded_names = []
-
+    let names = []
+    let texts = []
+    let shares = []
+    let used = 0
+    let left_out = 0
+    let full = false
     for item in candidates {
-        if file_count >= MAX_FILES { break }
+        if full || len(names) >= MAX_FILES { left_out = left_out + 1  continue }
 
         let filepath = item.get("full")
-        let rel = item.get("rel")
         let content = ""
-        let readable = true
         try {
             // A pipe or a device can be named like a source file; reading one can wait forever.
-            if file.is_file(filepath) { content = file.read(filepath) } else { readable = false }
+            if !file.is_file(filepath) { continue }
+            content = file.read(filepath)
         } catch (e) {
-            readable = false
+            continue
         }
-        if !readable { continue }
 
-        if len(content) > MAX_FILE_SIZE {
-            content = string.substring(content, 0, MAX_FILE_SIZE) + "\n[...truncated]"
+        let name = shown_line(item.get("rel"))
+        let share = len(content)
+        if share > FIRST_SHARE { share = FIRST_SHARE }
+        if used + share + len(name) + FRAME > MAX_CONTEXT_CHARS {
+            full = true
+            left_out = left_out + 1
+            continue
+        }
+        used = used + share + len(name) + FRAME
+        names.push(name)
+        texts.push(content)
+        shares.push(share)
+    }
+
+    // What is still free goes to the files that were cut, in the same order
+    let context = ""
+    let shown_names = []
+    let i = 0
+    while i < len(names) {
+        let content = texts[i]
+        let size = len(content)
+        let share = shares[i]
+        if share < size {
+            let more = size - share
+            let room = MAX_CONTEXT_CHARS - used
+            if more > room { more = room }
+            share = share + more
+            used = used + more
+        }
+        if share < size {
+            content = string.substring(content, 0, share) + "\n[the other " + string(size - share) + " characters of this file were not sent]"
+            shown_names.push(names[i] + " (only the first " + string(share) + " of " + string(size) + " characters)")
+        } else {
+            shown_names.push(names[i])
         }
 
         // Content-safe fence: pick a backtick run strictly longer than any run in content
@@ -323,20 +356,17 @@ fn build_context(dir) {
         while string.contains(content, fence) {
             fence = fence + "`"
         }
-        let safe_rel = shown_line(rel)
-        let chunk = "FILE: " + safe_rel + "\n" + fence + "\n" + content + "\n" + fence + "\n\n"
-
-        if total_chars + len(chunk) > MAX_CONTEXT_CHARS { break }
-
-        context = context + chunk
-        total_chars = total_chars + len(chunk)
-        file_count = file_count + 1
-        loaded_names.push(safe_rel)
+        context = context + "FILE: " + names[i] + "\n" + fence + "\n" + content + "\n" + fence + "\n\n"
+        i = i + 1
     }
 
-    print("Loaded " + string(file_count) + " file(s) — " + string(total_chars) + " chars")
-    for name in loaded_names {
+    print("Loaded " + string(len(names)) + " file(s) — " + string(len(context)) + " chars")
+    for name in shown_names {
         print("  " + name)
+    }
+    if left_out > 0 {
+        print("Not sent: at least " + string(left_out) + " more source file(s)")
+        print("One session sends up to " + string(MAX_FILES) + " files and " + string(MAX_CONTEXT_CHARS) + " characters.")
     }
 
     let skipped = scan.get("skipped")
@@ -367,8 +397,31 @@ fn shown_line(text) {
 }
 
 fn reason(e) {
-    if type(e) == "dict" { return shown(string(e.get("message"))) }
-    return shown(string(e))
+    let text = string(e)
+    if type(e) == "dict" { text = string(e.get("message")) }
+    // The last line says where in this program it happened, which helps nobody here
+    let at = string.index_of(text, "\n  at ")
+    if at >= 0 { text = string.substring(text, 0, at) }
+    if string.starts_with(text, "Agent error: ") { text = string.substring(text, 13, len(text)) }
+    return shown(string.trim(text))
+}
+
+// An answer can take a minute. Said on stderr, so that stdout holds the answers.
+fn waiting(what) {
+    io.write_error("(" + what + ", this can take a minute)\n")
+}
+
+// One question: a line, or everything between two lines that hold only """
+fn read_question() {
+    let line = string.trim(io.read_line())
+    if line != "\"\"\"" { return line }
+    let lines = []
+    while true {
+        let next = io.read_line()
+        if io.at_end() || string.trim(next) == "\"\"\"" { break }
+        lines.push(next)
+    }
+    return string.trim(string.join(lines, "\n"))
 }
 
 main {
@@ -406,15 +459,14 @@ main {
 
     // Prime with codebase context — suppress the ack response
     let prime_msg = "Here are the source files for a codebase I will ask you about:\n\n" + context + "\n\nAcknowledge by saying only: Ready"
-    let primed = true
+    waiting("sending the files to the model")
+    let failed = ""
     try {
         agent.send(handle, prime_msg)
     } catch (e) {
-        print("The model did not answer: " + reason(e))
-        primed = false
+        failed = reason(e)
     }
-
-    if !primed { return }
+    if failed != "" { throw failed }
 
     // For large contexts the priming turn burns through the rate limit window.
     // A short pause lets the token budget partially recover before the first question.
@@ -425,21 +477,25 @@ main {
 
     print("Agent ready. Ask questions about the codebase.")
     print("Commands: 'usage' — token stats | 'quit' — exit")
+    print("To paste several lines, type \"\"\" on a line of its own before and after them.")
     print("")
 
-    let consecutive_empty = 0
+    let answered = 0
 
     while true {
+        let limits = agent.environment(handle).get("state")
+        if limits.get("tokens_remaining") == 0 || limits.get("turns_remaining") == 0 {
+            print("This session has used all the tokens it may. Start it again to ask more.")
+            break
+        }
+
         io.write("> ")
-        let raw = io.read_line()
-        let question = string.trim(raw)
+        let question = read_question()
 
         if len(question) == 0 {
-            consecutive_empty = consecutive_empty + 1
-            if consecutive_empty >= 2 { break }
+            if io.at_end() { break }
             continue
         }
-        consecutive_empty = 0
 
         // Case-insensitive command matching
         let cmd = string.lower(question)
@@ -450,25 +506,29 @@ main {
 
         if cmd == "usage" {
             let u = agent.usage(handle)
-            let turns = u.get("turns") ?? 0
             let tokens = u.get("total_tokens") ?? 0
-            print("Turns: " + string(turns) + "  |  Tokens: " + string(tokens))
+            print("Answers: " + string(answered) + "  |  Tokens: " + string(tokens))
             continue
         }
 
         if cmd == "help" {
-            print("Commands: usage | quit | <any question about the codebase>")
+            print("Commands: usage | quit | <any question about the codebase> | \"\"\" around several lines")
             continue
         }
 
+        waiting("asking the model")
         try {
             let resp = agent.send(handle, question)
+            answered = answered + 1
             let answer = resp.get("content") ?? ""
             if string.trim(answer) == "" {
                 print("(agent returned empty response)")
             } else {
                 print("")
                 print(shown(answer))
+                if resp.get("truncated") ?? false {
+                    print("[the answer was cut off here, at its length limit: ask for the rest]")
+                }
                 print("")
             }
         } catch (e) {
@@ -477,9 +537,8 @@ main {
     }
 
     let u = agent.usage(handle)
-    let end_turns = u.get("turns") ?? 0
     let end_tokens = u.get("total_tokens") ?? 0
     print("")
     print("--- Session ended ---")
-    print("Turns: " + string(end_turns) + "  |  Total tokens: " + string(end_tokens))
+    print("Answers: " + string(answered) + "  |  Total tokens: " + string(end_tokens))
 }

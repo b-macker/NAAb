@@ -63,7 +63,7 @@ expect "the app shows what is in it" 5 'codebase_qa.naab' env NAAB_APP_INSPECT=1
 expect "it carries the licence texts" 5 'licences  *of NAAb' env NAAB_APP_INSPECT=1 /tmp/app
 expect "without a key it names the variable" 1 'GEMINI_API_KEY' /tmp/app
 export GEMINI_API_KEY=not-a-key
-expect "it reads the folder it is started in" 0 'Loaded 1 file' /tmp/app
+expect "it reads the folder it is started in, and says when no model answers" 1 'Loaded 1 file' /tmp/app
 expect "it refuses another folder" 3 'filesystem' /tmp/app /etc
 cd /tmp/keyed
 expect "a folder with a key in it is refused" 3 'no_secrets' /tmp/app

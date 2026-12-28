@@ -32,6 +32,13 @@
 #          something (context_drift and an agent's timeout_seconds did not)
 #   CQ-07  as an app it reads the folder it is started in and refuses another
 #          one (Linux: naab-lang build makes apps there only)
+#   CQ-19 to CQ-24: what the first run with a real key found (A393). A busy model
+#          is asked again and another one takes over; a run no model answers ends
+#          with exit 1 and advice its user can follow; a long file gets the room
+#          that is free, and what was not sent is said; an empty line asks nothing
+#          and does not end the session, and several lines can be one question;
+#          the files come in one order; a session that has used its tokens says so
+#          and ends
 #   CQ-08  a pipe named like a source file is passed over, and a file name or an
 #          answer is shown without its terminal codes
 #
@@ -370,6 +377,108 @@ PY
         fail CQ-16 "proxy policy failed (rc=$rc16 reqs=$reqs16)" "$out16"
     fi
 fi
+
+# CQ-19: gemma busy (503, as seen for 80 of 94 calls on 2026-12-28), the other model answers
+QUICK='g["agents"]["gemma_qa"].setdefault("retry", {})["backoff_ms"] = 10'
+printf '{"path_routes": {"models/gemma-4-31b-it:": {"responses": [{"status": 503, "error": "high demand"}]}, "models/gemini-3.1-flash-lite:": {"responses": [{"content": "It adds two numbers.", "input_tokens": 5, "output_tokens": 5}]}}, "responses": [{"content": "WRONG MODEL"}]}\n' > "$W/busy.json"
+FIXTURE="$W/busy.json" ask busy "$W/clean" "$QUICK"
+if [ "$RC" = 0 ] && [ "$REQS" = 4 ] && grep -q 'It adds two numbers' <<<"$OUT"; then
+    pass CQ-19 "when the model is busy the other one answers ($REQS requests for the files and one question)"
+else fail CQ-19 "a busy model ended the session" "exit $RC, $REQS requests"$'\n'"$(tail -8 <<<"$OUT")"; fi
+
+# CQ-20: no model answers, and a key the service refuses: exit 1, and advice for whoever runs it
+printf '{"responses": [{"status": 503, "error": "high demand"}]}\n' > "$W/down.json"
+FIXTURE="$W/down.json" ask down "$W/clean" "$QUICK"; a=$RC; n=$REQS; down="$OUT"
+printf '{"responses": [{"status": 400, "error": "API key not valid. Please pass a valid API key."}]}\n' > "$W/badkey.json"
+FIXTURE="$W/badkey.json" ask badkey "$W/clean" "$QUICK"; b=$RC
+bad20=""
+[ "$a" = 1 ] && [ "$n" = 4 ] || bad20="$bad20 busy:exit=$a,requests=$n"
+grep -q 'try again in a few minutes' <<<"$down" || bad20="$bad20 busy:no-advice"
+[ "$b" = 1 ] || bad20="$bad20 key:exit=$b"
+grep -q 'Check the key in GEMINI_API_KEY' <<<"$OUT" || bad20="$bad20 key:not-named"
+grep -q 'API key not valid' <<<"$OUT" || bad20="$bad20 key:reason-lost"
+[ "$(grep -c 'Help:' <<<"$down")" = 1 ] || bad20="$bad20 busy:help-twice"
+grep -q 'Agent ready' <<<"$down$OUT" && bad20="$bad20 went-on"
+if [ -z "$bad20" ]; then pass CQ-20 "no answer ends the run with exit 1, says why, and names the key when the key is the reason"
+else fail CQ-20 "a run nobody answered:$bad20" "$(tail -9 <<<"$down")"$'\n'"$(tail -9 <<<"$OUT")"; fi
+
+# CQ-21: a long file gets the room the others leave; what does not fit is said, here and to the model
+# (in a folder of their own: beside them the program itself would take half the room)
+ask long "$W/clean" '
+import os; os.mkdir(app + "/own"); app += "/own"
+open(app + "/a.py", "w").write("x = 1\n")
+open(app + "/long.py", "w").write("# " + "a" * 30000 + "\nMARK_AT_30000 = 1\n")
+app = app[:-4]
+' ./own
+req21="$(cat "$W/arm/long/stub"/req_* 2>/dev/null || true)"; a=$RC; long="$OUT"
+ask longer "$W/clean" '
+import os; os.mkdir(app + "/own"); app += "/own"
+open(app + "/longer.py", "w").write("# " + "a" * 30000 + "\nMARK_AT_30000 = 1\n# " + "b" * 30000 + "\nMARK_AT_60000 = 1\n")
+for i in range(25): open(app + "/z%02d.py" % i, "w").write("x = %d\n" % i)
+app = app[:-4]
+' ./own
+reqs21="$(cat "$W/arm/longer/stub"/req_* 2>/dev/null || true)"
+size21=$(python3 - "$W/arm/longer/stub" <<'PY'
+import glob, json, sys
+print(max(len(json.load(open(f, encoding="utf-8"))["contents"][0]["parts"][0]["text"]) for f in glob.glob(sys.argv[1] + "/req_*")))
+PY
+)
+bad21=""
+[ "$a" = 0 ] && [ "$RC" = 0 ] || bad21="$bad21 exit=$a/$RC"
+grep -q MARK_AT_30000 <<<"$req21" || bad21="$bad21 cut-though-it-fits"
+grep -q 'only the first' <<<"$long" && bad21="$bad21 whole-file-called-cut"
+grep -q MARK_AT_30000 <<<"$reqs21" && ! grep -q MARK_AT_60000 <<<"$reqs21" || bad21="$bad21 longer:wrong-part"
+grep -qE 'longer.py \(only the first [0-9]+ of 60[0-9]+ characters\)' <<<"$OUT" || bad21="$bad21 longer:not-said"
+grep -q 'characters of this file were not sent' <<<"$reqs21" || bad21="$bad21 longer:model-not-told"
+grep -q 'Not sent: at least 6 more source file' <<<"$OUT" || bad21="$bad21 longer:files-left-out-not-said"
+[ "$size21" -le 40400 ] 2>/dev/null || bad21="$bad21 longer:size=$size21"
+if [ -z "$bad21" ]; then pass CQ-21 "a 30,000-character file is sent whole; of a longer one, and of 26 files, it says what was not sent ($size21 characters)"
+else fail CQ-21 "long files:$bad21" "$long"$'\n'"$OUT"; fi
+
+# CQ-22: what is typed. Two empty lines, then a question; three lines between """; then the input ends
+mkdir -p "$W/arm/clean/stub2"
+start_stub "$W/fixture.json" "$W/arm/clean/stub2"
+python3 - "$W/arm/clean/app/govern.json" "$STUB_PORT" <<'PY'
+import json, sys
+g = json.load(open(sys.argv[1], encoding="utf-8"))
+for a in g["agents"].values(): a["api_base"] = "http://127.0.0.1:" + sys.argv[2]
+json.dump(g, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+out22="$(cd "$W/arm/clean/app" && printf '\n\nFIRST_QUESTION\n\n\n\n"""\ndef f():\n\n    return PASTED_LINE\n"""\nusage' | timeout 30 "$NAAB" codebase_qa.naab 2>&1)"; rc22=$?
+stop_stub
+n22=$(find "$W/arm/clean/stub2" -name 'req_*' | wc -l)
+paste22=$(python3 - "$W/arm/clean/stub2" <<'PY'
+import glob, json, sys
+last = [json.load(open(f, encoding="utf-8"))["contents"][-1]["parts"][0]["text"] for f in glob.glob(sys.argv[1] + "/req_*")]
+print("whole" if "def f():\n\n    return PASTED_LINE" in last else "not whole: " + ascii(last)[:300])
+PY
+)
+if [ "$rc22" = 0 ] && [ "$n22" = 3 ] && [ "$paste22" = whole ] && grep -q 'Answers: 2 ' <<<"$out22" && grep -q 'Session ended' <<<"$out22"; then
+    pass CQ-22 "an empty line asks nothing and ends nothing, several lines are one question, the end of the input ends it"
+else fail CQ-22 "what is typed (exit $rc22, $n22 requests, paste $paste22)" "$(tail -14 <<<"$out22")"; fi
+
+# CQ-23: the files come in the order of their names, whatever order the folder has them in
+ask order1 "$W/empty_base" 'for n in "delta alpha echo bravo charlie".split(): open(app + "/" + n + ".py", "w").write(n)'
+o1="$(grep -E '^  [a-z]+\.py$' <<<"$OUT" | tr -d '\n')"
+ask order2 "$W/empty_base" 'for n in "charlie bravo echo alpha delta".split(): open(app + "/" + n + ".py", "w").write(n)'
+o2="$(grep -E '^  [a-z]+\.py$' <<<"$OUT" | tr -d '\n')"
+if [ "$o1" = "  alpha.py  bravo.py  charlie.py  delta.py  echo.py" ] && [ "$o1" = "$o2" ]; then pass CQ-23 "the files come in one order"
+else fail CQ-23 "the order of the files" "$o1"$'\n'"$o2"; fi
+
+# CQ-24: the tokens are used up by the second of three questions
+printf '{"responses": [{"content": "Ready", "input_tokens": 5, "output_tokens": 5}, {"content": "ANSWER", "input_tokens": 300000, "output_tokens": 5}]}\n' > "$W/spent.json"
+start_stub "$W/spent.json" "$W/arm/clean/stub"; rm -f "$W/arm/clean/stub"/req_*
+python3 - "$W/arm/clean/app/govern.json" "$STUB_PORT" <<'PY'
+import json, sys
+g = json.load(open(sys.argv[1], encoding="utf-8"))
+for a in g["agents"].values(): a["api_base"] = "http://127.0.0.1:" + sys.argv[2]
+json.dump(g, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+out24="$(cd "$W/arm/clean/app" && printf 'one\ntwo\nthree\n' | timeout 30 "$NAAB" codebase_qa.naab 2>&1)"; rc24=$?; stop_stub
+n24=$(find "$W/arm/clean/stub" -name 'req_*' | wc -l)
+if [ "$rc24" = 0 ] && [ "$n24" = 3 ] && [ "$(grep -c '^ANSWER' <<<"$out24")" = 2 ] && [ "$(grep -c 'Start it again to ask more' <<<"$out24")" = 1 ] && ! grep -q 'agent handle' <<<"$out24"; then
+    pass CQ-24 "a session that has used its tokens says so once and ends"
+else fail CQ-24 "the tokens used up (exit $rc24, $n24 requests)" "$(tail -14 <<<"$out24")"; fi
 
 unset GEMINI_API_KEY; export GK1=stub-key
 ask nokey "$W/clean" 'pass'

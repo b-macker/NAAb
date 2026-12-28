@@ -48,7 +48,8 @@ Most functions on strings, lists and dictionaries can also be called on the valu
 | `print` | `...args` | null | Print args joined by space, no newline |
 | `write` | `msg: string` | null | Write to stdout (pipe mode: stderr) |
 | `write_error` | `msg: string` | null | Write to stderr |
-| `read_line`, `input` | `prompt?: string` | string | Read a line from stdin |
+| `read_line`, `input` | `prompt?: string` | string | Read a line from stdin; `""` for an empty line and at the end of the input |
+| `at_end` | — | bool | Whether a read has found that the input has ended |
 | `output` | `msg: string` | null | Write to stdout regardless of pipe mode |
 | `log` | `...args` | null | Print a line, like `println` |
 | `read_file`, `write_file` | `path: string` (`, text: string`) | string / null | Whole-file read and write, as in `file` |
@@ -60,7 +61,8 @@ main {
     io.println("Hello,", "World")    // "Hello, World\n"
     io.print("no newline")
     io.write("\n")
-    let line = io.read_line()        // null at the end of input
+    let line = io.read_line()        // "" for an empty line, and at the end
+    if line == "" && io.at_end() { io.write("nothing more to read\n") }
 }
 ```
 
@@ -474,7 +476,7 @@ are accessible. Use `--sandbox-level elevated` for broad file access.
 | `is_dir` | `path: string` | bool | True if path is a directory |
 | `is_symlink` | `path: string` | bool | True if path is a symbolic link; the link is not followed |
 | `can_follow` | `path: string` | bool | False if path is a link that leads nowhere, or to a place the rules do not let the program read. Asking is not refused; reading such a place is. True for a path that is not a link |
-| `list_dir` | `path: string` | list | List directory contents (filenames) |
+| `list_dir` | `path: string` | list | The names in a folder, sorted |
 | `create_dir` | `path: string` | null | Create directory (and parents) |
 | `read_lines` | `path: string` | list | Read file as list of lines |
 | `write_lines` | `path: string, lines: list` | null | Write list of lines to file |

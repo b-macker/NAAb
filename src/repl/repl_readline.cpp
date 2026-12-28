@@ -55,7 +55,7 @@ static std::unordered_map<std::string, std::vector<std::string>> g_stdlib_functi
     {"time", {"now", "sleep", "format", "elapsed"}},
     {"env", {"get_var", "set_var", "args"}},
     {"file", {"read", "write", "exists", "delete", "list_dir", "mkdir"}},
-    {"io", {"read_file", "write_file", "exists", "list_dir", "read_line", "write", "output"}},
+    {"io", {"read_file", "write_file", "exists", "list_dir", "read_line", "at_end", "write", "output"}},
     {"json", {"parse", "stringify", "is_valid", "pretty"}},
     {"http", {"get", "post", "put", "delete"}},
     {"debug", {"inspect", "type", "env"}},

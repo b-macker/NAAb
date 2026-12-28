@@ -7,6 +7,8 @@
 #include "naab/sandbox.h"
 #include "naab/safe_fs.h"
 #include <fmt/core.h>
+#include <algorithm>
+#include <atomic>
 #include <fstream>
 #include <sstream>
 #include <iostream>
@@ -48,13 +50,24 @@ std::ostream& ioOutputStream() {
 // IO Module Implementation
 // ============================================================================
 
+// Has a read found that the input has ended? read_line() and input() answer ""
+// both for an empty line and at the end, so a program that reads until the end
+// asks io.at_end() after an empty answer.
+static std::atomic<bool> s_input_ended{false};
+
+static interpreter::NaabVal readInputLine() {
+    std::string line;
+    if (!std::getline(std::cin, line)) s_input_ended = true;
+    return interpreter::NaabVal::makeString(line);
+}
+
 bool IOModule::hasFunction(const std::string& name) const {
     return name == "read_file" || name == "write_file" ||
            name == "exists" || name == "list_dir" ||
            name == "write" || name == "write_error" || name == "read_line" ||
            name == "output" ||
            name == "print" || name == "println" || name == "log" ||
-           name == "input";
+           name == "input" || name == "at_end";
 }
 
 interpreter::NaabVal IOModule::call(
@@ -113,12 +126,11 @@ interpreter::NaabVal IOModule::call(
         return interpreter::NaabVal::makeNull();
     }
     else if (function_name == "read_line") {
-        // Read line from stdin
-        std::string line;
-        if (std::getline(std::cin, line)) {
-            return interpreter::NaabVal::makeString(line);
-        }
-        return interpreter::NaabVal::makeString("");  // Return empty string on EOF
+        return readInputLine();
+    }
+
+    else if (function_name == "at_end") {
+        return interpreter::NaabVal::makeBool(s_input_ended);
     }
 
     else if (function_name == "input") {
@@ -129,11 +141,7 @@ interpreter::NaabVal IOModule::call(
             out << args[0].toString();
             out.flush();
         }
-        std::string line;
-        if (std::getline(std::cin, line)) {
-            return interpreter::NaabVal::makeString(line);
-        }
-        return interpreter::NaabVal::makeString("");
+        return readInputLine();
     }
 
     // Aliases: io.print(), io.println(), io.log() → same as io.write()
@@ -271,11 +279,10 @@ interpreter::NaabVal IOModule::list_dir(
 
     std::vector<interpreter::NaabVal> entries;
 
-    for (const auto& entry : fs::directory_iterator(dir_path)) {
-        entries.push_back(interpreter::NaabVal::makeString(
-            entry.path().filename().string()
-        ));
-    }
+    std::vector<std::string> names;
+    for (const auto& entry : fs::directory_iterator(dir_path)) names.push_back(entry.path().filename().string());
+    std::sort(names.begin(), names.end());   // as file.list_dir()
+    for (auto& name : names) entries.push_back(interpreter::NaabVal::makeString(std::move(name)));
 
     return interpreter::NaabVal::makeList(std::move(entries));
 }

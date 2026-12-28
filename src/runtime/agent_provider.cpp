@@ -179,6 +179,17 @@ static HttpResult httpPostRaw(
     return result;
 }
 
+// One text for a refused call. An app's rules are inside it, so whoever runs it
+// is not sent to edit them.
+static std::string refusedCall(long status, const std::string& detail) {
+    std::string text = fmt::format("Agent error: API returned status {}\n\n  Got: {}", status, detail);
+    if (!naab::project::inApp())
+        text += "\n\n  Help:\n"
+                "  - Check agent configuration in govern.json\n"
+                "  - Verify the model name is valid\n";
+    return text;
+}
+
 // Throwing wrapper for backward compat — used by callProviderInternal
 static json httpPost(
     const std::string& url,
@@ -203,13 +214,7 @@ static json httpPost(
             "  - The API returned an unparseable response\n");
     }
     if (result.status_code < 200 || result.status_code >= 300) {
-        throw std::runtime_error(fmt::format(
-            "Agent error: API returned status {}\n\n"
-            "  Got: {}\n\n"
-            "  Help:\n"
-            "  - Check agent configuration in govern.json\n"
-            "  - Verify the model name is valid\n",
-            result.status_code, result.error_detail));
+        throw std::runtime_error(refusedCall(result.status_code, result.error_detail));
     }
 
     return result.body;
@@ -683,13 +688,7 @@ ProviderResult callAgentWithStatus(
         if (http_result.status_code < 200 || http_result.status_code >= 300) {
             pr.response.success = false;
             pr.response.http_status = pr.http_status;
-            pr.response.error = fmt::format(
-                "Agent error: API returned status {}\n\n"
-                "  Got: {}\n\n"
-                "  Help:\n"
-                "  - Check agent configuration in govern.json\n"
-                "  - Verify the model name is valid\n",
-                http_result.status_code, http_result.error_detail);
+            pr.response.error = refusedCall(http_result.status_code, http_result.error_detail);
             return pr;
         }
 
@@ -884,13 +883,7 @@ ProviderResult callAgentWithTools(
         if (http_result.status_code < 200 || http_result.status_code >= 300) {
             pr.response.success = false;
             pr.response.http_status = pr.http_status;
-            pr.response.error = fmt::format(
-                "Agent error: API returned status {}\n\n"
-                "  Got: {}\n\n"
-                "  Help:\n"
-                "  - Check agent configuration in govern.json\n"
-                "  - Verify the model name is valid\n",
-                http_result.status_code, http_result.error_detail);
+            pr.response.error = refusedCall(http_result.status_code, http_result.error_detail);
             return pr;
         }
 
