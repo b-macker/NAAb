@@ -4892,7 +4892,7 @@ static bool isPlaceholderSecretValue(std::string_view val) {
     if (val.front() == '<' || val.front() == '$') return true;
     const std::string low = toLowerAscii(val);
     static const char* const kPrefixes[] = {
-        "your", "xxx", "changeme", "example", "placeholder", "redacted",
+        "your", "sk-your", "xxx", "changeme", "example", "placeholder", "redacted",
         "not_configured", "not-configured", "notconfigured", "unconfigured",
         "required_input", "required_", "dummy", "sample", "fake_",
         "replace_me", "replace-me", "insert_", "enter_", "set_me",

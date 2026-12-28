@@ -14,6 +14,7 @@
 #   SO-01  a password of several words is refused too
 #   SO-01b, c, d  a password shaped like a path, an address or a file name is
 #          refused, as it was before the filters
+#   SO-06  "api_key": "sk-your-key-here" is an example and passes
 #   SO-02  code with an empty password, then a question: both messages are sent
 #   SO-03  the same with a token=None parameter
 #   SO-04  ten ordinary messages in one conversation: all are sent
@@ -59,6 +60,16 @@ own SO-01 "blue table seven chairs" "a password of several words is refused"
 own SO-01b "/blue/table/seven" "a password that looks like a path is refused"
 own SO-01c "blue://table.seven" "a password that looks like an address is refused"
 own SO-01d "bluetableseven.key" "a password that looks like a file name is refused"
+# Settings in a Python block: an example value passes, a made-up real one does not.
+settings() {
+    D="$W/$1"; mkdir -p "$D"; echo "{$RULES}" > "$D/govern.json"
+    printf 'main {\n    let n = <<python\ncfg = {"api_key": "%s"}\nlen(cfg)\n>>\n    print("RAN")\n}\n' "$2" > "$D/p.naab"
+    OUT="$(cd "$D" && timeout 60 "$NAAB" p.naab 2>&1)"; RC=$?
+}
+settings SO-06 "sk-your-key-here"
+if grep -q "No executor\|Python execution requires\|python3: not found" <<<"$OUT"; then unm SO-06 "no Python here"
+elif [ "$RC" -eq 0 ] && grep -q '^RAN' <<<"$OUT"; then pass SO-06 "an example key in a block's settings passes"
+else fail SO-06 "an example key was refused (exit $RC)" "$(tail -2 <<<"$OUT" | tr '\n' ' ' | cut -c1-200)"; fi
 
 # --- messages to a model -----------------------------------------------------
 printf '{"responses":[{"content":"ok","input_tokens":5,"output_tokens":5}]}\n' > "$W/fixture.json"
