@@ -38,6 +38,8 @@ extern char **environ;
 #include <vector>
 #include "naab/host_match.h"   // A35: the sandbox's host matcher, for the socket policy
 #include "naab/path_policy.h"   // A269: isProcessMemPath
+#include "naab/project_files.h"
+#include "naab/terminal_sanitize.h"
 #include "naab/python_confinement.h"  // Bundle 24 PR 4: the confined Python thread
 #ifdef _WIN32
 #  include <winsock2.h>
@@ -108,6 +110,17 @@ extern "C" int naabPythonAuditPolicy(const char* event, const char* target, int 
                             ev == "os.posix_spawn" || ev.rfind("os.exec", 0) == 0;
     if (!exec_event && ev != "socket.connect") {
         if (tgt.empty()) return 1;            // bare fd: no path to adjudicate
+        // An app's data file is inside the app. Python would open the person's
+        // file of that name, or none, so it is refused and told the way.
+        if (!is_write && project::packedData(tgt)) {
+            static std::once_flag said;
+            std::call_once(said, [&] {
+                fprintf(stderr, "[app] A Python block cannot open %s: it is inside the app. Read it with\n"
+                                "[app] file.read() and give the text to the block, <<python[text] ... >>.\n",
+                        naab::sanitizeTerminalText(tgt, /*escape_newlines=*/true).c_str());
+            });
+            return 0;
+        }
         // The sandbox allowlist, then the project path policy
         // (capabilities.filesystem.allowed_paths / blocked_paths, the
         // auto-protected govern.json/.sig and trusted keys, guidance sources,
@@ -144,7 +157,8 @@ extern "C" int naabPythonAuditPolicy(const char* event, const char* target, int 
             // Decision 31 (A272): both judged under every function scope and
             // role a block has run under, since code one block registers runs
             // under whichever block triggers it.
-            if (!gov->pythonPathDenial(tgt, is_write != 0).empty()) return 0;
+            // A rename takes along what a folder holds, as file.move does.
+            if (!gov->pythonPathDenial(tgt, is_write != 0, ev == "os.rename" ? "file.move" : "").empty()) return 0;
         }
         return 1;
     }

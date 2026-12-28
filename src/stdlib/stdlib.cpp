@@ -6,6 +6,7 @@
 #include "naab/interpreter.h"
 #include "naab/sandbox.h"
 #include "naab/safe_fs.h"
+#include "naab/project_files.h"
 #include <fmt/core.h>
 #include <algorithm>
 #include <atomic>
@@ -247,7 +248,8 @@ interpreter::NaabVal IOModule::exists(
         );
     }
 
-    bool file_exists = fs::exists(filename);
+    const auto own = security::safe_fs::packedAt(filename);
+    bool file_exists = own ? own->file || own->folder : fs::exists(filename);
 
     return interpreter::NaabVal::makeBool(file_exists);
 }
@@ -273,13 +275,19 @@ interpreter::NaabVal IOModule::list_dir(
         );
     }
 
-    if (!fs::exists(dir_path) || !fs::is_directory(dir_path)) {
-        throw std::runtime_error("Not a directory: " + dir_path);
-    }
-
     std::vector<interpreter::NaabVal> entries;
 
     std::vector<std::string> names;
+    if (project::packedData(dir_path) || !project::packedNamesIn(dir_path).empty()) {
+        // An app has files of its own there.
+        auto listed = security::safe_fs::listGovernedDirectory(dir_path, "io.list_dir");
+        if (!listed.ok()) throw std::runtime_error("Not a directory: " + dir_path);
+        for (auto& name : listed.entries) entries.push_back(interpreter::NaabVal::makeString(std::move(name)));
+        return interpreter::NaabVal::makeList(std::move(entries));
+    }
+    if (!fs::exists(dir_path) || !fs::is_directory(dir_path)) {
+        throw std::runtime_error("Not a directory: " + dir_path);
+    }
     for (const auto& entry : fs::directory_iterator(dir_path)) names.push_back(entry.path().filename().string());
     std::sort(names.begin(), names.end());   // as file.list_dir()
     for (auto& name : names) entries.push_back(interpreter::NaabVal::makeString(std::move(name)));

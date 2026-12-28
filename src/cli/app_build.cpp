@@ -34,6 +34,7 @@
 #include "naab/signed_text.h"
 #include "naab/stdlib.h"
 #include "naab/trust_store.h"
+#include "naab/utf8_text.h"
 
 #include <fmt/core.h>
 #include <nlohmann/json.hpp>
@@ -67,6 +68,12 @@ std::string plain(const std::string& text) {
     std::string out;
     for (const char c : text) out += (c < 0x20 || c > 0x7E) ? '?' : c;   // where char is signed, a byte past 0x7F is negative
     return out.size() > 200 ? out.substr(0, 200) + "..." : out;
+}
+
+std::string size(std::size_t bytes) {
+    if (bytes < 1000) return std::to_string(bytes) + " B";
+    return bytes < 1000000 ? fmt::format("{:.1f} KB", static_cast<double>(bytes) / 1e3)
+                           : fmt::format("{:.1f} MB", static_cast<double>(bytes) / 1e6);
 }
 
 std::string list(const std::vector<std::string>& items) {
@@ -377,6 +384,116 @@ private:
     }
 };
 
+// ---- The files the program reads (app.files) ----------------------------------
+
+// An app reads and checks itself whole each time it starts, so its files cost
+// every start: 0.8 to 1.2 s and 300 MB of memory with 96 MB of them, 0.09 s with
+// none (measured on a 4-core cloud machine, A395).
+constexpr std::uintmax_t kMostData = 100ULL * 1024 * 1024;
+
+class DataCollector {
+public:
+    DataCollector(governance::GovernanceEngine& gov, app::Contents& c, const fs::path& rules_dir)
+        : gov_(gov), c_(c), dir_(rules_dir) {}
+
+    std::vector<std::string> left_out;   // hidden names in a listed folder
+
+    void collect(const std::vector<json>& chain) {
+        for (std::size_t i = 1; i < chain.size(); ++i)
+            if (at(chain[i], {"app", "files"}))
+                throw Refused("app.files is written in " + gov_.configChainFiles()[i] + ". List what goes into "
+                              "the app in the project's own govern.json, so that nothing comes from elsewhere.");
+        const auto listed = strings(at(chain[0], {"app", "files"}));
+        if (listed.empty()) return;
+        if (const auto why = gov_.filesystemGateDenial(/*write=*/false); !why.empty())
+            throw Refused("app.files lists files, and the rules let the program read none (" + why + ")");
+        for (const auto& entry : listed) {
+            std::string name = fs::path(entry).lexically_normal().generic_string();
+            while (!name.empty() && name.back() == '/') name.pop_back();
+            noLinkTo(name);
+            std::error_code ec;
+            const auto st = fs::status(dir_ / name, ec);
+            if (fs::is_directory(st)) folder(name);
+            else if (fs::exists(st)) file(name);
+            else throw Refused("app.files lists " + entry + ", and there is no such file or folder");
+        }
+        left_out.erase(std::remove_if(left_out.begin(), left_out.end(),
+                                      [&](const std::string& n) { return c_.data.count(n) > 0; }), left_out.end());
+        std::sort(left_out.begin(), left_out.end());   // the disk's order differs from machine to machine
+        for (const auto& written : filesWritten(chain)) {
+            const std::string name = fs::path(written).lexically_normal().generic_string();
+            const bool inside = c_.data.count(name) || std::any_of(c_.data_folders.begin(), c_.data_folders.end(),
+                [&](const std::string& f) { return name.rfind(f + "/", 0) == 0; });
+            if (inside) throw Refused("NAAb writes its record to " + written + ", which app.files lists as read only");
+        }
+    }
+
+private:
+    governance::GovernanceEngine& gov_;
+    app::Contents& c_;
+    fs::path dir_;
+    std::uintmax_t size_ = 0;
+
+    // A link can lead anywhere, and to somewhere else tomorrow.
+    void noLinkTo(const std::string& name) const {
+        std::error_code ec;
+        fs::path way = dir_;
+        for (const auto& part : fs::path(name)) {
+            way /= part;
+            if (fs::is_symlink(fs::symlink_status(way, ec)))
+                throw Refused(way.lexically_relative(dir_).generic_string() + " is a link. An app holds files, "
+                              "not links: list the file it leads to, or put a copy there.");
+        }
+    }
+
+    void folder(const std::string& name) {
+        c_.data_folders.push_back(name);
+        const std::size_t before = c_.data.size(), hidden = left_out.size();
+        std::vector<fs::path> found;
+        for (fs::recursive_directory_iterator it(dir_ / name), end; it != end; ++it) {
+            const std::string own = it->path().filename().string();
+            if (own[0] == '.') {
+                left_out.push_back(it->path().lexically_relative(dir_).generic_string());
+                it.disable_recursion_pending();
+                continue;
+            }
+            if (it->is_symlink() || !it->is_directory()) found.push_back(it->path());
+        }
+        std::sort(found.begin(), found.end());
+        for (const auto& path : found) {
+            const std::string below = path.lexically_relative(dir_).generic_string();
+            noLinkTo(below);
+            file(below);
+        }
+        if (c_.data.size() == before && std::none_of(c_.data.begin(), c_.data.end(),
+                [&](const auto& d) { return d.first.rfind(name + "/", 0) == 0; }))
+            throw Refused("app.files lists " + name + "/, which holds no file" +
+                          (left_out.size() > hidden ? " but hidden ones. Name one to pack it." : ""));
+    }
+
+    void file(const std::string& name) {
+        const fs::path path = dir_ / name;
+        std::error_code ec;
+        if (!fs::is_regular_file(path, ec)) throw Refused(name + " is not a file that can be packed");
+        if (text::validUtf8(name) != name ||
+            std::any_of(name.begin(), name.end(), [](char ch) { return static_cast<unsigned char>(ch) < 0x20 || ch == 0x7F; }))
+            throw Refused(plain(name) + ": an app cannot hold a file of that name. Rename it in plain letters.");
+        for (const auto& rules : gov_.configChainFiles())
+            if (fs::equivalent(path, rules, ec) || path == fs::path(rules + ".sig"))
+                throw Refused("app.files lists " + name + ", which belongs to the rules. The app holds them already.");
+        if (const auto why = gov_.pathPolicyDenial(path.string(), /*write=*/false); !why.empty())
+            throw Refused("app.files lists " + name + ", which the rules do not let the program read");
+        size_ += fs::file_size(path, ec);
+        if (size_ > kMostData)
+            throw Refused("app.files lists more than " + std::to_string(kMostData / (1024 * 1024)) + " MB, up to " + name +
+                          ". An app reads itself whole each time it starts. Let the program read large files from the "
+                          "folder it is run in.");
+        const auto bytes = project::readBytes(path.string());
+        if (!bytes) throw Refused("cannot read " + name);
+        c_.data[name] = *bytes;
+    }
+};
+
 std::string signedOn(const app::Contents& c) {
     if (c.signature.empty()) return "no";
     const auto signature = security::parseTextSignature(c.signature);
@@ -538,9 +655,13 @@ int build(const fs::path& program, const fs::path& out, bool leave_unsigned) {
     gov.setOverrideEnabled(gov.getRules().allow_override);
     gov.applyAgentRole();
     if (!gov.getRules().default_env.empty()) gov.applyEnvironment(gov.getRules().default_env);
+    std::vector<std::string> left_out;
     try {
         const governance::ScopedFunctionContext in_main(&gov, "main");
         Collector(gov, c, gov.getGovernDir()).program(program);
+        DataCollector data(gov, c, gov.getGovernDir());
+        data.collect(chain);
+        left_out = std::move(data.left_out);
     } catch (const governance::GovernanceHardError& e) {
         return stop(3, std::string("the project's rules refuse one of its modules, so no app was made\n") + e.what());
     } catch (const std::exception& e) {
@@ -551,17 +672,30 @@ int build(const fs::path& program, const fs::path& out, bool leave_unsigned) {
     for (const auto& key : keysWritten(chain))
         return stop(4, "the rules hold a key in " + key + ". Anyone can read what is in an app: name a "
                        "variable instead, and whoever runs it sets the variable.");
-    for (const auto& [name, source] : c.files) {
+    std::vector<std::pair<std::string, const std::string*>> readable;
+    for (const auto* files : {&c.files, &c.data})
+        for (const auto& [name, bytes] : *files) readable.emplace_back(name, &bytes);
+    // In pieces that overlap by more than any key is long: the search gives up on
+    // one text of many megabytes.
+    const auto holdsKey = [&](std::string_view text) {
+        constexpr std::size_t kPiece = 64 * 1024, kShared = 4 * 1024;
+        for (std::size_t from = 0;; from += kPiece - kShared) {
+            if (!gov.firstSecretPattern(std::string(text.substr(from, kPiece))).empty()) return true;
+            if (from + kPiece >= text.size()) return false;
+        }
+    };
+    for (const auto& [name, bytes] : readable) {
+        const std::string_view source = *bytes;
         std::size_t line = 1, from = 0;
         while (from <= source.size()) {
             const std::size_t end = std::min(source.find('\n', from), source.size());
-            if (!gov.firstSecretPattern(source.substr(from, end - from)).empty())
+            if (holdsKey(source.substr(from, end - from)))
                 return stop(4, name + ":" + std::to_string(line) + " looks like a key or a password. Anyone "
                                "can read what is in an app: read it from a variable instead.");
             from = end + 1;
             ++line;
         }
-        if (!gov.firstSecretPattern(source).empty())
+        if (holdsKey(source))
             return stop(4, name + " holds what looks like a key or a password. Anyone can read what is in an app.");
     }
 
@@ -580,9 +714,12 @@ int build(const fs::path& program, const fs::path& out, bool leave_unsigned) {
         return stop(4, "the app did not read back whole (" + again.why + "), so it was removed");
     }
     fmt::print("{}: {:.1f} MB\n\n{}", plain(out.filename().string()),
-               static_cast<double>(fs::file_size(out, ec)) / 1e6, describeApp(again.contents));
+               static_cast<double>(fs::file_size(out, ec)) / 1e6, describeApp(again.contents, /*most_files=*/20));
     if (keys_here && !whyNotTrusted(again.contents).empty())
         fmt::print("\nIt does not run on this machine. {}\n", whyNotTrusted(again.contents));
+    if (!left_out.empty())
+        fmt::print("\nNot in it, because hidden files are left out of a folder: {}\n"
+                   "To pack one, name it in app.files.\n", list(left_out));
     if (!licences)
         fmt::print("\nIt holds no licence texts, because there is no {} beside {}.\n"
                    "Whoever you give an app to is owed them: the downloads of NAAb have that file.\n",
@@ -613,7 +750,7 @@ AppNeeds appNeeds(const app::Contents& c) {
     return out;
 }
 
-std::string describeApp(const app::Contents& c) {
+std::string describeApp(const app::Contents& c, std::size_t most_files) {
     const auto chain = rulesAsWritten(c);
     std::string out;
     const auto row = [&](const std::string& what, const std::string& value) {
@@ -631,6 +768,19 @@ std::string describeApp(const app::Contents& c) {
     row("rules", list(c.rules));
     row("signed", signedOn(c));
     if (c.files.count(kLicences)) row("licences", std::string("of NAAb and what is in it, in ") + kLicences);
+
+    if (!c.data.empty()) {
+        out += "\nFiles its program reads, inside it and read only\n";
+        std::size_t shown = 0, all = 0;
+        for (const auto& [name, bytes] : c.data) {
+            all += bytes.size();
+            if (shown < most_files) { row(size(bytes.size()), plain(name)); ++shown; }
+        }
+        if (c.data.size() > shown)
+            row(size(all), "in all, in " + std::to_string(c.data.size()) + " files. naab-lang inspect names them all");
+        out += "  A file of that name in your folder is left alone, and not read. A program or\n"
+               "  a Python block that it starts does not see the ones inside.\n";
+    }
 
     out += "\nIts rules, as its author wrote them\n";
     const std::string mode = text(first(chain, {"mode"}));
@@ -771,8 +921,10 @@ int inspectApp(const std::vector<std::string>& args) {
         return damaged ? 4 : 1;
     }
     if (!show.empty()) {
-        const auto it = o.contents.files.find(show);
-        if (it == o.contents.files.end()) {
+        const std::string* bytes = nullptr;
+        for (const auto* files : {&o.contents.files, &o.contents.data})
+            if (const auto it = files->find(show); !bytes && it != files->end()) bytes = &it->second;
+        if (!bytes) {
             fprintf(stderr, "%s holds no file named %s\n", plain(file).c_str(), plain(show).c_str());
             return 4;
         }
@@ -780,7 +932,7 @@ int inspectApp(const std::vector<std::string>& args) {
         fflush(stdout);
         ::_setmode(::_fileno(stdout), _O_BINARY);   // the bytes, not "\r\r\n"
 #endif
-        fwrite(it->second.data(), 1, it->second.size(), stdout);
+        fwrite(bytes->data(), 1, bytes->size(), stdout);
         return 0;
     }
     fmt::print("{}", describeApp(o.contents));

@@ -30,6 +30,11 @@ struct Contents {
     // written) -> name. Settled when the app is built, so running it searches
     // no disk.
     std::map<std::pair<std::string, std::string>, std::string> imports;
+    // The files the program reads (app.files in the rules), apart from `files`: a
+    // name below the folder it is started in -> bytes; and of those names, the
+    // folders that were listed whole.
+    std::map<std::string, std::string> data;
+    std::vector<std::string> data_folders;
 
     // Filled in by unpack(). One signature covers the contents page, and with it
     // the whole app: which program starts, the rules in their order, where each

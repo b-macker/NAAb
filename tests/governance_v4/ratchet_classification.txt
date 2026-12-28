@@ -363,6 +363,7 @@ output.voice                                     fixed -- traced: names the agen
 output.voice_cache                               fixed -- untraced: caches the voice's guide; any mid-run change refused
 output.explainer                                 neutral -- traced: read only by `naab-gov explain` (cmdExplain), a separate command; no run and no reload reads it, and the reply it names an agent for decides nothing
 shapes                                           fixed -- traced: agent.run_shape() copies the shape it runs at the start of the run, and a shape's stages, caps, clauses and exclusivity decide what reaches its terminal stage; no single direction for a graph, so any mid-run change refused (Bundle 23 PR 2)
+app.files                                        order superset default=[] -- traced: isAppDataPath() refuses a write to each listed file and to what is in each listed folder (checkPathAccessImpl, A395); removing an entry makes it writable again, adding one only refuses more
 patch_check.test_paths                           neutral -- traced: read only by `naab-gov patch-check` (cmdPatchCheck), from the BASE tree's config; no run and no reload reads it
 patch_check.protected_paths                      neutral -- traced: read only by `naab-gov patch-check` (cmdPatchCheck), from the BASE tree's config; no run and no reload reads it
 

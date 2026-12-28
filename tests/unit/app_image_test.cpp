@@ -89,7 +89,31 @@ TEST(AppContents, ComeBackAsTheyWent) {
     EXPECT_EQ(back.rules, c.rules);
     EXPECT_EQ(back.files, c.files);
     EXPECT_EQ(back.imports, c.imports);
+    EXPECT_EQ(back.data, c.data);
     EXPECT_EQ(back.signature, "");
+}
+
+Contents withData() {
+    Contents c = sample();
+    c.data = {{"data/a.csv", "a,b\r\n"}, {"p/deep/b.md", std::string("b\0", 2)}, {"p/empty", ""}};
+    c.data_folders = {"p"};
+    return c;
+}
+
+TEST(AppContents, DataFilesComeBackApartFromTheOthers) {
+    const Contents c = withData();
+    const std::string data = naab::app::pack(c);
+    const Contents back = naab::app::unpack(data);
+    EXPECT_EQ(back.files, c.files);
+    EXPECT_EQ(back.data, c.data);
+    EXPECT_EQ(back.data_folders, c.data_folders);
+    // An app without them is one that the NAAb before them reads as well.
+    EXPECT_NE(data.find("\"format\":3"), std::string::npos);
+    EXPECT_NE(naab::app::pack(sample()).find("\"format\":2"), std::string::npos);
+    EXPECT_EQ(naab::app::pack(sample()).find("data_folders"), std::string::npos);
+    std::string changed = data;
+    changed[changed.find("a,b\r\n")] = 'z';
+    EXPECT_NE(whyRefused(changed).find("SHA-256"), std::string::npos);
 }
 
 TEST(AppContents, OneSignatureOverThePage) {
@@ -253,8 +277,8 @@ TEST(AppContents, ThisProgramIsNotAnApp) {
     EXPECT_EQ(naab::app::openSelf().what, Opened::What::NotAnApp);
 }
 
-// The reader answers for the whole process once it is told it is an app, so this
-// runs in a child.
+// The reader answers for the whole process once it is told it is an app, so these
+// run in a child.
 TEST(PackedFiles, AnswerFromTheAppAlone) {
     const auto child = [] {
         using namespace naab::project;
@@ -284,6 +308,57 @@ TEST(PackedFiles, AnswerFromTheAppAlone) {
         expect(readBytes(root + "/lib/x.naab") == c.files.at("lib/x.naab") && !readBytes(root + "/lib/y.naab"), 22);
         spill(dir / "other", "a file of the user's");
         expect(readBytes((dir / "other").string()) == "a file of the user's", 23);
+        fs::remove_all(dir);
+        std::_Exit(rc);
+    };
+    EXPECT_EXIT(child(), ::testing::ExitedWithCode(0), "");
+}
+
+TEST(PackedFiles, DataIsFoundByTheNamesAProgramUses) {
+    const auto child = [] {
+        using namespace naab::project;
+        using Is = PackedName::Is;
+        const auto dir = fs::canonical(fs::temp_directory_path()) / ("naab_packed_" + std::to_string(std::random_device{}()));
+        fs::create_directories(dir / "home" / "data");
+        fs::create_directories(dir / "home" / "p");
+        spill(dir / "home" / "data" / "a.csv", "the user's");
+        spill(dir / "home" / "p" / "more", "the user's");
+        fs::current_path(dir / "home");
+        const auto c = withData();
+        if (packedData("data/a.csv")) std::_Exit(10);
+        Packed app;
+        app.root = (dir / "app").string(); app.files = c.files; app.rules = c.rules; app.imports = c.imports;
+        app.data = c.data; app.data_folders = c.data_folders;
+        runFrom(std::move(app));
+        int rc = 0;
+        const auto expect = [&](bool ok, int code) { if (!ok && rc == 0) rc = code; };
+        const auto is = [](const std::string& name) { const auto at = packedData(name); return at ? std::optional(at->is) : std::nullopt; };
+        const std::string home = fs::current_path().generic_string();
+        for (const std::string name : {"data/a.csv", "./data/a.csv", "data//a.csv", "p/../data/a.csv", "data/./a.csv"}) {
+            const auto at = packedData(name);
+            expect(at && at->is == Is::File && at->bytes && *at->bytes == c.data.at("data/a.csv"), 11);
+            expect(at && at->path == home + "/data/a.csv", 12);
+        }
+        expect(is(home + "/data/a.csv") == Is::File && is(home + "/../home/data/a.csv") == Is::File, 13);
+        expect(is("p") == Is::Folder && is("p/") == Is::Folder && is("p/deep") == Is::Folder && is("p/empty") == Is::File, 14);
+        const auto p = packedData("p");
+        expect(p && p->names == std::vector<std::string>{"deep", "empty"}, 15);
+        // Of a folder the app holds whole, it says what is not there too.
+        expect(is("p/more") == Is::Nothing && is("p/deep/none") == Is::Nothing, 16);
+        // The rest is the user's, and no other folder or start has the app's names.
+        for (const std::string name : {"data", "data/other.csv", "data/a.csv2", "pp", "x/p/empty", "../p/empty", "../data/a.csv", ".", "", "/p/empty"})
+            expect(!is(name), 17);
+        expect(packedNamesIn("data") == std::vector<std::string>{"a.csv"} && packedNamesIn("other").empty(), 18);
+        fs::current_path(dir);
+        expect(!is("data/a.csv") && is("home/data/a.csv") == Is::File, 19);
+#ifdef _WIN32
+        expect(is("home\\DATA\\A.csv") == Is::File && is("HOME/P/MORE") == Is::Nothing, 20);
+#else
+        expect(!is("home/DATA/a.csv"), 20);
+#endif
+        // None of them is a file of the project: no module, no rules.
+        expect(!readModule((dir / "app").string() + "/data/a.csv"), 21);
+        fs::current_path(fs::temp_directory_path());
         fs::remove_all(dir);
         std::_Exit(rc);
     };

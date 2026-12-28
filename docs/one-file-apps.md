@@ -39,10 +39,34 @@ It sends up to 20 files and 40,000 characters of that folder to Google, and says
 
 - The program and every NAAb module it imports, however deep. The imports are settled when you build: the app never loads a module from the machine it runs on.
 - `govern.json`, and every file it `extends`.
+- The files your program reads, when `govern.json` lists them: [Files your program reads](#files-your-program-reads).
 - `naab-licenses.txt`, the licence texts of NAAb and the software in it, which whoever gets a copy is owed. The downloads hold it beside `naab-lang`; `build` says so when it is not there.
-- Nothing else. A data file the program reads, or a script a block runs, is not packed. `build` prints what it packed, and what the program needs from the machine (Python, for example).
+- Nothing else. A data file that is not listed, or a script a block runs, is not packed. `build` prints what it packed, and what the program needs from the machine (Python, for example).
 
 Building the same project twice gives the same bytes, wherever the folder is. In a signed app only the signature differs, for it holds the time.
+
+## Files your program reads
+
+List them in `govern.json`: files, or whole folders.
+
+```json
+{
+  "mode": "enforce",
+  "app": { "files": ["data/prices.csv", "prompts/"] }
+}
+```
+
+The program reads them by the same names in the app as in its folder, `file.read("data/prices.csv")` for example, wherever the app is started.
+
+- **They are read only.** The program can read, list and copy them, and cannot change, move or delete them. That holds in the project's folder too, so you meet a refusal (`app.files`) before your users do. A Python block is held to it as well; a shell block of the project is where Linux confines it ([Limits](GOVERNANCE-LIMITS.md)).
+- **The app's own file wins.** If the folder where the app is started has a file of the same name, that file is left alone and not read. A folder you list is the app's whole: what else lies in a folder of that name there, the program does not see. A file it writes beside a packed one goes into the user's folder.
+- **Only NAAb's own functions see them:** those of `file`, `io`, `csv` and `path`, and `env.load_dotenv`. Nothing is unpacked, so a Python block, a shell block or a program your app starts finds the user's file of that name, or none. Read the file in NAAb and give the text to the block: `<<python[text] ... >>`. A Python block that tries to open one is refused and told so.
+- **Your rules still decide** what the program may read. `build` stops when they do not let it read a listed file.
+- **Hidden files stay out** of a listed folder (`.env`, `.git`), and `build` names them. To pack one, list it by name.
+
+`build` also stops for a name that is not there, a link, a file that holds a key or a password, a file of the rules, a file NAAb writes its record to, and more than 100 MB in all. The app reads itself whole each time it starts: with 96 MB of files that took 0.8 to 1.2 seconds and 300 MB of memory on a 4-core machine, and 0.09 seconds without them.
+
+List them in the project's own `govern.json`. In a file it `extends`, `app.files` makes them read only and packs nothing, and `build` says so.
 
 ## What it runs as
 
@@ -61,7 +85,7 @@ Building the same project twice gives the same bytes, wherever the folder is. In
 `build` first runs the project's own check (`naab-lang run --lint-only`), so a project that would not start as a folder makes no app. What NAAb checks only as it happens, such as the code of a Python block or a file the program opens, the app checks when it runs. `build` also stops, and names the reason, for:
 
 - **rules that are not in mode `enforce`**, or no `govern.json` at all;
-- **a key or a password** in the program, a module or the rules. Anyone who has the app can read everything in it. Name a variable instead, and whoever runs the app sets it;
+- **a key or a password** in the program, a module, a listed file or the rules. Anyone who has the app can read everything in it. Name a variable instead, and whoever runs the app sets it;
 - **settings one file cannot carry yet**: hooks, prerequisites, plugins, guidance sources, `project_context`, a required capability manifest, approvals, signed attestations, agent review, the governance voice, baselines and scoring calibration. Leaving one out would ship weaker rules than you wrote;
 - **a module imported from a web address**;
 - **signed rules without your signing key**, unless you add `--unsigned`: a signed project should not turn into an unsigned app by accident;
@@ -77,7 +101,7 @@ naab-lang --keygen my-key.pem                              # writes my-key.pem a
 naab-lang --signing-key my-key.pem build codebase_qa.naab  # or put the path in NAAB_SIGNING_KEY
 ```
 
-One signature covers the whole app: the program, its modules, the rules in their order, which file starts, and the NAAb inside. The key is the one you sign `govern.json` with.
+One signature covers the whole app: the program, its modules, the files it reads, the rules in their order, which file starts, and the NAAb inside. The key is the one you sign `govern.json` with.
 
 A signature protects the machines that know your public key. Give it to people in some other way than with the app, a web page of yours for example, and they install it once:
 
@@ -118,7 +142,7 @@ What `NAAB_APP_INSPECT` prints is the app talking about itself. It names a key, 
 
 - **The rules bind the program, not the person who has the file.** An app that is cut short, stripped or changed by accident refuses to run (exit 4). Someone who sets out to change it can repair its checksum and take the signature out. What they cannot do is sign it with your key, and that is what `naab-lang inspect` shows on a machine that trusts your key.
 - **An older app of yours stays signed.** If one had a mistake in it, a limit on the signature's age is what ends its life.
-- **It is not secret.** The program and the rules are inside as plain text.
+- **It is not secret.** The program, the rules and the files are inside as plain text.
 - **What the rules allow, it can do** to the files and accounts of whoever runs it, like any program.
 
 ## Exit codes

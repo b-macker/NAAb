@@ -3,6 +3,7 @@
 #include "naab/project_files.h"
 
 #include "naab/bounded_read.h"
+#include "naab/platform.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -16,6 +17,8 @@ static thread_local ReadOnce::Kept* t_kept = nullptr;
 // Set once at start and never changed, so every thread may read it.
 static Packed s_app;
 static std::string s_root;   // s_app.root with "/" between folders
+static std::string s_home;   // the folder it was started in, where its data files stand; no "/" at its end
+static std::map<std::string, std::string> s_data;   // folded(name) -> name in s_app.data
 
 // A precaution on Windows, where std::filesystem may write "\\" for the "/" NAAb
 // wrote: two spellings of one packed file. No path that needs it was found.
@@ -26,9 +29,26 @@ static std::string slashes(std::string path) {
     return path;
 }
 
+// Windows' disks take "Data" and "data" for one name, so its apps do.
+static std::string folded(std::string name) {
+#ifdef _WIN32
+    for (char& c : name)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+#endif
+    return name;
+}
+
+static std::string unended(std::string path) {
+    while (!path.empty() && path.back() == '/') path.pop_back();
+    return path;
+}
+
 void runFrom(Packed app) {
     s_app = std::move(app);
     s_root = slashes(s_app.root);
+    std::error_code ec;
+    s_home = unended(slashes(std::filesystem::current_path(ec).string()));
+    if (!ec) for (const auto& [name, bytes] : s_app.data) s_data[folded(name)] = name;
 }
 bool inApp() { return !s_app.root.empty(); }
 const std::string& appFile() { return s_app.root; }
@@ -69,6 +89,69 @@ std::optional<std::string> packedParentRules(const std::string& folder) {
             return s_app.root + "/" + s_app.rules[i + 1];
     }
     return std::nullopt;
+}
+
+// `path` below the folder the app was started in, "" for that folder itself.
+static std::optional<std::string> belowHome(const std::filesystem::path& path) {
+    const std::string at = unended(slashes(path.lexically_normal().string()));
+    if (folded(at) == folded(s_home)) return "";
+    if (folded(at).compare(0, s_home.size() + 1, folded(s_home) + "/") != 0) return std::nullopt;
+    return at.substr(s_home.size() + 1);
+}
+
+static std::vector<std::string> namesBelow(const std::string& folder) {
+    const std::string start = folder.empty() ? "" : folder + "/";
+    std::vector<std::string> names;
+    for (auto it = s_data.lower_bound(start); it != s_data.end() && it->first.compare(0, start.size(), start) == 0; ++it) {
+        const std::string rest = it->second.substr(start.size());
+        names.push_back(rest.substr(0, rest.find('/')));
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+}
+
+static std::optional<PackedName> dataAt(const std::string& name) {
+    const std::string key = folded(name);
+    PackedName out;
+    out.path = s_home + "/" + name;
+    if (const auto it = s_data.find(key); it != s_data.end()) {
+        out.is = PackedName::Is::File;
+        out.bytes = &s_app.data.at(it->second);
+        return out;
+    }
+    for (const auto& owned : s_app.data_folders) {
+        const std::string folder = folded(owned);
+        if (key != folder && key.compare(0, folder.size() + 1, folder + "/") != 0) continue;
+        out.names = namesBelow(key);
+        if (!out.names.empty()) out.is = PackedName::Is::Folder;
+        return out;
+    }
+    return std::nullopt;
+}
+
+// By the text of the name first, so nothing in the person's folder (a link named
+// "data") decides it; then by where it leads there, for a path that comes to the
+// folder another way.
+std::optional<PackedName> packedData(const std::string& path) {
+    if (path.empty() || s_data.empty()) return std::nullopt;
+    std::error_code ec;
+    const auto full = std::filesystem::absolute(platform::plainPath(path), ec);
+    if (ec) return std::nullopt;
+    if (const auto name = belowHome(full)) {
+        if (auto found = dataAt(*name)) return found;
+    }
+    const auto real = std::filesystem::weakly_canonical(full, ec);
+    if (ec) return std::nullopt;
+    const auto name = belowHome(real);
+    return name ? dataAt(*name) : std::nullopt;
+}
+
+std::vector<std::string> packedNamesIn(const std::string& folder) {
+    if (s_data.empty()) return {};
+    std::error_code ec;
+    const auto below = belowHome(std::filesystem::absolute(platform::plainPath(folder), ec));
+    return below ? namesBelow(folded(*below)) : std::vector<std::string>{};
 }
 
 ReadOnce::ReadOnce() : outermost_(t_kept == nullptr) {
@@ -112,18 +195,22 @@ std::optional<std::string> readBytes(const std::string& path, std::size_t max_by
 
 std::optional<std::string> readText(const std::string& path, std::size_t max_bytes) {
     auto text = readBytes(path, max_bytes);
-#ifdef _WIN32
-    if (text) {
-        std::string lf;
-        lf.reserve(text->size());
-        for (std::size_t i = 0; i < text->size(); ++i) {
-            if ((*text)[i] == '\r' && i + 1 < text->size() && (*text)[i + 1] == '\n') continue;
-            lf += (*text)[i];
-        }
-        text = std::move(lf);
-    }
-#endif
+    if (text) text = asText(std::move(*text));
     return text;
+}
+
+std::string asText(std::string bytes) {
+#ifdef _WIN32
+    std::string lf;
+    lf.reserve(bytes.size());
+    for (std::size_t i = 0; i < bytes.size(); ++i) {
+        if (bytes[i] == '\r' && i + 1 < bytes.size() && bytes[i + 1] == '\n') continue;
+        lf += bytes[i];
+    }
+    return lf;
+#else
+    return bytes;
+#endif
 }
 
 std::optional<std::string> readModule(const std::string& path) {

@@ -16,7 +16,8 @@ int inspectApp(const std::vector<std::string>& args);
 // run it. Read from the contents alone: nothing is run and no rule is applied. A
 // setting is shown as the first rules file that has it wrote it, so where a file
 // it extends is stricter the run allows less than this says, never more.
-std::string describeApp(const app::Contents& c);
+// It names at most `most_files` of the files its program reads.
+std::string describeApp(const app::Contents& c, std::size_t most_files = static_cast<std::size_t>(-1));
 
 // The address the app sends its run record to, for the terminal; "" when it
 // sends none.

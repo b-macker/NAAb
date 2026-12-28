@@ -5,6 +5,7 @@
 
 #include "naab/stdlib_new_modules.h"
 #include "naab/interpreter.h"
+#include "naab/safe_fs.h"
 #include "naab/utils/string_utils.h"
 #include <filesystem>
 #include <sstream>
@@ -84,6 +85,7 @@ interpreter::NaabVal PathModule::call(
         if (args.size() != 1) {
             throw std::runtime_error("path.resolve() takes exactly 1 argument");
         }
+        if (const auto own = security::safe_fs::packedAt(getString(args[0]))) return pathString(own->path);
         std::error_code ec;
         auto resolved = fs::canonical(getString(args[0]), ec);
         if (ec) {
@@ -112,6 +114,8 @@ interpreter::NaabVal PathModule::call(
         if (args.size() != 1) {
             throw std::runtime_error("path.exists() takes exactly 1 argument");
         }
+        if (const auto own = security::safe_fs::packedAt(getString(args[0])))
+            return interpreter::NaabVal::makeBool(own->file || own->folder);
         return interpreter::NaabVal::makeBool(
             fs::exists(getString(args[0])));
     }

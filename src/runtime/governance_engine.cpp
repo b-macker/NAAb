@@ -26,6 +26,7 @@
 #include "naab/agent_provider.h"
 #include "naab/crypto_utils.h"
 #include "naab/project_files.h"
+#include "naab/safe_fs.h"
 #include "naab/terminal_sanitize.h"
 #include "naab/signed_text.h"
 #include "naab/code_spelling.h"
@@ -1487,6 +1488,31 @@ bool GovernanceEngine::isProjectContextPath(const std::string& canon_n) const {
         paths = project_context_paths_;
     }
     return recordedPathMatches(paths, canon_n);
+}
+
+// `canon_n` (canonical, '/' separators) is a file app.files lists, or in a folder
+// it lists, by this name or, for a file with more than one, by another. With
+// `moved`, also a folder that holds one: moving it takes the file along.
+bool GovernanceEngine::isAppDataPath(const std::string& canon_n, bool moved) const {
+    if (project::inApp()) return false;   // project::packedData() answers there
+    const auto rules_hold = rulesPtr();
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    for (const auto& entry : rules_hold->app_files) {
+        std::string listed = resolvePolicyPath(entry);
+        while (listed.size() > 1 && listed.back() == '/') listed.pop_back();
+        if (pathPrefixMatch(canon_n, listed) || (moved && pathPrefixMatch(listed, canon_n))) return true;
+        if (!fs::is_regular_file(canon_n, ec) || fs::hard_link_count(canon_n, ec) < 2 || ec) continue;
+        if (!fs::is_directory(listed, ec)) {
+            if (fs::equivalent(listed, canon_n, ec) && !ec) return true;
+            continue;
+        }
+        for (fs::recursive_directory_iterator it(listed, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code same;
+            if (it->is_regular_file(same) && fs::equivalent(it->path(), canon_n, same) && !same) return true;
+        }
+    }
+    return false;
 }
 
 bool GovernanceEngine::isEngineStatePath(const std::string& canon_n) const {
@@ -3679,7 +3705,8 @@ std::string GovernanceEngine::copyMoveDestination(const std::string& src,
     // keeps matching exactly as before. TOCTOU between this stat and the stdlib
     // call is the same window the whole check-before-execute model already has.
     std::error_code ec;
-    if (std::filesystem::is_directory(dst, ec) && !ec) {
+    const auto own = security::safe_fs::packedAt(dst);
+    if (own ? own->folder : std::filesystem::is_directory(dst, ec) && !ec) {
         std::error_code ec2;
         std::filesystem::path p =
             std::filesystem::path(dst) / std::filesystem::path(src).filename();
@@ -4030,9 +4057,9 @@ std::string GovernanceEngine::checkPathAccess(const std::string& filepath, const
 // from a HARD enforce()) must not propagate, so it asks for the verdict and
 // raises PermissionError in Python instead.
 std::string GovernanceEngine::pathPolicyDenial(const std::string& filepath, bool write,
-                                               bool program_access) {
+                                               bool program_access, const std::string& op_name) {
     return checkPathAccessImpl(filepath, write ? "write" : "read", /*decide_only=*/true,
-                               program_access);
+                               program_access, op_name);
 }
 
 // Bundle 24 PR 2: the embedded interpreter reading its own runtime -- a file
@@ -4154,7 +4181,13 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
     // Policy ENTRIES stay project-relative (canonAndNorm below); this is the
     // target, which the program opens from its own cwd.
     std::string canon;
-    try {
+    const auto own = project::packedData(filepath);
+    if (own) {
+        // An app's own data file. No function goes to the disk for it, so what
+        // the person has under that name, a link that leads elsewhere above
+        // all, says nothing about it: the rules judge the name.
+        canon = own->path;
+    } else try {
         std::filesystem::path target(filepath);
         if (!filepath.empty() && target.is_relative()) target = std::filesystem::absolute(target);
         if (!follow_final_symlink) {
@@ -4285,6 +4318,27 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                 "file.write(\"" + filepath + "\", text)",
                 "file.write(\"output/notes.md\", text)"),
             "project instruction file is not writable by the program: " + filepath);
+    }
+
+    // `app.files`: what naab-lang build packs into an app, where it cannot
+    // change. Refused in the folder project too, so its author meets it before
+    // the app does. Subprocess languages do not reach this gate (CONTRA-013).
+    // "file.copy" names the file copied FROM, which the gate judges as a write
+    // with the rest of the call and which is only read; the file copied TO comes
+    // here without a name.
+    if (mode == "write" && op_name != "file.copy" && (own || isAppDataPath(canon_n, op_name == "file.move"))) {
+        return deny("app.files", EnforcementLevel::HARD,
+            formatError(EnforcementLevel::HARD,
+                "Writing a data file of the app is blocked: " + naab::sanitizeTerminalText(filepath, /*escape_newlines=*/true),
+                currentFunction().empty() ? std::string()
+                                          : ("in function '" + currentFunction() + "'"),
+                "app.files",
+                "The project lists this file, or its folder, as one that goes into the app.\n"
+                "It is read only: a program can read it, and cannot change, move or delete it.\n"
+                "Write your output to another file.",
+                "file.write(\"data/prices.csv\", text)",
+                "file.write(\"output/prices.csv\", text)"),
+            "a data file of the app is read only: " + filepath);
     }
 
     // Governance evidence -- the telemetry output, the agent transcript, the
