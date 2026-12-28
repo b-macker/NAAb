@@ -2721,14 +2721,13 @@ else
     echo "  test_codebase_qa_example.sh: not found, skipping"
 fi
 
-# The hardened file readers, both ways: ordinary use still works
-# (test_ordinary_file_use.sh), and a pipe, a changed folder or a second name is
-# refused (test_safe_fs_toctou.sh). What a one-file app takes from the machine
+# What the file readers refuse: a pipe, a changed folder, a second name
+# (test_safe_fs_toctou.sh; that ordinary use still works is
+# tests/governance_v4/test_ordinary_file_use.sh, run by the sweep below). What a one-file app takes from the machine
 # around it (test_app_boundary.sh), what a refusal prints
 # (test_refusal_sanitize_and_inspect.sh) and a stderr that is closed or full
 # (test_stderr_closed.sh).
 for HARDENED_SCRIPT in \
-    tests/governance_v4/test_ordinary_file_use.sh \
     tests/security/test_safe_fs_toctou.sh \
     tests/cli/test_app_boundary.sh \
     tests/cli/test_refusal_sanitize_and_inspect.sh \
@@ -2736,7 +2735,7 @@ for HARDENED_SCRIPT in \
     HARDENED_NAME="$(basename "$HARDENED_SCRIPT")"
     if [ ! -f "$HARDENED_SCRIPT" ]; then
         echo "  $HARDENED_NAME: not found, skipping"
-    elif $IS_WINDOWS && [ "$HARDENED_NAME" != test_ordinary_file_use.sh ]; then
+    elif $IS_WINDOWS; then
         echo "  $HARDENED_NAME: skipped (pipes, links and one-file apps: POSIX only)"
     elif run_shell_test "$HARDENED_SCRIPT" 2>&1; then
         echo "  $HARDENED_NAME: ALL PASSED"
