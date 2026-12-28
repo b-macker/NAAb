@@ -2,10 +2,12 @@
 """Helpers for test_child_process_groups.sh (Bundle 24 PR 5). Standard library
 only; prints ASCII lines the suite reads.
 
-  child_groups_probe.py signal NAAB DIR PROG SIG DELAY [ignore]
+  child_groups_probe.py signal NAAB DIR PROG SIG DELAY [ignore|FILE]
       Start NAAB PROG in DIR in a session of its own (SIGINT, SIGTERM, SIGHUP
       at their defaults, or SIGINT ignored with "ignore", as a background job
-      has it), send SIG after DELAY seconds, wait up to 20 s. Prints
+      has it), send SIG after DELAY seconds, wait up to 20 s. With FILE, the
+      delay starts when DIR/FILE is there (a busy machine took over a second to
+      reach the block), 20 s at most. Prints
       "RC=<returncode> SECS=<seconds after the signal>" and the output.
 
   child_groups_probe.py mcp NAAB DIR CODEFILE
@@ -21,7 +23,7 @@ import threading
 import time
 
 
-def do_signal(naab, d, prog, sig, delay, ignore):
+def do_signal(naab, d, prog, sig, delay, ignore, begun):
     def pre():
         for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(s, signal.SIG_DFL)
@@ -30,6 +32,9 @@ def do_signal(naab, d, prog, sig, delay, ignore):
     p = subprocess.Popen([naab, prog], cwd=d, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, start_new_session=True,
                          preexec_fn=pre)
+    end = time.time() + 20
+    while begun and not os.path.exists(os.path.join(d, begun)) and time.time() < end and p.poll() is None:
+        time.sleep(0.02)
     time.sleep(float(delay))
     p.send_signal(getattr(signal, sig))
     t0 = time.time()
@@ -98,7 +103,8 @@ def main():
         return 2
     if sys.argv[1] == "signal":
         do_signal(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6],
-                  len(sys.argv) > 7 and sys.argv[7] == "ignore")
+                  len(sys.argv) > 7 and sys.argv[7] == "ignore",
+                  sys.argv[7] if len(sys.argv) > 7 and sys.argv[7] != "ignore" else "")
     elif sys.argv[1] == "mcp":
         do_mcp(sys.argv[2], sys.argv[3], sys.argv[4])
     else:

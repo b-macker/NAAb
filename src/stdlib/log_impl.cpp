@@ -6,6 +6,7 @@
 #include "naab/stdlib_new_modules.h"
 #include "naab/interpreter.h"
 #include "naab/sandbox.h"
+#include "naab/safe_fs.h"
 #include <chrono>
 #include <ctime>
 #include <iostream>
@@ -61,32 +62,28 @@ bool LogModule::shouldLog(const std::string& msg_level) const {
     return levelToInt(msg_level) >= levelToInt(level_);
 }
 
-std::ostream& LogModule::getStream() {
-    if (output_ == "stderr") return std::cerr;
-    if (output_ == "stdout") return std::cout;
-    // File output — lazily opened
-    if (!file_stream_ || !file_stream_->is_open()) {
-        file_stream_ = std::make_shared<std::ofstream>(output_, std::ios::app);
-        if (!file_stream_->is_open()) {
-            throw std::runtime_error("log.set_output: cannot open file: " + output_);
-        }
-    }
-    return *file_stream_;
-}
-
 void LogModule::writeLog(const std::string& level, const std::string& msg) {
     if (!shouldLog(level)) return;
-    auto& out = getStream();
+    std::string line;
     if (format_ == "json") {
-        out << "{\"level\":\"" << level << "\",\"msg\":\"" << jsonEscape(msg)
-            << "\",\"ts\":\"" << getISO8601() << "\"}\n";
+        line = "{\"level\":\"" + level + "\",\"msg\":\"" + jsonEscape(msg) + "\",\"ts\":\"" + getISO8601() + "\"}\n";
     } else {
         // text format: [LEVEL] message
         std::string upper_level = level;
         for (char& c : upper_level) c = static_cast<char>(::toupper(c));
-        out << "[" << upper_level << "] " << msg << "\n";
+        line = "[" + upper_level + "] " + msg + "\n";
     }
-    out.flush();
+    if (output_ == "stderr" || output_ == "stdout") {
+        (output_ == "stderr" ? std::cerr : std::cout) << line << std::flush;
+        return;
+    }
+    if (!file_) {
+        using security::safe_fs::GovernedWriter;
+        file_ = std::make_shared<GovernedWriter>(output_, "log.set_output", GovernedWriter::How::Append,
+                                                 security::safe_fs::Links::Follow, "log.set_output: cannot open file: ");
+    }
+    file_->write(line);
+    file_->flush();
 }
 
 bool LogModule::hasFunction(const std::string& name) const {
@@ -168,11 +165,7 @@ interpreter::NaabVal LogModule::call(
             throw std::runtime_error("log.set_output() takes exactly 1 argument");
         }
         std::string target = args[0].toString();
-        // Close existing file stream if switching away from file
-        if (output_ != "stderr" && output_ != "stdout" && file_stream_) {
-            file_stream_->close();
-            file_stream_.reset();
-        }
+        file_.reset();
         output_ = target;
         // If switching to a new file, check sandbox and reset stream
         if (target != "stderr" && target != "stdout") {
@@ -186,7 +179,6 @@ interpreter::NaabVal LogModule::call(
                     "  Log file output requires FS_WRITE capability.\n"
                 );
             }
-            file_stream_.reset();
         }
         return interpreter::NaabVal::makeNull();
     }

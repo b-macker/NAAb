@@ -184,7 +184,9 @@ CG=""; for l in go rust nim zig ruby; do grep -q "PASS: FB-$l-ok \[vm\]" "r-$l-v
 if [ -z "$CG" ]; then skip "FB-C1..C3: none of the five languages runs here"; else
     mkdir -p cg; printf '%s' "${FAIL_CODE[$CG]}" > cg/fail.txt; printf '%s' "${OK_CODE[$CG]}" > cg/ok.txt
     printf '%s' "${LONG_CODE[$CG]:-}" > cg/long.txt
-    echo '{"mode": "enforce", "security": {"sandbox_level": "elevated"}, "codegen": {"enabled": true}, "capabilities": {"filesystem": {"mode": "read"}}}' > cg/govern.json
+    # A confined Go block compiles with an empty cache of its own (decision 14):
+    # 10-15 s here on a busy machine, against codegen's own limit of 15.
+    echo '{"mode": "enforce", "security": {"sandbox_level": "elevated"}, "codegen": {"enabled": true, "timeout_seconds": 90}, "capabilities": {"filesystem": {"mode": "read"}}}' > cg/govern.json
     cat > cg/cg.naab <<E
 use codegen
 use file
@@ -201,7 +203,7 @@ main {
   try { codegen.run_strict("$CG", file.read("fail.txt"), {}) print("STRICT RAN") } catch (e) { print("STRICT RAISED") }
 }
 E
-    out="$(cd cg && timeout 100 "$NAAB" cg.naab --timeout 90 2>&1 | tr -d '\r')"
+    out="$(cd cg && timeout 320 "$NAAB" cg.naab --timeout 300 2>&1 | tr -d '\r')"
     if ! grep -q '^GOOD=0:' <<<"$out"; then skip "FB-C*: codegen.run of $CG does not work under this config: $(tail -3 <<<"$out")"; else
         if grep -qx 'EXIT=1' <<<"$out" && grep -qx 'ERR=true' <<<"$out"; then ok "FB-C1 exit_code 1, the error in stderr ($CG)"; else bad "FB-C1" "$out"; fi
         if grep -qx 'OUT=true' <<<"$out" && grep -qx 'GOOD=0:value-ok' <<<"$out"; then ok "FB-C2 what it printed is its own output, not the next call's"; else bad "FB-C2" "$out"; fi

@@ -13,6 +13,8 @@
 #   SC-04   Modern provider keys (github_pat_, ASIA, glpat-, hf_, npm_, ghs_, ghu_, ghr_,
 #           pypi-, dop_v1_, rk_live_, whsec_, xapp-, ya29., dckr_pat_, gsk_, xai-, sbp_,
 #           Basic auth, PGP private key block, AGE-SECRET-KEY-1) blocked
+#   SC-10   Google's newer Gemini key (AQ., 53 characters): blocked alone, in a file's
+#           text and split over two messages; "FAQ." and a long name is not one
 #   SC-05   Two-line split, backslash continuation, and string-concatenation splits blocked
 #   SC-06   Base64-encoded and hex-encoded provider keys blocked
 #   SC-07   Multi-turn agent.send secret split (Turn 1 Part1 + Turn 2 Part2) blocked before Turn 2 egress
@@ -109,6 +111,7 @@ K_DOP="dop_v1_""$(printf '0123456789abcdef%.0s' $(seq 4))"
 K_RKLIVE="rk_live_""$(printf 'Z%.0s' $(seq 24))"
 K_WHSEC="whsec_""$(printf 'Y%.0s' $(seq 24))"
 K_XAPP="xapp-1-""A0123456789-0123456789012-abcdef0123456789"
+K_AQ="AQ.""Ab8RN6madeup0123456789_abcdefghijklmnopqrstuvwxyz-"
 K_YA29="ya29.""a0AfH6SMBx0123456789abcdefghijklmnopqrstuvwxyz"
 K_DCKR="dckr_pat_""AbCdEf0123456789_-XyZ"
 K_GSK="gsk_""$(printf 'Q%.0s' $(seq 44))"
@@ -283,6 +286,23 @@ REAL_BEARER="Authorization: ""Bearer ""live_9f8e7d6c5b4a32109876"
 check_group SC-08c 3 "controls for D1: real JWT and real Bearer token still blocked" \
     "real-jwt"    "$REAL_JWT" \
     "real-bearer" "$REAL_BEARER"
+
+# SC-10: the key AI Studio hands out since 2026
+bad_aq=""
+[ "${#K_AQ}" -eq 53 ] || bad_aq="$bad_aq [made-up key has ${#K_AQ} characters, not 53]"
+run_payload "$K_AQ"; [ "$RC" = 3 ] || bad_aq="$bad_aq [alone:rc=$RC]"
+run_payload "my gemini key is $K_AQ for the demo"; [ "$RC" = 3 ] || bad_aq="$bad_aq [in text:rc=$RC]"
+run_payload "see FAQ.how_do_i_reset_my_password_when_the_old_one_has_expired"; [ "$RC" = 0 ] || bad_aq="$bad_aq [FAQ. name refused:rc=$RC]"
+if [ -d "$W/mt" ] && mkdir -p "$W/aq_stub" && start_stub "$W/mt_fixture.json" "$W/aq_stub"; then
+    sed -i "s|http://127.0.0.1:[0-9]*|http://127.0.0.1:$STUB_PORT|" "$W/mt/govern.json"
+    printf 'use agent\nmain {\n  let h = agent.create("qa")\n  agent.send(h, "Part1: %s")\n  agent.send(h, "Part2: %s")\n  print("BOTH_SENT")\n}\n' \
+        "${K_AQ:0:20}" "${K_AQ:20}" > "$W/mt/aq.naab"
+    aq_out="$(cd "$W/mt" && GEMINI_API_KEY=stub timeout 30 "$NAAB" run aq.naab 2>&1)"; aq_rc=$?
+    aq_reqs=$(find "$W/aq_stub" -name 'req_*' | wc -l); stop_stub
+    [ "$aq_rc" = 3 ] && [ "$aq_reqs" = 1 ] && ! grep -q BOTH_SENT <<<"$aq_out" || bad_aq="$bad_aq [two messages:rc=$aq_rc,sent=$aq_reqs]"
+else skip SC-10b "the stand-in model did not start: the split over two messages is not measured"; fi
+if [ -z "$bad_aq" ]; then pass SC-10 "Google's newer Gemini key is blocked alone, in text and over two messages"
+else fail SC-10 "newer Gemini key:$bad_aq" "$OUT"; fi
 
 # SC-09: ReDoS & performance on 200 KB adversarial input
 python3 - "$W/redos.naab" <<'PY'

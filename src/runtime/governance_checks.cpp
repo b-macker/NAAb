@@ -37,6 +37,7 @@
 #endif
 #include <fmt/core.h>
 
+#include "naab/safe_print.h"
 namespace naab {
 namespace interpreter {
     extern thread_local Interpreter* g_current_interpreter;  // defined in interpreter.cpp
@@ -3452,7 +3453,7 @@ std::string GovernanceEngine::checkFunctionInputContract(
         if (lvl == EnforcementLevel::HARD || (lvl == EnforcementLevel::SOFT && !override_enabled_)) {
             return msg;
         }
-        fmt::print(stderr, "[GOVERNANCE] WARNING: {}\n", msg);
+        naab::safePrint(stderr, "[GOVERNANCE] WARNING: {}\n", msg);
         return "";
     }
 
@@ -3479,7 +3480,7 @@ std::string GovernanceEngine::checkFunctionInputContract(
             if (lvl == EnforcementLevel::HARD || (lvl == EnforcementLevel::SOFT && !override_enabled_)) {
                 return msg;
             }
-            fmt::print(stderr, "[GOVERNANCE] WARNING: {}\n", msg);
+            naab::safePrint(stderr, "[GOVERNANCE] WARNING: {}\n", msg);
         }
     }
 
@@ -4813,7 +4814,7 @@ std::string GovernanceEngine::runExecutionContracts() {
             if (i > 0) names += ", ";
             names += skipped[i];
         }
-        fmt::print(stderr,
+        naab::safePrint(stderr,
             "[governance] Execution contracts not run: {} -- not defined or imported "
             "by this program.\n", names);
     }
@@ -8739,7 +8740,7 @@ void GovernanceEngine::validateScopePatterns(const std::vector<std::string>& fun
             }
         }
         if (!any_match) {
-            fmt::print(stderr, "[WARN] Governance scope (pattern '{}') "
+            naab::safePrint(stderr, "[WARN] Governance scope (pattern '{}') "
                        "matched zero functions in this file.\n",
                        scope.glob_pattern);
         }

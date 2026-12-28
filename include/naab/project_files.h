@@ -89,6 +89,8 @@ struct Packed {
     // (folder of the importing file, the import as written) -> name
     std::map<std::pair<std::string, std::string>, std::string> imports;
     PackedSignature signature;
+    bool needs_python = true;            // false when packed sources contain no Python blocks/calls
+    bool needs_subprocess = true;        // false when packed sources start no external language/program
 };
 
 // From here on this process is that app. Called once, before any file is read.
@@ -97,6 +99,8 @@ void runFrom(Packed app);
 // Is this process an app? Its own file; "" when it is not one.
 bool inApp();
 const std::string& appFile();
+bool appNeedsPython();
+bool appNeedsSubprocess();
 
 // Is `path` the app's own file or a name below it?
 bool isPacked(const std::string& path);

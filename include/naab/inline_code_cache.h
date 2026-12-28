@@ -75,6 +75,7 @@ private:
 
     // Thread-safe access to cache (mutable allows locking in const methods)
     mutable std::mutex cache_mutex_;
+    bool dirty_ = false;
 
     // LRU cleanup helpers
     std::vector<CacheEntry> sortByLRU() const;

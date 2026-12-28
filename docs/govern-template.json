@@ -95,6 +95,8 @@
       "rationale": "Network access enabled for API integrations; blocked_hosts restricts cloud metadata endpoints (SSRF prevention)",
       "_comment_reserved_network": "Not in this template: http_allowed, max_request_size and max_response_size are read by nothing (the loader warns when one asks for a refusal or a limit). https_only refuses plain http; allowed_hosts and blocked_hosts decide which hosts a program reaches.",
       "https_only": false,
+      "_comment_ignore_operator_proxy": "true: agent calls, the webhook, https guidance sources, http.* and imports connect directly, whatever HTTPS_PROXY, SSL_CERT_FILE or CURL_CA_BUNDLE said when naab-lang started. Behind a proxy that is the only way out, nothing connects then. A reload cannot switch it back off.",
+      "ignore_operator_proxy": false,
       "allowed_hosts": [],
       "blocked_hosts": ["169.254.169.254", "metadata.google.internal"],
       "allowed_ports": []
@@ -104,7 +106,10 @@
       "allowed_paths": [],
       "blocked_paths": ["/etc/shadow", "/etc/passwd"],
       "_comment_blocked_extensions": "RESERVED, not in this template: blocked_extensions is parsed and enforced by nothing (the loader warns). Use blocked_paths for path-based blocking.",
-      "allow_symlinks": true
+      "allow_symlinks": true,
+      "_comment_allow_symlinks": "false: every function that reads or writes a file refuses a name that is a symbolic link, and so does an import. true: file.read and file.read_lines follow a link that stays inside allowed_paths (without allowed_paths they refuse it), file.write, file.append and file.write_lines refuse one, the others follow it. Either way the rules are asked about the file the link leads to. Code in another language is not covered.",
+      "_comment_reject_hardlinks": "true: file.read, file.read_lines, file.copy, io.read_file, csv.read, csv.read_dict and env.load_dotenv refuse (HARD) a file with more than one name, because its other name can be a file the path rules do not allow. Code in another language is not covered. A reload cannot switch it back off.",
+      "reject_hardlinks": false
     },
     "shell": {
       "_comment_spawn_boundary": "SPAWN BOUNDARY: with shell enabled, project governance is ADVISORY for anything that can start a process. Governance is discovered per-process from the SCRIPT'S OWN directory, so a program can write a .naab file where no govern.json is discoverable, run naab-lang on it, and the child is ungoverned -- it reads what this config blocks. Signing does not stop it: the child discovers no config, so blocked_flags and the implicit bypass-flag block never apply. blocked_commands does not stop it either -- it matches the command line, so a renamed copy of the binary walks past. The only containment is setting enabled to false, which removes SYS_EXEC at the sandbox layer. Prefer false for agent-facing projects unless they genuinely need to spawn processes.",

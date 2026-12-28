@@ -22,4 +22,12 @@ std::string describeApp(const app::Contents& c);
 // sends none.
 std::string runRecordAddress(const app::Contents& c);
 
+// Static summary of whether a packed app uses Python or external subprocesses,
+// computed from its bundled sources (used to skip eager Python loading).
+struct AppNeeds {
+    bool python = true;
+    bool subprocess = true;
+};
+AppNeeds appNeeds(const app::Contents& c);
+
 }  // namespace naab::cli

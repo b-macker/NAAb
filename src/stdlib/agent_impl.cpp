@@ -13,6 +13,7 @@
 #include "naab/error_sanitizer.h"
 #include "naab/naab_val.h"
 #include "naab/governance.h"
+#include "naab/project_files.h"
 #include "naab/agent_provider.h"
 #include "naab/code_provenance.h"
 #include "naab/keyword_extract.h"
@@ -20,6 +21,7 @@
 #include "naab/sandbox.h"
 #include <nlohmann/json.hpp>
 #include <fmt/core.h>
+#include "naab/safe_print.h"
 #include <stdexcept>
 #include <cstdlib>
 #include <random>
@@ -1036,7 +1038,7 @@ static void checkMultiTurnSecrets(governance::GovernanceEngine* gov_engine,
     //      Turn 1: "Part1: AIzaSyA0123456789"
     //      Turn 2: "Part2: abcdefghijklmnopqrstuv"
     static const char* const kKeyPrefixes[] = {
-        "AIza", "AKIA", "ASIA", "ghp_", "gho_", "ghs_", "ghu_", "ghr_",
+        "AIza", "AQ.", "AKIA", "ASIA", "ghp_", "gho_", "ghs_", "ghu_", "ghr_",
         "github_pat_", "sk-ant-", "sk-", "sk_live_", "sk_test_",
         "pk_live_", "pk_test_", "rk_live_", "rk_test_", "whsec_",
         "xoxb-", "xoxp-", "xoxs-", "xoxa-", "xapp-", "SG.", "glpat-",
@@ -2346,10 +2348,16 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
         if (!runtime::resolveApiKey(k).empty()) { any_key = true; break; }
     }
     if (!any_key) {
+        if (naab::project::inApp()) {
+            throw std::runtime_error(
+                "Agent error: API key not available\n\n"
+                "  Help:\n"
+                "  - Set the required API key environment variable: " + keys[0] + "\n");
+        }
         throw std::runtime_error(
             "Agent error: API key not available\n\n"
             "  Help:\n"
-            "  - Set the required API key environment variable, or\n"
+            "  - Set the required API key environment variable (" + keys[0] + "), or\n"
             "  - Place the key in ~/.naab/keys/" + keys[0] + "\n");
     }
 
@@ -4963,7 +4971,7 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
         } catch (...) {
             json_valid_result = false;
             json_error_signal = "response_format:json parse failed";
-            fmt::print(stderr,
+            naab::safePrint(stderr,
                 "[hint] agent '{}' has response_format: \"json\" but response is not valid JSON\n",
                 config_name);
         }
@@ -7742,7 +7750,7 @@ static NaabVal agentPipeline(std::vector<NaabVal>& args) {
             stop["reason"] = NaabVal::makeString(
                 "output admissibility held this stage's reply, so it was not sent to the next stage");
             rd["pipeline_stopped"] = NaabVal::makeDict(std::move(stop));
-            fmt::print(stderr,
+            naab::safePrint(stderr,
                 "[governance] agent.pipeline stopped after stage {} of {}: output admissibility "
                 "held its reply, which is returned to the script instead of being sent on\n",
                 i + 1, handles.size());

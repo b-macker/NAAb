@@ -3,6 +3,10 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+#ifndef _WIN32
+#  include <pwd.h>
+#  include <unistd.h>
+#endif
 
 namespace naab {
 namespace paths {
@@ -14,11 +18,17 @@ std::string home() {
     const char* d = std::getenv("HOMEDRIVE");
     const char* p = std::getenv("HOMEPATH");
     if (d && p && d[0] && p[0]) return std::string(d) + std::string(p);
+    return "";
 #else
     const char* h = std::getenv("HOME");
     if (h && h[0]) return h;
+    // Never fall back to "." (CWD): an untrusted working directory must not
+    // stand in for the user's home directory (Finding 8).
+    if (struct passwd* pw = ::getpwuid(::getuid())) {
+        if (pw->pw_dir && pw->pw_dir[0]) return pw->pw_dir;
+    }
+    return "";
 #endif
-    return ".";
 }
 
 std::string temp_dir() {
@@ -40,15 +50,18 @@ std::string temp_dir() {
 }
 
 std::string history_file() {
-    return home() + "/.naab_history";
+    const std::string h = home();
+    return h.empty() ? "" : h + "/.naab_history";
 }
 
 std::string cache_dir() {
-    return home() + "/.naab/cache";
+    const std::string h = home();
+    return h.empty() ? "" : h + "/.naab/cache";
 }
 
 std::string cpp_cache_dir() {
-    return home() + "/.naab_cpp_cache";
+    const std::string h = home();
+    return h.empty() ? "" : h + "/.naab_cpp_cache";
 }
 
 std::string include_dir() {

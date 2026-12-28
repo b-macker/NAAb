@@ -5,6 +5,7 @@
 #include "naab/stdlib_new_modules.h"
 #include "naab/interpreter.h"
 #include "naab/sandbox.h"
+#include "naab/safe_fs.h"
 #include <fmt/core.h>
 #include <fstream>
 #include <sstream>
@@ -183,15 +184,8 @@ interpreter::NaabVal IOModule::read_file(
         );
     }
 
-    std::ifstream file(filename);
-    if (!file.is_open()) {
-        throw std::runtime_error("Failed to open file: " + filename);
-    }
-
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-
-    return interpreter::NaabVal::makeString(buffer.str());
+    return interpreter::NaabVal::makeString(
+        security::safe_fs::readGovernedFileOrThrow(filename, "io.read_file", security::safe_fs::Links::Follow));
 }
 
 interpreter::NaabVal IOModule::write_file(
@@ -216,13 +210,10 @@ interpreter::NaabVal IOModule::write_file(
         );
     }
 
-    std::ofstream file(filename);
-    if (!file.is_open()) {
-        throw std::runtime_error("Failed to open file for writing: " + filename);
-    }
-
-    file << content;
-    file.close();
+    using security::safe_fs::GovernedWriter;
+    GovernedWriter file(filename, "io.write_file", GovernedWriter::How::Replace, security::safe_fs::Links::Follow);
+    file.write(content);
+    file.flush();
 
     return interpreter::NaabVal::makeBool(true);
 }

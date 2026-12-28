@@ -1,8 +1,11 @@
 // Shared libcurl egress settings -- see include/naab/curl_egress.h.
 
 #include "naab/curl_egress.h"
+#include "naab/governance.h"
 #include "naab/net_proxy_snapshot.h"
+#include "naab/project_files.h"
 
+#include <openssl/ssl.h>
 #include <cstring>
 #include <filesystem>
 #include <system_error>
@@ -19,7 +22,45 @@
 namespace naab {
 namespace net {
 
+namespace {
+
+bool shouldIgnoreOperatorProxy() {
+    auto* gov = naab::governance::GovernanceEngine::getCurrent();
+    return gov && gov->isActive() && gov->getRules().capabilities.network.ignore_operator_proxy;
+}
+
+bool shouldBlockTlsKeylog() {
+    if (naab::project::inApp()) return true;
+    auto* gov = naab::governance::GovernanceEngine::getCurrent();
+    if (gov && gov->isActive()) {
+        const std::string& mode = gov->getRules().capabilities.filesystem.mode;
+        if (mode == "read" || mode == "none") return true;
+    }
+    return false;
+}
+
+CURLcode disableKeylogSslCtx(CURL* /*curl*/, void* ssl_ctx, void* /*userptr*/) {
+    if (ssl_ctx) {
+        SSL_CTX_set_keylog_callback(static_cast<SSL_CTX*>(ssl_ctx), nullptr);
+    }
+    return CURLE_OK;
+}
+
+void applyKeylogGuard(CURL* curl) {
+    if (shouldBlockTlsKeylog()) {
+        curl_easy_setopt(curl, CURLOPT_SSL_CTX_FUNCTION, disableKeylogSslCtx);
+        curl_easy_setopt(curl, CURLOPT_SSL_CTX_DATA, nullptr);
+    }
+}
+
+} // namespace
+
 std::string applySnapshotProxy(CURL* curl, const std::string& url) {
+    if (shouldIgnoreOperatorProxy()) {
+        curl_easy_setopt(curl, CURLOPT_PROXY, "");
+        curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+        return "";
+    }
     const ProxyCaSnapshot& px = proxyCaSnapshot();
     std::string proxy = proxyForUrl(px, url);
     curl_easy_setopt(curl, CURLOPT_PROXY, proxy.c_str());   // "" = direct
@@ -32,6 +73,11 @@ std::string applySnapshotProxy(CURL* curl, const std::string& url) {
 }
 
 void applySnapshotCa(CURL* curl) {
+    applyKeylogGuard(curl);
+    if (shouldIgnoreOperatorProxy()) {
+        applySystemCa(curl);
+        return;
+    }
     const std::string ca = caInfoFromSnapshot(proxyCaSnapshot());
     if (!ca.empty()) {
         curl_easy_setopt(curl, CURLOPT_CAINFO, ca.c_str());
@@ -74,6 +120,7 @@ const char* systemCaList() {
 #endif
 
 void applySystemCa([[maybe_unused]] CURL* curl) {
+    applyKeylogGuard(curl);
 #if defined(__linux__)
     if (curlHasItsOwnCa()) return;
     if (const char* place = systemCaList()) curl_easy_setopt(curl, CURLOPT_CAINFO, place);

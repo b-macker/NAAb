@@ -413,6 +413,7 @@ add_library(naab_security
     src/runtime/telemetry_forwarder.cpp    # Telemetry webhook/SIEM forwarder
     src/runtime/env_snapshot.cpp           # The one load-time environment snapshot (env_snapshot.h)
     src/runtime/curl_egress.cpp            # Shared curl proxy/CA/SSRF settings for every outbound connection
+    src/runtime/safe_fs.cpp                # WS3: atomic, non-blocking, root-confined regular-file & dir I/O
     src/runtime/project_context.cpp          # Project context awareness (LLM files, linters, manifests)
     src/runtime/governance_guidance.cpp      # Live guidance (docs/plan-live-guidance.md)
     src/runtime/os_confinement.cpp           # OS confinement of child processes: the policy (Bundle 24 PR 3)

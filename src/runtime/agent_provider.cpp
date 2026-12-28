@@ -8,6 +8,8 @@
 #include "naab/curl_egress.h"
 #include "naab/agent_provider.h"
 #include "naab/paths.h"
+#include "naab/project_files.h"
+#include "naab/safe_fs.h"
 #include "naab/crypto_utils.h"
 #include <curl/curl.h>
 #include <filesystem>
@@ -25,6 +27,7 @@ using json = nlohmann::json;
 
 // ============================================================================
 // Resolve API key: env var first, then ~/.naab/keys/<varname> file fallback
+// (CLI only — disabled in bundled apps per D4 / F-NEW-08 / A376).
 // ============================================================================
 
 std::string resolveApiKey(const std::string& env_var_name) {
@@ -34,20 +37,28 @@ std::string resolveApiKey(const std::string& env_var_name) {
         return std::string(val);
     }
 
-    // Fallback: read from ~/.naab/keys/<varname>
+    // D4 / F-NEW-08: bundled apps read keys strictly from the declared env var
+    // and never touch $HOME/.naab/keys/.
+    if (naab::project::inApp()) {
+        return "";
+    }
+
+    // Fallback (CLI only): read regular non-symlink file capped at 4 KB.
     const std::string home = naab::paths::home();
-    if (home == ".") return "";
+    if (home.empty() || home == ".") return "";
 
-    std::string key_path = std::string(home) + "/.naab/keys/" + env_var_name;
-    std::ifstream ifs(key_path);
-    if (!ifs.good()) return "";
+    std::string key_path = home + "/.naab/keys/" + env_var_name;
+    auto read_res = naab::security::safe_fs::readRegularFileNoFollow(key_path, 4096);
+    if (!read_res.ok()) return "";
 
-    std::string key;
-    std::getline(ifs, key);
+    std::string key = read_res.content;
+    const auto nl = key.find('\n');
+    if (nl != std::string::npos) key.resize(nl);
     // Trim whitespace
-    key.erase(0, key.find_first_not_of(" \t\r\n"));
-    key.erase(key.find_last_not_of(" \t\r\n") + 1);
-    return key;
+    const auto first = key.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return "";
+    const auto last = key.find_last_not_of(" \t\r\n");
+    return key.substr(first, last - first + 1);
 }
 
 // V-DOS-010: Maximum API response size (25 MB)

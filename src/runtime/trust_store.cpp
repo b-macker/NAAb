@@ -10,6 +10,8 @@
 #include <mutex>
 #ifndef _WIN32
 #  include <sys/stat.h>
+#  include <pwd.h>
+#  include <unistd.h>
 #  include <cerrno>
 #  include <cstring>
 #endif
@@ -108,9 +110,18 @@ static std::string userStoreFromEnvironment() {
     const char* home = std::getenv("HOME");
 #ifdef _WIN32
     if (!home || !*home) home = std::getenv("USERPROFILE");
-#endif
+#else
     if (!home || !*home) {
-        home = "/tmp";
+        if (struct passwd* pw = ::getpwuid(::getuid())) {
+            if (pw->pw_dir && pw->pw_dir[0]) home = pw->pw_dir;
+        }
+    }
+#endif
+    // Never fall back to world-writable /tmp (Finding 8): another local user
+    // could plant a key in /tmp/.naab/trusted-keys. With no home, only the
+    // system store (/etc/naab/trusted-keys) is consulted.
+    if (!home || !*home) {
+        return "";
     }
     return std::string(home) + "/.naab/trusted-keys";
 }
@@ -123,9 +134,13 @@ void TrustStore::pinStorePath() {
     static std::once_flag once;
     std::call_once(once, []() {
         const std::string found = userStoreFromEnvironment();
-        std::error_code ec;
-        const auto abs = std::filesystem::absolute(found, ec);
-        g_pinned_store = ec ? found : abs.lexically_normal().string();
+        if (found.empty()) {
+            g_pinned_store.clear();
+        } else {
+            std::error_code ec;
+            const auto abs = std::filesystem::absolute(found, ec);
+            g_pinned_store = ec ? found : abs.lexically_normal().string();
+        }
         g_store_pinned.store(true, std::memory_order_release);
     });
 }
@@ -144,6 +159,7 @@ std::string TrustStore::getStorePath() {
 
 bool TrustStore::hasKeys() {
     std::string store = getStorePath();
+    if (store.empty()) return false;
     std::error_code ec;
     if (!std::filesystem::is_directory(store, ec)) return false;
 
@@ -159,6 +175,7 @@ bool TrustStore::hasKeys() {
 std::vector<std::pair<std::string, std::string>> TrustStore::loadKeys() {
     std::vector<std::pair<std::string, std::string>> keys;
     std::string store = getStorePath();
+    if (store.empty()) return keys;
     std::error_code ec;
     if (!std::filesystem::is_directory(store, ec)) return keys;
 

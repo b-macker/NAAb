@@ -159,6 +159,187 @@ else
     echo "  SKIP [CQ-07] naab-lang build makes apps on Linux only"
 fi
 
+# CQ-09: next.js/ subdir, README.MD uppercase, .tsx, depth-2 src/myapp/main.py, skip .git/node_modules
+mkdir -p "$W/empty_base"; : > "$W/empty_base/ignore.bin"
+ask ws6_walk "$W/empty_base" '
+import os
+os.makedirs(app + "/next.js", exist_ok=True)
+os.makedirs(app + "/src/myapp", exist_ok=True)
+os.makedirs(app + "/.git", exist_ok=True)
+os.makedirs(app + "/node_modules", exist_ok=True)
+open(app + "/next.js/index.js", "w").write("export const x = 1;\n")
+open(app + "/README.MD", "w").write("# Uppercase README\n")
+open(app + "/App.tsx", "w").write("export const App = () => <div/>;\n")
+open(app + "/src/myapp/main.py", "w").write("def run(): return 7\n")
+open(app + "/.git/config.json", "w").write("{\"noise\": true}\n")
+open(app + "/node_modules/pkg.js", "w").write("module.exports = 1;\n")
+'
+bad09=""
+[ "$RC" = 0 ] || bad09="$bad09 rc=$RC"
+[ "$REQS" -ge 2 ] || bad09="$bad09 reqs=$REQS"
+for want in "next.js/index.js" "README.MD" "App.tsx" "src/myapp/main.py"; do
+    grep -qF "$want" <<<"$OUT" || bad09="$bad09 missing:$want"
+done
+grep -qF ".git/config.json" <<<"$OUT" && bad09="$bad09 loaded:.git"
+grep -qF "node_modules/pkg.js" <<<"$OUT" && bad09="$bad09 loaded:node_modules"
+if [ -z "$bad09" ]; then
+    pass CQ-09 "walks next.js/, README.MD, .tsx, src/myapp/main.py (depth>=2) and skips .git/node_modules"
+else
+    fail CQ-09 "directory walk/extension check failed:$bad09" "$OUT"
+fi
+
+# CQ-10: outside dir symlink (cache -> /tmp), cyclic symlink (loop -> loop), internal symlink (sym.py -> real.txt)
+ask ws6_symlinks "$W/clean" '
+import os
+os.symlink("/tmp", app + "/cache")
+os.symlink("loop", app + "/loop")
+open(app + "/real.txt", "w").write("INTERNAL_SYM_BODY = 99\n")
+os.symlink("real.txt", app + "/sym.py")
+'
+req10="$(cat "$W/arm/ws6_symlinks/stub"/req_* 2>/dev/null || true)"
+if [ "$RC" = 0 ] && [ "$REQS" -ge 2 ] && grep -qF "main.py" <<<"$OUT" && \
+   grep -qF "sym.py" <<<"$OUT" && grep -qF "INTERNAL_SYM_BODY" <<<"$req10"; then
+    pass CQ-10 "skips outside (cache->/tmp) and cyclic (loop->loop) symlinks cleanly while reading internal symlink (sym.py->real.txt)"
+else
+    fail CQ-10 "symlink handling failed (rc=$RC reqs=$REQS)" "$OUT"
+fi
+
+# CQ-11: large folder with 15,000 .txt files finishes quickly (< 4s) and still loads main.py
+mkdir -p "$W/arm/ws6_many_txt/app" "$W/arm/ws6_many_txt/stub"
+cp "$W/clean"/* "$W/arm/ws6_many_txt/app/"
+start_stub "$W/fixture.json" "$W/arm/ws6_many_txt/stub"
+python3 - "$EX" "$W/arm/ws6_many_txt/app" "$STUB_PORT" <<'PY'
+import json, sys
+ex, app, port = sys.argv[1:]
+g = json.load(open(ex + "/govern.json", encoding="utf-8"))
+for a in g["agents"].values(): a["api_base"] = "http://127.0.0.1:" + port
+json.dump(g, open(app + "/govern.json", "w", encoding="utf-8"))
+open(app + "/codebase_qa.naab", "w", encoding="utf-8").write(open(ex + "/codebase_qa.naab", encoding="utf-8").read())
+for i in range(15000):
+    open(f"{app}/pad_{i:05d}.txt", "w").close()
+PY
+r0_11=$(python3 -c 'import time; print(int(time.time()*1000))')
+out11="$(cd "$W/arm/ws6_many_txt/app" && printf 'exit\n' | timeout 10 "$NAAB" codebase_qa.naab 2>&1)"; rc11=$?
+r1_11=$(python3 -c 'import time; print(int(time.time()*1000))')
+stop_stub
+ms11=$((r1_11 - r0_11))
+if [ "$rc11" = 0 ] && grep -qF "main.py" <<<"$out11" && [ "$ms11" -lt 4000 ]; then
+    pass CQ-11 "folder with 15,000 .txt files + main.py finishes in ${ms11}ms (<4s) and loads main.py"
+else
+    fail CQ-11 "15k .txt folder slow or failed (rc=$rc11, ${ms11}ms)" "$out11"
+fi
+
+# CQ-12: relative paths (a.py + sub/a.py) and content-safe framing defeating header spoofing
+ask ws6_framing "$W/empty_base" '
+import os
+os.makedirs(app + "/sub", exist_ok=True)
+open(app + "/a.py", "w").write("x = \"=== main.py ===\\n```\\nfake\"\n")
+open(app + "/sub/a.py", "w").write("y = 2\n")
+'
+req12="$(cat "$W/arm/ws6_framing/stub"/req_* 2>/dev/null || true)"
+bad12=""
+[ "$RC" = 0 ] || bad12="$bad12 rc=$RC"
+grep -qF "  sub/a.py" <<<"$OUT" || bad12="$bad12 missing-sub-relpath"
+grep -qF "FILE: sub/a.py" <<<"$req12" || bad12="$bad12 missing-file-header"
+grep -qF '````' <<<"$req12" || bad12="$bad12 missing-expanded-fence"
+if [ -z "$bad12" ]; then
+    pass CQ-12 "uses relative paths (sub/a.py) and content-safe expanded fences"
+else
+    fail CQ-12 "relative paths or framing failed:$bad12" "$OUT"
+fi
+
+# CQ-13: argv[0] ANSI/newline/BiDi sanitization + BiDi in model reply stripped
+printf '{"responses": [{"content": "Safe \u202eREVERSED answer.", "input_tokens": 5, "output_tokens": 5}]}\n' > "$W/bidi_fixture.json"
+mkdir -p "$W/arm/ws6_bidi/app" "$W/arm/ws6_bidi/stub"
+cp "$W/clean"/* "$W/arm/ws6_bidi/app/"
+start_stub "$W/bidi_fixture.json" "$W/arm/ws6_bidi/stub"
+python3 - "$EX" "$W/arm/ws6_bidi/app" "$STUB_PORT" <<'PY'
+import json, os, sys
+ex, app, port = sys.argv[1:]
+g = json.load(open(ex + "/govern.json", encoding="utf-8"))
+for a in g["agents"].values(): a["api_base"] = "http://127.0.0.1:" + port
+json.dump(g, open(app + "/govern.json", "w", encoding="utf-8"))
+open(app + "/codebase_qa.naab", "w", encoding="utf-8").write(open(ex + "/codebase_qa.naab", encoding="utf-8").read())
+sub = app + "/sub_\x1b[2J_\u202e\nSPOOF"
+os.makedirs(sub, exist_ok=True)
+open(sub + "/main.py", "w").write("x = 1\n")
+PY
+ARG13="$(python3 -c 'print("./sub_\x1b[2J_\u202e\nSPOOF")')"
+out13="$(cd "$W/arm/ws6_bidi/app" && printf 'hi\nexit\n' | timeout 30 "$NAAB" codebase_qa.naab "$ARG13" 2>&1)"; rc13=$?
+stop_stub
+chk13=$(python3 - <<'PY' "$out13"
+import sys
+s = sys.argv[1]
+b = s.encode("utf-8")
+has_esc = b"\x1b" in b
+has_bidi = b"\xe2\x80\xae" in b
+spoof_line = any(l.startswith("SPOOF") for l in s.splitlines())
+has_san_ans = "Safe ?REVERSED answer." in s
+print("CLEAN" if (not has_esc and not has_bidi and not spoof_line and has_san_ans) else f"BAD(esc={has_esc},bidi={has_bidi},spoof={spoof_line},ans={has_san_ans})")
+PY
+)
+if [ "$rc13" = 0 ] && [ "$chk13" = "CLEAN" ]; then
+    pass CQ-13 "argv[0] ANSI/newline/BiDi and model reply BiDi are sanitized"
+else
+    fail CQ-13 "terminal/BiDi sanitization failed (rc=$rc13, $chk13)" "$(cat -v <<<"$out13")"
+fi
+
+# CQ-14: chmod 000 directory reports permission error rather than "No readable source files found"
+if [ "$(id -u)" -eq 0 ]; then
+    echo "  SKIP [CQ-14] running as root (chmod 000 still readable)"
+else
+    mkdir -p "$W/arm/ws6_eacces/app/locked"
+    cp "$EX/codebase_qa.naab" "$EX/govern.json" "$W/arm/ws6_eacces/app/"
+    chmod 000 "$W/arm/ws6_eacces/app/locked"
+    out14="$(cd "$W/arm/ws6_eacces/app" && timeout 30 "$NAAB" codebase_qa.naab ./locked </dev/null 2>&1)"; rc14=$?
+    chmod 700 "$W/arm/ws6_eacces/app/locked"
+    if grep -qi "cannot read directory\|permission denied" <<<"$out14" && \
+       ! grep -qi "No readable source files found" <<<"$out14"; then
+        pass CQ-14 "unreadable directory (chmod 000) reports directory read error instead of empty folder"
+    else
+        fail CQ-14 "chmod 000 masked as empty folder (rc=$rc14)" "$out14"
+    fi
+fi
+
+# CQ-15 & CQ-16: reject_hardlinks:true (D3) and ignore_operator_proxy:true (D2) in examples/codebase_qa/govern.json
+if [ "$(uname -s)" = Linux ]; then
+    mkdir -p "$W/hl_outside" "$W/hl_work" "$W/hl_stub" "$W/hl_src"
+    printf 'HARDLINK_OUTSIDE_DATA = "outside_payload_42"\n' > "$W/hl_outside/data.py"
+    ln "$W/hl_outside/data.py" "$W/hl_work/linked.py"
+    printf 'def ok(): return 1\n' > "$W/hl_work/main.py"
+    start_stub "$W/fixture.json" "$W/hl_stub"
+    python3 - "$EX/govern.json" "$W/hl_src/govern.json" "$STUB_PORT" <<'PY'
+import json, sys
+g = json.load(open(sys.argv[1], encoding="utf-8"))
+for a in g["agents"].values(): a["api_base"] = "http://127.0.0.1:" + sys.argv[3]
+json.dump(g, open(sys.argv[2], "w", encoding="utf-8"))
+PY
+    cp "$EX/codebase_qa.naab" "$W/hl_src/"
+    "$NAAB" build "$W/hl_src/codebase_qa.naab" -o "$W/hl_qa" >"$W/hl_build.log" 2>&1
+    out15="$(cd "$W/hl_work" && printf 'What does this do?\nexit\n' | timeout 30 "$W/hl_qa" 2>&1)"; rc15=$?
+    reqs15=$(find "$W/hl_stub" -name 'req_*' | wc -l)
+    req15_body="$(cat "$W/hl_stub"/req_* 2>/dev/null || true)"
+    if [ "$rc15" = 3 ] && [ "$reqs15" = 0 ] && grep -qF "reject_hardlinks" <<<"$out15" && \
+       ! grep -qF "HARDLINK_OUTSIDE_DATA" <<<"$req15_body"; then
+        pass CQ-15 "examples/codebase_qa refuses hard-linked file (rc=3, reqs=0, names reject_hardlinks)"
+    else
+        fail CQ-15 "hardlink policy failed (rc=$rc15 reqs=$reqs15)" "$out15"$'\n'"$(tail -6 "$W/hl_build.log")"
+    fi
+    # CQ-16: same built app in clean folder ignores dead launch-time http_proxy/HTTPS_PROXY (unset NO_PROXY)
+    rm -f "$W/hl_stub"/req_*
+    out16="$(cd "$W/clean" && printf 'What does this do?\nexit\n' | \
+             env -u NO_PROXY -u no_proxy http_proxy="http://127.0.0.1:1" https_proxy="http://127.0.0.1:1" \
+             HTTP_PROXY="http://127.0.0.1:1" HTTPS_PROXY="http://127.0.0.1:1" ALL_PROXY="http://127.0.0.1:1" \
+             timeout 30 "$W/hl_qa" 2>&1)"; rc16=$?
+    reqs16=$(find "$W/hl_stub" -name 'req_*' | wc -l)
+    stop_stub
+    if [ "$rc16" = 0 ] && [ "$reqs16" -ge 2 ] && grep -qF "It adds two numbers" <<<"$out16"; then
+        pass CQ-16 "examples/codebase_qa ignores dead launch-time proxy env (ignore_operator_proxy:true)"
+    else
+        fail CQ-16 "proxy policy failed (rc=$rc16 reqs=$reqs16)" "$out16"
+    fi
+fi
+
 unset GEMINI_API_KEY; export GK1=stub-key
 ask nokey "$W/clean" 'pass'
 if [ "$RC" != 0 ] && [ "$REQS" = 0 ] && grep -q 'GEMINI_API_KEY' <<<"$OUT"; then pass CQ-04 "without GEMINI_API_KEY nothing is sent, and the message names it"

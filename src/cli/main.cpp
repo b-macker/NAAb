@@ -80,6 +80,7 @@
 #include "naab/platform.h"
 #include "naab/mcp_server.h"   // `naab-lang mcp`
 #include <fmt/core.h>
+#include "naab/safe_print.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <sstream>
@@ -128,10 +129,13 @@ naab::security::SandboxConfig createEnterpriseConfig() {
     config.max_file_size_mb = 100;  // 100MB file limit
 
     // Allowed paths
-    std::filesystem::path cwd = std::filesystem::current_path();
+    std::error_code cwd_ec;
+    std::filesystem::path cwd = std::filesystem::current_path(cwd_ec);
     std::filesystem::path tmp = naab::paths::temp_dir();
-    config.allowReadPath(cwd.string());
-    config.allowWritePath(cwd.string());
+    if (!cwd_ec && !cwd.empty()) {
+        config.allowReadPath(cwd.string());
+        config.allowWritePath(cwd.string());
+    }
     config.allowReadPath(tmp.string());
     config.allowWritePath(tmp.string());
 
@@ -245,7 +249,7 @@ using naab::runlimits::sandboxLevelRank;  // naab/run_limits.h
 // warning in governance_config.cpp.
 static void warnUnknownConfiguredSandboxLevel(const std::string& configured) {
     if (configured.empty() || naab::runlimits::isSandboxLevel(configured)) return;
-    fmt::print(stderr,
+    naab::safePrint(stderr,
         "[governance] Warning: unknown security.sandbox_level \"{}\" — expected "
         "restricted|standard|elevated|unrestricted. No sandbox level was applied "
         "from govern.json.\n", configured);
@@ -302,14 +306,14 @@ static std::string selfExecutablePath(const char* argv0) {
 static bool osConfinementPreflight(naab::governance::GovernanceEngine& gov, bool quiet) {
     const std::string refusal = gov.osConfinementRequiredRefusal();
     if (!refusal.empty()) {
-        fmt::print(stderr, "{}", gov.osConfinementRequiredMessage(refusal));
+        naab::safePrint(stderr, "{}", gov.osConfinementRequiredMessage(refusal));
         return false;
     }
     if (!quiet) {
         const std::string status = gov.osConfinementStatus();
-        if (!status.empty()) fmt::print(stderr, "[governance] {}\n", status);
+        if (!status.empty()) naab::safePrint(stderr, "[governance] {}\n", status);
         const std::string effect = gov.osConfinementSideEffect();
-        if (!effect.empty()) fmt::print(stderr, "[governance] {}\n", effect);
+        if (!effect.empty()) naab::safePrint(stderr, "[governance] {}\n", effect);
     }
     return true;
 }
@@ -359,7 +363,7 @@ static void applyGovernanceSandbox(
         config.max_cpu_seconds = timeout;
         config.max_memory_mb = memory_limit;
         level_changed = true;
-        fmt::print(stderr,
+        naab::safePrint(stderr,
             "[governance] Sandbox: upgraded {} → standard "
             "(enforce mode; set security.sandbox_level in govern.json to override)\n", from);
     }
@@ -405,28 +409,23 @@ void initialize_executors() {
     registry.registerExecutor("sql", std::make_unique<naab::runtime::SqlExecutor>());
     registry.registerExecutor("sqlite", std::make_unique<naab::runtime::SqlExecutor>());
 
-    // Python inside this process where the machine's can be loaded
-    // (python_api.h), else through python3: always on Windows, and on a
-    // machine whose python3 has no shared library.
-    if (!naabPythonLoad()) {
-        registry.registerExecutor("python",
-            std::make_unique<naab::runtime::GenericSubprocessExecutor>("python", "python3 {}", ".py"));
-    }
-
+    // Python executor (WS1.2): registered lazily on POSIX so programs without
+    // <<python>> blocks never dlopen libpython or invoke Py_Initialize(), and
+    // programs with <<python>> blocks initialize Python only after governance
+    // and ScopedSandbox are active.
+#ifdef _WIN32
+    registry.registerExecutor("python",
+        std::make_unique<naab::runtime::GenericSubprocessExecutor>("python", "python3 {}", ".py"));
+#else
     // === POSIX-only executors (use fork/execvp/mkdtemp/dlfcn) ===
-#ifndef _WIN32
 
     // C++ executor (dlfcn.h, mkdtemp)
     registry.registerExecutor("cpp",
         std::make_unique<naab::runtime::CppExecutorAdapter>());
 
-    // Embedded Python (uses POSIX resource limits for containment)
-    if (naabPythonLoad()) {
-        naab::runtime::PythonInterpreterManager::initialize();
-        registry.registerExecutor("python",
-            std::make_unique<naab::runtime::PyExecutorAdapter>());
-        naab::polyglot::initializePolyglotThreadPool();
-    }
+    // Lazy embedded-or-subprocess Python executor
+    registry.registerExecutor("python",
+        std::make_unique<naab::runtime::PyExecutorAdapter>());
 
     // Rust executor (Phase 3.1-3.3)
 #ifdef HAVE_RUST
@@ -713,7 +712,7 @@ static int missingConfigExit(const std::filesystem::path& script_dir,
         return 3;
     }
     if (require_governance && !no_governance) {  // the flag's waiver
-        fmt::print(stderr,
+        naab::safePrint(stderr,
             "Error: No govern.json found in '{}' or any parent directory.\n"
             "  NAAb requires a govern.json by default.\n"
             "  Create one with: naab-lang init\n",
@@ -807,11 +806,22 @@ static bool startAsApp(int argc, char** argv, std::vector<std::string>& args) {
     }
     const char* inspect = std::getenv("NAAB_APP_INSPECT");
     if (inspect && std::string(inspect) == "1") {
-        fmt::print("{}", naab::cli::describeApp(app.contents));
+        naab::safePrint(stdout, "{}", naab::cli::describeApp(app.contents));
         fflush(nullptr);
         naab::exitProcess(5);
     }
+    // WS1.1 / Finding 3: scrub SSLKEYLOGFILE before any TLS handshake.
+#ifdef _WIN32
+    ::_putenv_s("SSLKEYLOGFILE", "");
+#else
+    ::unsetenv("SSLKEYLOGFILE");
+#endif
+    // WS1.2 / F-NEW-02 / F-NEW-03: enable bundled-app Python isolation before
+    // any Python block can load or initialize libpython.
+    naabPythonSetAppMode(1);
+
     const std::string address = naab::cli::runRecordAddress(app.contents);
+    const auto app_needs = naab::cli::appNeeds(app.contents);
     naab::project::Packed packed;
     packed.root = naab::platform::executablePath();
     packed.files = std::move(app.contents.files);
@@ -819,6 +829,8 @@ static bool startAsApp(int argc, char** argv, std::vector<std::string>& args) {
     packed.imports = std::move(app.contents.imports);
     packed.signature = {app.contents.signature, app.contents.signed_text,
                         naab::security::CryptoUtils::ed25519Fingerprint(app.contents.signer)};
+    packed.needs_python = app_needs.python;
+    packed.needs_subprocess = app_needs.subprocess;
     args = {argc > 0 ? argv[0] : packed.root, "run", "--", packed.root + "/" + app.contents.program};
     for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
     naab::project::runFrom(std::move(packed));
@@ -828,7 +840,9 @@ static bool startAsApp(int argc, char** argv, std::vector<std::string>& args) {
     return true;
 }
 
-int main(int argc, char** argv) {
+static int naabMain(int argc, char** argv) {
+    // WS1.1 / F-NEW-01: ensure OpenSSL never loads OPENSSL_CONF / providers.
+    naab::security::lockdownOpenSslConfig();
     // Enable ANSI colours + UTF-8 console on Windows; no-op on POSIX.
     naab::platform::enableAnsiConsole();
 
@@ -883,6 +897,7 @@ int main(int argc, char** argv) {
     // before initialize_executors() starts Python (whose SIGINT handler
     // `naab-lang run` replaces, decision 28).
     naab::childgroups::recordStartupDispositions();
+    naab::childgroups::ignorePipeAndSizeSignals();
 
     // Phase 7c: Initialize language executors
     initialize_executors();
@@ -1372,6 +1387,12 @@ int main(int argc, char** argv) {
                     fprintf(stderr, "Error: govern.json did not pass its integrity check; "
                                     "no approval was granted\n");
                     return 3;
+                }
+                if (!approve_loaded && approve_gov.getLastError() == "cwd_unavailable") {
+                    fprintf(stderr,
+                        "Error: current working directory is unavailable (deleted or inaccessible). "
+                        "No approval was granted.\n");
+                    return 4;
                 }
                 if (!approve_loaded && approve_gov.getLastError() != "not_found") {
                     fprintf(stderr,
@@ -1927,7 +1948,7 @@ int main(int argc, char** argv) {
         if (!filename.empty() && filename[0] == '-' && filename != "--") {
             if (filename == "-e" || filename == "--eval" || filename == "--exec" ||
                 filename == "-c" || filename == "--command") {
-                fmt::print(stderr,
+                naab::safePrint(stderr,
                     "Error: NAAb doesn't support inline code execution with '{}'.\n\n"
                     "  Help: Write your code to a file and run it:\n"
                     "    echo 'main {{ io.write(\"hello\") }}' > /tmp/eval.naab\n"
@@ -2118,7 +2139,26 @@ int main(int argc, char** argv) {
         // the run history, which says whether this project has seen them
         // (flushHeldLimitNotices() below, and on every exit path).
         if (!lint_only && contract_search.empty()) shared_governance.holdEngineLimitNotices(true);
-        auto gov_abs_file = std::filesystem::absolute(filename);
+        {
+            std::error_code cwd_ec;
+            (void)std::filesystem::current_path(cwd_ec);
+            if (cwd_ec) {
+                fprintf(stderr,
+                    "Error: current working directory is unavailable (deleted or inaccessible). "
+                    "Nothing was run.\n");
+                fflush(nullptr);
+                naab::exitProcess(4);
+            }
+        }
+        std::error_code abs_ec;
+        auto gov_abs_file = std::filesystem::absolute(filename, abs_ec);
+        if (abs_ec) {
+            fprintf(stderr,
+                "Error: current working directory is unavailable (deleted or inaccessible). "
+                "Nothing was run.\n");
+            fflush(nullptr);
+            naab::exitProcess(4);
+        }
         auto gov_script_dir = gov_abs_file.parent_path();
         // A297: until the program starts, a refusal stopped it before anything ran.
         shared_governance.markBeforeProgram();
@@ -2133,6 +2173,15 @@ int main(int argc, char** argv) {
         // --no-governance ran the program with none of the policy beside it.
         // discoverAndLoad() has printed what failed; an integrity failure keeps
         // its own exit 3 below.
+        if (!gov_loaded && !naab::governance::g_governance_hard_block &&
+            shared_governance.getLastError() == "cwd_unavailable") {
+            fprintf(stderr,
+                "Error: current working directory is unavailable (deleted or inaccessible). "
+                "Nothing was run.\n");
+            shared_governance.flushHeldLimitNotices();
+            fflush(nullptr);
+            naab::exitProcess(4);
+        }
         if (!gov_loaded && !naab::governance::g_governance_hard_block &&
             shared_governance.getLastError() != "not_found") {
             fprintf(stderr,
@@ -2654,18 +2703,18 @@ int main(int argc, char** argv) {
                 auto type_errors = type_checker.check(program_ptr);
                 if (!type_errors.empty()) {
                     if (strict_types) {
-                        fmt::print(stderr, "Type check failed ({} error{}):\n",
+                        naab::safePrint(stderr, "Type check failed ({} error{}):\n",
                             type_errors.size(), type_errors.size() == 1 ? "" : "s");
                         for (const auto& err : type_errors) {
-                            fmt::print(stderr, "  {}\n", err.toString());
+                            naab::safePrint(stderr, "  {}\n", err.toString());
                         }
                         fflush(stderr);
                         naab::exitProcess(1);
                     } else if (verbose) {
-                        fmt::print(stderr, "[typecheck] {} warning{}:\n",
+                        naab::safePrint(stderr, "[typecheck] {} warning{}:\n",
                             type_errors.size(), type_errors.size() == 1 ? "" : "s");
                         for (const auto& err : type_errors) {
-                            fmt::print(stderr, "  {}\n", err.toString());
+                            naab::safePrint(stderr, "  {}\n", err.toString());
                         }
                     }
                 }
@@ -2884,7 +2933,7 @@ int main(int argc, char** argv) {
                         security_config.max_cpu_seconds = timeout;
                         security_config.max_memory_mb = memory_limit;
                         upgraded_to_standard = true;
-                        fmt::print(stderr,
+                        naab::safePrint(stderr,
                             "[governance] Sandbox: upgraded {} → standard "
                             "(enforce mode; set security.sandbox_level in govern.json to override)\n",
                             clamped_from);
@@ -3468,6 +3517,11 @@ int main(int argc, char** argv) {
                     naab::exitProcess(naab::governance::g_governance_hard_block ? 3 : 0);
                 }
 
+                // CPython belongs to the thread that starts it, so it starts
+                // here and not in the first block, which may be an async fn's.
+                // A program that uses none never loads it.
+                if (bc_compiler.usesPython()) bytecode_vm.startPython();
+
                 // Finding A fix: arm SIGALRM for NAAb VM execution itself.
                 // Previously timeout only guarded polyglot subprocesses (security_config).
                 // ScopedTimeout disarms the alarm automatically on any exit path.
@@ -3510,7 +3564,7 @@ int main(int argc, char** argv) {
                 // Print profile report
                 if (profile) {
                     auto report = naab::profiling::Profiler::instance().generateReport();
-                    fmt::print(stderr, "{}", report.toString());
+                    naab::safePrint(stderr, "{}", report.toString());
                 }
 
                 // Pass 2: Post-execution validation audit (VM path)
@@ -3786,7 +3840,7 @@ int main(int argc, char** argv) {
 
             if (gc_stats) {
                 size_t alloc_count = use_vm ? vm_allocation_count : interpreter.getAllocationCount();
-                fmt::print(own_output, "[GC] Allocations tracked: {}, Collections run: {}, deferred: {}, "
+                naab::safePrint(own_output, "[GC] Allocations tracked: {}, Collections run: {}, deferred: {}, "
                            "values collected: {}\n",
                            alloc_count,
                            use_vm ? vm_gc_runs : interpreter.getGCCollectionsRun(),
@@ -3856,7 +3910,7 @@ int main(int argc, char** argv) {
             // call and this one cannot double-print.
             flushGovernanceOnFatalExit();
             std::string msg = naab::error::ErrorSanitizer::sanitize(e.what());
-            fmt::print(own_output, "Error: {}\n", msg);
+            naab::safePrint(own_output, "Error: {}\n", msg);
             fflush(stdout);
             printRefusalClosingIfGoverned();   // A174
             fflush(stderr);
@@ -3890,7 +3944,7 @@ int main(int argc, char** argv) {
             // call and this one cannot double-print.
             flushGovernanceOnFatalExit();
             // V-ERR-002: sanitize before displaying to prevent sensitive data leakage
-            fmt::print(own_output, "{}\n", naab::error::ErrorSanitizer::sanitize(e.formatError()));
+            naab::safePrint(own_output, "{}\n", naab::error::ErrorSanitizer::sanitize(e.formatError()));
             fflush(stdout);
             fflush(stderr);
             if (naab::governance::g_governance_hard_block) {
@@ -3910,7 +3964,7 @@ int main(int argc, char** argv) {
             flushGovernanceOnFatalExit();
             std::string raw_msg = e.what();
             std::string msg = naab::error::ErrorSanitizer::sanitize(raw_msg);
-            fmt::print(own_output, "Error: {}\n", msg);
+            naab::safePrint(own_output, "Error: {}\n", msg);
             fflush(stdout);
             fflush(stderr);
             if (naab::governance::g_governance_hard_block) {
@@ -4838,7 +4892,16 @@ int main(int argc, char** argv) {
         naab::api::TlsFiles api_tls;
         {
             naab::governance::GovernanceEngine api_gov;
-            const bool api_loaded = api_gov.discoverAndLoad(std::filesystem::current_path().string());
+            std::error_code api_cwd_ec;
+            const auto api_cwd = std::filesystem::current_path(api_cwd_ec);
+            if (api_cwd_ec) {
+                fprintf(stderr,
+                    "Error: current working directory is unavailable (deleted or inaccessible). "
+                    "The server was not started.\n");
+                fflush(nullptr);
+                naab::exitProcess(4);
+            }
+            const bool api_loaded = api_gov.discoverAndLoad(api_cwd.string());
             // A govern.json that is FOUND and does not load refuses to start the
             // server, with or without --no-governance, as it refuses a run (A84).
             // Before this (A235) the server started with none of the file's
@@ -4846,6 +4909,13 @@ int main(int argc, char** argv) {
             // /execute answered without a key (observed), and a config asking
             // for HTTPS would have been served as plain HTTP.
             // discoverAndLoad() has printed what failed.
+            if (!api_loaded && api_gov.getLastError() == "cwd_unavailable") {
+                fprintf(stderr,
+                    "Error: current working directory is unavailable (deleted or inaccessible). "
+                    "The server was not started.\n");
+                fflush(nullptr);
+                naab::exitProcess(4);
+            }
             if (!api_loaded && api_gov.getLastError() != "not_found") {
                 fprintf(stderr,
                     "Error: govern.json was found but could not be loaded\n\n"
@@ -5098,13 +5168,13 @@ int main(int argc, char** argv) {
             else if (arg == "--taint") taint_flag = true;
             else if (arg == "--governance-preset" || arg == "--languages") {
                 if (i + 1 >= argc) {
-                    fmt::print(stderr, "Error: {} needs a value. Nothing was written.\n\n", arg);
+                    naab::safePrint(stderr, "Error: {} needs a value. Nothing was written.\n\n", arg);
                     print_init_usage();
                     return 1;
                 }
                 (arg == "--languages" ? languages_override : preset) = argv[++i];
             } else {
-                fmt::print(stderr, "Error: init does not know the argument '{}'. "
+                naab::safePrint(stderr, "Error: init does not know the argument '{}'. "
                                    "Nothing was written.\n\n", arg);
                 print_init_usage();
                 return 1;
@@ -5114,7 +5184,7 @@ int main(int argc, char** argv) {
             std::string p = preset;
             for (auto& c : p) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (p != "relaxed" && p != "standard" && p != "strict" && p != "paranoid") {
-                fmt::print(stderr, "Error: unknown governance preset '{}' (relaxed, standard, "
+                naab::safePrint(stderr, "Error: unknown governance preset '{}' (relaxed, standard, "
                                    "strict or paranoid). Nothing was written.\n", preset);
                 return 1;
             }
@@ -5283,7 +5353,7 @@ int main(int argc, char** argv) {
             } else if (naab::manifest::createDefaultManifest("naab.toml")) {
                 fmt::print("✓ Created naab.toml\n");
             } else {
-                fmt::print(stderr, "✗ Failed to create naab.toml\n");
+                naab::safePrint(stderr, "✗ Failed to create naab.toml\n");
                 return 1;
             }
         }
@@ -5418,8 +5488,8 @@ int main(int argc, char** argv) {
         }
         std::string bench_dir = exe_dir + "/benchmarks";
         if (!fs::exists(bench_dir)) {
-            fmt::print(stderr, "Error: Benchmark directory not found: {}\n", bench_dir);
-            fmt::print(stderr, "  Expected at: {}\n", bench_dir);
+            naab::safePrint(stderr, "Error: Benchmark directory not found: {}\n", bench_dir);
+            naab::safePrint(stderr, "  Expected at: {}\n", bench_dir);
             naab::exitProcess(1);
         }
 
@@ -5540,7 +5610,7 @@ int main(int argc, char** argv) {
                         }
                     }
                     if (unsafe) {
-                        fmt::print(stderr, "  Skipping unsafe filename: {}\n", bench_file);
+                        naab::safePrint(stderr, "  Skipping unsafe filename: {}\n", bench_file);
                         continue;
                     }
 
@@ -5673,7 +5743,7 @@ int main(int argc, char** argv) {
 
         std::ofstream out(output_path);
         if (!out.is_open()) {
-            fmt::print(stderr, "Error: Could not write to {}\n", output_path);
+            naab::safePrint(stderr, "Error: Could not write to {}\n", output_path);
             naab::exitProcess(1);
         }
 
@@ -6017,7 +6087,7 @@ int main(int argc, char** argv) {
             if (a.rfind("--", 0) == 0 || a.rfind("-", 0) == 0) {
                 // Skip known flags silently; warn on unknown
                 if (a != "--verbose" && a != "-v" && a != "--governance-verbose") {
-                    fmt::print(stderr, "Warning: Unknown flag '{}' ignored\n", a);
+                    naab::safePrint(stderr, "Warning: Unknown flag '{}' ignored\n", a);
                 }
                 continue;
             }
@@ -6029,7 +6099,7 @@ int main(int argc, char** argv) {
             if (pm.installAll()) {
                 // installAll prints its own output
             } else {
-                fmt::print(stderr, "Error: {}\n", pm.getLastError());
+                naab::safePrint(stderr, "Error: {}\n", pm.getLastError());
                 fflush(nullptr);  // stdout too: _exit skips the flush
                 naab::exitProcess(1);
             }
@@ -6038,7 +6108,7 @@ int main(int argc, char** argv) {
                 if (pm.install(spec)) {
                     // install prints its own output
                 } else {
-                    fmt::print(stderr, "Error: {}\n", pm.getLastError());
+                    naab::safePrint(stderr, "Error: {}\n", pm.getLastError());
                     fflush(nullptr);  // stdout too: _exit skips the flush
                     naab::exitProcess(1);
                 }
@@ -6050,8 +6120,8 @@ int main(int argc, char** argv) {
         // naab-lang remove <package> — Remove installed package
         // ================================================================
         if (argc < 3) {
-            fmt::print(stderr, "Error: Missing package name\n");
-            fmt::print(stderr, "Usage: naab-lang remove <package-name>\n");
+            naab::safePrint(stderr, "Error: Missing package name\n");
+            naab::safePrint(stderr, "Usage: naab-lang remove <package-name>\n");
             fflush(nullptr);  // stdout too: _exit skips the flush
             naab::exitProcess(1);
         }
@@ -6060,7 +6130,7 @@ int main(int argc, char** argv) {
         if (pm.remove(name)) {
             // remove prints its own output
         } else {
-            fmt::print(stderr, "Error: {}\n", pm.getLastError());
+            naab::safePrint(stderr, "Error: {}\n", pm.getLastError());
             fflush(nullptr);  // stdout too: _exit skips the flush
             naab::exitProcess(1);
         }
@@ -6074,7 +6144,7 @@ int main(int argc, char** argv) {
         if (pm.update(name)) {
             // update prints its own output
         } else {
-            fmt::print(stderr, "Error: {}\n", pm.getLastError());
+            naab::safePrint(stderr, "Error: {}\n", pm.getLastError());
             fflush(nullptr);  // stdout too: _exit skips the flush
             naab::exitProcess(1);
         }
@@ -6108,8 +6178,8 @@ int main(int argc, char** argv) {
         // naab-lang info <user/repo> — Show package info
         // ================================================================
         if (argc < 3) {
-            fmt::print(stderr, "Error: Missing package spec\n");
-            fmt::print(stderr, "Usage: naab-lang info <user/repo>\n");
+            naab::safePrint(stderr, "Error: Missing package spec\n");
+            naab::safePrint(stderr, "Usage: naab-lang info <user/repo>\n");
             fflush(nullptr);  // stdout too: _exit skips the flush
             naab::exitProcess(1);
         }
@@ -6117,7 +6187,7 @@ int main(int argc, char** argv) {
         std::string spec = argv[2];
         auto pkg = pm.info(spec);
         if (pkg.name.empty()) {
-            fmt::print(stderr, "Error: {}\n", pm.getLastError());
+            naab::safePrint(stderr, "Error: {}\n", pm.getLastError());
             fflush(nullptr);  // stdout too: _exit skips the flush
             naab::exitProcess(1);
         }
@@ -6149,8 +6219,8 @@ int main(int argc, char** argv) {
         // naab-lang search <query> — Search package registry
         // ================================================================
         if (argc < 3) {
-            fmt::print(stderr, "Error: Missing search query\n");
-            fmt::print(stderr, "Usage: naab-lang search <query>\n");
+            naab::safePrint(stderr, "Error: Missing search query\n");
+            naab::safePrint(stderr, "Usage: naab-lang search <query>\n");
             fflush(nullptr);  // stdout too: _exit skips the flush
             naab::exitProcess(1);
         }
@@ -6195,7 +6265,7 @@ int main(int argc, char** argv) {
         // FIX 22: Helpful error for -e/-c/--eval flags from other languages
         if (command == "-e" || command == "--eval" || command == "--exec" ||
             command == "-c" || command == "--command") {
-            fmt::print(stderr,
+            naab::safePrint(stderr,
                 "Error: NAAb doesn't support inline code execution with '{}'.\n\n"
                 "  Help: Write your code to a file and run it:\n"
                 "    echo 'main {{ io.write(\"hello\") }}' > /tmp/eval.naab\n"
@@ -6226,4 +6296,22 @@ int main(int argc, char** argv) {
     // every stream first -- the comment above already claimed this was done.
     fflush(nullptr);
     naab::exitProcess(0);
+}
+
+int main(int argc, char** argv) {
+    try {
+        return naabMain(argc, argv);
+    } catch (const naab::governance::GovernanceHardError& e) {
+        naab::safePrint(stderr, "Error: {}\n", e.what());
+        fflush(nullptr);
+        naab::exitProcess(3);
+    } catch (const std::exception& e) {
+        naab::safePrint(stderr, "Error: {}\n", e.what());
+        fflush(nullptr);
+        naab::exitProcess(1);
+    } catch (...) {
+        naab::safePrint(stderr, "Error: unexpected internal error\n");
+        fflush(nullptr);
+        naab::exitProcess(1);
+    }
 }

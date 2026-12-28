@@ -45,6 +45,14 @@ const char* naabPythonLibrary(void);
 /* Why no library was loaded, "" when one was. */
 const char* naabPythonLoadError(void);
 
+/* Configure bundled-app isolation (WS1 / F-NEW-02 / F-NEW-03): when enabled,
+ * naabPythonLoad() skips PATH-relative ../lib/ lookups and naabPythonStart()
+ * initializes CPython with isolated PreConfig + (-I -S -B). */
+void naabPythonSetAppMode(int enabled);
+
+/* Suppress __pycache__ writes (-B) when filesystem writes are disallowed. */
+void naabPythonSetDisallowBytecode(int enabled);
+
 #ifdef __cplusplus
 }
 #endif
@@ -73,6 +81,16 @@ typedef struct {
     int cf_flags;
     int cf_feature_version;
 } PyCompilerFlags;
+typedef struct {
+    enum {
+        _NaabPyStatus_OK = 0,
+        _NaabPyStatus_ERROR = 1,
+        _NaabPyStatus_EXIT = 2
+    } _type;
+    const char* func;
+    const char* err_msg;
+    int exitcode;
+} NaabPyStatus;
 
 #define Py_file_input 257
 #define Py_eval_input 258
@@ -87,6 +105,13 @@ typedef struct {
     X(void, Py_IncRef, (PyObject*))                                            \
     X(void, Py_DecRef, (PyObject*))                                            \
     X(void, Py_Initialize, (void))                                             \
+    X(void, PyPreConfig_InitIsolatedConfig, (void*))                           \
+    X(NaabPyStatus, Py_PreInitialize, (const void*))                           \
+    X(void, PyConfig_InitPythonConfig, (void*))                                \
+    X(void, PyConfig_Clear, (void*))                                           \
+    X(NaabPyStatus, PyConfig_SetBytesArgv, (void*, Py_ssize_t, char* const*))  \
+    X(NaabPyStatus, Py_InitializeFromConfig, (const void*))                    \
+    X(int, PyStatus_Exception, (NaabPyStatus))                                 \
     X(int, Py_IsInitialized, (void))                                           \
     X(const char*, Py_GetVersion, (void))                                      \
     X(int, Py_AddPendingCall, (int (*)(void*), void*))                         \
@@ -195,11 +220,10 @@ extern NaabPythonApi naab_py;
 /* The loaded Python's minor version: 13 for 3.13. */
 extern int naab_py_minor;
 
-/* Py_Initialize(), after making the library's symbols visible to the
- * extension modules Python loads. Only what runs blocks calls it: naab-gov
- * and the bindings load the library to ask, and must not change what other
- * code in their process sees. */
-void naabPythonStart(void);
+/* Initialize CPython (isolated -I -S -B in app mode; -B when writes disallowed)
+ * after making the library's symbols visible to extension modules.
+ * Returns 0 on success, -1 on failure (with naabPythonLoadError() set). */
+int naabPythonStart(void);
 
 /* --- CPython's names, over the table -------------------------------------- */
 /* The loader fills the table and must not see it through these names. */

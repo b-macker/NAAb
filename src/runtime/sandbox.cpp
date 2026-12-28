@@ -8,6 +8,7 @@
 #include "naab/audit_logger.h"
 #include "naab/logger.h"
 #include <fmt/core.h>
+#include "naab/safe_print.h"
 #include <algorithm>
 #include <filesystem>
 #include <thread>
@@ -384,7 +385,7 @@ void Sandbox::logViolation(const std::string& operation,
         fmt::format("Sandbox violation: {} on '{}' - {}", operation, resource, reason)
     );
 
-    fmt::print(stderr, "[SANDBOX VIOLATION] {} on '{}': {}\n",
+    naab::safePrint(stderr, "[SANDBOX VIOLATION] {} on '{}': {}\n",
                operation, resource, reason);
 }
 

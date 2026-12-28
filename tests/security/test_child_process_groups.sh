@@ -134,7 +134,7 @@ if [ "$RC" -eq 0 ] && has "R=done-pg00" && mark pg00; then ok "PG-00" "CONTROL: 
 else bad "PG-00" "CONTROL: the probe's grandchild did not write its marker (rc=$RC)" "$OUT"; fi
 
 shblock pg01.naab pg01
-run --timeout 1 pg01.naab
+run --timeout 2 pg01.naab
 RC1=$RC; sleep 4.5
 if [ "$RC1" -ne 0 ] && began pg01 && ! mark pg01; then ok "PG-01" "--timeout during a <<sh>> block: what the block started is stopped too (rc=$RC1)"
 else bad "PG-01" "--timeout: the grandchild did not start, or finished its work after the run (rc=$RC1, started=$(began pg01 && echo yes || echo no), marker=$(mark pg01 && echo yes || echo no))" "$OUT"; fi
@@ -155,7 +155,7 @@ main {
   print("RC=" + string(r["exit_code"]))
 }
 EOF
-run --timeout 1 pg03.naab
+run --timeout 2 pg03.naab
 RC3=$RC; sleep 4.5
 if [ "$RC3" -ne 0 ] && began pg03 && ! mark pg03; then ok "PG-03" "--timeout during process.run: the one-shot child's own child is stopped too (rc=$RC3)"
 else bad "PG-03" "--timeout: process.run's grandchild did not start, or finished after the run (rc=$RC3, started=$(began pg03 && echo yes || echo no))" "$OUT"; fi
@@ -169,7 +169,7 @@ echo "done";
   print("R=" + r)
 }
 EOF
-    run --timeout 1 pg03p.naab
+    run --timeout 2 pg03p.naab
     RCP=$RC; sleep 4.5
     if [ "$RCP" -ne 0 ] && began pg03p && ! mark pg03p; then ok "PG-03p" "--timeout during a PHP exec(): the command it started is stopped too"
     else bad "PG-03p" "--timeout: the PHP block's command did not start, or finished after the run (rc=$RCP, started=$(began pg03p && echo yes || echo no))" "$OUT"; fi
@@ -179,7 +179,7 @@ echo "=== a signal to naab-lang stops what its children started (decisions 5, 28
 for s in INT TERM HUP; do
     case "$s" in INT) arm=PG-04; n=2 ;; TERM) arm=PG-05; n=15 ;; HUP) arm=PG-06; n=1 ;; esac
     shblock "sig$s.naab" "sig$s"
-    OUT=$(python3 "$PROBE" signal "$NAAB" "$D" "sig$s.naab" "SIG$s" 1 2>&1)
+    OUT=$(python3 "$PROBE" signal "$NAAB" "$D" "sig$s.naab" "SIG$s" 0.3 "out/sig$s.started" 2>&1)
     sleep 4.5
     if has "RC=-$n " && began "sig$s" && ! mark "sig$s"; then ok "$arm" "SIG$s during a block: naab-lang dies of it, and what the block started dies too"
     else bad "$arm" "SIG$s: naab-lang did not die of it, the grandchild did not start, or it finished afterwards (started=$(began "sig$s" && echo yes || echo no), marker=$(mark "sig$s" && echo yes || echo no))" "$OUT"; fi
@@ -194,7 +194,7 @@ main {
   print("LOOP-END")
 }
 EOF
-OUT=$(python3 "$PROBE" signal "$NAAB" "$D" loop.naab SIGINT 1.5 2>&1)
+OUT=$(python3 "$PROBE" signal "$NAAB" "$D" loop.naab SIGINT 0.5 out/loop.started 2>&1)
 if has "RC=-2 " && began loop && ! has "LOOP-END"; then ok "PG-07" "SIGINT ends a pure NAAb loop (decision 28)"
 else bad "PG-07" "SIGINT did not end the run" "$OUT"; fi
 

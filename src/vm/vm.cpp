@@ -4914,6 +4914,12 @@ bool VM::importedExportTainted(const interpreter::NaabVal& module_dict,
            it->second.second->count(name) > 0;
 }
 
+void VM::startPython() {
+    const auto* gov = governance_;
+    if (gov && gov->isActive() && !governance::embeddedPythonReachable(gov->getRules())) return;
+    runtime::LanguageRegistry::instance().prepare("python");
+}
+
 std::shared_ptr<const VM::LoadedModule> VM::importModule(const std::string& module_path) {
     // Check cache
     auto loaded_it = modules_.find(module_path);
@@ -4948,6 +4954,8 @@ std::shared_ptr<const VM::LoadedModule> VM::importModule(const std::string& modu
         runtimeError("Failed to compile module: %s (%s)",
                      module_path.c_str(), module_compiler.getLastError().c_str());
     }
+
+    if (module_compiler.usesPython()) startPython();
 
     // Capture explicitly exported names (if any) for post-execution filtering
     auto module_exported_names = module_compiler.getExportedNames();
@@ -5646,8 +5654,10 @@ void VM::stdlibCallGates(const std::string& mod, const std::string& method,
                 interpreter::NaabVal path_arg = args[0];
                 if (path_arg.isString()) {
                     // Gates: capabilities.filesystem allowed_paths/blocked_paths.
+                    const std::string op_label = mod + "." + method;
+                    const bool follow_final = !(mod == "file" && method == "is_symlink");
                     std::string perr = governance_->isActive()
-                        ? governance_->checkPathAccess(path_arg.asString(), fs_mode)
+                        ? governance_->checkPathAccess(path_arg.asString(), fs_mode, op_label, follow_final)
                         : std::string();
                     if (!perr.empty()) runtimeError("%s", perr.c_str());
                 }

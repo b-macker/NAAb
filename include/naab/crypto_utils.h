@@ -56,5 +56,11 @@ public:
 private:
 };
 
+// Disable OpenSSL implicit configuration file / provider / engine loading
+// (OPENSSL_CONF, OPENSSL_MODULES, OPENSSL_ENGINES, OPENSSL_CONF_INCLUDE) so an
+// untrusted environment cannot execute arbitrary shared libraries at startup
+// (WS1 / F-NEW-01). Idempotent.
+void lockdownOpenSslConfig() noexcept;
+
 } // namespace security
 } // namespace naab

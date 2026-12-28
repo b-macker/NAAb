@@ -122,6 +122,7 @@ inline const StdlibEventClass kTable[] = {
     noEvent("file", "size"),
     noEvent("file", "is_file"),
     noEvent("file", "is_dir"),
+    noEvent("file", "is_symlink"),
     noEvent("file", "list_dir"),
     noEvent("file", "basename"),
     noEvent("file", "dirname"),
