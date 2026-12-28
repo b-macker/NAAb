@@ -4957,10 +4957,12 @@ static bool isApprovedPlaceholder(std::string_view val) {
 
 // `error_password = "Invalid password provided"`: the NAME says it is a message.
 // The value never does: a password can be several words, and those stay refused.
+// Only the word right before it counts: `errors_db_password` holds a password.
 static bool isMessageName(std::string_view name) {
-    const std::string low = toLowerAscii(name);
-    for (const char* w : {"error", "err_", "message", "msg", "label", "prompt", "hint"}) {
-        if (low.find(w) != std::string::npos) return true;
+    std::string low = toLowerAscii(name);
+    while (!low.empty() && (low.back() == '_' || low.back() == '-')) low.pop_back();
+    for (const char* w : {"error", "err", "message", "msg", "label", "prompt", "hint"}) {
+        if (endsWithSv(low, w)) return true;
     }
     return false;
 }
@@ -5063,15 +5065,16 @@ static bool acceptSecretMatch(const CompiledSecretPattern& rule,
         }
 
         case SecretFilter::KeptJwt: {
-            // Exception: a stub that has nothing in one of its three parts.
+            // Exception: a stub, short and with nothing in one of its three
+            // parts. An unsigned token has an empty third part and is a token.
             const std::string jwt = match[0].str();
+            if (jwt.size() >= 24) return true;
             const size_t a = jwt.find('.'), b = jwt.find('.', a + 1);
             return a > 3 && b > a + 1 && b + 1 < jwt.size();
         }
 
         case SecretFilter::KeptBearer: {
-            const std::string tok = toLowerAscii(match[1].str());
-            return !isApprovedPlaceholder(tok) && !endsWithSv(tok, "-here") && !endsWithSv(tok, "_here");
+            return !isApprovedPlaceholder(match[1].str());
         }
 
         case SecretFilter::KeptQuoted:
@@ -5081,11 +5084,16 @@ static bool acceptSecretMatch(const CompiledSecretPattern& rule,
         case SecretFilter::KeptUnquoted: {
             const size_t start = static_cast<size_t>(match.position(0));
             const size_t end = start + static_cast<size_t>(match.length(0));
-            // Exception: ?token= and &token= in a URL. Then the ends the value
-            // always had to have.
+            // Exception: ?token= and &token= in a URL, for a value that is a
+            // word (?token=refresh_flow). A generated one has digits. Then the
+            // ends the value always had to have.
             if (start > 0) {
                 const unsigned char prev = static_cast<unsigned char>(text[start - 1]);
-                if (prev == '?' || prev == '&' || std::isalnum(prev) || prev == '_') return false;
+                if (std::isalnum(prev) || prev == '_') return false;
+                const std::string val = match[2].str();
+                if ((prev == '?' || prev == '&') &&
+                    std::none_of(val.begin(), val.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))
+                    return false;
             }
             if (end < text.size()) {
                 const char next = text[end];

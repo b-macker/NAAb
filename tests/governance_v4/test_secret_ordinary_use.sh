@@ -15,6 +15,9 @@
 #   SO-01b, c, d  a password shaped like a path, an address or a file name is
 #          refused, as it was before the filters
 #   SO-06  "api_key": "sk-your-key-here" is an example and passes
+#   SO-07  ?token=refresh_flow, eyJ.. and "Bearer your-token-here" pass; the same
+#          three with a value in them are refused
+#   SO-08  error_password = "some words" passes, errors_db_password does not
 #   SO-02  code with an empty password, then a question: both messages are sent
 #   SO-03  the same with a token=None parameter
 #   SO-04  ten ordinary messages in one conversation: all are sent
@@ -70,6 +73,27 @@ settings SO-06 "sk-your-key-here"
 if grep -q "No executor\|Python execution requires\|python3: not found" <<<"$OUT"; then unm SO-06 "no Python here"
 elif [ "$RC" -eq 0 ] && grep -q '^RAN' <<<"$OUT"; then pass SO-06 "an example key in a block's settings passes"
 else fail SO-06 "an example key was refused (exit $RC)" "$(tail -2 <<<"$OUT" | tr '\n' ' ' | cut -c1-200)"; fi
+
+# Beside each harmless shape, the same shape with a value in it.
+D="$W/SO-07"; mkdir -p "$D"; echo "{$RULES}" > "$D/govern.json"
+look() { printf 'main {\n    let text = %s\n    print("RAN")\n}\n' "$2" > "$D/p.naab"
+         OUT="$(cd "$D" && timeout 60 "$NAAB" p.naab 2>&1)"; RC=$?
+         [ "$RC" -eq "$1" ] || bad="$bad $3(exit $RC)"; }
+V="9f8e7d6c""5b4a3210"; bad=""
+look 0 "\"https://example.com/auth?token=refresh_flow\"" url-word
+look 3 "\"https://example.com/auth?token=$V\"" url-token
+look 0 "\"eyJ..\"" jwt-stub
+look 3 "\"eyJhbGciOiJub25lIn0"".eyJ1c2VyIjoidGFibGUifQ.\"" unsigned-jwt
+look 0 "\"Authorization: Bearer your-token-here\"" bearer-example
+look 3 "\"Authorization: Bearer $V-here\"" bearer-token
+if [ -z "$bad" ]; then pass SO-07 "an address, a token and a header pass as examples and are refused with a value"
+else fail SO-07 "wrong verdict for:$bad" ""; fi
+own_named() { D="$W/$1"; mkdir -p "$D"; echo "{$RULES}" > "$D/govern.json"
+    printf 'main {\n    let %s = "blue table seven chairs"\n    print("RAN")\n}\n' "$2" > "$D/p.naab"
+    OUT="$(cd "$D" && timeout 60 "$NAAB" p.naab 2>&1)"; RC=$?; }
+own_named SO-08 error_password; A=$RC; own_named SO-08b errors_db_password
+if [ "$A" -eq 0 ] && [ "$RC" -eq 3 ]; then pass SO-08 "error_password holds a message, errors_db_password a password"
+else fail SO-08 "error_password exit $A (0 expected), errors_db_password exit $RC (3 expected)" ""; fi
 
 # --- messages to a model -----------------------------------------------------
 printf '{"responses":[{"content":"ok","input_tokens":5,"output_tokens":5}]}\n' > "$W/fixture.json"
