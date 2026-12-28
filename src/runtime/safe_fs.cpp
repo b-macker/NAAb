@@ -427,6 +427,13 @@ ScopedFd openRegular(const std::string& path, const ReadOptions& opts, struct st
 
 #else
 
+// Windows opens by name, so the rules judge where the name leads right before.
+std::string leadsTo(const std::string& path) {
+    std::error_code ec;
+    const fs::path real = fs::weakly_canonical(fs::absolute(path, ec), ec);
+    return ec ? path : real.string();
+}
+
 // Windows: the checks a path allows before the open.
 bool checkRegular(const std::string& path, const ReadOptions& opts, ReadResult& res) {
     std::error_code ec;
@@ -450,6 +457,14 @@ bool checkRegular(const std::string& path, const ReadOptions& opts, ReadResult& 
         res.status = ReadStatus::HardLinkRejected;
         res.error = "the file has more than one name (a hard link): " + path;
         return false;
+    }
+    if (opts.post_open_path_check) {
+        res.opened_path = leadsTo(path);
+        res.error = opts.post_open_path_check(res.opened_path);
+        if (!res.error.empty()) {
+            res.status = ReadStatus::PolicyDenied;
+            return false;
+        }
     }
     return true;
 }
@@ -566,8 +581,6 @@ std::string openedPathDenial(const std::string& opened, bool write) {
         "\n  Reason: " + naab::sanitizeTerminalText(why, /*escape_newlines=*/true) + "\n");
 }
 
-#ifndef _WIN32
-
 // Asks the rules about a write that lands on `opened`; "" is a name that
 // changed while it was being opened.
 void judgeWrite(const std::string& op_name, const std::string& path, const std::string& opened) {
@@ -576,6 +589,8 @@ void judgeWrite(const std::string& op_name, const std::string& path, const std::
                                            : openedPathDenial(opened, /*write=*/true);
     if (!why.empty()) refuseOpened(op_name, path, opened, why, /*write=*/true);
 }
+
+#ifndef _WIN32
 
 #ifdef O_PATH
 constexpr int kFolderFlags = O_DIRECTORY | O_CLOEXEC | O_PATH;   // one that may be written to but not listed
@@ -679,8 +694,8 @@ ReadResult copyRegularFile(const std::string& src, const std::string& dst,
     if (res.ok() && ::fchmod(out.fd, st.st_mode & 0777) != 0) return writeError(std::strerror(errno));
     return res;
 #else
-    (void)op_name;
     if (!checkRegular(src, opts, res)) return res;
+    judgeWrite(op_name, dst, leadsTo(dst));
     std::error_code ec;
     fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
     res.status = ec ? ReadStatus::WriteError : ReadStatus::Ok;
@@ -842,6 +857,7 @@ GovernedWriter::GovernedWriter(const std::string& path, const std::string& op_na
     if (!linksAllowed() && fs::is_symlink(fs::symlink_status(path, ec))) {
         throw std::runtime_error("Security: " + op_name + "() denied — path is a symlink\n\n  Path: " + shown + "\n");
     }
+    judgeWrite(op_name, path, leadsTo(path));
     impl_->file.open(path, how == How::Append ? std::ios::app : std::ios::out);
     if (!impl_->file.is_open()) throw std::runtime_error(cannot_open + shown);
 #endif
@@ -915,7 +931,7 @@ void createGovernedDirectory(const std::string& path, const std::string& op_name
         dir = std::move(next);
     }
 #else
-    (void)op_name;
+    judgeWrite(op_name, path, leadsTo(path));
     if (recursive) fs::create_directories(path); else fs::create_directory(path);
 #endif
 }
@@ -961,12 +977,17 @@ ListDirResult listGovernedDirectory(const std::string& path, const std::string& 
     res.status = ReadStatus::Ok;
     return res;
 #else
-    (void)op_name;
     std::error_code ec;
     if (!fs::exists(path, ec) || !fs::is_directory(path, ec)) {
         res.status = ReadStatus::NotFound;
         res.error = "Not a directory: " + path;
         return res;
+    }
+    const ReadOptions opts = optionsFromActivePolicy(Links::Follow);
+    if (opts.post_open_path_check) {
+        const std::string real = leadsTo(path);
+        const std::string why = opts.post_open_path_check(real);
+        if (!why.empty()) refuseOpened(op_name, path, real, why);
     }
     for (const auto& entry : fs::directory_iterator(path, ec)) {
         res.entries.push_back(entry.path().filename().string());

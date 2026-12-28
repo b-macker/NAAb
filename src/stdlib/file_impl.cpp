@@ -257,14 +257,16 @@ interpreter::NaabVal FileModule::call(
         }
         std::string path = getString(args[0]);
         checkFileSandbox(path, "write");
+        // V-RCE-020: the name, where it leads, then the folder it is made in.
+        std::string safe_path = resolveCanonical(path);
+        if (safe_path != path) checkFileSandbox(safe_path, "write");
         bool recursive = true;  // Default to recursive for convenience
 
         if (args.size() == 2) {
             recursive = getBool(args[1]);
         }
 
-        // V-RCE-020: the rules judge the folder it is made in, not the name.
-        security::safe_fs::createGovernedDirectory(path, "file.create_dir", recursive);
+        security::safe_fs::createGovernedDirectory(safe_path, "file.create_dir", recursive);
         return interpreter::NaabVal::makeNull();
     }
 

@@ -1689,6 +1689,18 @@ else
     echo "  test_state_field_screen.sh: not found, skipping"
 fi
 
+SWAPHELPER_SCRIPT="tests/self-audit/test_config_swap_helper.sh"
+if [ -f "$SWAPHELPER_SCRIPT" ]; then
+    if run_shell_test "$SWAPHELPER_SCRIPT" 2>&1; then
+        echo "  test_config_swap_helper.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_config_swap_helper.sh")
+    fi
+else
+    echo "  test_config_swap_helper.sh: not found, skipping"
+fi
+
 MODEVAL_SCRIPT="tests/self-audit/test_mode_values.sh"
 if [ -f "$MODEVAL_SCRIPT" ]; then
     # No config in the tree writes a level name as its mode (A295 class).
