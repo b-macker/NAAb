@@ -4254,6 +4254,9 @@ public:
     // does (on unless the config set no_secrets false), never enforces.
     std::string modelOutputSecretFinding(const std::string& text) const;
     std::string firstSecretPattern(const std::string& text) const;  // the match both share; no switch
+    // Whether a provider's key starts in `before` and ends in `after`, two
+    // messages of one conversation. No switch; never enforces.
+    bool keyAcrossMessages(const std::string& before, const std::string& after) const;
     std::string piiFinding(const std::string& text) const;
     // Whether the PII patterns match, whether or not no_pii is on: the run
     // history never stores a subject they match (Bundle 20).

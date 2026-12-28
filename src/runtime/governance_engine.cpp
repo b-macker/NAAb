@@ -331,7 +331,12 @@ enum class SecretFilter {
     Bearer,
     QuotedAssign,
     UnquotedAssign,
-    MacroAssign
+    MacroAssign,
+    KeptUri,
+    KeptJwt,
+    KeptBearer,
+    KeptQuoted,
+    KeptUnquoted
 };
 
 struct SecretRuleMeta {
@@ -396,6 +401,19 @@ static const std::vector<SecretPattern> SECRET_PATTERNS = {
     {"#[ \\t]*define[ \\t]+[A-Z0-9_]{0,40}"
      "(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_KEY|ACCESS_KEY|SECRET_KEY|CRYPTO_KEY|ENCRYPTION_KEY|SIGNING_KEY)"
      "[ \\t]+L?\"([^\"\\s]{8,200})\"", "Credential In A Macro", "high"},
+    // The rules as they stood before the ones above were written, so that no
+    // text they refused passes now except the shapes the owner approved (D1,
+    // SC-08): a URL without a password, a stub JWT, a documentation Bearer
+    // token, a placeholder, a message about a password, ?token= in a URL. Each
+    // Kept* filter in acceptSecretMatch() names its exception. The rules above
+    // have their own, wider ones, for the texts only they match.
+    {"(?:mongodb|postgres|mysql|redis)://[^\\s]+", "Connection String", "high"},
+    {"eyJ[a-zA-Z0-9_-]*\\.[a-zA-Z0-9_-]*\\.[a-zA-Z0-9_-]*", "JWT Token", "high"},
+    {"Bearer\\s+([A-Za-z0-9\\-._~+/]+=*)", "Bearer Token", "high"},
+    {"([A-Za-z0-9_-]{0,40})(?:password|secret)\\s*=\\s*['\"]([^'\"]{8,})['\"]", "Hardcoded Password", "high"},
+    {"([A-Za-z0-9_-]{0,40})(?:api[_-]?key|token|aws_secret_access_key)\\s*=\\s*['\"]([^'\"]{20,})['\"]", "API Key Assignment", "high"},
+    {"([A-Z0-9_]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]{0,40})="
+     "([^\\s'\"()\\[\\]{}<>$,;.]{8,200})", "Unquoted Secret Assignment", "high"},
 };
 
 static const std::vector<SecretRuleMeta> SECRET_RULE_META = {
@@ -434,7 +452,14 @@ static const std::vector<SecretRuleMeta> SECRET_RULE_META = {
     {false, false, SecretFilter::QuotedAssign},   // API Key / Token Assignment
     {false, false, SecretFilter::UnquotedAssign}, // Unquoted Secret Assignment
     {false, false, SecretFilter::MacroAssign},    // Credential In A Macro
+    {false, false, SecretFilter::KeptUri},
+    {false, false, SecretFilter::KeptJwt},
+    {false, false, SecretFilter::KeptBearer},
+    {false, false, SecretFilter::KeptQuoted},     // password, secret
+    {false, false, SecretFilter::KeptQuoted},     // api_key, token
+    {false, false, SecretFilter::KeptUnquoted},
 };
+static_assert(static_cast<int>(SecretFilter::KeptUnquoted) == 10, "a new filter needs a case in acceptSecretMatch()");
 
 static const std::vector<DangerousPattern> DANGEROUS_PATTERNS_DB = {
     // Python
@@ -4919,6 +4944,27 @@ static bool isCodeOrPathSecretValue(std::string_view val) {
     return false;
 }
 
+// The exceptions of the Kept* rules (D1), and no others.
+static bool isApprovedPlaceholder(std::string_view val) {
+    if (val.empty() || val.front() == '<' || val.front() == '$' || val.front() == '*') return true;
+    const std::string low = toLowerAscii(val);
+    for (const char* p : {"your", "xxx", "changeme", "example", "placeholder", "redacted",
+                          "not_configured", "required_input"}) {
+        if (startsWithSv(low, p)) return true;
+    }
+    return false;
+}
+
+// `error_password = "Invalid password provided"`: the NAME says it is a message.
+// The value never does: a password can be several words, and those stay refused.
+static bool isMessageName(std::string_view name) {
+    const std::string low = toLowerAscii(name);
+    for (const char* w : {"error", "err_", "message", "msg", "label", "prompt", "hint"}) {
+        if (low.find(w) != std::string::npos) return true;
+    }
+    return false;
+}
+
 static bool acceptSecretMatch(const CompiledSecretPattern& rule,
                               const std::string& text,
                               const naab::rx::smatch& match) {
@@ -5000,11 +5046,52 @@ static bool acceptSecretMatch(const CompiledSecretPattern& rule,
             return true;
         }
 
-        case SecretFilter::MacroAssign: {
-            const std::string val = match.size() > 1 ? match[1].str() : "";
-            if (val.empty()) return false;
-            if (isPlaceholderSecretValue(val)) return false;
-            return true;
+        case SecretFilter::MacroAssign:
+            return match.size() > 1 && !isApprovedPlaceholder(match[1].str());
+
+        case SecretFilter::KeptUri: {
+            // Exception: no password in it. One is `user:password@` before the path.
+            const std::string uri = match[0].str();
+            const size_t from = uri.find("://") + 3;
+            const std::string host = uri.substr(from, uri.find('/', from) - from);
+            const size_t at = host.rfind('@');
+            // A password may hold a '/', so an '@' later on counts as well.
+            if (at == std::string::npos) return uri.find('@', from) != std::string::npos;
+            const size_t colon = host.find(':');
+            return colon != std::string::npos && colon < at &&
+                   !isApprovedPlaceholder(host.substr(colon + 1, at - colon - 1));
+        }
+
+        case SecretFilter::KeptJwt: {
+            // Exception: a stub that has nothing in one of its three parts.
+            const std::string jwt = match[0].str();
+            const size_t a = jwt.find('.'), b = jwt.find('.', a + 1);
+            return a > 3 && b > a + 1 && b + 1 < jwt.size();
+        }
+
+        case SecretFilter::KeptBearer: {
+            const std::string tok = toLowerAscii(match[1].str());
+            return !isApprovedPlaceholder(tok) && !endsWithSv(tok, "-here") && !endsWithSv(tok, "_here");
+        }
+
+        case SecretFilter::KeptQuoted:
+            if (isApprovedPlaceholder(match[2].str())) return false;
+            return !(isMessageName(match[1].str()) && match[2].str().find(' ') != std::string::npos);
+
+        case SecretFilter::KeptUnquoted: {
+            const size_t start = static_cast<size_t>(match.position(0));
+            const size_t end = start + static_cast<size_t>(match.length(0));
+            // Exception: ?token= and &token= in a URL. Then the ends the value
+            // always had to have.
+            if (start > 0) {
+                const unsigned char prev = static_cast<unsigned char>(text[start - 1]);
+                if (prev == '?' || prev == '&' || std::isalnum(prev) || prev == '_') return false;
+            }
+            if (end < text.size()) {
+                const char next = text[end];
+                if (!std::isspace(static_cast<unsigned char>(next)) && next != '"' && next != '\'') return false;
+            }
+            return !isApprovedPlaceholder(match[2].str());
         }
     }
     return true;
@@ -5234,6 +5321,18 @@ static SecretHit scanEncodedSecrets(const std::string& raw) {
     return {};
 }
 
+// A key put together from two messages. Only the rules for a provider's own key
+// are asked: `password=""` at the end of one message and a word at the start of
+// the next are an assignment to anyone who joins them, and no secret. A key is
+// generated, so it has digits; `sk-learn` and a long name in the next message
+// do not make one. A PEM header has none and needs none.
+static bool isJoinedKey(const SecretHit& hit) {
+    if (!hit.found) return false;
+    if (hit.description == "Private Key" || hit.description == "Connection String") return true;
+    return std::count_if(hit.matched.begin(), hit.matched.end(),
+                         [](unsigned char c) { return std::isdigit(c) != 0; }) >= 3;
+}
+
 static SecretHit findFirstSecret(const std::string& text) {
     SecretHit hit = scanPatternsOnText(text, /*strong_only=*/false);
     if (hit.found) return hit;
@@ -5263,6 +5362,12 @@ std::string GovernanceEngine::modelOutputSecretFinding(const std::string& text) 
 std::string GovernanceEngine::secretFinding(const std::string& text) const {
     if (!rules().no_secrets) return "";
     return firstSecretPattern(text);
+}
+
+bool GovernanceEngine::keyAcrossMessages(const std::string& before, const std::string& after) const {
+    const SecretHit hit = scanPatternsOnText(before + after, /*strong_only=*/true);
+    return isJoinedKey(hit) && hit.offset < before.size() &&
+           hit.offset + hit.matched.size() > before.size();
 }
 
 std::string GovernanceEngine::firstSecretPattern(const std::string& text) const {

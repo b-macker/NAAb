@@ -188,7 +188,9 @@ fi
 #           (exit 3) and the next request never carries it
 #   TS-01c  CONTROL: without no_secrets the same result reaches the next request
 #           -- the scenario does deliver it, so TS-01's absence is the scan's
-KEYEXPR='"AK" + "IA" + "TEST" + "TEST" + "TEST" + "TEST"'
+# Pieces joined with + are read as one text since the check joins them, and the
+# program itself was refused before its tool ran: take the dashes out instead.
+KEYEXPR='"AK-IA-TEST-TEST-TEST-TEST".replace("-", "")'
 KEYVAL="AK""IA""TESTTESTTESTTEST"
 sent_key() { grep -q "$KEYVAL" "$WDIR"/req_*.json 2>/dev/null; }
 run_case ts01 '[{"tool_calls": [{"name": "get_data", "args": {"query": "q"}}]},

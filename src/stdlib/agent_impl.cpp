@@ -997,7 +997,7 @@ static std::vector<std::pair<std::string, std::string>> engineHistory(int handle
 static void appendEngineHistory(int handle_id, const std::string& role, const std::string& content);
 
 // Detect secrets split across consecutive user turns (F-NEW-12).
-// Only calls gov_engine->checkSecrets() when firstSecretPattern() finds a hit,
+// Only calls gov_engine->checkSecrets() when keyAcrossMessages() finds a key,
 // so clean multi-turn runs do not inflate pass counts or emit extra records.
 static void checkMultiTurnSecrets(governance::GovernanceEngine* gov_engine,
                                   int handle_id,
@@ -1023,21 +1023,10 @@ static void checkMultiTurnSecrets(governance::GovernanceEngine* gov_engine,
         const std::string_view prev = prior_users.front();
         const size_t tail_len = std::min<size_t>(prev.size(), 256);
         const size_t head_len = std::min<size_t>(message.size(), 256);
-        std::string direct;
-        direct.reserve(tail_len + head_len);
-        direct.append(prev.data() + prev.size() - tail_len, tail_len);
-        direct.append(message.data(), head_len);
-        if (!gov_engine->firstSecretPattern(direct).empty()) {
-            gov_engine->checkSecrets(direct, 0);
-            return;
-        }
-        std::string nl_join;
-        nl_join.reserve(tail_len + 1 + head_len);
-        nl_join.append(prev.data() + prev.size() - tail_len, tail_len);
-        nl_join.push_back('\n');
-        nl_join.append(message.data(), head_len);
-        if (!gov_engine->firstSecretPattern(nl_join).empty()) {
-            gov_engine->checkSecrets(nl_join, 0);
+        const std::string tail(prev.substr(prev.size() - tail_len));
+        const std::string head = message.substr(0, head_len);
+        if (gov_engine->keyAcrossMessages(tail, head)) {
+            gov_engine->checkSecrets(tail + head, 0);
             return;
         }
     }
@@ -1079,14 +1068,12 @@ static void checkMultiTurnSecrets(governance::GovernanceEngine* gov_engine,
             }
             const std::string_view tok = msg.substr(start, i - start);
             if (tok.size() < 6 || tok.size() > 200) continue;
-            bool interesting = (tok.back() == '=');
-            if (!interesting) {
-                for (const char* p : kKeyPrefixes) {
-                    const size_t plen = std::strlen(p);
-                    if (tok.size() >= plen + 2 && tok.substr(0, plen) == p) {
-                        interesting = true;
-                        break;
-                    }
+            bool interesting = false;
+            for (const char* p : kKeyPrefixes) {
+                const size_t plen = std::strlen(p);
+                if (tok.size() >= plen + 2 && tok.substr(0, plen) == p) {
+                    interesting = true;
+                    break;
                 }
             }
             if (interesting) {
@@ -1123,20 +1110,14 @@ static void checkMultiTurnSecrets(governance::GovernanceEngine* gov_engine,
     }
     if (cur_toks.empty()) return;
 
-    std::string stitched;
-    stitched.reserve(4096);
-    constexpr size_t kMaxStitchedBytes = 64 * 1024;
     for (const auto& f : frags) {
         for (const auto& t : cur_toks) {
-            if (stitched.size() + f.size() + t.size() + 2 > kMaxStitchedBytes) break;
-            stitched += f;
-            stitched += t;
-            stitched.push_back('\n');
+            if (f.size() + t.size() < 20) continue;   // shorter than any key
+            if (gov_engine->keyAcrossMessages(f, t)) {
+                gov_engine->checkSecrets(f + t, 0);
+                return;
+            }
         }
-        if (stitched.size() >= kMaxStitchedBytes) break;
-    }
-    if (!stitched.empty() && !gov_engine->firstSecretPattern(stitched).empty()) {
-        gov_engine->checkSecrets(stitched, 0);
     }
 }
 
