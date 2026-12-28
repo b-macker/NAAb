@@ -48,6 +48,7 @@
 #include <utility>
 #include <naab/safe_math.h>
 #include "naab/thread_vm.h"
+#include "naab/safe_fs.h"
 #include "naab/contract_expr.h"
 #include <nlohmann/json.hpp>
 #ifdef _WIN32
@@ -5655,7 +5656,7 @@ void VM::stdlibCallGates(const std::string& mod, const std::string& method,
                 if (path_arg.isString()) {
                     // Gates: capabilities.filesystem allowed_paths/blocked_paths.
                     const std::string op_label = mod + "." + method;
-                    const bool follow_final = !(mod == "file" && method == "is_symlink");
+                    const bool follow_final = !security::safe_fs::judgesLinkItself(mod, method);
                     std::string perr = governance_->isActive()
                         ? governance_->checkPathAccess(path_arg.asString(), fs_mode, op_label, follow_final)
                         : std::string();

@@ -21,7 +21,7 @@ export GEMINI_API_KEY=...                         # yours, from Google AI Studio
 cd ~/my-project && ~/Downloads/codebase_qa-linux-x86_64
 ```
 
-It sends up to 20 files of that folder to Google. Its rules let it read that folder and no other (with hard links rejected via `reject_hardlinks: true`), write nothing, and connect directly to Google (ignoring launch-time proxy/CA variables via `ignore_operator_proxy: true`). They refuse the run when one of those files holds something that looks like a key, or when a source-named symlink leads out of the folder (a linked folder that leads out is passed over, and a link that stays inside is followed).
+It sends up to 20 files of that folder to Google. Its rules let it read that folder and no other (with hard links rejected via `reject_hardlinks: true`), write nothing, and connect directly to Google (ignoring launch-time proxy/CA variables via `ignore_operator_proxy: true`). They refuse the run when one of those files holds something that looks like a key. A link that leads out of the folder is skipped, and the app says which one; a link to a file inside it is followed.
 
 ## What goes in
 

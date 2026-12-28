@@ -3616,7 +3616,7 @@ std::string GovernanceEngine::filesystemAccessMode(const std::string& module,
     if (module == "file") {
         if (method == "read" || method == "read_lines" || method == "exists" ||
             method == "size" || method == "list_dir" || method == "is_file" ||
-            method == "is_dir" || method == "is_symlink") return "read";
+            method == "is_dir" || method == "is_symlink" || method == "can_follow") return "read";
         return "write";
     }
     if (module == "csv") {
