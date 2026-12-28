@@ -11,6 +11,7 @@ Download the latest release from [GitHub Releases](https://github.com/b-macker/N
 | Linux, nothing to install first | `naab-linux-x86_64-portable.tar.gz`, `naab-linux-aarch64-portable.tar.gz` |
 | macOS arm64 | `naab-macos-arm64.tar.gz` |
 | Windows x86_64 | `naab-windows-x86_64.zip` |
+| Windows, nothing to install first | `naab-windows-x86_64-portable.zip` |
 
 ```bash
 # Linux/macOS
@@ -35,7 +36,7 @@ The `portable` files carry those libraries inside, and run on Ubuntu 22.04, Debi
 
 The macOS download needs macOS 15 or newer, and nothing else.
 
-On Windows, unpack the whole zip into one folder and add that folder to `PATH`: the programs need the DLLs beside them. Each file has a `.sha256` beside it on the release page.
+On Windows, unpack the whole zip into one folder and add that folder to `PATH`: the programs need the DLLs beside them, and Microsoft's [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). The two programs in the `portable` zip need neither, and so do the apps you make with them. Each file has a `.sha256` beside it on the release page.
 
 ### Python blocks
 

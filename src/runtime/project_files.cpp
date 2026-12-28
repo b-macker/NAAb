@@ -15,8 +15,21 @@ static thread_local ReadOnce::Kept* t_kept = nullptr;
 
 // Set once at start and never changed, so every thread may read it.
 static Packed s_app;
+static std::string s_root;   // s_app.root with "/" between folders
 
-void runFrom(Packed app) { s_app = std::move(app); }
+// A precaution on Windows, where std::filesystem may write "\\" for the "/" NAAb
+// wrote: two spellings of one packed file. No path that needs it was found.
+static std::string slashes(std::string path) {
+#ifdef _WIN32
+    std::replace(path.begin(), path.end(), '\\', '/');
+#endif
+    return path;
+}
+
+void runFrom(Packed app) {
+    s_app = std::move(app);
+    s_root = slashes(s_app.root);
+}
 bool inApp() { return !s_app.root.empty(); }
 const std::string& appFile() { return s_app.root; }
 bool appNeedsPython() { return !inApp() || s_app.needs_python; }
@@ -24,15 +37,16 @@ bool appNeedsSubprocess() { return !inApp() || s_app.needs_subprocess; }
 const PackedSignature& packedSignature() { return s_app.signature; }
 std::string packedRules() { return s_app.root + "/" + s_app.rules.at(0); }
 
-bool isPacked(const std::string& path) {
-    const std::string& root = s_app.root;
-    return !root.empty() && path.compare(0, root.size(), root) == 0 &&
-           (path.size() == root.size() || path[root.size()] == '/');
+bool isPacked(const std::string& name) {
+    if (s_root.empty()) return false;
+    const std::string path = slashes(name);
+    return path.compare(0, s_root.size(), s_root) == 0 &&
+           (path.size() == s_root.size() || path[s_root.size()] == '/');
 }
 
 // The part of a packed path below the app: "" for the app itself.
 static std::string below(const std::string& path) {
-    return path.size() <= s_app.root.size() ? "" : path.substr(s_app.root.size() + 1);
+    return path.size() <= s_root.size() ? "" : slashes(path.substr(s_root.size() + 1));
 }
 
 static const std::string* packedFile(const std::string& path) {

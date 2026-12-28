@@ -7,7 +7,7 @@ naab-lang build codebase_qa.naab -o codebase_qa
 ./codebase_qa ./my-project
 ```
 
-Linux only for now, on the same kind of processor. An app needs the same system libraries as the `naab-lang` that made it. Make it with the `portable` download and it needs none, on Linux systems from 2022 on ([INSTALL.md](../INSTALL.md)).
+Linux and Windows for now. An app runs on the kind of system and processor it was made on, and needs the same system libraries as the `naab-lang` that made it. Make it with a `portable` download and it needs none, on Linux systems from 2022 on and on 64-bit Windows 10 and 11 ([INSTALL.md](../INSTALL.md)). On Windows `build` adds `.exe` to the name.
 
 ## Try one
 
@@ -20,6 +20,18 @@ NAAB_APP_INSPECT=1 ./codebase_qa-linux-x86_64     # what is in it and what it ma
 export GEMINI_API_KEY=...                         # yours, from Google AI Studio
 cd ~/my-project && ~/Downloads/codebase_qa-linux-x86_64
 ```
+
+On Windows, in PowerShell:
+
+```powershell
+curl.exe -LO https://github.com/b-macker/NAAb/releases/latest/download/codebase_qa-windows-x86_64.exe
+$app = Resolve-Path codebase_qa-windows-x86_64.exe
+$env:NAAB_APP_INSPECT=1; & $app; $env:NAAB_APP_INSPECT=''   # what is in it and what it may do
+$env:GEMINI_API_KEY='...'                                   # yours, from Google AI Studio
+cd ~\my-project; & $app
+```
+
+Start it from a terminal: a window opened by a double click closes when the app ends. Windows may warn about a program it has not seen before, because NAAb's releases have no certificate from Microsoft's program. Compare the file with its `.sha256` on the release page (`Get-FileHash $app`).
 
 It sends up to 20 files and 40,000 characters of that folder to Google, and says which files it cut short or left out. When one model is busy it asks another, and it ends with exit 1 if none answers. Its rules let it read that folder and no other (with hard links rejected via `reject_hardlinks: true`), write nothing, and connect directly to Google (ignoring launch-time proxy/CA variables via `ignore_operator_proxy: true`). They refuse the run when one of those files holds something that looks like a key. A link that leads out of the folder is skipped, and the app says which one; a link to a file inside it is followed.
 
@@ -39,7 +51,7 @@ Building the same project twice gives the same bytes, wherever the folder is. In
 - **A path in the rules means the folder the app is started in.** `"allowed_paths": ["./data"]` is the `data` folder of whoever runs it. A link that leads out of the folder, a pipe and a device are refused, and the rules judge the file that was opened, so a name swapped in between gains nothing. Set `capabilities.filesystem.reject_hardlinks: true` to also reject hard-linked files (`st_nlink > 1`); otherwise standard OS hard-link permissions apply.
 - **Keys come from the declared environment variable only.** A one-file app never reads `~/.naab/keys/` or writes `~/.naab/cache` or `~/.naab/logs`.
 - **Network proxy, TLS, and startup environment.** By default, operator launch-time proxy and CA variables (`HTTPS_PROXY`, `SSL_CERT_FILE`, `CURL_CA_BUNDLE`) are honored so corporate proxies work, and `inspect` states this explicitly. Set `capabilities.network.ignore_operator_proxy: true` to require direct connections using system CAs only. OpenSSL config/module hooks (`OPENSSL_CONF`, `OPENSSL_MODULES`, `OPENSSL_ENGINES`) and `SSLKEYLOGFILE` are disabled unconditionally, and apps without Python blocks never load `libpython` or read Python environment variables.
-- **The program cannot change its own app.** Its file is protected as `govern.json` is in a folder. So where Linux confines blocks in other languages, a Python or shell block cannot create a file right beside the app: start it from another folder, or have the block write to a subfolder. NAAb's own `file.write` can.
+- **The program cannot change its own app.** Its file is protected as `govern.json` is in a folder. So where Linux confines blocks in other languages, a Python or shell block cannot create a file right beside the app: start it from another folder, or have the block write to a subfolder. NAAb's own `file.write` can. Windows, and Linux from before 2022, cannot confine such a block: see [Limits](GOVERNANCE-LIMITS.md) before you turn the shell on in an app's rules.
 - **It keeps nothing.** No `.naab_cache` and no history between runs. If your rules ask for a run record or a report, that file is written in the folder it is started in.
 - **What NAAb says goes to stderr**, so `./app | jq` sees only what the program prints. Refusal messages strip terminal control codes and Unicode BiDi overrides. An app whose rules send its record to a web address says so, with the address, every time it starts.
 - **An error your program throws and does not catch is shown in your words**, without the place in the program, and the app ends with exit 1. A failed call to a model says what its user can do, and does not send them to `govern.json`.

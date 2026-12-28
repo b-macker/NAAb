@@ -86,6 +86,7 @@ def openssl_sign(text, key):
 def sign(app, key, when, prefix=SIGNED_AS):
     page = app["raw_page"] if app["raw_page"] is not None else page_bytes(app)
     public = subprocess.run(["openssl", "pkey", "-in", key, "-pubout"], check=True, capture_output=True).stdout.decode()
+    public = public.replace("\r", "")
     text = openssl_sign(prefix + page + b":" + str(when).encode(), key)
     app["seal"] = json.dumps({"key": public, "signature": "ed25519:%s:%d" % (text, when)}).encode()
 
@@ -103,7 +104,8 @@ def main():
         app["page"][args[0]] = json.loads(args[1])
         app["raw_page"] = None
     elif change in ("engine", "engine-only"):
-        # In the ELF header's padding, which nothing reads: the program still runs.
+        # In the ELF header's padding, and a part of the Windows header that only
+        # DOS read: the program still runs.
         app["engine"] = app["engine"][:9] + b"\x01" + app["engine"][10:]
         if change == "engine":
             app["page"]["naab_sha256"] = hashlib.sha256(blanked(app)).hexdigest()

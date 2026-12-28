@@ -77,11 +77,42 @@ std::string realpath(const std::string& path) {
     return std::string(resolved);
 }
 
+// The path in the characters NAAb hands to Windows, or "" when they cannot
+// spell it. Windows would put a "?" or a letter that looks alike in its place,
+// and the answer would name another file, or none.
+static std::string narrow(const std::wstring& path) {
+    const bool utf8 = ::GetACP() == CP_UTF8;   // can spell everything, and takes no such question
+    BOOL lossy = FALSE;
+    const DWORD flags = utf8 ? 0 : WC_NO_BEST_FIT_CHARS;
+    const int size = static_cast<int>(path.size());
+    const int len = ::WideCharToMultiByte(CP_ACP, flags, path.data(), size, nullptr, 0, nullptr,
+                                          utf8 ? nullptr : &lossy);
+    if (len <= 0 || lossy) return "";
+    std::string out(static_cast<std::size_t>(len), '\0');
+    ::WideCharToMultiByte(CP_ACP, flags, path.data(), size, &out[0], len, nullptr, nullptr);
+    return out;
+}
+
 std::string executablePath() {
-    char buf[MAX_PATH];
-    DWORD len = ::GetModuleFileNameA(nullptr, buf, MAX_PATH);
-    if (len == 0 || len == MAX_PATH) return "";
-    return std::string(buf, len);
+    std::wstring path(MAX_PATH, L'\0');
+    DWORD len = 0;
+    while ((len = ::GetModuleFileNameW(nullptr, &path[0], static_cast<DWORD>(path.size()))) == path.size())
+        path.resize(path.size() * 2);          // cut short: ask again with more room
+    path.resize(len);
+    std::string out = narrow(path);
+    if (out.empty() && len > 0) {              // the folder's short name is plain letters, where it has one
+        std::wstring brief(32768, L'\0');
+        brief.resize(::GetShortPathNameW(path.c_str(), &brief[0], static_cast<DWORD>(brief.size())));
+        out = narrow(brief);
+    }
+    const std::string plain = plainPath(out);
+    return plain.size() < MAX_PATH ? plain : out;   // a longer one is opened only as Windows gave it
+}
+
+std::string plainPath(const std::string& path) {
+    if (path.compare(0, 8, "\\\\?\\UNC\\") == 0) return "\\\\" + path.substr(8);
+    const bool drive = path.size() > 6 && path[5] == ':' && path[6] == '\\';
+    return drive && path.compare(0, 4, "\\\\?\\") == 0 ? path.substr(4) : path;
 }
 
 char pathSeparator() {

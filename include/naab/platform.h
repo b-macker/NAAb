@@ -61,6 +61,11 @@ std::string realpath(const std::string& path);
 // Get the path of the current executable.  Returns empty string on error.
 std::string executablePath();
 
+// That path without the "\\?\" Windows puts before one of over 260 letters, or
+// one a program was started by. Windows opens a long path only with it;
+// std::filesystem as GCC has it takes such a path for a relative one.
+std::string plainPath(const std::string& path);
+
 // Path separator character ('/' on POSIX, '\\' on Windows).
 char pathSeparator();
 

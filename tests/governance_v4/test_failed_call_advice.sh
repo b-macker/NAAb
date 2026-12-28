@@ -20,7 +20,7 @@
 #   FC-02  a refused key keeps its reason when a second try finds no key left
 #   FC-03  as an app: the same advice, and nothing about govern.json (Linux)
 #   FC-04  an error the program throws: in a folder with its place, as an app in
-#          the author's words (Linux)
+#          the author's words (Linux and Windows)
 #   FC-05  io.at_end() tells an empty line from the end of the input, both engines
 #   FC-06  file.list_dir and io.list_dir give the names sorted, both engines
 #   FC-07  a shortened path in a message has no slash after a file's name
@@ -29,6 +29,8 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NAAB="${NAAB:-$REPO/build/naab-lang}"
+APP_FILE=""   # what `naab-lang build -o app` makes here; "" where it makes none
+case "$(uname -s)" in Linux) APP_FILE=app ;; MINGW*|MSYS*|CYGWIN*) APP_FILE=app.exe ;; esac
 PASS=0; FAIL=0
 pass() { PASS=$((PASS+1)); echo "  PASS [$1] $2"; }
 fail() { FAIL=$((FAIL+1)); echo "  FAIL [$1] $2"; [ -n "${3:-}" ] && printf '%s\n' "$3" | head -12 | sed 's/^/       -> /'; }
@@ -80,14 +82,14 @@ mkdir -p "$W/own"; cd "$W/own" || exit 1
 printf '{"version": "3.0", "mode": "enforce"}\n' > govern.json
 printf 'main {\n    throw "Nothing to do here."\n}\n' > p.naab
 folder="$(timeout 60 "$NAAB" p.naab 2>&1)"; a=$?
-if [ "$(uname -s)" = Linux ]; then
+if [ -n "$APP_FILE" ]; then
     "$NAAB" build p.naab -o app > build.log 2>&1
-    as_app="$(timeout 60 ./app 2>&1)"; b=$?
+    as_app="$(timeout 60 "./$APP_FILE" 2>&1)"; b=$?; as_app="${as_app//$'\r'/}"
     if [ "$a" = 1 ] && [ "$b" = 1 ] && grep -q 'Uncaught exception: Nothing to do here' <<<"$folder" && grep -q 'p.naab:2' <<<"$folder" &&
        grep -qx 'Error: Nothing to do here.' <<<"$as_app" && ! grep -qE 'Uncaught|p\.naab' <<<"$as_app"; then
         pass FC-04 "a thrown error: with its place in a folder, in the author's words as an app, exit 1 both"
     else fail FC-04 "a thrown error" "folder ($a): $folder"$'\n'"app ($b): $as_app"$'\n'"$(tail -3 build.log)"; fi
-else echo "  SKIP [FC-04] naab-lang build makes apps on Linux only"; fi
+else echo "  SKIP [FC-04] naab-lang build makes no apps on $(uname -s)"; fi
 
 # ---- a failed call -----------------------------------------------------------
 if ! command -v python3 >/dev/null; then fail FC-00 "python3 is needed for the stand-in provider"; echo "=== Results: $PASS passed, $FAIL failed ==="; exit 1; fi
@@ -129,7 +131,7 @@ kind network '{"content": "unused"}' 'Check the network connection' 'Network req
 kind garbled '{"raw_body": "not json"}' 'The answer could not be read' 'Invalid response from API'
 if [ -z "$bad1" ] && [ "$seen" = 7 ]; then pass FC-01 "seven kinds of failure: each its own advice, once, with the reason"
 else fail FC-01 "the advice" "$bad1"; fi
-if [ "$(uname -s)" != Linux ]; then echo "  SKIP [FC-03] naab-lang build makes apps on Linux only"
+if [ "$(uname -s)" != Linux ]; then echo "  SKIP [FC-03] naab-lang build makes no apps on $(uname -s)"
 elif [ -z "$bad3" ]; then pass FC-03 "as an app: the same advice, and nothing about govern.json or the program's lines"
 else fail FC-03 "the advice in an app" "$bad3"; fi
 
