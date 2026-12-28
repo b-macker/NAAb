@@ -827,6 +827,8 @@ static bool startAsApp(int argc, char** argv, std::vector<std::string>& args) {
     packed.files = std::move(app.contents.files);
     packed.rules = std::move(app.contents.rules);
     packed.imports = std::move(app.contents.imports);
+    packed.data = std::move(app.contents.data);
+    packed.data_folders = std::move(app.contents.data_folders);
     packed.signature = {app.contents.signature, app.contents.signed_text,
                         naab::security::CryptoUtils::ed25519Fingerprint(app.contents.signer)};
     packed.needs_python = app_needs.python;

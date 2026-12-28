@@ -5,6 +5,7 @@
 #include "naab/host_match.h"
 #include "naab/paths.h"
 #include "naab/platform.h"
+#include "naab/project_files.h"
 #include "naab/audit_logger.h"
 #include "naab/logger.h"
 #include <fmt/core.h>
@@ -145,6 +146,9 @@ Sandbox::~Sandbox() {
 }
 
 std::string Sandbox::normalizePath(const std::string& path) const {
+    // An app's own data file is judged by its name: a link the person has under
+    // that name leads nowhere the app reads.
+    if (const auto own = project::packedData(path)) return own->path;
     try {
         // Use platform-portable realpath to resolve symlinks and normalize
         std::string resolved = naab::platform::realpath(path);

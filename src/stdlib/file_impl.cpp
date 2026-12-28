@@ -88,6 +88,7 @@ static std::string resolveCanonical(const std::string& path) {
 
 using security::safe_fs::GovernedWriter;
 using security::safe_fs::Links;
+using security::safe_fs::packedAt;
 
 // Forward declarations of helper functions
 static std::string getString(const interpreter::NaabVal& val);
@@ -207,6 +208,7 @@ interpreter::NaabVal FileModule::call(
         }
         std::string path = getString(args[0]);
         checkFileSandbox(path, "read");
+        if (const auto own = packedAt(path)) return interpreter::NaabVal::makeBool(own->file || own->folder);
         std::string safe_path = resolveCanonical(path);
         if (safe_path != path) checkFileSandbox(safe_path, "read");
         return interpreter::NaabVal::makeBool(fs::exists(safe_path));
@@ -276,6 +278,7 @@ interpreter::NaabVal FileModule::call(
         }
         std::string path = getString(args[0]);
         checkFileSandbox(path, "read");
+        if (const auto own = packedAt(path)) return interpreter::NaabVal::makeBool(own->file);
         std::string safe_path = resolveCanonical(path);
         if (safe_path != path) checkFileSandbox(safe_path, "read");
         return interpreter::NaabVal::makeBool(fs::is_regular_file(safe_path));
@@ -287,6 +290,7 @@ interpreter::NaabVal FileModule::call(
         }
         std::string path = getString(args[0]);
         checkFileSandbox(path, "read");
+        if (const auto own = packedAt(path)) return interpreter::NaabVal::makeBool(own->folder);
         std::string safe_path = resolveCanonical(path);
         if (safe_path != path) checkFileSandbox(safe_path, "read");
         return interpreter::NaabVal::makeBool(fs::is_directory(safe_path));
@@ -298,6 +302,7 @@ interpreter::NaabVal FileModule::call(
         }
         std::string path = getString(args[0]);
         checkFileSandbox(path, "is_symlink");
+        if (packedAt(path)) return interpreter::NaabVal::makeBool(false);
         std::error_code ec;
         auto st = fs::symlink_status(path, ec);
         return interpreter::NaabVal::makeBool(!ec && fs::is_symlink(st));
@@ -363,9 +368,11 @@ interpreter::NaabVal FileModule::call(
         checkFileSandbox(dst, "write");
         std::error_code ec;
         // A directory is not copied: nothing happens, as before.
-        if (fs::is_directory(src, ec)) return interpreter::NaabVal::makeNull();
+        const auto own = packedAt(src);
+        if (own ? own->folder : fs::is_directory(src, ec)) return interpreter::NaabVal::makeNull();
         std::string target_dst = dst;
-        if (fs::is_directory(dst, ec)) {
+        const auto own_dst = packedAt(dst);
+        if (own_dst ? own_dst->folder : fs::is_directory(dst, ec)) {
             target_dst = (fs::path(dst) / fs::path(src).filename()).string();
             checkFileSandbox(target_dst, "write");
         }
@@ -386,6 +393,7 @@ interpreter::NaabVal FileModule::call(
         std::string safe_dst = resolveCanonical(dst);
         if (safe_dst != dst) checkFileSandbox(safe_dst, "write");
         std::error_code ec;
+        security::safe_fs::makeFolderOf(safe_dst, "file.move");
         fs::rename(safe_src, safe_dst, ec);
         if (ec) {
             throw std::runtime_error("Failed to move file: " + src + " -> " + dst + "\n  Error: " + ec.message());
@@ -399,10 +407,13 @@ interpreter::NaabVal FileModule::call(
         }
         std::string path = getString(args[0]);
         checkFileSandbox(path, "read");
-        std::string safe_path = resolveCanonical(path);
+        const auto own = packedAt(path);
+        std::string safe_path = own ? path : resolveCanonical(path);
         if (safe_path != path) checkFileSandbox(safe_path, "read");
         std::error_code ec;
-        auto sz = fs::file_size(safe_path, ec);
+        auto sz = own ? own->size : fs::file_size(safe_path, ec);
+        if (own && !own->file) ec = std::make_error_code(own->folder ? std::errc::is_a_directory
+                                                                     : std::errc::no_such_file_or_directory);
         if (ec) {
             throw std::runtime_error("Failed to get file size: " + path + "\n  Error: " + ec.message());
         }

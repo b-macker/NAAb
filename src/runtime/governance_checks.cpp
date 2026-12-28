@@ -8217,7 +8217,7 @@ std::vector<std::string> GovernanceEngine::validateSchema(const std::string& jso
         "restrictions", "code_quality", "custom_rules", "scopes",
         "output", "audit", "meta", "hooks", "polyglot", "polyglot_optimization",
         "contracts", "manifest", "baselines", "project_context", "guidance", "scanner",
-        "governance_plugins", "governance", "patch_check", "history", "shapes",
+        "governance_plugins", "governance", "patch_check", "history", "shapes", "app",
         "taint_tracking", "quality_gate", "governance_baseline",
         "environments", "runtime_versions", "agent_roles", "agents", "telemetry", "scoring",
         "runtime", "security", "api", "integrity", "project_name", "scorers",

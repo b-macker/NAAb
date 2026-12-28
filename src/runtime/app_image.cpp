@@ -31,6 +31,7 @@ namespace app {
 namespace {
 
 constexpr int kFormat = 2;
+constexpr int kFormatWithData = 3;        // so that a NAAb that knows no data files says "format"
 constexpr std::size_t kTag = 16;          // the text that finds the mark
 constexpr std::size_t kMarkSize = 64;     // tag, offset, size, SHA-256
 constexpr std::size_t kMaxPage = 16ULL * 1024 * 1024;
@@ -137,7 +138,7 @@ Opened open(const std::string& path, const std::string* mine);
 
 std::string pack(const Contents& c, const std::string& private_key_pem) {
     nlohmann::json page;
-    page["format"] = kFormat;
+    page["format"] = c.data.empty() ? kFormat : kFormatWithData;
     page["naab"] = c.naab_version;
     page["naab_sha256"] = c.naab_sha256;
     page["program"] = c.program;
@@ -145,10 +146,17 @@ std::string pack(const Contents& c, const std::string& private_key_pem) {
     page["files"] = nlohmann::json::array();
     page["imports"] = nlohmann::json::array();
     std::string bytes;
-    for (const auto& [name, text] : c.files) {
-        page["files"].push_back({{"name", name}, {"size", text.size()},
-                                 {"sha256", security::CryptoUtils::sha256(text)}});
-        bytes += text;
+    const auto add = [&](const char* list, const std::map<std::string, std::string>& files) {
+        for (const auto& [name, text] : files) {
+            page[list].push_back({{"name", name}, {"size", text.size()},
+                                  {"sha256", security::CryptoUtils::sha256(text)}});
+            bytes += text;
+        }
+    };
+    add("files", c.files);
+    if (!c.data.empty()) {
+        add("data", c.data);
+        page["data_folders"] = c.data_folders;
     }
     for (const auto& [from, name] : c.imports)
         page["imports"].push_back({from.first, from.second, name});
@@ -177,7 +185,7 @@ Contents unpack(const std::string& data) {
     try {
         const auto page = nlohmann::json::parse(text);
         const int format = page.at("format").get<int>();
-        if (format != kFormat) throw bad("format " + std::to_string(format));
+        if (format != kFormat && format != kFormatWithData) throw bad("format " + std::to_string(format));
         c.naab_version = page.at("naab").get<std::string>();
         c.naab_sha256 = page.at("naab_sha256").get<std::string>();
         c.program = page.at("program").get<std::string>();
@@ -197,16 +205,24 @@ Contents unpack(const std::string& data) {
             if (!signature || !security::signatureHolds(c.signed_text, *signature, c.signer))
                 throw std::runtime_error("it was changed after it was signed");
         }
-        for (const auto& f : page.at("files")) {
-            const auto name = f.at("name").get<std::string>();
-            const auto size = f.at("size").get<std::uint64_t>();
-            if (!goodName(name)) throw bad("a file's name");
-            if (size > data.size() - at) throw bad("a file's size");
-            std::string file = data.substr(at, static_cast<std::size_t>(size));
-            at += static_cast<std::size_t>(size);
-            if (security::CryptoUtils::sha256(file) != f.at("sha256").get<std::string>())
-                throw bad("a file's SHA-256");
-            if (!c.files.emplace(name, std::move(file)).second) throw bad("two files of one name");
+        const auto take = [&](const char* list, std::map<std::string, std::string>& files) {
+            for (const auto& f : page.at(list)) {
+                const auto name = f.at("name").get<std::string>();
+                const auto size = f.at("size").get<std::uint64_t>();
+                if (!goodName(name)) throw bad("a file's name");
+                if (size > data.size() - at) throw bad("a file's size");
+                std::string file = data.substr(at, static_cast<std::size_t>(size));
+                at += static_cast<std::size_t>(size);
+                if (security::CryptoUtils::sha256(file) != f.at("sha256").get<std::string>())
+                    throw bad("a file's SHA-256");
+                if (!files.emplace(name, std::move(file)).second) throw bad("two files of one name");
+            }
+        };
+        take("files", c.files);
+        if (format == kFormatWithData) {
+            take("data", c.data);
+            c.data_folders = page.at("data_folders").get<std::vector<std::string>>();
+            for (const auto& f : c.data_folders) if (!goodName(f)) throw bad("a folder's name");
         }
         if (at != data.size()) throw bad("bytes no file claims");
         for (const auto& i : page.at("imports")) {

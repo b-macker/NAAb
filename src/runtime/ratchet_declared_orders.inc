@@ -51,6 +51,7 @@
 {"output.voice", DeclaredOrder::Fixed, nullptr, nullptr},
 {"output.voice_cache", DeclaredOrder::Fixed, nullptr, nullptr},
 {"shapes", DeclaredOrder::Fixed, nullptr, nullptr},
+{"app.files", DeclaredOrder::Superset, nullptr, "[]"},
 {"meta.environment.allow_env_var_substitution", DeclaredOrder::Fixed, nullptr, nullptr},
 {"meta.inheritance.max_depth", DeclaredOrder::Fixed, nullptr, nullptr},
 {"meta.inheritance.merge_arrays", DeclaredOrder::Fixed, nullptr, nullptr},

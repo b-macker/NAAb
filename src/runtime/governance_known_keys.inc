@@ -117,6 +117,8 @@
 "api\x1f""tls_cert",
 "api\x1f""tls_client_ca",
 "api\x1f""tls_key",
+"app",
+"app\x1f""files",
 "approval",
 "approval\x1f""approver_keys",
 "approval\x1f""default_expiry_hours",

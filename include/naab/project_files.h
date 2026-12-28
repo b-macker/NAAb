@@ -40,6 +40,9 @@ std::optional<std::string> readBytes(const std::string& path,
 std::optional<std::string> readText(const std::string& path,
                                     std::size_t max_bytes = static_cast<std::size_t>(-1));
 
+// Bytes as readText() gives them.
+std::string asText(std::string bytes);
+
 // A NAAb module: at most 10 MB, and never through a symbolic link in its last
 // component (naab/bounded_read.h). nullopt when it cannot be read.
 std::optional<std::string> readModule(const std::string& path);
@@ -75,6 +78,10 @@ private:
 // /home/me/ask is the app. Nothing on a disk can lie below a file, so such a name
 // is never a file of the person running it. The functions above answer for
 // these names from the app alone: one it does not hold is not there.
+//
+// The files its program reads (`app.files` in the rules) are kept apart from
+// those, so that none can be taken for a module, and are found by packedData()
+// under the names the program gives them: "data/prices.csv".
 
 struct PackedSignature {
     std::string text;          // "ed25519:..."; "" when the app is not signed
@@ -88,6 +95,8 @@ struct Packed {
     std::vector<std::string> rules;      // govern.json, then each file it extends, in order
     // (folder of the importing file, the import as written) -> name
     std::map<std::pair<std::string, std::string>, std::string> imports;
+    std::map<std::string, std::string> data;      // name below the folder the app is started in -> bytes
+    std::vector<std::string> data_folders;        // of those names, the folders the app holds whole
     PackedSignature signature;
     bool needs_python = true;            // false when packed sources contain no Python blocks/calls
     bool needs_subprocess = true;        // false when packed sources start no external language/program
@@ -114,6 +123,25 @@ std::string packedRules();
 // file in `folder` extends. nullopt when the app holds none.
 std::optional<std::string> packedImport(const std::string& folder, const std::string& spec);
 std::optional<std::string> packedParentRules(const std::string& folder);
+
+// ---- The app's data files ----------------------------------------------------
+
+// What the app itself has at a name its program uses, whatever the person's
+// folder has there: a file; a folder it holds whole; or nothing, for a name in
+// such a folder that the app does not hold. It is read only, and code that is
+// given one must not go to the disk for that name.
+struct PackedName {
+    enum class Is { File, Folder, Nothing } is = Is::Nothing;
+    std::string path;                     // absolute, "/" between folders
+    const std::string* bytes = nullptr;   // of a File; kept for the life of the process
+    std::vector<std::string> names;       // in a Folder, sorted
+};
+// nullopt when the name is not the app's, and so the person's.
+std::optional<PackedName> packedData(const std::string& path);
+
+// The app's names in a folder that is the person's: "prices.csv" in data, when
+// only data/prices.csv was packed. A listing shows them beside the person's.
+std::vector<std::string> packedNamesIn(const std::string& folder);
 
 }  // namespace project
 }  // namespace naab

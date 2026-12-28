@@ -22,6 +22,7 @@ api.keys.[].key	refused	a key; no run reads it, but the app would show it
 api.tls_cert	unused	naab-lang api
 api.tls_client_ca	unused	naab-lang api
 api.tls_key	unused	naab-lang api; a path, not a key
+app.files	carried	the files and folders it names go into the app
 approval.approver_keys	refused	approvals are granted in the project, for its keys
 approval.store_path	refused	with approval.approver_keys; without them no approval counts
 audit.output_file	written	named by inspect

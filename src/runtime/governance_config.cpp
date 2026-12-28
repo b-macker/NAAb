@@ -907,6 +907,24 @@ static const char* jsonTypeName(const nlohmann::json& v) {
     return "an object";
 }
 
+// What keeps an app.files entry from being a name below the project's folder; "" when nothing does.
+static std::string appFileProblem(const std::string& entry) {
+    if (entry.empty()) return "names nothing";
+    if (entry.find("://") != std::string::npos) return "is an address, not a file";
+    if (entry[0] == '/' || entry[0] == '~' || (entry.size() > 1 && entry[1] == ':')) return "is not relative";
+    if (entry.find('\\') != std::string::npos) return "has a \"\\\"; write \"/\" between folders, on Windows too";
+    std::string part;
+    bool named = false;
+    for (std::size_t i = 0; i <= entry.size(); ++i) {
+        if (i < entry.size() && static_cast<unsigned char>(entry[i]) < 0x20) return "has a control character";
+        if (i < entry.size() && entry[i] != '/') { part += entry[i]; continue; }
+        if (part == "..") return "leads out of the project's folder";
+        if (!part.empty() && part != ".") named = true;
+        part.clear();
+    }
+    return named ? "" : "is the whole project's folder; name what the program reads";
+}
+
 static void checkRestrictionTypes(const nlohmann::json& j) {
     if (!j.is_object()) return;
     auto refuse = [](const std::string& key, const std::string& want, const nlohmann::json& got) {
@@ -938,6 +956,24 @@ static void checkRestrictionTypes(const nlohmann::json& j) {
     // name none, and stay as they were.
     if (j.contains("extends") && !j["extends"].is_string() && !j["extends"].is_null())
         refuse("extends", "one path, as a string", j["extends"]);
+
+    // app.files: each is read only to the program and goes into an app under this
+    // name, below the folder it is started in. A name that cannot be one there
+    // would protect and pack nothing.
+    if (j.contains("app")) {
+        if (!j["app"].is_object()) refuse("app", "an object", j["app"]);
+        strList(j["app"], "app", "files", /*strict=*/true);
+        if (j["app"].contains("files")) {
+            for (const auto& e : j["app"]["files"]) {
+                const std::string why = appFileProblem(e.get<std::string>());
+                if (!why.empty())
+                    throw std::runtime_error(
+                        "\"app.files\" lists \"" + e.get<std::string>() + "\", which " + why + ".\n"
+                        "  Name a file or a folder below the folder this file is in, such as\n"
+                        "  \"data/prices.csv\" or \"prompts/\".");
+            }
+        }
+    }
 
     // Bundle 24 PR 3: security.os_confinement. "required" refuses a run that
     // would start a child process unconfined; a misspelling read as "auto"
@@ -3262,6 +3298,10 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
             for (const auto& v : pc["protected_paths"])
                 if (v.is_string()) rules_.patch_check.protected_paths.push_back(v.get<std::string>());
     }
+
+    // The data files of an app (checkRestrictionTypes() has judged each entry).
+    if (j.contains("app") && j["app"].contains("files"))
+        for (const auto& v : j["app"]["files"]) rules_.app_files.push_back(v.get<std::string>());
 
     // Governance plugins (NAAb-based custom checks)
     if (j.contains("governance_plugins") && j["governance_plugins"].is_array()) {
@@ -10754,6 +10794,9 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
     // to the defaults, PatchCheckConfig::effectiveTestPaths).
     unionInto(child.patch_check.protected_paths, base.patch_check.protected_paths);
     unionInto(child.patch_check.test_paths, base.patch_check.test_paths);
+
+    // app.files: what either lists is read only (blocked lists are unioned).
+    unionInto(child.app_files, base.app_files);
 
     // An override is allowed only when the parent allows it too (the owner's
     // decision of 2026-12-14): a child that switched it on lifted every soft

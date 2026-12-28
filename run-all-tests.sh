@@ -2949,6 +2949,19 @@ else
     echo "  test_sign_app.sh: not found, skipping"
 fi
 
+# ... and the files its program reads (app.files in govern.json).
+APP_DATA_SCRIPT="tests/cli/test_app_data.sh"
+if [ -f "$APP_DATA_SCRIPT" ]; then
+    if run_shell_test "$APP_DATA_SCRIPT" 2>&1; then
+        echo "  test_app_data.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_app_data.sh")
+    fi
+else
+    echo "  test_app_data.sh: not found, skipping"
+fi
+
 # A383: NAAb finds the system's list of certificate authorities, and says so when
 # a machine has none.
 CA_LIST_SCRIPT="tests/cli/test_no_certificate_list.sh"

@@ -10,6 +10,8 @@ the one src/runtime/app_image.cpp describes.
 
     same                    nothing: the result must run, or this tool is broken
     file NAME TEXT          one of its files holds TEXT
+    data NAME TEXT          the same for one of the files its program reads
+    data-only NAME TEXT     ... and the page, which the signature covers, is left as it was
     page KEY JSON           one entry of the contents page: "program", "rules", ...
     engine                  one byte of the NAAb part, and the page made to agree
     engine-only             the same, the page left alone
@@ -48,11 +50,12 @@ def read(path):
         pos += 8 + n
         return data[pos - n:pos]
     page, seal = block(), block()
-    files = {}
-    for f in json.loads(page)["files"]:
-        files[f["name"]] = data[pos:pos + f["size"]]
-        pos += f["size"]
-    return {"engine": raw[:offset], "at": at, "page": json.loads(page), "raw_page": page, "seal": seal, "files": files}
+    held = {"files": {}, "data": {}}
+    for kind in held:
+        for f in json.loads(page).get(kind, []):
+            held[kind][f["name"]] = data[pos:pos + f["size"]]
+            pos += f["size"]
+    return {"engine": raw[:offset], "at": at, "page": json.loads(page), "raw_page": page, "seal": seal, **held}
 
 
 def blanked(app):
@@ -67,7 +70,7 @@ def page_bytes(app):
 def write(app, path):
     page = app["raw_page"] if app["raw_page"] is not None else page_bytes(app)
     data = b"".join(struct.pack("<Q", len(b)) + b for b in (page, app["seal"]))
-    data += b"".join(app["files"][f["name"]] for f in json.loads(page)["files"])
+    data += b"".join(app[kind][f["name"]] for kind in ("files", "data") for f in json.loads(page).get(kind, []))
     e, at = app["engine"], app["at"]
     mark = struct.pack("<QQ", len(e), len(data)) + hashlib.sha256(data).digest()
     with open(path, "wb") as f:
@@ -94,12 +97,15 @@ def sign(app, key, when, prefix=SIGNED_AS):
 def main():
     src, out, change, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
     app = read(src)
-    if change == "file":
-        app["files"][args[0]] = args[1].encode()
-        for f in app["page"]["files"]:
+    if change in ("file", "data"):
+        kind = {"file": "files", "data": "data"}[change]
+        app[kind][args[0]] = args[1].encode()
+        for f in app["page"][kind]:
             if f["name"] == args[0]:
                 f["size"], f["sha256"] = len(args[1].encode()), hashlib.sha256(args[1].encode()).hexdigest()
         app["raw_page"] = None
+    elif change == "data-only":
+        app["data"][args[0]] = args[1].encode()
     elif change == "page":
         app["page"][args[0]] = json.loads(args[1])
         app["raw_page"] = None

@@ -15,6 +15,7 @@
 //   K7 agent_id / default_env conflict passes -> AChildNamingAnotherRoleIsRefused
 //   K8 environment conflict passes           -> AChildChangingAnEnvironmentIsRefused
 //   K9 project_context both-enabled ignored  -> ProjectContextSkipsOnlyWhatBothSkip
+//   K11 app.files union removed              -> TheFilesOfAnAppStayReadOnly
 //   K10 meta agent-addition AND removed      -> AgentAdditionNeedsTheParent
 
 #include <gtest/gtest.h>
@@ -75,6 +76,15 @@ TEST_F(ExtendsInheritance, PatchCheckPathsAreInherited) {
     const auto tp = pc.effectiveTestPaths();
     for (const char* p : {"tests/", "test/", "spec/"})
         EXPECT_NE(std::find(tp.begin(), tp.end(), p), tp.end()) << p;
+}
+
+// app.files are read only to the program (A395).
+TEST_F(ExtendsInheritance, TheFilesOfAnAppStayReadOnly) {
+    GovernanceEngine e;
+    ASSERT_TRUE(load(e, ",\"app\":{\"files\":[\"data/prices.csv\"]}", ",\"app\":{\"files\":[\"prompts/\"]}"));
+    const auto& files = e.getRules().app_files;
+    for (const char* p : {"data/prices.csv", "prompts/"})
+        EXPECT_NE(std::find(files.begin(), files.end(), p), files.end()) << p;
 }
 
 TEST(PatchCheckConfig, ListedTestPathsAddToTheDefaults) {

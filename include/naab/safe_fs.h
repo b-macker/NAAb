@@ -13,8 +13,10 @@
 // - Chunked reading that asks the run's time limit between chunks.
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -81,6 +83,17 @@ struct ReadResult {
 // a link that leads nowhere; true for a path that is not a link.
 bool mayFollow(const std::string& path);
 
+// What an app itself has at a name, for a function that asks about a file and
+// opens none; nullopt when the disk is to answer. Every such function asks this
+// before the disk: one that does not would answer for a file of the person's
+// that the app's own stands in front of.
+struct Packed {
+    bool file = false, folder = false;   // neither: the name is the app's, and nothing is there
+    std::string path;                    // absolute
+    std::uintmax_t size = 0;             // of a file
+};
+std::optional<Packed> packedAt(const std::string& path);
+
 // The file functions that ask about a link itself, so the gate judges where the
 // link IS, not where it leads.
 inline bool judgesLinkItself(const std::string& module, const std::string& method) {
@@ -143,7 +156,7 @@ void copyGovernedFileOrThrow(const std::string& src, const std::string& dst,
 // throws std::runtime_error (`cannot_open` + the path when it is the open).
 class GovernedWriter {
 public:
-    enum class How { Replace, Append };
+    enum class How { Replace, ReplaceBytes, Append };   // ReplaceBytes: Windows adds no CR
     GovernedWriter(const std::string& path, const std::string& op_name, How how, Links links,
                    const std::string& cannot_open = "Failed to open file for writing: ");
     ~GovernedWriter();
@@ -162,6 +175,10 @@ private:
 // its parents too. One that is there already is no error. The rules are asked
 // about the folder it lands in, not the one its name led to a moment before.
 void createGovernedDirectory(const std::string& path, const std::string& op_name, bool recursive);
+
+// An app says a folder is there when it has files of its own in it; the person's
+// may not have that folder. Makes it, for a file the program puts beside them.
+void makeFolderOf(const std::string& path, const std::string& op_name);
 
 // List a directory as `op_name` under the active rules (links followed).
 ListDirResult listGovernedDirectory(const std::string& path, const std::string& op_name);

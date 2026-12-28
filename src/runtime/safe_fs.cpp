@@ -4,6 +4,7 @@
 #include "naab/safe_fs.h"
 #include "naab/governance.h"
 #include "naab/platform.h"
+#include "naab/project_files.h"
 #include "naab/resource_limits.h"
 #include "naab/sandbox.h"
 #include "naab/terminal_sanitize.h"
@@ -30,6 +31,8 @@
 #      define NAAB_HAVE_OPENAT2 1
 #    endif
 #  endif
+#else
+#  include <windows.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -573,7 +576,9 @@ std::string openedPathDenial(const std::string& opened, bool write) {
 [[noreturn]] void refuseOpened(const std::string& op_name, const std::string& path,
                                const std::string& opened, const std::string& why, bool write = false) {
     if (auto* gov = enforcingEngine(); gov && !opened.empty()) {
-        (void)gov->checkPathAccess(opened, write ? "write" : "read", op_name);
+        // With "file.copy" the gate would take it for the file copied from.
+        (void)gov->checkPathAccess(opened, write ? "write" : "read",
+                                   write && op_name == "file.copy" ? std::string() : op_name);
     }
     throw std::runtime_error(
         "Security: " + op_name + "() denied — path escapes allowed directories\n\n"
@@ -696,10 +701,13 @@ ReadResult copyRegularFile(const std::string& src, const std::string& dst,
 #else
     if (!checkRegular(src, opts, res)) return res;
     judgeWrite(op_name, dst, leadsTo(dst));
-    std::error_code ec;
-    fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
-    res.status = ec ? ReadStatus::WriteError : ReadStatus::Ok;
-    if (ec) res.error = ec.message();
+    // What std::filesystem::copy_file() is with Microsoft's compiler. GCC's, on
+    // Windows, refuses a destination that exists, overwrite_existing or not.
+    res.status = ReadStatus::Ok;
+    if (!::CopyFileW(fs::path(src).c_str(), fs::path(dst).c_str(), FALSE)) {
+        res.status = ReadStatus::WriteError;
+        res.error = std::system_category().message(static_cast<int>(::GetLastError()));
+    }
     return res;
 #endif
 }
@@ -719,6 +727,32 @@ ReadResult readRegularFileNoFollow(const std::string& path,
 }
 
 namespace {
+
+// One of the app's own files, for a name packedData() answers for. The rules
+// judge the name as they would the file of a folder run; the disk is not asked.
+ReadResult readPacked(const project::PackedName& own, const ReadOptions& opts) {
+    ReadResult res;
+    if (opts.post_open_path_check) {
+        res.error = opts.post_open_path_check(own.path);
+        if (!res.error.empty()) {
+            res.status = ReadStatus::PolicyDenied;
+            res.opened_path = own.path;
+            return res;
+        }
+    }
+    if (own.is != project::PackedName::Is::File) {
+        const bool folder = own.is == project::PackedName::Is::Folder;
+        res.status = folder ? ReadStatus::NotRegularFile : ReadStatus::NotFound;
+        res.error = (folder ? "Refused to read non-regular file: " : "Failed to open file: ") + own.path;
+        return res;
+    }
+    if (opts.max_bytes > 0 && own.bytes->size() > opts.max_bytes && !opts.truncate_at_max)
+        return tooLarge(own.path, opts.max_bytes);
+    res.content = opts.max_bytes > 0 ? own.bytes->substr(0, opts.max_bytes) : *own.bytes;
+    if (opts.text_mode) res.content = project::asText(std::move(res.content));
+    res.status = ReadStatus::Ok;
+    return res;
+}
 
 // Runs `attempt` under `opts` and settles what the rules say about the result.
 template <typename Attempt>
@@ -798,7 +832,10 @@ ReadOptions optionsFromActivePolicy(Links links) {
 
 ReadResult readGovernedFile(const std::string& path, const std::string& op_name, Links links) {
     return underRules(path, op_name, optionsFromActivePolicy(links),
-                      [&](const ReadOptions& o) { return readRegularFile(path, o); });
+                      [&](const ReadOptions& o) {
+                          const auto own = project::packedData(path);
+                          return own ? readPacked(*own, o) : readRegularFile(path, o);
+                      });
 }
 
 std::string readGovernedFileOrThrow(const std::string& path, const std::string& op_name, Links links) {
@@ -809,14 +846,33 @@ std::string readGovernedFileOrThrow(const std::string& path, const std::string& 
 
 void copyGovernedFileOrThrow(const std::string& src, const std::string& dst,
                              const std::string& op_name) {
+    makeFolderOf(dst, op_name);
     const ReadResult res = underRules(src, op_name, optionsFromActivePolicy(Links::Follow),
-        [&](const ReadOptions& o) { return copyRegularFile(src, dst, o, op_name); });
+        [&](const ReadOptions& o) {
+            const auto own = project::packedData(src);
+            if (!own) return copyRegularFile(src, dst, o, op_name);
+            ReadOptions bytes = o;
+            bytes.text_mode = false;
+            ReadResult read = readPacked(*own, bytes);
+            if (!read.ok()) return read;
+            GovernedWriter out(dst, op_name, GovernedWriter::How::ReplaceBytes, Links::Follow);
+            out.write(read.content);
+            out.flush();
+            return read;
+        });
     if (res.ok()) return;
     if (res.status == ReadStatus::WriteError) {
         throw std::runtime_error("Failed to copy file: " + naab::sanitizeTerminalText(src, true) + " -> " +
                                  naab::sanitizeTerminalText(dst, true) + "\n  Error: " + res.error);
     }
     throwReadFailure(res, src, op_name);
+}
+
+void makeFolderOf(const std::string& path, const std::string& op_name) {
+    std::error_code ec;
+    const std::string folder = fs::path(path).parent_path().string();
+    if (folder.empty() || fs::exists(folder, ec) || project::packedData(path) || project::packedNamesIn(folder).empty()) return;
+    createGovernedDirectory(folder, op_name, /*recursive=*/true);
 }
 
 struct GovernedWriter::Impl {
@@ -833,6 +889,7 @@ GovernedWriter::GovernedWriter(const std::string& path, const std::string& op_na
                                const std::string& cannot_open)
     : impl_(std::make_unique<Impl>()) {
     impl_->path = path;
+    makeFolderOf(path, op_name);
     const std::string shown = naab::sanitizeTerminalText(path, /*escape_newlines=*/true);
 #ifndef _WIN32
     struct stat st {};
@@ -848,7 +905,7 @@ GovernedWriter::GovernedWriter(const std::string& path, const std::string& op_na
         }
         throw std::runtime_error(cannot_open + shown);
     }
-    if (how == How::Replace && S_ISREG(st.st_mode) && ::ftruncate(impl_->fd.fd, 0) != 0) {
+    if (how != How::Append && S_ISREG(st.st_mode) && ::ftruncate(impl_->fd.fd, 0) != 0) {
         throw std::runtime_error(cannot_open + shown);
     }
 #else
@@ -858,7 +915,8 @@ GovernedWriter::GovernedWriter(const std::string& path, const std::string& op_na
         throw std::runtime_error("Security: " + op_name + "() denied — path is a symlink\n\n  Path: " + shown + "\n");
     }
     judgeWrite(op_name, path, leadsTo(path));
-    impl_->file.open(path, how == How::Append ? std::ios::app : std::ios::out);
+    impl_->file.open(path, how == How::Append ? std::ios::app
+                           : how == How::ReplaceBytes ? std::ios::out | std::ios::binary : std::ios::out);
     if (!impl_->file.is_open()) throw std::runtime_error(cannot_open + shown);
 #endif
 }
@@ -936,7 +994,26 @@ void createGovernedDirectory(const std::string& path, const std::string& op_name
 #endif
 }
 
+std::optional<Packed> packedAt(const std::string& path) {
+    Packed f;
+    if (const auto own = project::packedData(path)) {
+        f.file = own->is == project::PackedName::Is::File;
+        f.folder = own->is == project::PackedName::Is::Folder;
+        f.path = own->path;
+        if (f.file) f.size = own->bytes->size();
+        return f;
+    }
+    std::error_code ec;
+    // A folder of the person's holds some of the app's files. Without the
+    // person's folder, or with something else of that name, it is still there.
+    if (project::packedNamesIn(path).empty() || fs::is_directory(path, ec)) return std::nullopt;
+    f.folder = true;
+    f.path = fs::absolute(path, ec).lexically_normal().string();
+    return f;
+}
+
 bool mayFollow(const std::string& path) {
+    if (project::packedData(path)) return true;   // not a link
     std::error_code ec;
     if (!fs::is_symlink(fs::symlink_status(path, ec))) return true;
     // A link to nothing is no different from one to a forbidden place: answered
@@ -947,7 +1024,34 @@ bool mayFollow(const std::string& path) {
     return !ec && openedPathDenial(real.string(), /*write=*/false).empty();
 }
 
+static ListDirResult listDisk(const std::string& path, const std::string& op_name);
+
 ListDirResult listGovernedDirectory(const std::string& path, const std::string& op_name) {
+    if (const auto own = project::packedData(path)) {
+        ListDirResult res;
+        const std::string why = openedPathDenial(own->path, /*write=*/false);
+        if (!why.empty()) refuseOpened(op_name, path, own->path, why);
+        const bool folder = own->is == project::PackedName::Is::Folder;
+        res.status = folder ? ReadStatus::Ok : ReadStatus::NotFound;
+        if (folder) res.entries = own->names;
+        else res.error = "Not a directory: " + path;
+        return res;
+    }
+    const auto packed = project::packedNamesIn(path);
+    if (packed.empty()) return listDisk(path, op_name);
+    // The person's folder, or none at all, with some of the app's files in it.
+    ListDirResult res;
+    res.status = ReadStatus::Ok;
+    std::error_code ec;
+    if (fs::is_directory(path, ec)) res = listDisk(path, op_name);
+    if (!res.ok()) return res;
+    res.entries.insert(res.entries.end(), packed.begin(), packed.end());
+    std::sort(res.entries.begin(), res.entries.end());
+    res.entries.erase(std::unique(res.entries.begin(), res.entries.end()), res.entries.end());
+    return res;
+}
+
+static ListDirResult listDisk(const std::string& path, const std::string& op_name) {
     ListDirResult res;
 #ifndef _WIN32
     const ReadOptions opts = optionsFromActivePolicy(Links::Follow);

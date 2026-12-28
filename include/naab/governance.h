@@ -3022,6 +3022,9 @@ struct GovernanceRules {
             return out;
         }
     } patch_check;
+    // app.files: the files and folders naab-lang build packs beside the program,
+    // relative to govern.json's folder. Read only to the program wherever it runs.
+    std::vector<std::string> app_files;
     // Pipeline shapes (Bundle 23 PR 2): parsed and checked whole by the shape
     // core (include/naab/shape.h); run by agent.run_shape(). shapes_level is
     // the level a bad actor output, an out-of-order use or a forged input is
@@ -3697,8 +3700,9 @@ public:
     // `program_access` is false for the engine's own reads of operator
     // configuration (guidance sources): a capability manifest bounds what the
     // PROGRAM touches, not what the operator's governance reads.
+    // `op_name` as checkPathAccess() takes it ("file.move").
     std::string pathPolicyDenial(const std::string& filepath, bool write,
-                                 bool program_access = true);
+                                 bool program_access = true, const std::string& op_name = "");
     // The embedded interpreter reading its own runtime: a read of `filepath`
     // under one of its module-search roots (`root`). The allowlists do not
     // apply (loading its modules is what "you may run Python" means); a
@@ -3790,7 +3794,7 @@ public:
     std::string underEveryPythonScope(const std::function<std::string()>& judge, bool role_only);
     // pathPolicyDenial() and runtimeReadDenial() under every noted role: the
     // hook's path and runtime-read judgments.
-    std::string pythonPathDenial(const std::string& path, bool write);
+    std::string pythonPathDenial(const std::string& path, bool write, const std::string& op_name = "");
     std::string pythonRuntimeReadDenial(const std::string& path, const std::string& root);
     // May a confined child write `path`? For an executor choosing where a
     // child's TMPDIR points.
@@ -3935,6 +3939,7 @@ public:
     // write it (checkPathAccessImpl).
     bool isEvidenceLogPath(const std::string& canon_n) const;
     bool isEngineStatePath(const std::string& canon_n) const;  // scoring calibration file (A60)
+    bool isAppDataPath(const std::string& canon_n, bool moved) const;   // app.files (A395)
     // True when `canon_n` is a directory the engine keeps state in and reads
     // back -- `.naab_cache/` beside govern.json, where agent review and the
     // governance voice cache their results -- or anything under it (A169).

@@ -19,6 +19,7 @@
 #include "naab/governance.h"
 #include "naab/landlock.h"
 #include "naab/path_policy.h"
+#include "naab/project_files.h"
 #include "naab/sandbox.h"
 
 #include <algorithm>
@@ -168,8 +169,9 @@ std::string GovernanceEngine::underEveryPythonScope(const std::function<std::str
     return "";
 }
 
-std::string GovernanceEngine::pythonPathDenial(const std::string& path, bool write) {
-    return underEveryPythonScope([&] { return pathPolicyDenial(path, write); }, /*role_only=*/true);
+std::string GovernanceEngine::pythonPathDenial(const std::string& path, bool write, const std::string& op_name) {
+    return underEveryPythonScope([&] { return pathPolicyDenial(path, write, /*program_access=*/true, op_name); },
+                                 /*role_only=*/true);
 }
 
 std::string GovernanceEngine::pythonRuntimeReadDenial(const std::string& path, const std::string& root) {
@@ -334,6 +336,10 @@ GovernanceEngine::ChildConfinementPlan GovernanceEngine::childConfinementPlan(
         // entry, so it never takes a write right of its own.
         write_protected.push_back(canonicalOf(sfs::path(pp).parent_path().string()));
     }
+    // app.files. Not in an app: there the files are inside it, and what lies
+    // under those names is the person's.
+    if (!project::inApp())
+        for (const auto& f : r.app_files) write_protected.push_back(resolvePolicyPath(f));
     if (r.guidance.enabled) {
         for (const auto& s : r.guidance.sources) {
             if (s.type == "https" || s.type == "history") continue;
