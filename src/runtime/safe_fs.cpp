@@ -6,6 +6,7 @@
 #include "naab/platform.h"
 #include "naab/resource_limits.h"
 #include "naab/sandbox.h"
+#include "naab/terminal_sanitize.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -514,32 +515,35 @@ std::string readGovernedFileOrThrow(const std::string& path,
     ReadResult res = readRegularFile(path, opts);
     if (res.ok()) return std::move(res.content);
 
+    const std::string safe_path = naab::sanitizeTerminalText(path, /*escape_newlines=*/true);
+    const std::string safe_err = naab::sanitizeTerminalText(res.error, /*escape_newlines=*/true);
+
     if (res.status == ReadStatus::SymlinkForbidden) {
         throw std::runtime_error(
             "Security: " + op_name + "() denied — path is a symlink\n\n"
-            "  Path: " + path + "\n\n"
+            "  Path: " + safe_path + "\n\n"
             "  Symlinks are not followed when the sandbox is active.\n"
             "  Use a direct (non-symlink) path instead.\n");
     }
     if (res.status == ReadStatus::SymlinkEscape) {
         throw std::runtime_error(
             "Security: " + op_name + "() denied — path escapes allowed directories\n\n"
-            "  Path: " + path + "\n  Reason: " + res.error + "\n");
+            "  Path: " + safe_path + "\n  Reason: " + safe_err + "\n");
     }
     if (res.status == ReadStatus::HardLinkRejected) {
         throw naab::governance::GovernanceHardError(
             "Governance: " + op_name + "() refused — hard link rejected "
             "(capabilities.filesystem.reject_hardlinks)\n\n"
-            "  Path: " + path + "\n");
+            "  Path: " + safe_path + "\n");
     }
     if (res.status == ReadStatus::NotRegularFile) {
         throw std::runtime_error(
-            "Failed to read file (" + op_name + "): not a regular file (FIFO, device, socket, or directory): " + path);
+            "Failed to read file (" + op_name + "): not a regular file (FIFO, device, socket, or directory): " + safe_path);
     }
     if (res.status == ReadStatus::TooLarge) {
-        throw std::runtime_error(res.error);
+        throw std::runtime_error(safe_err);
     }
-    throw std::runtime_error("Failed to open file: " + path);
+    throw std::runtime_error("Failed to open file: " + safe_path);
 }
 
 ListDirResult listDirectory(const std::string& path,

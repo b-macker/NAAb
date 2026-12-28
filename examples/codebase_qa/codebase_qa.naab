@@ -14,162 +14,280 @@ use regex
 // It needs GEMINI_API_KEY. The rules beside this file let it read one folder:
 // for the app, the one it is started in; run as it is, this one.
 
-// Exact filename matches that always load first
+// Exact lowercase filenames that always load first
 fn is_priority_file(name) {
-    if name == "main.naab"   { return true }
-    if name == "main.py"     { return true }
-    if name == "main.go"     { return true }
-    if name == "main.rs"     { return true }
-    if name == "main.cpp"    { return true }
-    if name == "index.js"    { return true }
-    if name == "index.ts"    { return true }
-    if name == "app.py"      { return true }
-    if name == "README.md"   { return true }
+    let low = string.lower(name)
+    if low == "main.naab"   { return true }
+    if low == "main.py"     { return true }
+    if low == "main.go"     { return true }
+    if low == "main.rs"     { return true }
+    if low == "main.cpp"    { return true }
+    if low == "index.js"    { return true }
+    if low == "index.ts"    { return true }
+    if low == "index.tsx"   { return true }
+    if low == "app.py"      { return true }
+    if low == "readme.md"   { return true }
     return false
 }
 
 // Files that are likely core/important — load before normal files
 fn is_high_value(name) {
-    if string.contains(name, "engine")     { return true }
-    if string.contains(name, "core")       { return true }
-    if string.contains(name, "compiler")   { return true }
-    if string.contains(name, "manager")    { return true }
-    if string.contains(name, "processor")  { return true }
-    if string.contains(name, "handler")    { return true }
-    if string.contains(name, "dispatcher") { return true }
-    if string.contains(name, "runtime")    { return true }
-    if string.contains(name, "governance") { return true }
-    if string.contains(name, "checks")     { return true }
+    let low = string.lower(name)
+    if string.contains(low, "engine")     { return true }
+    if string.contains(low, "core")       { return true }
+    if string.contains(low, "compiler")   { return true }
+    if string.contains(low, "manager")    { return true }
+    if string.contains(low, "processor")  { return true }
+    if string.contains(low, "handler")    { return true }
+    if string.contains(low, "dispatcher") { return true }
+    if string.contains(low, "runtime")    { return true }
+    if string.contains(low, "governance") { return true }
+    if string.contains(low, "checks")     { return true }
     return false
 }
 
 // Files that are likely peripheral — load after normal files
 fn is_low_value(name) {
-    if string.contains(name, "test")    { return true }
-    if string.contains(name, "bench")   { return true }
-    if string.contains(name, "adapter") { return true }
-    if string.contains(name, "bridge")  { return true }
-    if string.contains(name, "_loader") { return true }
-    if string.contains(name, "_registry") { return true }
-    if string.contains(name, "_index")  { return true }
-    if string.contains(name, "logger")  { return true }
-    return false
-}
-
-// Returns true if this file extension is worth including
-fn is_interesting_file(name) {
-    if string.ends_with(name, ".naab") { return true }
-    if string.ends_with(name, ".json") { return true }
-    if string.ends_with(name, ".md")   { return true }
-    if string.ends_with(name, ".py")   { return true }
-    if string.ends_with(name, ".js")   { return true }
-    if string.ends_with(name, ".ts")   { return true }
-    if string.ends_with(name, ".go")   { return true }
-    if string.ends_with(name, ".rs")   { return true }
-    if string.ends_with(name, ".c")    { return true }
-    if string.ends_with(name, ".cpp")  { return true }
-    if string.ends_with(name, ".h")    { return true }
-    if string.ends_with(name, ".toml") { return true }
-    if string.ends_with(name, ".yaml") { return true }
-    if string.ends_with(name, ".yml")  { return true }
+    let low = string.lower(name)
+    if string.contains(low, "test")      { return true }
+    if string.contains(low, "bench")     { return true }
+    if string.contains(low, "adapter")   { return true }
+    if string.contains(low, "bridge")    { return true }
+    if string.contains(low, "_loader")   { return true }
+    if string.contains(low, "_registry") { return true }
+    if string.contains(low, "_index")    { return true }
+    if string.contains(low, "logger")    { return true }
     return false
 }
 
 fn is_skippable(name) {
-    if name == "govern.json"           { return true }
-    if name == "telemetry.jsonl"       { return true }
-    if string.ends_with(name, ".lock") { return true }
-    if string.contains(name, ".min.")  { return true }
+    let low = string.lower(name)
+    if low == "govern.json"           { return true }
+    if low == "telemetry.jsonl"       { return true }
+    if string.ends_with(low, ".lock") { return true }
+    if string.contains(low, ".min.")  { return true }
     return false
 }
 
-// Add files from a list of names (in a dir) to all_files using 3-tier ordering:
+// Add files from a list of {full, rel, name} items using 4-tier ordering:
 // 1. priority names  2. high-value names  3. normal  4. low-value
-fn push_tiered(all_files, dir, names) {
-    // Tier 1: exact priority names
-    for name in names {
-        if !is_interesting_file(name) { continue }
-        if is_skippable(name) { continue }
+fn push_tiered(all_files, items) {
+    let t1 = []
+    let t2 = []
+    let t3 = []
+    let t4 = []
+    for item in items {
+        let name = item.get("name")
         if is_priority_file(name) {
-            all_files.push(path.join(dir, name))
+            t1.push(item)
+        } else {
+            let low = is_low_value(name)
+            let high = is_high_value(name)
+            if high && !low {
+                t2.push(item)
+            } else if !low {
+                t3.push(item)
+            } else {
+                t4.push(item)
+            }
         }
     }
-    // Tier 2: high-value, non-priority
-    for name in names {
-        if !is_interesting_file(name) { continue }
-        if is_skippable(name) { continue }
-        if is_priority_file(name) { continue }
-        if is_high_value(name) && !is_low_value(name) {
-            all_files.push(path.join(dir, name))
-        }
-    }
-    // Tier 3: normal (neither high nor low value)
-    for name in names {
-        if !is_interesting_file(name) { continue }
-        if is_skippable(name) { continue }
-        if is_priority_file(name) { continue }
-        if is_high_value(name) { continue }
-        if is_low_value(name) { continue }
-        all_files.push(path.join(dir, name))
-    }
-    // Tier 4: low-value last (includes files that are BOTH high AND low value —
-    // the !is_low_value guard is the only filter, so high+low files are included here)
-    for name in names {
-        if !is_interesting_file(name) { continue }
-        if is_skippable(name) { continue }
-        if is_priority_file(name) { continue }
-        if !is_low_value(name) { continue }
-        all_files.push(path.join(dir, name))
-    }
+    for x in t1 { all_files.push(x) }
+    for x in t2 { all_files.push(x) }
+    for x in t3 { all_files.push(x) }
+    for x in t4 { all_files.push(x) }
     return all_files
 }
 
-// Collect interesting files from a directory (flat + 1 level of subdirs), tiered by importance
-fn collect_files(dir) {
+// Collect interesting files via BFS up to depth 3, skipping noise directories
+// and outside/cyclic directory symlinks while recursing into real directories
+// (including ones like next.js/) and bounding probes on very large folders.
+fn collect_files(root_dir) {
+    const MAX_DEPTH = 3
+    const MAX_FILES_COLLECTED = 300
+    const MAX_DIR_PROBES = 300
+    const MAX_DOTTED_PROBES = 64
+    const INTERESTING_EXTS = "|.naab|.json|.md|.py|.js|.jsx|.ts|.tsx|.go|.rs|.c|.cc|.cpp|.cxx|.h|.hh|.hpp|.java|.kt|.rb|.sh|.php|.sql|.cs|.swift|.toml|.yaml|.yml|"
+    const NOISE_DIRS = "|.git|.hg|.svn|.venv|venv|node_modules|__pycache__|dist|build|target|.naab_cache|.next|.pytest_cache|.mypy_cache|"
+
     let all_files = []
 
     let top = []
     try {
-        top = file.list_dir(dir)
+        top = file.list_dir(root_dir)
     } catch (e) {
-        return all_files
+        return {"files": [], "error": reason(e)}
     }
 
-    // Root-level files (tiered)
-    all_files = push_tiered(all_files, dir, top)
+    let queue = [{"dir": root_dir, "rel": "", "depth": 0, "entries": top}]
+    let q_idx = 0
+    let dir_probes = 0
 
-    // Subdirectories: also tiered within each subdir
-    for name in top {
-        if is_interesting_file(name) { continue }  // not a subdir candidate
-        let subdir = path.join(dir, name)
-        let sub_entries = []
-        try {
-            sub_entries = file.list_dir(subdir)
-        } catch (e) {
-            continue
+    while q_idx < len(queue) {
+        let node = queue[q_idx]
+        q_idx = q_idx + 1
+        let cur_dir = node.get("dir")
+        let cur_rel = node.get("rel")
+        let cur_depth = node.get("depth")
+        let entries = node.get("entries")
+
+        let interesting_names = []
+        let plain_dir_candidates = []
+        let dotted_dir_candidates = []
+
+        for name in entries {
+            if string.contains(NOISE_DIRS, "|" + name + "|") { continue }
+            let ext = path.extension(name)
+            let is_src = false
+            if ext == "" {
+                let low = string.lower(name)
+                is_src = (low == "makefile" || low == "dockerfile")
+            } else {
+                is_src = string.contains(INTERESTING_EXTS, "|" + string.lower(ext) + "|")
+            }
+            if is_src {
+                if !is_skippable(name) {
+                    interesting_names.push(name)
+                }
+            } else if cur_depth < MAX_DEPTH {
+                if ext == "" {
+                    if len(plain_dir_candidates) < MAX_DIR_PROBES {
+                        plain_dir_candidates.push(name)
+                    }
+                } else {
+                    if len(dotted_dir_candidates) < MAX_DOTTED_PROBES {
+                        dotted_dir_candidates.push(name)
+                    }
+                }
+            }
         }
-        all_files = push_tiered(all_files, subdir, sub_entries)
-        if len(all_files) >= 300 { break }
+
+        let dir_files = []
+        let sub_dirs = []
+
+        // Entries matching source names/extensions may still be real subdirectories (e.g. next.js/)
+        for name in interesting_names {
+            let full = path.join(cur_dir, name)
+            let rel_p = name
+            if cur_rel != "" { rel_p = cur_rel + "/" + name }
+
+            let is_link = false
+            try {
+                is_link = file.is_symlink(full)
+            } catch (e) {
+                continue
+            }
+
+            if !is_link && cur_depth < MAX_DEPTH && dir_probes < MAX_DIR_PROBES {
+                dir_probes = dir_probes + 1
+                let is_d = false
+                try {
+                    is_d = file.is_dir(full)
+                } catch (e) {
+                    is_d = false
+                }
+                if is_d {
+                    sub_dirs.push({"dir": full, "rel": rel_p})
+                    continue
+                }
+            }
+
+            dir_files.push({"full": full, "rel": rel_p, "name": name})
+        }
+
+        all_files = push_tiered(all_files, dir_files)
+        if len(all_files) >= MAX_FILES_COLLECTED { break }
+
+        if cur_depth < MAX_DEPTH {
+            // Probe extension-less directory candidates first, then bounded dotted candidates
+            for name in plain_dir_candidates {
+                if dir_probes >= MAX_DIR_PROBES { break }
+                dir_probes = dir_probes + 1
+                let full = path.join(cur_dir, name)
+                let is_link = false
+                try {
+                    is_link = file.is_symlink(full)
+                } catch (e) {
+                    continue
+                }
+                // Never follow directory symlinks (skips outside & cyclic links cleanly)
+                if is_link { continue }
+                let is_d = false
+                try {
+                    is_d = file.is_dir(full)
+                } catch (e) {
+                    is_d = false
+                }
+                if is_d {
+                    let rel_p = name
+                    if cur_rel != "" { rel_p = cur_rel + "/" + name }
+                    sub_dirs.push({"dir": full, "rel": rel_p})
+                }
+            }
+
+            for name in dotted_dir_candidates {
+                if dir_probes >= MAX_DIR_PROBES { break }
+                dir_probes = dir_probes + 1
+                let full = path.join(cur_dir, name)
+                let is_link = false
+                try {
+                    is_link = file.is_symlink(full)
+                } catch (e) {
+                    continue
+                }
+                if is_link { continue }
+                let is_d = false
+                try {
+                    is_d = file.is_dir(full)
+                } catch (e) {
+                    is_d = false
+                }
+                if is_d {
+                    let rel_p = name
+                    if cur_rel != "" { rel_p = cur_rel + "/" + name }
+                    sub_dirs.push({"dir": full, "rel": rel_p})
+                }
+            }
+
+            for sub in sub_dirs {
+                let sdir = sub.get("dir")
+                let sub_entries = []
+                try {
+                    sub_entries = file.list_dir(sdir)
+                } catch (e) {
+                    continue
+                }
+                queue.push({"dir": sdir, "rel": sub.get("rel"), "depth": cur_depth + 1, "entries": sub_entries})
+            }
+        }
     }
 
-    return all_files
+    return {"files": all_files, "error": ""}
 }
 
-// Reads source files and assembles a context string
+// Reads source files and assembles a content-safe framed context string
 fn build_context(dir) {
     const MAX_FILE_SIZE = 4000
     const MAX_FILES = 20
     const MAX_CONTEXT_CHARS = 40000
 
-    let candidates = collect_files(dir)
+    let scan = collect_files(dir)
+    let dir_err = scan.get("error") ?? ""
+    if dir_err != "" {
+        return {"context": "", "error": dir_err}
+    }
+
+    let candidates = scan.get("files")
     let context = ""
     let file_count = 0
     let total_chars = 0
     let loaded_names = []
 
-    for filepath in candidates {
+    for item in candidates {
         if file_count >= MAX_FILES { break }
 
+        let filepath = item.get("full")
+        let rel = item.get("rel")
         let content = ""
         let readable = true
         try {
@@ -184,28 +302,38 @@ fn build_context(dir) {
             content = string.substring(content, 0, MAX_FILE_SIZE) + "\n[...truncated]"
         }
 
-        let name = path.basename(filepath)
-        let chunk = "=== " + name + " ===\n" + content + "\n\n"
+        // Content-safe fence: pick a backtick run strictly longer than any run in content
+        let fence = "```"
+        while string.contains(content, fence) {
+            fence = fence + "`"
+        }
+        let safe_rel = shown_line(rel)
+        let chunk = "FILE: " + safe_rel + "\n" + fence + "\n" + content + "\n" + fence + "\n\n"
 
         if total_chars + len(chunk) > MAX_CONTEXT_CHARS { break }
 
         context = context + chunk
         total_chars = total_chars + len(chunk)
         file_count = file_count + 1
-        loaded_names.push(name)
+        loaded_names.push(safe_rel)
     }
 
     print("Loaded " + string(file_count) + " file(s) — " + string(total_chars) + " chars")
     for name in loaded_names {
-        print("  " + shown(name))
+        print("  " + name)
     }
 
-    return context
+    return {"context": context, "error": ""}
 }
 
-// A file name or a model's answer without the codes that steer a terminal
+// Strip ASCII C0 (except tab/newline), UTF-8 C1, and Unicode BiDi controls
 fn shown(text) {
-    return regex.replace(text, "[\\x00-\\x08\\x0b-\\x1f\\x7f]|\\xc2[\\x80-\\x9f]", "?")
+    return regex.replace(text, "[\\x00-\\x08\\x0b-\\x1f\\x7f]|\\xc2[\\x80-\\x9f]|\\xe2\\x80[\\x8e\\x8f\\xaa-\\xae]|\\xe2\\x81[\\xa6-\\xa9]|\\xd8\\x9c", "?")
+}
+
+// Same as shown(), also collapsing newlines so filenames and paths stay on one line
+fn shown_line(text) {
+    return regex.replace(text, "[\\x00-\\x1f\\x7f]|\\xc2[\\x80-\\x9f]|\\xe2\\x80[\\x8e\\x8f\\xaa-\\xae]|\\xe2\\x81[\\xa6-\\xa9]|\\xd8\\x9c", "?")
 }
 
 fn reason(e) {
@@ -219,17 +347,25 @@ main {
     if len(args) > 0 {
         target_dir = args[0]
     }
+    let display_dir = shown_line(target_dir)
 
     print("")
     print("=== NAAb Codebase Q&A ===")
-    print("Directory: " + target_dir)
+    print("Directory: " + display_dir)
     print("")
 
-    let context = build_context(target_dir)
+    let res = build_context(target_dir)
+    let dir_err = res.get("error") ?? ""
+    if dir_err != "" {
+        print("Cannot read directory: " + display_dir + " (" + dir_err + ")")
+        return
+    }
+
+    let context = res.get("context") ?? ""
 
     if len(context) == 0 {
-        print("No readable source files found in: " + target_dir)
-        print("(checked immediate directory and one level of subdirectories)")
+        print("No readable source files found in: " + display_dir)
+        print("(checked immediate directory and up to three levels of subdirectories)")
         return
     }
 
@@ -284,7 +420,9 @@ main {
 
         if cmd == "usage" {
             let u = agent.usage(handle)
-            print("Turns: " + string(u.get("turns") ?? 0) + "  |  Tokens: " + string(u.get("total_tokens") ?? 0))
+            let turns = u.get("turns") ?? 0
+            let tokens = u.get("total_tokens") ?? 0
+            print("Turns: " + string(turns) + "  |  Tokens: " + string(tokens))
             continue
         }
 
@@ -309,7 +447,9 @@ main {
     }
 
     let u = agent.usage(handle)
+    let end_turns = u.get("turns") ?? 0
+    let end_tokens = u.get("total_tokens") ?? 0
     print("")
     print("--- Session ended ---")
-    print("Turns: " + string(u.get("turns") ?? 0) + "  |  Total tokens: " + string(u.get("total_tokens") ?? 0))
+    print("Turns: " + string(end_turns) + "  |  Total tokens: " + string(end_tokens))
 }
