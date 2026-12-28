@@ -1818,6 +1818,20 @@ else
     echo "  test_long_input_regex.sh: not found, skipping"
 fi
 
+# The secret check: keys in JSON, YAML and .env files, split, encoded or spread
+# over two messages; and the harmless shapes it lets through (A389).
+SECRET_COVERAGE_SCRIPT="tests/security/test_secret_coverage.sh"
+if [ -f "$SECRET_COVERAGE_SCRIPT" ]; then
+    if run_shell_test "$SECRET_COVERAGE_SCRIPT" 2>&1; then
+        echo "  test_secret_coverage.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_secret_coverage.sh")
+    fi
+else
+    echo "  test_secret_coverage.sh: not found, skipping"
+fi
+
 # --- Secret scan: unquoted .env lines (Gemini dogfood F-03) ---
 echo ""
 echo "═══════════════════════════════════════════════════════════"

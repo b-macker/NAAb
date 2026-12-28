@@ -569,6 +569,33 @@ jobs:
         timeout-minutes: 15
         run: bash .github/scripts/check_portable.sh build/naab-linux-x86_64-portable.tar.gz build/codebase_qa-linux-x86_64
 
+  # The same on arm64, which only the release built. The app is kept, so that it
+  # can be tried on a machine that cannot build it (a phone) before a release.
+  linux-portable-arm64:
+    name: Linux Portable Check (arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build and package
+        timeout-minutes: 40
+        run: bash .github/scripts/package_portable.sh naab-linux-aarch64-portable codebase_qa-linux-aarch64
+
+      - name: Run both on clean machines
+        timeout-minutes: 15
+        run: bash .github/scripts/check_portable.sh build/naab-linux-aarch64-portable.tar.gz build/codebase_qa-linux-aarch64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codebase_qa-linux-aarch64
+          retention-days: 14
+          path: |
+            build/codebase_qa-linux-aarch64
+            build/codebase_qa-linux-aarch64.sha256
+
   vscode-extension:
     name: VS Code Extension Build
     runs-on: ubuntu-latest

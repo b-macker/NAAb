@@ -227,9 +227,11 @@ cat > "$W/sym/out.naab" <<'NAAB'
 use file
 main { print("VAL=" + file.read("outside_link.txt")) }
 NAAB
+# The refused run may print nothing it read. (Looking for the machine's name in
+# its output failed when the random folder in the path held that name: "vm".)
 out_in="$(cd "$W/sym" && timeout 15 "$NAAB" run in.naab 2>&1)"; rc_in=$?
 out_out="$(cd "$W/sym" && timeout 15 "$NAAB" run out.naab 2>&1)"; rc_out=$?
-if [ "$rc_in" = 0 ] && grep -qF "VAL=INSIDE_OK" <<<"$out_in" && [ "$rc_out" = 3 ] && ! grep -qF "$HOST_VAL" <<<"$out_out"; then
+if [ "$rc_in" = 0 ] && grep -qF "VAL=INSIDE_OK" <<<"$out_in" && [ "$rc_out" = 3 ] && ! grep -qF "VAL=" <<<"$out_out"; then
     pass FS-04 "internal symlink reads INSIDE_OK (rc=0) while outside symlink is refused (rc=3)"
 else
     fail FS-04 "internal rc=$rc_in, outside rc=$rc_out" "$out_in"$'\n'"$out_out"

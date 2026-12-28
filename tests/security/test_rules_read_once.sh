@@ -98,10 +98,12 @@ while True:
     with open(pipe, "wb") as f:                 # waits until somebody reads
         text = texts[min(n, len(texts) - 1)]
         n += 1
-        with open(text, "rb") as t:
-            f.write(t.read())
+        # Before the text: the run may end, and this with it, right after its
+        # last read, and RO-03 counts the reads.
         with open(log, "a") as l:
             l.write("%d %s\n" % (n, os.path.basename(text)))
+        with open(text, "rb") as t:
+            f.write(t.read())
     time.sleep(0.05)                            # let the reader see the end
 PY
 
