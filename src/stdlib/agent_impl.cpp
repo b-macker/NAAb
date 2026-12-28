@@ -996,6 +996,150 @@ static void requireEngineHistory(NaabVal& handle_val, int handle_id);
 static std::vector<std::pair<std::string, std::string>> engineHistory(int handle_id);
 static void appendEngineHistory(int handle_id, const std::string& role, const std::string& content);
 
+// Detect secrets split across consecutive user turns (F-NEW-12).
+// Only calls gov_engine->checkSecrets() when firstSecretPattern() finds a hit,
+// so clean multi-turn runs do not inflate pass counts or emit extra records.
+static void checkMultiTurnSecrets(governance::GovernanceEngine* gov_engine,
+                                  int handle_id,
+                                  const std::string& message) {
+    if (!gov_engine || !gov_engine->isActive() ||
+        !gov_engine->getRules().no_secrets || message.empty()) {
+        return;
+    }
+    const auto hist = engineHistory(handle_id);
+    if (hist.empty()) return;
+
+    std::vector<std::string_view> prior_users;
+    prior_users.reserve(8);
+    for (auto it = hist.rbegin(); it != hist.rend() && prior_users.size() < 8; ++it) {
+        if (it->first == "user" && !it->second.empty()) {
+            prior_users.push_back(it->second);
+        }
+    }
+    if (prior_users.empty()) return;
+
+    // 1. Direct boundary join with the immediately preceding user turn.
+    {
+        const std::string_view prev = prior_users.front();
+        const size_t tail_len = std::min<size_t>(prev.size(), 256);
+        const size_t head_len = std::min<size_t>(message.size(), 256);
+        std::string direct;
+        direct.reserve(tail_len + head_len);
+        direct.append(prev.data() + prev.size() - tail_len, tail_len);
+        direct.append(message.data(), head_len);
+        if (!gov_engine->firstSecretPattern(direct).empty()) {
+            gov_engine->checkSecrets(direct, 0);
+            return;
+        }
+        std::string nl_join;
+        nl_join.reserve(tail_len + 1 + head_len);
+        nl_join.append(prev.data() + prev.size() - tail_len, tail_len);
+        nl_join.push_back('\n');
+        nl_join.append(message.data(), head_len);
+        if (!gov_engine->firstSecretPattern(nl_join).empty()) {
+            gov_engine->checkSecrets(nl_join, 0);
+            return;
+        }
+    }
+
+    // 2. Prefix-fragment stitching across prior user turns + current message.
+    //    Catches labelled splits such as:
+    //      Turn 1: "Part1: AIzaSyA0123456789"
+    //      Turn 2: "Part2: abcdefghijklmnopqrstuv"
+    static const char* const kKeyPrefixes[] = {
+        "AIza", "AKIA", "ASIA", "ghp_", "gho_", "ghs_", "ghu_", "ghr_",
+        "github_pat_", "sk-ant-", "sk-", "sk_live_", "sk_test_",
+        "pk_live_", "pk_test_", "rk_live_", "rk_test_", "whsec_",
+        "xoxb-", "xoxp-", "xoxs-", "xoxa-", "xapp-", "SG.", "glpat-",
+        "hf_", "npm_", "pypi-", "dop_v1_", "ya29.", "dckr_pat_",
+        "gsk_", "xai-", "sbp_", "AGE-SECRET-KEY-1", "-----BEGIN"
+    };
+
+    std::vector<std::string> frags;
+    constexpr size_t kMaxFrags = 32;
+    constexpr size_t kMaxScanPerMsg = 16 * 1024;
+    for (std::string_view msg : prior_users) {
+        const size_t n = std::min(msg.size(), kMaxScanPerMsg);
+        size_t i = 0;
+        while (i < n && frags.size() < kMaxFrags) {
+            while (i < n && (std::isspace(static_cast<unsigned char>(msg[i])) ||
+                             msg[i] == '"' || msg[i] == '\'' || msg[i] == '(' ||
+                             msg[i] == ')' || msg[i] == '[' || msg[i] == ']' ||
+                             msg[i] == '{' || msg[i] == '}' || msg[i] == ',' ||
+                             msg[i] == ';' || msg[i] == '<' || msg[i] == '>')) {
+                ++i;
+            }
+            const size_t start = i;
+            while (i < n && !(std::isspace(static_cast<unsigned char>(msg[i])) ||
+                              msg[i] == '"' || msg[i] == '\'' || msg[i] == '(' ||
+                              msg[i] == ')' || msg[i] == '[' || msg[i] == ']' ||
+                              msg[i] == '{' || msg[i] == '}' || msg[i] == ',' ||
+                              msg[i] == ';' || msg[i] == '<' || msg[i] == '>')) {
+                ++i;
+            }
+            const std::string_view tok = msg.substr(start, i - start);
+            if (tok.size() < 6 || tok.size() > 200) continue;
+            bool interesting = (tok.back() == '=');
+            if (!interesting) {
+                for (const char* p : kKeyPrefixes) {
+                    const size_t plen = std::strlen(p);
+                    if (tok.size() >= plen + 2 && tok.substr(0, plen) == p) {
+                        interesting = true;
+                        break;
+                    }
+                }
+            }
+            if (interesting) {
+                frags.emplace_back(tok);
+            }
+        }
+    }
+    if (frags.empty()) return;
+
+    std::vector<std::string> cur_toks;
+    constexpr size_t kMaxCurToks = 64;
+    {
+        const size_t n = std::min(message.size(), kMaxScanPerMsg);
+        size_t i = 0;
+        while (i < n && cur_toks.size() < kMaxCurToks) {
+            const unsigned char c = static_cast<unsigned char>(message[i]);
+            if (!(std::isalnum(c) || c == '_' || c == '-' || c == '.' ||
+                  c == '/' || c == '+' || c == '=' || c == '!' || c == '@')) {
+                ++i;
+                continue;
+            }
+            const size_t start = i;
+            while (i < n) {
+                const unsigned char ch = static_cast<unsigned char>(message[i]);
+                if (!(std::isalnum(ch) || ch == '_' || ch == '-' || ch == '.' ||
+                      ch == '/' || ch == '+' || ch == '=' || ch == '!' || ch == '@')) break;
+                ++i;
+            }
+            const size_t len = i - start;
+            if (len >= 4 && len <= 200) {
+                cur_toks.emplace_back(message.data() + start, len);
+            }
+        }
+    }
+    if (cur_toks.empty()) return;
+
+    std::string stitched;
+    stitched.reserve(4096);
+    constexpr size_t kMaxStitchedBytes = 64 * 1024;
+    for (const auto& f : frags) {
+        for (const auto& t : cur_toks) {
+            if (stitched.size() + f.size() + t.size() + 2 > kMaxStitchedBytes) break;
+            stitched += f;
+            stitched += t;
+            stitched.push_back('\n');
+        }
+        if (stitched.size() >= kMaxStitchedBytes) break;
+    }
+    if (!stitched.empty() && !gov_engine->firstSecretPattern(stitched).empty()) {
+        gov_engine->checkSecrets(stitched, 0);
+    }
+}
+
 // ============================================================================
 // Helper: Build environment dict for agent self-awareness
 // Returns static config (limits, model chain, permissions) + dynamic state
@@ -2393,6 +2537,7 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
         // --governance-override at SOFT); they never return a message to act on,
         // since enforce() returns "" or throws (A44(a)).
         gov_engine->checkSecrets(message, 0);
+        checkMultiTurnSecrets(gov_engine, handle_id, message);
         gov_engine->checkPii(message, 0);
         std::string info_err = gov_engine->checkInfoDisclosure("naab", message, 0);
         if (!info_err.empty()) {
@@ -6111,6 +6256,7 @@ static NaabVal agentPropose(std::vector<NaabVal>& args) {
     if (gov_engine && gov_engine->isActive() && !message.empty()) {
         // Each scan enforces; a hit ends the run (A44(a)).
         gov_engine->checkSecrets(message, 0);
+        checkMultiTurnSecrets(gov_engine, handle_id, message);
         gov_engine->checkPii(message, 0);
     }
     if (gov_engine && gov_engine->isActive()) {
