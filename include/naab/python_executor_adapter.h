@@ -26,6 +26,8 @@ public:
     interpreter::NaabVal executeWithReturn(
         const std::string& code) override;
 
+    void prepare() override { ensureReady(); }
+
     // Call a function in the executor
     interpreter::NaabVal callFunction(
         const std::string& function_name,

@@ -32,6 +32,8 @@
 #   OF-08  a program whose output is cut off (`naab-lang p.naab | head -1`) runs
 #          to its end instead of being killed by the closed pipe
 #
+#   OF-09  Python is started by the main thread, also when the first block is an
+#          async fn's, in the program or in a module it imports
 # OF-05/05a are UNMEASURABLE on a build that does not know the setting.
 # ============================================================
 set -uo pipefail
@@ -203,6 +205,35 @@ p = subprocess.Popen([sys.argv[1], "p.naab"], stdout=subprocess.PIPE, stderr=sub
 p.stdout.readline(); p.stdout.close(); print(p.wait(60), end="")' "$NAAB" 2>&1)"
     if [ -e "$D/finished.txt" ]; then pass OF-08 "a run whose output is cut off reaches its end"
     else fail OF-08 "the closed pipe ended the run (status $RC)" ""; fi
+fi
+
+# --- OF-09 ---------------------------------------------------------------
+# signal.signal() works on one thread only, the one that started Python.
+if [ "$WIN" -eq 1 ]; then unm OF-09 "Python runs as a separate program here"
+else
+    ask='<<python
+import signal
+try:
+    signal.signal(signal.SIGUSR2, signal.SIG_DFL)
+    where = "OWNER"
+except ValueError:
+    where = "OTHER"
+where
+>>'
+    for use in main async module; do
+        project "c09-$use" audit "$OPEN" ''
+        case "$use" in
+            main)   printf 'main {\n    let w = %s\n    print("HERE:" + w)\n}\n' "$ask" > "$D/p.naab" ;;
+            async)  printf 'async fn ask() {\n    let w = %s\n    return w\n}\nmain {\n    let w = await ask()\n    print("HERE:" + w)\n}\n' "$ask" > "$D/p.naab" ;;
+            module) printf 'async fn inner() {\n    let w = %s\n    return w\n}\nexport fn ask() {\n    return await inner()\n}\n' "$ask" > "$D/m.naab"
+                    printf 'import "./m.naab" as m\nmain {\n    let w = m.ask()\n    print("HERE:" + w)\n}\n' > "$D/p.naab" ;;
+        esac
+        run; eval "GOT_$use=\"\$(grep -o 'HERE:[A-Z]*' <<<\"\$OUT\")\""
+    done
+    if [ "$GOT_main" != HERE:OWNER ]; then unm OF-09 "a block in main did not own Python: '$GOT_main' $(tail -1 <<<"$OUT")"
+    elif [ "$GOT_async" = HERE:OTHER ] && [ "$GOT_module" = HERE:OTHER ]; then
+        pass OF-09 "Python belongs to the main thread, also when an async fn's block is the first"
+    else fail OF-09 "a side thread started Python (async: '$GOT_async', in a module: '$GOT_module')" ""; fi
 fi
 
 echo ""

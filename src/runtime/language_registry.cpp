@@ -39,6 +39,16 @@ std::string LanguageRegistry::resolveTag(const std::string& tag) const {
     return tag;
 }
 
+void LanguageRegistry::prepare(const std::string& tag) {
+    auto it = executors_.find(resolveTag(tag));
+    if (it == executors_.end()) return;
+    try {
+        it->second->prepare();
+    } catch (const std::exception&) {
+        // The block that needs it meets the same error and says so.
+    }
+}
+
 Executor* LanguageRegistry::getExecutor(const std::string& tag) {
     const std::string language = resolveTag(tag);
     auto it = executors_.find(language);

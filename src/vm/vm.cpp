@@ -4914,6 +4914,12 @@ bool VM::importedExportTainted(const interpreter::NaabVal& module_dict,
            it->second.second->count(name) > 0;
 }
 
+void VM::startPython() {
+    const auto* gov = governance_;
+    if (gov && gov->isActive() && !governance::embeddedPythonReachable(gov->getRules())) return;
+    runtime::LanguageRegistry::instance().prepare("python");
+}
+
 std::shared_ptr<const VM::LoadedModule> VM::importModule(const std::string& module_path) {
     // Check cache
     auto loaded_it = modules_.find(module_path);
@@ -4948,6 +4954,8 @@ std::shared_ptr<const VM::LoadedModule> VM::importModule(const std::string& modu
         runtimeError("Failed to compile module: %s (%s)",
                      module_path.c_str(), module_compiler.getLastError().c_str());
     }
+
+    if (module_compiler.usesPython()) startPython();
 
     // Capture explicitly exported names (if any) for post-execution filtering
     auto module_exported_names = module_compiler.getExportedNames();

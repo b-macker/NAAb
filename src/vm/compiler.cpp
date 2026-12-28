@@ -107,6 +107,9 @@ CompiledFunction* Compiler::compile(ast::Program& program, const std::string& so
     return endFunction();
 }
 
+// A language name as a block tag or a string gives it.
+static bool namesPython(std::string_view s) { return s == "python" || s == "py"; }
+
 CompiledFunction* Compiler::compileModule(ast::Program& program, const std::string& source_file) {
     source_file_ = source_file;
     skip_main_ = true;  // Skip main blocks when compiling modules
@@ -902,6 +905,7 @@ void Compiler::visit(ast::LiteralExpr& node) {
         }
         case ast::LiteralKind::String: {
             const std::string& raw = node.getValue();
+            if (namesPython(raw)) uses_python_ = true;
             // One splitter for every consumer (see string_interpolation.h).
             if (interp::isPlainLiteral(raw)) {
                 int idx = makeConstant(interpreter::NaabVal::makeString(raw));
@@ -1746,6 +1750,7 @@ void Compiler::visit(ast::RuntimeDeclStmt& node) {
     int line = node.getLocation().line;
     // Push runtime name and language as constants
     int name_idx = makeConstant(interpreter::NaabVal::makeString(node.getName()));
+    if (namesPython(node.getLanguage())) uses_python_ = true;
     int lang_idx = makeConstant(interpreter::NaabVal::makeString(node.getLanguage()));
     // Encode: name_idx in upper 12 bits, lang_idx in lower 12 bits
     uint32_t packed = ((static_cast<uint32_t>(name_idx) & 0xFFF) << 12) |
@@ -2390,6 +2395,7 @@ void Compiler::visit(ast::InlineCodeExpr& node) {
     // At runtime, the VM dispatches to the appropriate language executor
     PolyglotBlockInfo info;
     info.language = node.getLanguage();
+    if (namesPython(info.language)) uses_python_ = true;
     info.code = node.getCode();
     info.return_type = node.getReturnType();
 

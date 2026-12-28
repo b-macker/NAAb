@@ -3517,6 +3517,11 @@ static int naabMain(int argc, char** argv) {
                     naab::exitProcess(naab::governance::g_governance_hard_block ? 3 : 0);
                 }
 
+                // CPython belongs to the thread that starts it, so it starts
+                // here and not in the first block, which may be an async fn's.
+                // A program that uses none never loads it.
+                if (bc_compiler.usesPython()) bytecode_vm.startPython();
+
                 // Finding A fix: arm SIGALRM for NAAb VM execution itself.
                 // Previously timeout only guarded polyglot subprocesses (security_config).
                 // ScopedTimeout disarms the alarm automatically on any exit path.
