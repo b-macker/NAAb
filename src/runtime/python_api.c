@@ -221,14 +221,18 @@ static void load(void) {
     snprintf(bin, sizeof bin, "%s", python3);
     *strrchr(bin, '/') = '\0';
     loaded = load_version(bin, minor);
-    if (!loaded && !load_error[0])
+    if (loaded)
+        load_error[0] = '\0';  /* what the libraries tried before it said */
+    else if (!load_error[0])
         snprintf(load_error, sizeof load_error,
                  "no shared library for Python 3.%d (%s)", minor, python3);
 }
 
+/* load() alone writes `loaded` and `load_error`, inside pthread_once: any
+ * thread may ask here at any time (a program's async functions do, since
+ * Python starts at its first block), so nothing is written after it. */
 int naabPythonLoad(void) {
     pthread_once(&load_once, load);
-    if (loaded) load_error[0] = '\0';
     return loaded;
 }
 

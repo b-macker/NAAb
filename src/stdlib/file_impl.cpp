@@ -283,14 +283,9 @@ interpreter::NaabVal FileModule::call(
         }
         std::string path = getString(args[0]);
         checkFileSandbox(path, "read");
-        auto opts = security::safe_fs::optionsFromActivePolicy();
-        auto res = security::safe_fs::listDirectory(path, opts.allowed_roots, opts.allow_internal_symlinks);
+        auto res = security::safe_fs::listGovernedDirectory(path, "file.list_dir");
         if (res.status == security::safe_fs::ReadStatus::PermissionDenied) {
             throw std::runtime_error("Permission denied reading directory: " + path);
-        }
-        if (res.status == security::safe_fs::ReadStatus::SymlinkEscape ||
-            res.status == security::safe_fs::ReadStatus::SymlinkForbidden) {
-            throw std::runtime_error("Security: file.list_dir() denied — " + res.error);
         }
         std::vector<interpreter::NaabVal> entries;
         if (res.ok()) {
@@ -419,31 +414,16 @@ interpreter::NaabVal FileModule::call(
         std::string dst = getString(args[1]);
         checkFileSandbox(src, "read");
         checkFileSandbox(dst, "write");
-        // Read source through atomic non-blocking safe_fs (blocks FIFO hangs,
-        // dir-swap TOCTOU, and hard links when reject_hardlinks is enabled).
-        std::string data = security::safe_fs::readGovernedFileOrThrow(src, "file.copy");
         std::error_code ec;
+        // A directory is not copied: nothing happens, as before.
+        if (fs::is_directory(src, ec)) return interpreter::NaabVal::makeNull();
         std::string target_dst = dst;
-        if (fs::is_directory(dst, ec) && !ec) {
+        if (fs::is_directory(dst, ec)) {
             target_dst = (fs::path(dst) / fs::path(src).filename()).string();
             checkFileSandbox(target_dst, "write");
         }
-#ifndef _WIN32
-        if (security::ScopedSandbox::getCurrent()) {
-            writeFileNoFollow(target_dst, data, false);
-            return interpreter::NaabVal::makeNull();
-        }
-#endif
-        std::string safe_dst = resolveCanonical(target_dst);
-        if (safe_dst != target_dst) checkFileSandbox(safe_dst, "write");
-        std::ofstream out(safe_dst, std::ios::binary | std::ios::trunc);
-        if (!out.is_open()) {
-            throw std::runtime_error("Failed to copy file: " + src + " -> " + dst);
-        }
-        out.write(data.data(), static_cast<std::streamsize>(data.size()));
-        if (!out.good()) {
-            throw std::runtime_error("Failed to write copied file: " + src + " -> " + dst);
-        }
+        security::safe_fs::copyGovernedFileOrThrow(src, target_dst, "file.copy",
+                                                   security::ScopedSandbox::getCurrent() != nullptr);
         return interpreter::NaabVal::makeNull();
     }
 

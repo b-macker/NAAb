@@ -23,8 +23,9 @@ PyExecutorAdapter::PyExecutorAdapter() {
 }
 
 void PyExecutorAdapter::ensureReady() {
+    if (ready_.load(std::memory_order_acquire)) return;
     std::lock_guard<std::mutex> lock(init_mutex_);
-    if (ready_) return;
+    if (ready_.load(std::memory_order_relaxed)) return;
 
     if (project::inApp() && !project::appNeedsPython()) {
         throw std::runtime_error("Security: Python execution is not permitted in this app");
@@ -45,7 +46,7 @@ void PyExecutorAdapter::ensureReady() {
         subprocess_fallback_ = std::make_unique<GenericSubprocessExecutor>(
             "python", "python3 {}", ".py");
     }
-    ready_ = true;
+    ready_.store(true, std::memory_order_release);
 }
 
 bool PyExecutorAdapter::runsInProcess() const {
@@ -158,13 +159,26 @@ bool PyExecutorAdapter::isInitialized() const {
 }
 
 std::string PyExecutorAdapter::getCapturedOutput() {
-    if (subprocess_fallback_) {
-        return subprocess_fallback_->getCapturedOutput();
-    }
-    if (executor_) {
+    if (Executor* p = separatePython()) return p->getCapturedOutput();
+    if (ready_.load(std::memory_order_acquire) && executor_) {
         return executor_->getCapturedOutput();
     }
     return "";
+}
+
+std::string PyExecutorAdapter::takeOutputOfFailedBlock() {
+    if (Executor* p = separatePython()) return p->takeOutputOfFailedBlock();
+    return Executor::takeOutputOfFailedBlock();
+}
+
+std::string PyExecutorAdapter::takeTextGivenAsValue() {
+    if (Executor* p = separatePython()) return p->takeTextGivenAsValue();
+    return Executor::takeTextGivenAsValue();
+}
+
+int PyExecutorAdapter::getLastExitCode() const {
+    if (const Executor* p = separatePython()) return p->getLastExitCode();
+    return Executor::getLastExitCode();
 }
 
 // The EMBEDDED interpreter's version. This used to run `python3 --version`,
@@ -176,14 +190,18 @@ std::string PyExecutorAdapter::getCapturedOutput() {
 std::string PyExecutorAdapter::getRuntimeVersion() const {
     std::lock_guard<std::mutex> lock(version_mutex_);
     if (!cached_version_.empty()) return cached_version_;
-    if (subprocess_fallback_) {
-        cached_version_ = subprocess_fallback_->getRuntimeVersion();
+    if (const Executor* p = separatePython()) {
+        cached_version_ = p->getRuntimeVersion();
         return cached_version_;
     }
     if (naabPythonLoad()) {
         std::string v = python_c_version();
         v = v.substr(0, v.find(' '));
         if (!v.empty()) cached_version_ = "Python " + v;
+    } else {
+        // Asked before any block ran (a version pin, --lock): python3 is what
+        // a block will run through, so its version is the answer.
+        cached_version_ = GenericSubprocessExecutor("python", "python3 {}", ".py").getRuntimeVersion();
     }
     return cached_version_;
 }

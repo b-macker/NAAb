@@ -897,6 +897,7 @@ static int naabMain(int argc, char** argv) {
     // before initialize_executors() starts Python (whose SIGINT handler
     // `naab-lang run` replaces, decision 28).
     naab::childgroups::recordStartupDispositions();
+    naab::childgroups::ignorePipeAndSizeSignals();
 
     // Phase 7c: Initialize language executors
     initialize_executors();

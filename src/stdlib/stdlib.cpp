@@ -185,7 +185,7 @@ interpreter::NaabVal IOModule::read_file(
     }
 
     return interpreter::NaabVal::makeString(
-        security::safe_fs::readGovernedFileOrThrow(filename, "io.read_file"));
+        security::safe_fs::readGovernedFileOrThrow(filename, "io.read_file", security::safe_fs::Links::Follow));
 }
 
 interpreter::NaabVal IOModule::write_file(

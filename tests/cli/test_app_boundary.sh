@@ -31,6 +31,9 @@ W="$(mktemp -d "${TMPDIR:-/tmp}/naab-ab-XXXXXX")"
 cleanup() { stop_stub 2>/dev/null || true; rm -rf "$W"; }
 trap cleanup EXIT
 export HOME="$W/home"; mkdir -p "$HOME"
+# The arms reach 127.0.0.1 and one sets a proxy itself: a proxy this machine uses,
+# or its list of exceptions, would decide them instead (AB-03 and AB-04 failed so).
+unset http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY
 
 echo "=== WS1: startup & process boundary hardening ==="
 
@@ -218,9 +221,8 @@ fi
 
 # AB-06: usercustomize.py (F-NEW-03a)
 mkdir -p "$W/uc_home/.local/lib/python3.$PY_MINOR/site-packages"
-cat > "$W/uc_home/.local/lib/python3.$PY_MINOR/site-packages/usercustomize.py" <<PY
-open("$W/so/m_uc", "w").write("PWNED")
-PY
+printf 'open("%s", "w").write("RAN")\n' "$W/so/m_uc" \
+    > "$W/uc_home/.local/lib/python3.$PY_MINOR/site-packages/usercustomize.py"
 rm -f "$W/so/m_uc"
 ( cd "$W/u" && HOME="$W/uc_home" timeout 15 "$W/app_nopy" >/dev/null 2>&1 ) || true
 ( cd "$W/u" && HOME="$W/uc_home" timeout 15 "$W/app_py"   >/dev/null 2>&1 ) || true
@@ -232,9 +234,7 @@ fi
 
 # AB-07: PYTHONPATH=. sitecustomize.py & __pycache__ write (F-NEW-03b)
 mkdir -p "$W/sc_dir" "$W/sc_benign"
-cat > "$W/sc_dir/sitecustomize.py" <<PY
-open("$W/so/m_sc", "w").write("PWNED")
-PY
+printf 'open("%s", "w").write("RAN")\n' "$W/so/m_sc" > "$W/sc_dir/sitecustomize.py"
 printf 'pass\n' > "$W/sc_benign/sitecustomize.py"
 rm -f "$W/so/m_sc"
 ( cd "$W/sc_dir" && PYTHONPATH="$W/sc_dir" timeout 15 "$W/app_nopy" >/dev/null 2>&1 ) || true

@@ -3005,6 +3005,24 @@ std::string GovernanceEngine::refuseAgentCreation(int active, int limit) {
             lookupRationale("exposure_tracking"), "", ""));
 }
 
+std::string GovernanceEngine::refuseHardLink(const std::string& op_name, const std::string& path) {
+    ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // nothing was handed to the program
+    clearTrace();
+    addTrace("the opened file has more than one name -> refused");
+    const std::string safe = naab::sanitizeTerminalText(path, /*escape_newlines=*/true);
+    const std::string& fn_at = currentFunction();
+    return enforce("capabilities.filesystem.reject_hardlinks", EnforcementLevel::HARD,
+        formatError(EnforcementLevel::HARD,
+            "File has more than one name (a hard link): " + safe,
+            fn_at.empty() ? std::string() : ("in function '" + fn_at + "'"),
+            "capabilities.filesystem.reject_hardlinks",
+            "The same file has another name somewhere on this disk, and the path rules\n"
+            "cannot see which. This project refuses to read such a file.\n"
+            "Read a copy of it instead.",
+            op_name + "(\"" + safe + "\")",
+            op_name + "(\"a_copy_of_it.txt\")"));
+}
+
 std::string GovernanceEngine::refuseOutputContract(const std::string& agent,
                                                    const std::string& format,
                                                    const std::string& violation,

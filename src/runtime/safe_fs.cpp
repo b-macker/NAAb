@@ -250,107 +250,80 @@ int openConfined(const std::string& root_dir,
     return openConfinedFallback(root_fd.fd, rel_path, flags, allow_internal_symlinks, 8, out_errno);
 }
 
-std::string fdCanonicalPath(int fd) {
+// The path of the file behind `fd`. The kernel's own answer where /proc gives
+// one; else `asked_for`, resolved now and accepted only when it names the same
+// file. "" when neither says: the name led somewhere else by then.
+std::string openedPath(int fd, const struct stat& st, const std::string& asked_for) {
 #ifdef __linux__
     char proc_path[64];
     std::snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", fd);
     char resolved[PATH_MAX];
-    ssize_t n = ::readlink(proc_path, resolved, sizeof(resolved) - 1);
-    if (n > 0) {
-        resolved[n] = '\0';
-        return std::string(resolved, static_cast<std::size_t>(n));
+    const ssize_t n = ::readlink(proc_path, resolved, sizeof(resolved) - 1);
+    if (n > 0 && resolved[0] == '/') {
+        std::string p(resolved, static_cast<std::size_t>(n));
+        static const std::string kGone = " (deleted)";   // removed since the open
+        if (st.st_nlink == 0 && p.size() > kGone.size() &&
+            p.compare(p.size() - kGone.size(), kGone.size(), kGone) == 0) {
+            p.resize(p.size() - kGone.size());
+        }
+        return p;
     }
 #endif
     (void)fd;
-    return "";
+    const std::string p = naab::platform::realpath(asked_for);
+    struct stat now {};
+    if (p.empty() || ::stat(p.c_str(), &now) != 0) return "";
+    return (now.st_dev == st.st_dev && now.st_ino == st.st_ino) ? p : "";
 }
 
-ReadResult readFromOpenedFd(int fd, const std::string& display_path, const ReadOptions& opts) {
-    ReadResult res;
-    struct stat st {};
-    if (::fstat(fd, &st) != 0) {
-        res.status = ReadStatus::IoError;
-        res.error = "Failed to stat file: " + display_path + " (" + std::strerror(errno) + ")";
-        return res;
+// Is the file (or directory) that was opened one the rules allow?
+bool openedIsAllowed(int fd, const struct stat& st, const std::string& path,
+                     const ReadOptions& opts, std::string& opened, std::string& error) {
+    if (!opts.post_open_path_check) return true;
+    opened = openedPath(fd, st, path);
+    if (opened.empty()) {
+        error = "the name changed while it was being opened: " + path;
+        return false;
     }
-    if (!S_ISREG(st.st_mode)) {
-        res.status = ReadStatus::NotRegularFile;
-        res.error = "Refused to read non-regular file (FIFO, device, socket, or directory): " + display_path;
-        return res;
-    }
-    if (opts.reject_hardlinks && st.st_nlink > 1) {
-        res.status = ReadStatus::HardLinkRejected;
-        res.error = "Security: hard link rejected by governance policy "
-                    "(capabilities.filesystem.reject_hardlinks): " + display_path;
-        return res;
-    }
-    if (opts.post_open_path_check) {
-        const std::string actual = fdCanonicalPath(fd);
-        if (!actual.empty() && actual[0] == '/') {
-            const std::string denial = opts.post_open_path_check(actual);
-            if (!denial.empty()) {
-                res.status = ReadStatus::SymlinkEscape;
-                res.error = "Security: opened path denied by governance policy: " + denial;
-                return res;
-            }
-        }
-    }
-    if (opts.max_bytes > 0 && !opts.truncate_at_max && st.st_size > 0 &&
-        static_cast<std::size_t>(st.st_size) > opts.max_bytes) {
-        res.status = ReadStatus::TooLarge;
-        res.error = "File exceeds maximum allowed read size (" +
-                    std::to_string(opts.max_bytes) + " bytes): " + display_path;
-        return res;
-    }
+    error = opts.post_open_path_check(opened);
+    return error.empty();
+}
 
-    std::string out;
-    if (st.st_size > 0) {
-        const std::size_t hint = opts.max_bytes > 0
-            ? std::min(static_cast<std::size_t>(st.st_size), opts.max_bytes)
-            : static_cast<std::size_t>(st.st_size);
-        out.reserve(std::min(hint, std::size_t{4ULL * 1024 * 1024}));
-    }
+// Opens `path` as `opts` say and checks what was opened: a regular file, one
+// name if hard links are rejected, a path the rules allow. On failure `res`
+// says why and the descriptor is closed.
+ScopedFd openRegular(const std::string& path, const ReadOptions& opts, struct stat& st, ReadResult& res);
 
+// Hands the file's bytes to `sink` in pieces, asking the time limit between
+// them. A sink that returns false stops the read; `res` is then its to fill.
+template <typename Sink>
+void streamFd(int fd, const std::string& path, ReadResult& res, Sink&& sink) {
     char buf[65536];
     for (;;) {
         if (naab::security::ResourceLimiter::isTimeoutTriggered()) {
             res.status = ReadStatus::Timeout;
-            res.error = "Execution timeout while reading file: " + display_path;
-            return res;
+            res.error = "Execution timeout while reading file: " + path;
+            return;
         }
         const ssize_t n = ::read(fd, buf, sizeof(buf));
         if (n > 0) {
-            const std::size_t chunk = static_cast<std::size_t>(n);
-            if (opts.max_bytes > 0 && out.size() + chunk > opts.max_bytes) {
-                if (opts.truncate_at_max) {
-                    out.append(buf, opts.max_bytes - out.size());
-                    break;
-                }
-                res.status = ReadStatus::TooLarge;
-                res.error = "File exceeds maximum allowed read size (" +
-                            std::to_string(opts.max_bytes) + " bytes): " + display_path;
-                return res;
-            }
-            out.append(buf, chunk);
+            if (!sink(buf, static_cast<std::size_t>(n))) return;
         } else if (n == 0) {
-            break;
+            res.status = ReadStatus::Ok;
+            return;
         } else if (errno == EINTR) {
             continue;
         } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
             // Regular files should not block; treat non-blocking stall as non-regular.
             res.status = ReadStatus::NotRegularFile;
-            res.error = "File would block on read (non-regular): " + display_path;
-            return res;
+            res.error = "File would block on read (non-regular): " + path;
+            return;
         } else {
             res.status = ReadStatus::IoError;
-            res.error = "Failed to read file: " + display_path + " (" + std::strerror(errno) + ")";
-            return res;
+            res.error = "Failed to read file: " + path + " (" + std::strerror(errno) + ")";
+            return;
         }
     }
-
-    res.status = ReadStatus::Ok;
-    res.content = std::move(out);
-    return res;
 }
 
 ReadStatus errnoToStatus(int err, bool confined, bool allow_internal_symlinks) {
@@ -366,19 +339,7 @@ ReadStatus errnoToStatus(int err, bool confined, bool allow_internal_symlinks) {
     return ReadStatus::IoError;
 }
 
-#endif // !_WIN32
-
-} // namespace
-
-ReadResult readRegularFile(const std::string& path, const ReadOptions& opts) {
-    ReadResult res;
-    if (path.empty()) {
-        res.status = ReadStatus::NotFound;
-        res.error = "Empty file path";
-        return res;
-    }
-
-#ifndef _WIN32
+ScopedFd openRegular(const std::string& path, const ReadOptions& opts, struct stat& st, ReadResult& res) {
     const bool confined = !opts.allowed_roots.empty();
     ScopedFd fd;
     int open_err = 0;
@@ -388,7 +349,7 @@ ReadResult readRegularFile(const std::string& path, const ReadOptions& opts) {
         if (!matchAllowedRoot(path, opts.allowed_roots, root_dir, rel_path)) {
             res.status = ReadStatus::SymlinkEscape;
             res.error = "Security: path is outside allowed directories: " + path;
-            return res;
+            return ScopedFd();
         }
         int flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC;
         if (!opts.allow_internal_symlinks) flags |= O_NOFOLLOW;
@@ -396,7 +357,7 @@ ReadResult readRegularFile(const std::string& path, const ReadOptions& opts) {
     } else {
         int flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC;
         if (opts.no_follow_unconfined) flags |= O_NOFOLLOW;
-        int raw = ::open(path.c_str(), flags);
+        const int raw = ::open(path.c_str(), flags);
         open_err = (raw < 0) ? errno : 0;
         fd = ScopedFd(raw);
     }
@@ -414,30 +375,107 @@ ReadResult readRegularFile(const std::string& path, const ReadOptions& opts) {
         } else {
             res.error = "Failed to open file: " + path + " (" + std::strerror(open_err) + ")";
         }
-        return res;
+        return ScopedFd();
     }
 
-    return readFromOpenedFd(fd.fd, path, opts);
+    if (::fstat(fd.fd, &st) != 0) {
+        res.status = ReadStatus::IoError;
+        res.error = "Failed to stat file: " + path + " (" + std::strerror(errno) + ")";
+        return ScopedFd();
+    }
+    if (!S_ISREG(st.st_mode)) {
+        res.status = ReadStatus::NotRegularFile;
+        res.error = "Refused to read non-regular file (FIFO, device, socket, or directory): " + path;
+        return ScopedFd();
+    }
+    std::string denial;
+    if (!openedIsAllowed(fd.fd, st, path, opts, res.opened_path, denial)) {
+        res.status = ReadStatus::PolicyDenied;
+        res.error = denial;
+        return ScopedFd();
+    }
+    if (opts.reject_hardlinks && st.st_nlink > 1) {
+        res.status = ReadStatus::HardLinkRejected;
+        res.error = "the file has more than one name (a hard link): " + path;
+        return ScopedFd();
+    }
+    return fd;
+}
+
 #else
-    // Windows fallback: reject non-regular files and cap bytes.
+
+// Windows: the checks a path allows before the open.
+bool checkRegular(const std::string& path, const ReadOptions& opts, ReadResult& res) {
     std::error_code ec;
-    auto st = fs::status(path, ec);
-    if (ec) {
+    const auto st = fs::status(path, ec);
+    if (ec || !fs::exists(st)) {
         res.status = ReadStatus::NotFound;
         res.error = "Failed to open file: " + path;
-        return res;
+        return false;
     }
     if (!fs::is_regular_file(st)) {
         res.status = ReadStatus::NotRegularFile;
         res.error = "Refused to read non-regular file: " + path;
-        return res;
+        return false;
     }
     if (opts.reject_hardlinks && fs::hard_link_count(path, ec) > 1 && !ec) {
         res.status = ReadStatus::HardLinkRejected;
-        res.error = "Security: hard link rejected by governance policy: " + path;
+        res.error = "the file has more than one name (a hard link): " + path;
+        return false;
+    }
+    return true;
+}
+
+#endif // !_WIN32
+
+ReadResult tooLarge(const std::string& path, std::size_t max_bytes) {
+    ReadResult res;
+    res.status = ReadStatus::TooLarge;
+    res.error = "File exceeds maximum allowed read size (" + std::to_string(max_bytes) + " bytes): " + path;
+    return res;
+}
+
+} // namespace
+
+ReadResult readRegularFile(const std::string& path, const ReadOptions& opts) {
+    ReadResult res;
+    if (path.empty()) {
+        res.status = ReadStatus::NotFound;
+        res.error = "Empty file path";
         return res;
     }
-    std::ifstream file(path, std::ios::binary);
+
+#ifndef _WIN32
+    struct stat st {};
+    ScopedFd fd = openRegular(path, opts, st, res);
+    if (fd.fd < 0) return res;
+    const std::size_t size = st.st_size > 0 ? static_cast<std::size_t>(st.st_size) : 0;
+    if (opts.max_bytes > 0 && !opts.truncate_at_max && size > opts.max_bytes) {
+        return tooLarge(path, opts.max_bytes);
+    }
+    std::string out;
+    out.reserve(std::min(opts.max_bytes > 0 ? std::min(size, opts.max_bytes) : size,
+                         std::size_t{4ULL * 1024 * 1024}));
+    bool over = false;
+    streamFd(fd.fd, path, res, [&](const char* data, std::size_t n) {
+        if (opts.max_bytes > 0 && out.size() + n > opts.max_bytes) {
+            if (opts.truncate_at_max) {
+                out.append(data, opts.max_bytes - out.size());
+                res.status = ReadStatus::Ok;
+            } else {
+                over = true;
+            }
+            return false;
+        }
+        out.append(data, n);
+        return true;
+    });
+    if (over) return tooLarge(path, opts.max_bytes);
+    if (res.ok()) res.content = std::move(out);
+    return res;
+#else
+    if (!checkRegular(path, opts, res)) return res;
+    std::ifstream file(path, opts.text_mode ? std::ios::in : (std::ios::in | std::ios::binary));
     if (!file.is_open()) {
         res.status = ReadStatus::IoError;
         res.error = "Failed to open file: " + path;
@@ -448,13 +486,9 @@ ReadResult readRegularFile(const std::string& path, const ReadOptions& opts) {
     while (file.read(buf, sizeof(buf)) || file.gcount() > 0) {
         const std::size_t chunk = static_cast<std::size_t>(file.gcount());
         if (opts.max_bytes > 0 && out.size() + chunk > opts.max_bytes) {
-            if (opts.truncate_at_max) {
-                out.append(buf, opts.max_bytes - out.size());
-                break;
-            }
-            res.status = ReadStatus::TooLarge;
-            res.error = "File exceeds maximum allowed read size: " + path;
-            return res;
+            if (!opts.truncate_at_max) return tooLarge(path, opts.max_bytes);
+            out.append(buf, opts.max_bytes - out.size());
+            break;
         }
         out.append(buf, chunk);
     }
@@ -463,6 +497,62 @@ ReadResult readRegularFile(const std::string& path, const ReadOptions& opts) {
     return res;
 #endif
 }
+
+namespace {
+
+// Copies src over dst, keeping src's permissions (as std::filesystem::copy()
+// did for file.copy). The destination is not touched until the source has
+// passed every check.
+ReadResult copyRegularFile(const std::string& src, const std::string& dst,
+                           const ReadOptions& opts, bool dst_no_follow) {
+    ReadResult res;
+#ifndef _WIN32
+    struct stat st {};
+    ScopedFd in = openRegular(src, opts, st, res);
+    if (in.fd < 0) return res;
+
+    auto writeError = [&](const std::string& why) {
+        res.status = ReadStatus::WriteError;
+        res.error = why;
+        return res;
+    };
+    ScopedFd out(::open(dst.c_str(), O_WRONLY | O_CREAT | O_NONBLOCK | O_CLOEXEC |
+                                         (dst_no_follow ? O_NOFOLLOW : 0), S_IRUSR | S_IWUSR));
+    if (out.fd < 0) {
+        return writeError(errno == ELOOP ? "the destination is a symlink" : std::strerror(errno));
+    }
+    struct stat ost {};
+    if (::fstat(out.fd, &ost) != 0 || !S_ISREG(ost.st_mode)) return writeError("the destination is not a regular file");
+    if (ost.st_dev == st.st_dev && ost.st_ino == st.st_ino) return writeError("source and destination are the same file");
+    if (::ftruncate(out.fd, 0) != 0) return writeError(std::strerror(errno));
+
+    streamFd(in.fd, src, res, [&](const char* data, std::size_t n) {
+        while (n > 0) {
+            const ssize_t w = ::write(out.fd, data, n);
+            if (w < 0) {
+                if (errno == EINTR) continue;
+                writeError(std::strerror(errno));
+                return false;
+            }
+            data += w;
+            n -= static_cast<std::size_t>(w);
+        }
+        return true;
+    });
+    if (res.ok() && ::fchmod(out.fd, st.st_mode & 0777) != 0) return writeError(std::strerror(errno));
+    return res;
+#else
+    (void)dst_no_follow;
+    if (!checkRegular(src, opts, res)) return res;
+    std::error_code ec;
+    fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+    res.status = ec ? ReadStatus::WriteError : ReadStatus::Ok;
+    if (ec) res.error = ec.message();
+    return res;
+#endif
+}
+
+} // namespace
 
 ReadResult readRegularFileNoFollow(const std::string& path,
                                    std::size_t max_bytes,
@@ -476,105 +566,152 @@ ReadResult readRegularFileNoFollow(const std::string& path,
     return readRegularFile(path, opts);
 }
 
-ReadOptions optionsFromActivePolicy(std::size_t max_bytes) {
+namespace {
+
+naab::governance::GovernanceEngine* enforcingEngine() {
+    auto* gov = naab::governance::GovernanceEngine::getCurrent();
+    return gov && gov->isActive() &&
+                   gov->getMode() == naab::governance::GovernanceMode::ENFORCE
+               ? gov : nullptr;
+}
+
+// The run's rules and sandbox about the path that was opened.
+std::string openedPathDenial(const std::string& opened) {
+    if (auto* gov = enforcingEngine()) {
+        std::string why = gov->pathPolicyDenial(opened, /*write=*/false, /*program_access=*/true);
+        if (!why.empty()) return why;
+    }
+    auto* sb = naab::security::ScopedSandbox::getCurrent();
+    if (sb && !sb->canRead(opened)) return "outside what the sandbox allows";
+    return "";
+}
+
+// The rules refused the file that was opened. checkPathAccess() records it and,
+// at HARD, throws; this throws where it returned.
+[[noreturn]] void refuseOpened(const std::string& op_name, const std::string& path,
+                               const std::string& opened, const std::string& why) {
+    if (auto* gov = enforcingEngine(); gov && !opened.empty()) {
+        (void)gov->checkPathAccess(opened, "read", op_name);
+    }
+    throw std::runtime_error(
+        "Security: " + op_name + "() denied — path escapes allowed directories\n\n"
+        "  Path: " + naab::sanitizeTerminalText(path, /*escape_newlines=*/true) +
+        "\n  Reason: " + naab::sanitizeTerminalText(why, /*escape_newlines=*/true) + "\n");
+}
+
+// Runs `attempt` under `opts` and settles what the rules say about the result.
+template <typename Attempt>
+ReadResult underRules(const std::string& path, const std::string& op_name, ReadOptions opts, Attempt&& attempt) {
+    ReadResult res = attempt(opts);
+    if (res.status == ReadStatus::HardLinkRejected) {
+        // Throws at enforce, recorded. It returns in audit mode, which reports
+        // and lets the read go on.
+        if (auto* gov = naab::governance::GovernanceEngine::getCurrent()) {
+            (void)gov->refuseHardLink(op_name, path);
+        }
+        opts.reject_hardlinks = false;
+        res = attempt(opts);
+    }
+    if (res.status == ReadStatus::PolicyDenied) refuseOpened(op_name, path, res.opened_path, res.error);
+    return res;
+}
+
+[[noreturn]] void throwReadFailure(const ReadResult& res, const std::string& path, const std::string& op_name) {
+    const std::string safe_path = naab::sanitizeTerminalText(path, /*escape_newlines=*/true);
+    const std::string safe_err = naab::sanitizeTerminalText(res.error, /*escape_newlines=*/true);
+    switch (res.status) {
+        case ReadStatus::SymlinkForbidden:
+            throw std::runtime_error(
+                "Security: " + op_name + "() denied — path is a symlink\n\n"
+                "  Path: " + safe_path + "\n\n"
+                "  Symlinks are not followed when the sandbox is active.\n"
+                "  Use a direct (non-symlink) path instead.\n");
+        case ReadStatus::SymlinkEscape:
+            throw std::runtime_error(
+                "Security: " + op_name + "() denied — path escapes allowed directories\n\n"
+                "  Path: " + safe_path + "\n  Reason: " + safe_err + "\n");
+        case ReadStatus::NotRegularFile:
+            throw std::runtime_error(
+                "Failed to read file (" + op_name + "): not a regular file (FIFO, device, socket, or directory): " +
+                safe_path);
+        case ReadStatus::TooLarge:
+        case ReadStatus::Timeout:
+            throw std::runtime_error(safe_err);
+        default:
+            throw std::runtime_error("Failed to open file: " + safe_path);
+    }
+}
+
+} // namespace
+
+ReadOptions optionsFromActivePolicy(Links links) {
     ReadOptions opts;
-    opts.max_bytes = max_bytes;
+    opts.text_mode = true;
     auto* gov = naab::governance::GovernanceEngine::getCurrent();
     auto* sb = naab::security::ScopedSandbox::getCurrent();
+    auto* enforcing = enforcingEngine();
 
     if (gov && gov->isActive()) {
-        const auto& fs_cfg = gov->getRules().capabilities.filesystem;
+        opts.reject_hardlinks = gov->getRules().capabilities.filesystem.reject_hardlinks;
+    }
+    // The gate before the call judged the name; this judges what it led to.
+    if (enforcing || sb) opts.post_open_path_check = openedPathDenial;
+
+    if (links == Links::Follow) {
+        opts.no_follow_unconfined = false;
+        return opts;
+    }
+    if (enforcing) {
+        const auto& fs_cfg = enforcing->getRules().capabilities.filesystem;
         for (const auto& p : fs_cfg.allowed_paths) {
-            opts.allowed_roots.push_back(gov->resolvePolicyPath(p));
+            opts.allowed_roots.push_back(enforcing->resolvePolicyPath(p));
         }
         opts.allow_internal_symlinks = fs_cfg.allow_symlinks;
-        opts.reject_hardlinks = fs_cfg.reject_hardlinks;
-        if (fs_cfg.max_file_size > 0) {
-            const std::size_t cfg_cap = static_cast<std::size_t>(fs_cfg.max_file_size);
-            opts.max_bytes = (opts.max_bytes == 0) ? cfg_cap : std::min(opts.max_bytes, cfg_cap);
-        }
-        // Re-check opened inode's real path against blocked_paths / agent role / manifest
-        // to close intra-root symlink-swap TOCTOU into a blocked subfolder.
-        opts.post_open_path_check = [gov](const std::string& real_path) {
-            return gov->pathPolicyDenial(real_path, /*write=*/false, /*program_access=*/true);
-        };
-    } else if (sb) {
-        opts.allowed_roots = sb->getConfig().allowed_read_paths;
     }
-
-    // Preserve Finding F (test_sandbox_symlink_f.sh): when no allowed_roots restrict
-    // the open, keep O_NOFOLLOW active whenever a sandbox or governance is installed.
-    opts.no_follow_unconfined = (sb != nullptr) || (gov && gov->isActive());
+    // Finding F (test_sandbox_symlink_f.sh): a link is refused while a sandbox
+    // or governance is installed and no allowed_paths confine the open.
+    opts.no_follow_unconfined = sb != nullptr || enforcing != nullptr;
     return opts;
 }
 
-std::string readGovernedFileOrThrow(const std::string& path,
-                                    const std::string& op_name,
-                                    std::size_t max_bytes) {
-    ReadOptions opts = optionsFromActivePolicy(max_bytes);
-    ReadResult res = readRegularFile(path, opts);
-    if (res.ok()) return std::move(res.content);
-
-    const std::string safe_path = naab::sanitizeTerminalText(path, /*escape_newlines=*/true);
-    const std::string safe_err = naab::sanitizeTerminalText(res.error, /*escape_newlines=*/true);
-
-    if (res.status == ReadStatus::SymlinkForbidden) {
-        throw std::runtime_error(
-            "Security: " + op_name + "() denied — path is a symlink\n\n"
-            "  Path: " + safe_path + "\n\n"
-            "  Symlinks are not followed when the sandbox is active.\n"
-            "  Use a direct (non-symlink) path instead.\n");
-    }
-    if (res.status == ReadStatus::SymlinkEscape) {
-        throw std::runtime_error(
-            "Security: " + op_name + "() denied — path escapes allowed directories\n\n"
-            "  Path: " + safe_path + "\n  Reason: " + safe_err + "\n");
-    }
-    if (res.status == ReadStatus::HardLinkRejected) {
-        throw naab::governance::GovernanceHardError(
-            "Governance: " + op_name + "() refused — hard link rejected "
-            "(capabilities.filesystem.reject_hardlinks)\n\n"
-            "  Path: " + safe_path + "\n");
-    }
-    if (res.status == ReadStatus::NotRegularFile) {
-        throw std::runtime_error(
-            "Failed to read file (" + op_name + "): not a regular file (FIFO, device, socket, or directory): " + safe_path);
-    }
-    if (res.status == ReadStatus::TooLarge) {
-        throw std::runtime_error(safe_err);
-    }
-    throw std::runtime_error("Failed to open file: " + safe_path);
+ReadResult readGovernedFile(const std::string& path, const std::string& op_name, Links links) {
+    return underRules(path, op_name, optionsFromActivePolicy(links),
+                      [&](const ReadOptions& o) { return readRegularFile(path, o); });
 }
 
-ListDirResult listDirectory(const std::string& path,
-                            const std::vector<std::string>& allowed_roots,
-                            bool allow_internal_symlinks) {
+std::string readGovernedFileOrThrow(const std::string& path, const std::string& op_name, Links links) {
+    ReadResult res = readGovernedFile(path, op_name, links);
+    if (!res.ok()) throwReadFailure(res, path, op_name);
+    return std::move(res.content);
+}
+
+void copyGovernedFileOrThrow(const std::string& src, const std::string& dst,
+                             const std::string& op_name, bool dst_no_follow) {
+    const ReadResult res = underRules(src, op_name, optionsFromActivePolicy(Links::Follow),
+        [&](const ReadOptions& o) { return copyRegularFile(src, dst, o, dst_no_follow); });
+    if (res.ok()) return;
+    if (res.status == ReadStatus::WriteError) {
+        throw std::runtime_error("Failed to copy file: " + naab::sanitizeTerminalText(src, true) + " -> " +
+                                 naab::sanitizeTerminalText(dst, true) + "\n  Error: " + res.error);
+    }
+    throwReadFailure(res, src, op_name);
+}
+
+ListDirResult listGovernedDirectory(const std::string& path, const std::string& op_name) {
     ListDirResult res;
 #ifndef _WIN32
-    const bool confined = !allowed_roots.empty();
-    ScopedFd fd;
-    int open_err = 0;
-
-    if (confined) {
-        std::string root_dir, rel_path;
-        if (!matchAllowedRoot(path, allowed_roots, root_dir, rel_path)) {
-            res.status = ReadStatus::SymlinkEscape;
-            res.error = "Security: directory is outside allowed directories: " + path;
-            return res;
-        }
-        int flags = O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC;
-        if (!allow_internal_symlinks) flags |= O_NOFOLLOW;
-        fd = ScopedFd(openConfined(root_dir, rel_path, flags, allow_internal_symlinks, open_err));
-    } else {
-        int raw = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC);
-        open_err = (raw < 0) ? errno : 0;
-        fd = ScopedFd(raw);
-    }
-
+    const ReadOptions opts = optionsFromActivePolicy(Links::Follow);
+    ScopedFd fd(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC));
     if (fd.fd < 0) {
-        res.status = errnoToStatus(open_err, confined, allow_internal_symlinks);
-        res.error = "Failed to open directory: " + path + " (" + std::strerror(open_err) + ")";
+        const int err = errno;
+        res.status = errnoToStatus(err, false, true);
+        res.error = "Failed to open directory: " + path + " (" + std::strerror(err) + ")";
         return res;
+    }
+    struct stat st {};
+    std::string denial;
+    if (::fstat(fd.fd, &st) != 0 || !openedIsAllowed(fd.fd, st, path, opts, res.opened_path, denial)) {
+        refuseOpened(op_name, path, res.opened_path, denial);
     }
 
     DIR* d = ::fdopendir(fd.fd);
@@ -600,8 +737,7 @@ ListDirResult listDirectory(const std::string& path,
     res.status = ReadStatus::Ok;
     return res;
 #else
-    (void)allowed_roots;
-    (void)allow_internal_symlinks;
+    (void)op_name;
     std::error_code ec;
     if (!fs::exists(path, ec) || !fs::is_directory(path, ec)) {
         res.status = ReadStatus::NotFound;

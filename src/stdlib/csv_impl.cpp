@@ -78,7 +78,7 @@ interpreter::NaabVal CsvModule::call(
         std::string path = getString(args[0]);
         checkCsvSandbox(path, "read");
 
-        std::string content = security::safe_fs::readGovernedFileOrThrow(path, "csv.read");
+        std::string content = security::safe_fs::readGovernedFileOrThrow(path, "csv.read", security::safe_fs::Links::Follow);
         return parseCSV(content, ",");
     }
 
@@ -90,7 +90,7 @@ interpreter::NaabVal CsvModule::call(
         std::string path = getString(args[0]);
         checkCsvSandbox(path, "read");
 
-        std::string content = security::safe_fs::readGovernedFileOrThrow(path, "csv.read_dict");
+        std::string content = security::safe_fs::readGovernedFileOrThrow(path, "csv.read_dict", security::safe_fs::Links::Follow);
         return parseCSVDict(content, ",");
     }
 

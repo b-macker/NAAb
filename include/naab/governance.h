@@ -4123,6 +4123,10 @@ public:
     // agent.create() past exposure_tracking.max_unique_agents (A168): the same
     // contract, at exposure_tracking.level.
     std::string refuseAgentCreation(int active, int limit);
+    // capabilities.filesystem.reject_hardlinks: a file with a second name, which
+    // the path rules cannot judge (the other name may be anywhere). HARD. It
+    // returns only in audit mode, where the read goes on.
+    std::string refuseHardLink(const std::string& op_name, const std::string& path);
     // A241: an agent reply that breaks its output_contract, enforced at the
     // contract's level. The caller still refuses the reply where this returns
     // (advisory, an overridden soft, audit mode).
