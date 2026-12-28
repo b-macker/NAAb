@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cerrno>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <thread>
@@ -65,6 +66,50 @@ std::string realpath(const std::string& path) {
     char resolved[PATH_MAX];
     if (::realpath(path.c_str(), resolved) == nullptr) return "";
     return std::string(resolved);
+}
+
+#ifdef __APPLE__
+// On the usual Mac disk "a" and "A" are one name. realpath() gives a file's name
+// as the disk has it; the part of a path that is not there yet has none, and is
+// put in small letters here (the 26 of English; a disk that tells them apart is
+// left alone).
+static std::string foldWhatIsNotThere(const std::filesystem::path& real) {
+    std::error_code ec;
+    std::filesystem::path there = real;
+    std::string rest;
+    while (there.has_relative_path() && !std::filesystem::exists(std::filesystem::symlink_status(there, ec))) {
+        rest = "/" + there.filename().string() + rest;
+        there = there.parent_path();
+    }
+    if (rest.empty() || ::pathconf(there.c_str(), _PC_CASE_SENSITIVE) != 0) return real.string();
+    for (char& c : rest) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+    return (there == there.root_path() ? "" : there.string()) + rest;
+}
+#endif
+
+std::string realName(const std::string& path, bool follow_last) {
+    namespace fs = std::filesystem;
+    if (path.empty()) return path;
+    fs::path full(path);
+    if (full.is_relative()) full = fs::absolute(full);
+    fs::path real;
+    std::error_code ec;
+    if (!follow_last && fs::is_symlink(fs::symlink_status(full.lexically_normal(), ec))) {
+        full = full.lexically_normal();
+        real = fs::weakly_canonical(full.parent_path()) / full.filename();
+    } else {
+        real = fs::weakly_canonical(full);
+    }
+#ifdef __APPLE__
+    return foldWhatIsNotThere(real);
+#else
+    return real.string();
+#endif
+}
+
+std::string pathFrom(const std::string& folder, const std::string& path) {
+    const std::filesystem::path p(path);
+    return p.is_relative() ? (std::filesystem::path(folder) / p).string() : path;
 }
 
 std::string executablePath() {

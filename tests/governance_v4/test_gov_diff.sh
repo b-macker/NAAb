@@ -24,6 +24,8 @@
 #           relative entry vault/, NEW in b/ does not, the command run from a
 #           third directory
 #   DF-05c  CONTROL: the same text in a/ and b/ differs in nothing
+#   DF-05p  ... nor with the same parent file in both (red only on Windows and
+#           a Mac, where NAAb's name for a missing file is in small letters)
 #   DF-06   a settings-only change (a raised limit) is reported under
 #           settings, with no request changed, exit 1
 #   DF-07   --agent-id reaches the judging: a role that loses shell changes
@@ -228,6 +230,18 @@ if [ "$RC" = 0 ] && has "$OUT" "no request is judged differently"; then
     pass DF-05c "CONTROL: the same text in two directories differs in nothing"
 else
     fail DF-05c "the same text in two directories reported a difference (exit $RC)" "$(head -10 <<<"$OUT")"
+fi
+# Each folder's own parent file is NAAb's to protect and no difference between them.
+# Its missing .sig has the letters NAAb gives it, on Windows and a Mac small ones.
+cat > a/Base-Rules.json <<EOF
+{$BASE,"capabilities":{"filesystem":{"mode":"write","blocked_paths":["vault/"]}}}
+EOF
+cp a/Base-Rules.json b/; printf '{"extends":"./Base-Rules.json"}\n' > a/child.json; cp a/child.json b/
+OUT="$(cd third && "$GOV" diff ../a/child.json ../b/child.json 2>/dev/null)"; RC=$?
+if [ "$RC" = 0 ] && has "$OUT" "no request is judged differently"; then
+    pass DF-05p "two folders with the same rules and the same parent file differ in nothing (A396)"
+else
+    fail DF-05p "a parent file with capital letters reads as a difference (exit $RC)" "$(head -10 <<<"$OUT")"
 fi
 
 # --- DF-06 -------------------------------------------------------------

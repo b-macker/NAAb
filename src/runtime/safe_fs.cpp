@@ -431,10 +431,12 @@ ScopedFd openRegular(const std::string& path, const ReadOptions& opts, struct st
 #else
 
 // Windows opens by name, so the rules judge where the name leads right before.
+// "" when that cannot be told. A link to a file that is not there is such a name:
+// it has no name of its own to judge, and writing through it makes the file.
 std::string leadsTo(const std::string& path) {
     std::error_code ec;
-    const fs::path real = fs::weakly_canonical(fs::absolute(path, ec), ec);
-    return ec ? path : real.string();
+    if (fs::is_symlink(fs::symlink_status(path, ec)) && !fs::exists(path, ec)) return "";
+    try { return naab::platform::realName(path); } catch (const std::exception&) { return ""; }
 }
 
 // Windows: the checks a path allows before the open.
@@ -463,7 +465,8 @@ bool checkRegular(const std::string& path, const ReadOptions& opts, ReadResult& 
     }
     if (opts.post_open_path_check) {
         res.opened_path = leadsTo(path);
-        res.error = opts.post_open_path_check(res.opened_path);
+        res.error = res.opened_path.empty() ? "it cannot be told where this name leads"
+                                            : opts.post_open_path_check(res.opened_path);
         if (!res.error.empty()) {
             res.status = ReadStatus::PolicyDenied;
             return false;
@@ -590,7 +593,7 @@ std::string openedPathDenial(const std::string& opened, bool write) {
 // changed while it was being opened.
 void judgeWrite(const std::string& op_name, const std::string& path, const std::string& opened) {
     if (!enforcingEngine() && !naab::security::ScopedSandbox::getCurrent()) return;
-    const std::string why = opened.empty() ? "the name changed while it was being opened"
+    const std::string why = opened.empty() ? "it changed while it was being opened, or leads to nothing"
                                            : openedPathDenial(opened, /*write=*/true);
     if (!why.empty()) refuseOpened(op_name, path, opened, why, /*write=*/true);
 }
@@ -1019,9 +1022,8 @@ bool mayFollow(const std::string& path) {
     // A link to nothing is no different from one to a forbidden place: answered
     // otherwise, a link out of the folder would tell whether a file is there.
     if (!linksAllowed() || !fs::exists(path, ec)) return false;
-    ec.clear();
-    const fs::path real = fs::weakly_canonical(fs::absolute(path, ec), ec);
-    return !ec && openedPathDenial(real.string(), /*write=*/false).empty();
+    try { return openedPathDenial(naab::platform::realName(path), /*write=*/false).empty(); }
+    catch (const std::exception&) { return false; }
 }
 
 static ListDirResult listDisk(const std::string& path, const std::string& op_name);
@@ -1102,7 +1104,7 @@ static ListDirResult listDisk(const std::string& path, const std::string& op_nam
     const ReadOptions opts = optionsFromActivePolicy(Links::Follow);
     if (opts.post_open_path_check) {
         const std::string real = leadsTo(path);
-        const std::string why = opts.post_open_path_check(real);
+        const std::string why = real.empty() ? "it cannot be told where this name leads" : opts.post_open_path_check(real);
         if (!why.empty()) refuseOpened(op_name, path, real, why);
     }
     for (const auto& entry : fs::directory_iterator(path, ec)) {

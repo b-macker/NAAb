@@ -2800,6 +2800,20 @@ for HARDENED_SCRIPT in \
     fi
 done
 
+# The rules hold for every name of a file: other letters, a dot at the end, the
+# long form (A396). ci.yml runs it on the Microsoft build and on a Mac as well.
+MANY_NAMES_SCRIPT="tests/security/test_one_file_many_names.sh"
+if [ -f "$MANY_NAMES_SCRIPT" ]; then
+    if run_shell_test "$MANY_NAMES_SCRIPT" 2>&1; then
+        echo "  test_one_file_many_names.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_one_file_many_names.sh")
+    fi
+else
+    echo "  test_one_file_many_names.sh: not found, skipping"
+fi
+
 # A reload cannot loosen an `extends` PARENT through a declared-order key
 # (banned_commands, banned_functions, custom_rules, blocklist_extra, ...), and a
 # running program reloads when a parent changes (X12 / A323); EP-SW sweeps every

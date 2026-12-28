@@ -388,8 +388,9 @@ bool GovernanceEngine::isGuidanceSourcePath(const std::string& canon_n) const {
         const std::string sp = resolvePolicyPath(s.path);
         if (sp == canon_n) return true;
         // A database is also its sidecars: a crafted -wal is read as rows.
-        if (s.type == "sqlite" &&
-            (canon_n == sp + "-wal" || canon_n == sp + "-shm" || canon_n == sp + "-journal")) return true;
+        if (s.type == "sqlite")
+            for (const char* beside : {"-wal", "-shm", "-journal"})
+                if (canon_n == resolvePolicyPath(sp + beside)) return true;
         if (sameFile(sp)) return true;
     }
     return false;

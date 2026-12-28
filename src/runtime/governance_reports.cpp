@@ -9,6 +9,7 @@
 #include "naab/governance.h"
 #include "naab/utf8_text.h"
 #include "naab/paths.h"
+#include "naab/platform.h"
 #include "naab/telemetry_forwarder.h"
 #include "naab/error_sanitizer.h"
 #include "naab/crypto_utils.h"
@@ -3513,14 +3514,13 @@ bool GovernanceEngine::loadingPluginsOnThisThread() { return t_plugin_load_depth
 
 namespace {
 std::string canonicalSlashPath(const std::string& path) {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    fs::path p = fs::absolute(fs::path(path), ec);
-    if (ec) return "";
-    std::string out = fs::weakly_canonical(p, ec).string();
-    if (ec) return "";
-    std::replace(out.begin(), out.end(), '\\', '/');
-    return out;
+    try {
+        std::string out = platform::realName(path);
+        std::replace(out.begin(), out.end(), '\\', '/');
+        return out;
+    } catch (const std::exception&) {
+        return "";
+    }
 }
 }  // namespace
 

@@ -18,6 +18,7 @@
 #include "naab/governance.h"
 #include "naab/import_allowlist.h"
 #include "naab/paths.h"
+#include "naab/platform.h"
 #include "naab/telemetry_forwarder.h"
 #include "naab/limits.h"
 #include "naab/run_limits.h"
@@ -10443,9 +10444,7 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
     auto resolve = [&run_dir](const std::string& p) -> std::string {
         if (p.empty()) return "";   // names no path (pathPrefixMatch)
         try {
-            std::filesystem::path pp(p);
-            if (pp.is_relative() && !run_dir.empty()) pp = std::filesystem::path(run_dir) / pp;
-            std::string s = std::filesystem::weakly_canonical(pp).string();
+            std::string s = platform::realName(run_dir.empty() ? p : platform::pathFrom(run_dir, p));
             std::replace(s.begin(), s.end(), '\\', '/');
             return s;
         } catch (...) {

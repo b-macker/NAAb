@@ -86,11 +86,23 @@ The interactive prompt loads no `govern.json`. It refuses to start beside one th
 
 **Test:** `tests/governance_v4/test_ban_spellings.sh`
 
-### 5.4 The Override Covers Every Soft Rule
+### 5.4 The File Rules Hold for the File, Not for Its Name
+
+On Windows and on a Mac a path in a rule holds for every name the system has for that file: other letters where the disk takes them for the same, a link, and on Windows a dot at the end, the short name, the `\\?\` form and your own folder reached through the network (`\\localhost\C$\work`). A file that is not there yet is held the same way.
+
+A second name made on the disk (a hard link) is still a second file to `allowed_paths` and `blocked_paths`. `"reject_hardlinks": true` under `capabilities.filesystem` refuses to read a file that has one.
+
+On Linux a link is followed too, but not other letters: on a disk that takes `Notes` and `notes` for one name (a USB stick, a Windows drive under WSL, `/sdcard` on Android), a rule in `blocked_paths` holds for the spelling it has. Keep such a project on the system's own disk, or name in `allowed_paths` only the folders the program needs: what is outside them is refused in every spelling.
+
+On a Mac, a rule for a file that is not there yet takes only the letters A to Z for the same in both sizes.
+
+**Test:** `tests/security/test_one_file_many_names.sh`
+
+### 5.5 The Override Covers Every Soft Rule
 
 `--governance-override` lifts all soft rules at once. To accept one finding, change that rule's level instead. `"governance": {"require_override_reason": true}` makes a run say why it overrides.
 
-### 5.5 Another Copy of NAAb Reads Another Policy
+### 5.6 Another Copy of NAAb Reads Another Policy
 
 NAAb finds `govern.json` from the program's own directory. A program that may start other programs can write a `.naab` file somewhere else and run it there under no policy. On Linux, the operating system's file rules still hold it. Turning the shell off prevents it. Blocking the command `naab-lang` does not, because the program can be copied under another name.
 
