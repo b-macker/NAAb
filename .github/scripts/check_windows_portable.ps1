@@ -22,8 +22,8 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 function Put([string]$path, [string]$text) { [IO.File]::WriteAllText($path, $text, $utf8) }
 
 $script:failed = 0
-# Runs EXE in FOLDER with no input and expects an exit status and a text.
-function Expect([string]$what, [int]$status, [string]$text, [string]$exe, [string[]]$list, [string]$folder, [hashtable]$set = @{}) {
+# Starts EXE in FOLDER with no input.
+function Start-There([string]$exe, [string[]]$list, [string]$folder, [hashtable]$set) {
     $psi = [Diagnostics.ProcessStartInfo]::new($exe)
     foreach ($a in $list) { $psi.ArgumentList.Add($a) }
     foreach ($k in $set.Keys) { $psi.Environment[$k] = $set[$k] }
@@ -31,6 +31,11 @@ function Expect([string]$what, [int]$status, [string]$text, [string]$exe, [strin
     $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $p = [Diagnostics.Process]::Start($psi)
     $p.StandardInput.Close()
+    return $p
+}
+# Runs EXE in FOLDER with no input and expects an exit status and a text.
+function Expect([string]$what, [int]$status, [string]$text, [string]$exe, [string[]]$list, [string]$folder, [hashtable]$set = @{}) {
+    $p = Start-There $exe $list $folder $set
     $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
     if (-not $p.WaitForExit(120000)) { $p.Kill($true); Write-Host "FAILED: $what did not finish in 120 s"; $script:failed++; return }
     $said = $o.Result + $e.Result
@@ -67,6 +72,20 @@ Expect 'naab-lang build makes an app' 0 'Inside it' $lang @('build', 'bots/ask.n
 Remove-Item -Recurse -Force $src, (Join-Path $own 'shared')
 Expect 'it finds its module inside itself' 3 'MODULE_42' $made @() $project @{ CHECK_SECRET = 'not-shown' }
 Expect 'and keeps the shared rules' 3 'blocked_read' $made @() $project @{ CHECK_SECRET = 'not-shown' }
+# Windows gives a program started by a long path that path with \\?\ in front.
+# naab-lang there says whether this machine starts a program by such a name.
+$long = Join-Path $base (('d' * 120) + '\' + ('e' * 120))
+foreach ($there in $down, $long) {
+    $named = '\\?\' + $there
+    try {
+        [IO.Directory]::CreateDirectory($named) | Out-Null
+        [IO.File]::Copy($lang, "$named\lang.exe"); [IO.File]::Copy($made, "$named\made.exe")
+        $p = Start-There "$named\lang.exe" @('version') $project @{}
+        $starts = $p.WaitForExit(120000) -and $p.ExitCode -eq 0
+    } catch { $starts = $false; Write-Host "    $_" }
+    if ($starts) { Expect "started by a name of $($named.Length) letters with \\?\ in front" 3 'MODULE_42' "$named\made.exe" @() $project @{ CHECK_SECRET = 'not-shown' } }
+    else { Write-Host "NOT MEASURED: Windows does not start a program by a name of $($named.Length) letters with \\?\ in front" }
+}
 
 Put (Join-Path $project 'main.py') "def add(a, b): return a + b`n"
 Put (Join-Path $keyed 'main.py') "def add(a, b): return a + b`n"

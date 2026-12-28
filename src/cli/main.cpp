@@ -823,7 +823,7 @@ static bool startAsApp(int argc, char** argv, std::vector<std::string>& args) {
     const std::string address = naab::cli::runRecordAddress(app.contents);
     const auto app_needs = naab::cli::appNeeds(app.contents);
     naab::project::Packed packed;
-    packed.root = naab::platform::executablePath();
+    packed.root = naab::platform::plainPath(naab::platform::executablePath());
     packed.files = std::move(app.contents.files);
     packed.rules = std::move(app.contents.rules);
     packed.imports = std::move(app.contents.imports);

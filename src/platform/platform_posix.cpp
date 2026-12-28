@@ -91,6 +91,8 @@ std::string executablePath() {
 #endif
 }
 
+std::string plainPath(const std::string& path) { return path; }
+
 char pathSeparator() {
     return '/';
 }

@@ -454,7 +454,7 @@ int build(const fs::path& program, const fs::path& out, bool leave_unsigned) {
                            "by naab-lang --keygen. Correct it, or build with --unsigned.");
     }
     const std::string self = govcli::selfPath(nullptr);
-    if (!fs::path(self).is_absolute())
+    if (!fs::path(platform::plainPath(self)).is_absolute())
         return stop(4, "NAAb cannot find its own file. Move it to a folder with a plainer name.");
 
     // 1. The project's own check, by the run's own code: everything a run

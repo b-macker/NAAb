@@ -105,7 +105,14 @@ std::string executablePath() {
         brief.resize(::GetShortPathNameW(path.c_str(), &brief[0], static_cast<DWORD>(brief.size())));
         out = narrow(brief);
     }
-    return out;
+    const std::string plain = plainPath(out);
+    return plain.size() < MAX_PATH ? plain : out;   // a longer one is opened only as Windows gave it
+}
+
+std::string plainPath(const std::string& path) {
+    if (path.compare(0, 8, "\\\\?\\UNC\\") == 0) return "\\\\" + path.substr(8);
+    const bool drive = path.size() > 6 && path[5] == ':' && path[6] == '\\';
+    return drive && path.compare(0, 4, "\\\\?\\") == 0 ? path.substr(4) : path;
 }
 
 char pathSeparator() {
