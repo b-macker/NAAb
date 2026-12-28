@@ -419,6 +419,7 @@ public:
         }
         left_out.erase(std::remove_if(left_out.begin(), left_out.end(),
                                       [&](const std::string& n) { return c_.data.count(n) > 0; }), left_out.end());
+        std::sort(left_out.begin(), left_out.end());   // the disk's order differs from machine to machine
         for (const auto& written : filesWritten(chain)) {
             const std::string name = fs::path(written).lexically_normal().generic_string();
             const bool inside = c_.data.count(name) || std::any_of(c_.data_folders.begin(), c_.data_folders.end(),

@@ -49,7 +49,7 @@ NAAB="${NAAB:-$REPO/build/naab-lang}"
 FORGE="$SCRIPT_DIR/../helpers/app_forge.py"
 PASS=0; FAIL=0; SKIP=0
 pass() { PASS=$((PASS+1)); echo "  PASS [$1] $2"; }
-fail() { FAIL=$((FAIL+1)); echo "  FAIL [$1] $2"; [ -n "${3:-}" ] && printf '%s\n' "$3" | head -14 | sed 's/^/       -> /'; return 0; }
+fail() { FAIL=$((FAIL+1)); echo "  FAIL [$1] $2"; [ -n "${3:-}" ] && printf '%s\n' "$3" | head -14 | sed 's/^/       -> /'; printf '       out: %q\n' "${OUT:-}" | cut -c1-400; return 0; }
 skip() { SKIP=$((SKIP+1)); echo "  SKIP [$1] UNMEASURABLE: $2"; }
 source "$SCRIPT_DIR/../helpers/trust_setup.sh"; isolate_trust_store
 source "$SCRIPT_DIR/../helpers/landlock.sh"
@@ -90,13 +90,14 @@ yours() {
     echo "YOURS note" > "$d/notes/n.md"
 }
 program() { cat > "$W/$1/p/ask.naab"; }
-lines() { OUT="$(printf '%s' "${OUT//$'\r'/}")"; ERR="${ERR//$'\r'/}"; }
+# Windows ends a line in "\r\n"; tr takes the "\r" out of every line.
+heard() { OUT="$(tr -d '\r' < "$1.out")"; ERR="$(tr -d '\r' < "$1.err")"; }
 build() {
     BOUT="$(cd "$W/$1/p" && timeout 60 "$NAAB" build ask.naab -o "$W/$1/app" 2> "$W/$1/build.err" < /dev/null)"; BRC=$?
     BERR="$(cat "$W/$1/build.err")"; BOUT="${BOUT//$'\r'/}"; BERR="${BERR//$'\r'/}"
 }
-in_app()    { OUT="$(cd "$W/$1/u" && timeout 60 "$W/$1/app$EXE" 2> "$W/$1/run.err" < /dev/null)"; RC=$?; ERR="$(cat "$W/$1/run.err")"; lines; }
-in_folder() { OUT="$(cd "$W/$1/p" && timeout 60 "$NAAB" run ask.naab 2> "$W/$1/run.err" < /dev/null)"; RC=$?; ERR="$(cat "$W/$1/run.err")"; lines; }
+in_app()    { (cd "$W/$1/u" && timeout 60 "$W/$1/app$EXE" > "$W/$1/run.out" 2> "$W/$1/run.err" < /dev/null); RC=$?; heard "$W/$1/run"; }
+in_folder() { (cd "$W/$1/p" && timeout 60 "$NAAB" run ask.naab > "$W/$1/run.out" 2> "$W/$1/run.err" < /dev/null); RC=$?; heard "$W/$1/run"; }
 has() { grep -qF -- "$2" <<<"$1"; }
 sums() { (cd "$1" && find . -type f ! -path './.naab_cache/*' -exec cksum {} + | sort -k3); }
 
@@ -450,12 +451,14 @@ $ERR"; fi
 # ---- AD-09 --------------------------------------------------------------
 project dots '["prompts/", "prompts/.named"]'; P="$W/dots/p"
 echo x > "$P/prompts/.env"; echo named > "$P/prompts/.named"; mkdir "$P/prompts/.git"; echo x > "$P/prompts/.git/config"
+for f in .zz .aa .mm; do echo x > "$P/prompts/$f"; done
 printf 'use file\nmain { print("" + file.list_dir("prompts") + file.read("prompts/.named").trim() + file.exists("prompts/.env")) }\n' > "$P/ask.naab"
 build dots; in_app dots
-if [ "$BRC/$RC" = 0/0 ] && [ "$OUT" = "[.named, a.md, deep, vars]namedfalse" ] && has "$BOUT" "hidden files are left out of a folder: prompts/.env, prompts/.git" \
+if [ "$BRC/$RC" = 0/0 ] && [ "$OUT" = "[.named, a.md, deep, vars]namedfalse" ] && has "$BOUT" "hidden files are left out of a folder: prompts/.aa, prompts/.env, prompts/.git, prompts/.mm, prompts/.zz" \
    && ! has "$(sed -n '/hidden files/p' <<<"$BOUT")" ".named"; then
-    pass AD-09 "hidden names stay out and build names them; the one that is listed goes in"
-else fail AD-09 "build $BRC, app $RC" "$OUT
+    pass AD-09 "hidden names stay out and build names them, in one order on every machine; the one that is listed goes in"
+else fail AD-09 "build $BRC, app $RC" "$(grep "left out" <<<"$BOUT")
+$OUT
 $BOUT"; fi
 
 # ---- AD-10 --------------------------------------------------------------
