@@ -936,6 +936,17 @@ void createGovernedDirectory(const std::string& path, const std::string& op_name
 #endif
 }
 
+bool mayFollow(const std::string& path) {
+    std::error_code ec;
+    if (!fs::is_symlink(fs::symlink_status(path, ec))) return true;
+    // A link to nothing is no different from one to a forbidden place: answered
+    // otherwise, a link out of the folder would tell whether a file is there.
+    if (!linksAllowed() || !fs::exists(path, ec)) return false;
+    ec.clear();
+    const fs::path real = fs::weakly_canonical(fs::absolute(path, ec), ec);
+    return !ec && openedPathDenial(real.string(), /*write=*/false).empty();
+}
+
 ListDirResult listGovernedDirectory(const std::string& path, const std::string& op_name) {
     ListDirResult res;
 #ifndef _WIN32

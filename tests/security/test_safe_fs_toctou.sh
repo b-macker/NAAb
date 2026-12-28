@@ -14,6 +14,10 @@
 #   FS-05  Explicit allow_symlinks:false refuses even internal symlink
 #   FS-06  file.is_symlink() detects outside symlink inside allowed dir without
 #          refusal, returns false on regular file, refuses paths outside allowed_paths
+#   FS-08  file.can_follow() is false for a link to a place the rules do not let
+#          the program read and for one that leads nowhere, inside or out (so it
+#          does not tell which files exist), refuses nothing about a link in its folder, and does
+#          not make reading it possible
 #   FS-07  capabilities.filesystem.reject_hardlinks:true refuses st_nlink > 1
 #          (control: omitted/false allows it; extends floor & ratchet enforce it)
 # ============================================================
@@ -272,6 +276,35 @@ if [ "$rc_s1" = 0 ] && grep -qF "R=false|true|true" <<<"$out_s1" && [ "$rc_s2" =
     pass FS-06 "file.is_symlink() inspects local links without refusal and refuses outside paths (rc=3)"
 else
     fail FS-06 "is_symlink failed: local rc=$rc_s1, outside rc=$rc_s2" "$out_s1"$'\n'"$out_s2"
+fi
+
+# FS-08: file.can_follow() answers without a refusal; reading still asks (A392)
+mkdir -p "$W/follow/priv" "$W/follow_no"
+write_gov "$W/follow" ',"blocked_paths":["priv"]'
+write_gov "$W/follow_no" ',"allow_symlinks":false'
+printf 'x' | tee "$W/follow/real.txt" "$W/follow/priv/p.txt" > "$W/follow_no/real.txt"
+ln -s real.txt "$W/follow/in"; ln -s /etc/hostname "$W/follow/out"; ln -s priv/p.txt "$W/follow/blocked"
+ln -s loop "$W/follow/loop"; ln -s gone.txt "$W/follow/gone"; ln -s /nowhere/x "$W/follow/gone_out"; ln -s out "$W/follow/chain"; ln -s real.txt "$W/follow_no/in"
+cat > "$W/follow/ask.naab" <<'NAAB'
+use file
+main {
+    let r = ""
+    for n in ["real.txt", "missing", "in", "out", "blocked", "loop", "chain", "gone", "gone_out"] { r = r + n + "=" + string(file.can_follow(n)) + " " }
+    print("R=" + r)
+}
+NAAB
+printf 'use file\nmain { print("R=" + string(file.can_follow("in"))) }\n' > "$W/follow_no/ask.naab"
+printf 'use file\nmain { print(file.can_follow("/etc/hostname")) }\n' > "$W/follow/far.naab"
+printf 'use file\nmain { if !file.can_follow("out") { print("VAL=" + file.read("out")) } }\n' > "$W/follow/anyway.naab"
+o1="$(cd "$W/follow" && timeout 15 "$NAAB" run ask.naab 2>&1)"; r1=$?
+o2="$(cd "$W/follow_no" && timeout 15 "$NAAB" run ask.naab 2>&1)"; r2=$?
+o3="$(cd "$W/follow" && timeout 15 "$NAAB" run far.naab 2>&1)"; r3=$?
+o4="$(cd "$W/follow" && timeout 15 "$NAAB" run anyway.naab 2>&1)"; r4=$?
+if [ "$r1" = 0 ] && grep -qF "R=real.txt=true missing=true in=true out=false blocked=false loop=false chain=false gone=false gone_out=false " <<<"$o1" && ! grep -q "REFUSED" <<<"$o1" &&
+   [ "$r2" = 0 ] && grep -qF "R=false" <<<"$o2" && [ "$r3" = 3 ] && [ "$r4" = 3 ] && ! grep -qF "VAL=" <<<"$o4"; then
+    pass FS-08 "can_follow() tells links apart without a refusal; a path outside is refused, and so is reading the link"
+else
+    fail FS-08 "can_follow: ask rc=$r1, no links rc=$r2, outside rc=$r3, read anyway rc=$r4" "$o1"$'\n'"$o2"
 fi
 
 # FS-07: reject_hardlinks:true refuses st_nlink > 1 (D3 / Finding 1)

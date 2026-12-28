@@ -76,6 +76,17 @@ struct ReadResult {
     bool ok() const { return status == ReadStatus::Ok; }
 };
 
+// Do the rules let the program read what `path` leads to? For file.can_follow():
+// nothing is opened, refused or recorded, and reading asks again. False too for
+// a link that leads nowhere; true for a path that is not a link.
+bool mayFollow(const std::string& path);
+
+// The file functions that ask about a link itself, so the gate judges where the
+// link IS, not where it leads.
+inline bool judgesLinkItself(const std::string& module, const std::string& method) {
+    return module == "file" && (method == "is_symlink" || method == "can_follow");
+}
+
 struct ListDirResult {
     ReadStatus status = ReadStatus::IoError;
     std::vector<std::string> entries;

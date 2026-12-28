@@ -204,6 +204,37 @@ else
     fail CQ-10 "symlink handling failed (rc=$RC reqs=$REQS)" "$OUT"
 fi
 
+# CQ-17: a link that leads out of the folder is skipped and named; the rest is read (A392)
+mkdir -p "$W/outside/lib"; echo 'OUTSIDE_LINK_BODY = 7' | tee "$W/outside/secret.py" > "$W/outside/lib/deep.py"
+LINKS='
+import os
+os.symlink("'"$W"'/outside/secret.py", app + "/notes.py")
+os.symlink("'"$W"'/outside/lib", app + "/vendor")
+open(app + "/real.txt", "w").write("INSIDE_LINK_BODY = 8\n")
+os.symlink("real.txt", app + "/inside.py")
+os.symlink("gone.py", app + "/nowhere.py")
+'
+ask links_out "$W/clean" "$LINKS"
+req17="$(cat "$W/arm/links_out/stub"/req_* 2>/dev/null || true)"
+listed="$(sed -n '/^Skipped /,/^$/p' <<<"$OUT")"
+if [ "$RC" = 0 ] && [ "$REQS" -ge 2 ] && grep -qF INSIDE_LINK_BODY <<<"$req17" && ! grep -qF OUTSIDE_LINK_BODY <<<"$req17" \
+   && grep -q '^Skipped 3 link' <<<"$listed" && grep -qF "nowhere.py" <<<"$listed" && grep -qF "notes.py" <<<"$listed" && grep -qF "vendor" <<<"$listed" \
+   && ! grep -qF "inside.py" <<<"$listed"; then
+    pass CQ-17 "links that lead out of the folder or nowhere are skipped and named, one inside it is read"
+else
+    fail CQ-17 "links out of the folder (rc=$RC reqs=$REQS)" "$OUT"
+fi
+
+# CQ-18: CONTROL for CQ-17: without that question the same folder ends the run, and nothing is sent
+ask links_out_ctl "$W/clean" "$LINKS"'
+assert p.count("!file.can_follow(full)") == 2; p = p.replace("!file.can_follow(full)", "false")
+'
+if [ "$RC" = 3 ] && [ "$REQS" = 0 ] && grep -qF "notes.py" <<<"$OUT"; then
+    pass CQ-18 "control: a program that does not ask is refused, and nothing is sent"
+else
+    fail CQ-18 "control: the link did not end the run (rc=$RC reqs=$REQS)" "$OUT"
+fi
+
 # CQ-11: large folder with 15,000 .txt files finishes quickly (< 4s) and still loads main.py
 mkdir -p "$W/arm/ws6_many_txt/app" "$W/arm/ws6_many_txt/stub"
 cp "$W/clean"/* "$W/arm/ws6_many_txt/app/"

@@ -35,6 +35,7 @@
 #include <naab/safe_math.h>
 
 #include "naab/string_ops.h"
+#include "naab/safe_fs.h"
 
 namespace naab {
 namespace interpreter {
@@ -1447,7 +1448,7 @@ void Interpreter::visit(ast::CallExpr& node) {
                             // Path-level access check (first arg = file path)
                             if (!args.empty() && args[0].isString()) {
                                 const std::string op_label = module_alias + "." + func_name;
-                                const bool follow_final = !(module_alias == "file" && func_name == "is_symlink");
+                                const bool follow_final = !security::safe_fs::judgesLinkItself(module_alias, func_name);
                                 std::string perr = governance_->checkPathAccess(args[0].asString(), fs_mode, op_label, follow_final);
                                 if (!perr.empty()) throw std::runtime_error(perr);
                             }

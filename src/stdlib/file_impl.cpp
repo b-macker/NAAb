@@ -97,7 +97,7 @@ static bool getBool(const interpreter::NaabVal& val);
 bool FileModule::hasFunction(const std::string& name) const {
     static const std::unordered_set<std::string> functions = {
         "read", "write", "append", "exists", "delete",
-        "list_dir", "create_dir", "is_file", "is_dir", "is_symlink",
+        "list_dir", "create_dir", "is_file", "is_dir", "is_symlink", "can_follow",
         "read_lines", "write_lines",
         "copy", "move", "size", "basename", "dirname", "extension"
     };
@@ -303,6 +303,15 @@ interpreter::NaabVal FileModule::call(
         return interpreter::NaabVal::makeBool(!ec && fs::is_symlink(st));
     }
 
+    if (function_name == "can_follow") {
+        if (args.size() != 1) {
+            throw std::runtime_error("can_follow() takes exactly 1 argument");
+        }
+        std::string path = getString(args[0]);
+        checkFileSandbox(path, "is_symlink");   // about the link itself, as is_symlink
+        return interpreter::NaabVal::makeBool(security::safe_fs::mayFollow(path));
+    }
+
     if (function_name == "read_lines") {
         if (args.size() != 1) {
             throw std::runtime_error("read_lines() takes exactly 1 argument");
@@ -481,7 +490,7 @@ interpreter::NaabVal FileModule::call(
     // Fuzzy matching for typos
     static const std::vector<std::string> FUNCTIONS = {
         "read", "write", "append", "exists", "delete",
-        "list_dir", "create_dir", "is_file", "is_dir", "is_symlink",
+        "list_dir", "create_dir", "is_file", "is_dir", "is_symlink", "can_follow",
         "read_lines", "write_lines",
         "copy", "move", "size", "basename", "dirname", "extension"
     };

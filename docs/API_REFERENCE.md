@@ -473,6 +473,7 @@ are accessible. Use `--sandbox-level elevated` for broad file access.
 | `is_file` | `path: string` | bool | True if path is a regular file |
 | `is_dir` | `path: string` | bool | True if path is a directory |
 | `is_symlink` | `path: string` | bool | True if path is a symbolic link; the link is not followed |
+| `can_follow` | `path: string` | bool | False if path is a link that leads nowhere, or to a place the rules do not let the program read. Asking is not refused; reading such a place is. True for a path that is not a link |
 | `list_dir` | `path: string` | list | List directory contents (filenames) |
 | `create_dir` | `path: string` | null | Create directory (and parents) |
 | `read_lines` | `path: string` | list | Read file as list of lines |

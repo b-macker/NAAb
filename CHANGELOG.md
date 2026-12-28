@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **`file.is_symlink(path)`** says whether a path is a link, without following it.
+- **`file.can_follow(path)`** says whether the rules would let the program read what a link leads to. Asking is not refused, so a program can pass over a link that leads out of its folder; reading it still ends the run.
+- **`codebase_qa` skips a link that leads out of the folder and names it (A392).** One such link used to end the run.
 - **`capabilities.filesystem.reject_hardlinks`** refuses to read a file that has a second name.
 - **`capabilities.network.ignore_operator_proxy`** connects directly, whatever the proxy and certificate variables said at the start.
 - **`naab-lang build app.naab` makes a one-file app (Linux).** The file holds NAAb, the program, its modules and its `govern.json`. Whoever gets it runs it without installing NAAb, under the rules inside: no option, no file in their folder and no module on their machine changes them. `naab-lang inspect app` shows what an app holds without running it. `build` refuses, by name, the settings an app cannot carry. See [One-file apps](docs/one-file-apps.md).

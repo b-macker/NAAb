@@ -111,12 +111,13 @@ fn collect_files(root_dir) {
     const NOISE_DIRS = "|.git|.hg|.svn|.venv|venv|node_modules|__pycache__|dist|build|target|.naab_cache|.next|.pytest_cache|.mypy_cache|"
 
     let all_files = []
+    let skipped = []
 
     let top = []
     try {
         top = file.list_dir(root_dir)
     } catch (e) {
-        return {"files": [], "error": reason(e)}
+        return {"files": [], "skipped": [], "error": reason(e)}
     }
 
     let queue = [{"dir": root_dir, "rel": "", "depth": 0, "entries": top}]
@@ -192,6 +193,12 @@ fn collect_files(root_dir) {
                 }
             }
 
+            // Reading a link that leads out of the folder would end the run
+            if is_link && !file.can_follow(full) {
+                skipped.push(rel_p)
+                continue
+            }
+
             dir_files.push({"full": full, "rel": rel_p, "name": name})
         }
 
@@ -210,8 +217,16 @@ fn collect_files(root_dir) {
                 } catch (e) {
                     continue
                 }
-                // Never follow directory symlinks (skips outside & cyclic links cleanly)
-                if is_link { continue }
+                // Never follow directory symlinks: one inside the folder is read
+                // where it really is, one that leads out of it is named
+                if is_link {
+                    if !file.can_follow(full) {
+                        let link_rel = name
+                        if cur_rel != "" { link_rel = cur_rel + "/" + name }
+                        skipped.push(link_rel)
+                    }
+                    continue
+                }
                 let is_d = false
                 try {
                     is_d = file.is_dir(full)
@@ -235,7 +250,7 @@ fn collect_files(root_dir) {
                 } catch (e) {
                     continue
                 }
-                if is_link { continue }
+                if is_link { continue }   // not named: rarely a folder, often a picture
                 let is_d = false
                 try {
                     is_d = file.is_dir(full)
@@ -262,7 +277,7 @@ fn collect_files(root_dir) {
         }
     }
 
-    return {"files": all_files, "error": ""}
+    return {"files": all_files, "skipped": skipped, "error": ""}
 }
 
 // Reads source files and assembles a content-safe framed context string
@@ -270,6 +285,7 @@ fn build_context(dir) {
     const MAX_FILE_SIZE = 4000
     const MAX_FILES = 20
     const MAX_CONTEXT_CHARS = 40000
+    const MAX_SKIPPED_SHOWN = 10
 
     let scan = collect_files(dir)
     let dir_err = scan.get("error") ?? ""
@@ -321,6 +337,20 @@ fn build_context(dir) {
     print("Loaded " + string(file_count) + " file(s) — " + string(total_chars) + " chars")
     for name in loaded_names {
         print("  " + name)
+    }
+
+    let skipped = scan.get("skipped")
+    if len(skipped) > 0 {
+        print("Skipped " + string(len(skipped)) + " link(s) that lead out of this folder, or nowhere:")
+        let named = 0
+        for name in skipped {
+            if named >= MAX_SKIPPED_SHOWN {
+                print("  ... and " + string(len(skipped) - named) + " more")
+                break
+            }
+            print("  " + shown_line(name))
+            named = named + 1
+        }
     }
 
     return {"context": context, "error": ""}
