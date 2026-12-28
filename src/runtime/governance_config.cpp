@@ -982,13 +982,15 @@ static void checkRestrictionTypes(const nlohmann::json& j) {
             const auto& fs = cap["filesystem"];
             for (const char* k : {"allowed_paths", "blocked_paths", "allowed_extensions", "blocked_extensions"})
                 strList(fs, "capabilities.filesystem", k);
-            for (const char* k : {"allow_symlinks", "allow_hidden_files", "allow_absolute_paths"})
+            for (const char* k : {"allow_symlinks", "allow_hidden_files", "allow_absolute_paths", "reject_hardlinks"})
                 boolean(fs, "capabilities.filesystem", k);
             if (fs.contains("mode") && !fs["mode"].is_string())
                 refuse("capabilities.filesystem.mode", "a mode string", fs["mode"]);
         }
         if (cap.contains("network") && cap["network"].is_object()) {
             const auto& net = cap["network"];
+            for (const char* k : {"ignore_operator_proxy"})
+                boolean(net, "capabilities.network", k);
             for (const char* k : {"allowed_hosts", "blocked_hosts"}) {
                 strList(net, "capabilities.network", k);
                 // A147: a host entry is compared as the host itself or as a
@@ -2216,6 +2218,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
                 for (auto& p : net["allowed_ports"]) { if (p.is_number_integer()) nc.allowed_ports.push_back(p.get<int>()); }
             if (net.contains("allow_websockets") && net["allow_websockets"].is_boolean()) nc.allow_websockets = net["allow_websockets"].get<bool>();
             if (net.contains("allow_raw_sockets") && net["allow_raw_sockets"].is_boolean()) nc.allow_raw_sockets = net["allow_raw_sockets"].get<bool>();
+            if (net.contains("ignore_operator_proxy") && net["ignore_operator_proxy"].is_boolean()) { nc.ignore_operator_proxy = net["ignore_operator_proxy"].get<bool>(); rules_.explicitly_set.insert("capabilities.network.ignore_operator_proxy"); }
             parseRationale(net, nc.rationale);
         }
         if (cap.contains("filesystem") && cap["filesystem"].is_object()) {
@@ -2233,6 +2236,7 @@ static void loadFromJsonImpl(const nlohmann::json& j, GovernanceRules& rules_) {
             if (fs.contains("allow_symlinks") && fs["allow_symlinks"].is_boolean()) fc.allow_symlinks = fs["allow_symlinks"].get<bool>();
             if (fs.contains("allow_hidden_files") && fs["allow_hidden_files"].is_boolean()) fc.allow_hidden_files = fs["allow_hidden_files"].get<bool>();
             if (fs.contains("allow_absolute_paths") && fs["allow_absolute_paths"].is_boolean()) fc.allow_absolute_paths = fs["allow_absolute_paths"].get<bool>();
+            if (fs.contains("reject_hardlinks") && fs["reject_hardlinks"].is_boolean()) { fc.reject_hardlinks = fs["reject_hardlinks"].get<bool>(); rules_.explicitly_set.insert("capabilities.filesystem.reject_hardlinks"); }
 
             // A16. These two are parsed AND ratcheted and read by no check.
             // The warning, on the RESTRICTIVE value only (both default true),
@@ -6988,6 +6992,17 @@ static bool checkRatchetViolation(
     chkCap(old_r.capabilities.shell.allow_pipes, new_r.capabilities.shell.allow_pipes, "capabilities.shell.allow_pipes");
     chkCap(old_r.capabilities.shell.allow_redirects, new_r.capabilities.shell.allow_redirects, "capabilities.shell.allow_redirects");
 
+    // Hardening booleans (true = stricter): true -> false loosens, false -> true tightens.
+    auto chkHardening = [&](bool old_v, bool new_v, const char* name) {
+        if (old_v && !new_v) {
+            violations.push_back(fmt::format("{}: enabled -> disabled (loosened)", name));
+        } else if (!old_v && new_v) {
+            notices.push_back(fmt::format("{}: disabled -> enabled (tightened)", name));
+        }
+    };
+    chkHardening(old_r.capabilities.filesystem.reject_hardlinks, new_r.capabilities.filesystem.reject_hardlinks, "capabilities.filesystem.reject_hardlinks");
+    chkHardening(old_r.capabilities.network.ignore_operator_proxy, new_r.capabilities.network.ignore_operator_proxy, "capabilities.network.ignore_operator_proxy");
+
     // Filesystem mode: "none" < "read" < "write" (lower = stricter)
     auto fsModeRank = [](const std::string& m) -> int {
         if (m == "none") return 0;
@@ -8888,6 +8903,14 @@ void GovernanceEngine::mergeRules(const GovernanceRules& base, GovernanceRules& 
         (parent_wins || !child.explicitly_set.count("capabilities.network.https_only"))) {
         cc.network.https_only = true;
     }
+    if (bc.network.ignore_operator_proxy &&
+        (parent_wins || !child.explicitly_set.count("capabilities.network.ignore_operator_proxy"))) {
+        cc.network.ignore_operator_proxy = true;
+    }
+    if (bc.filesystem.reject_hardlinks &&
+        (parent_wins || !child.explicitly_set.count("capabilities.filesystem.reject_hardlinks"))) {
+        cc.filesystem.reject_hardlinks = true;
+    }
 
     // --- Limits: child wins or parent wins, with gap-filling ---
     auto& cl = child.limits;
@@ -10334,6 +10357,8 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
     // dropped them. Symlink imports allowed only when both allow them; the ports
     // an allow list where EMPTY means every port, so what both admit.
     cc.filesystem.allow_symlinks = cc.filesystem.allow_symlinks && bc.filesystem.allow_symlinks;
+    cc.filesystem.reject_hardlinks = cc.filesystem.reject_hardlinks || bc.filesystem.reject_hardlinks;
+    cc.network.ignore_operator_proxy = cc.network.ignore_operator_proxy || bc.network.ignore_operator_proxy;
     if (!bc.network.allowed_ports.empty()) {
         if (cc.network.allowed_ports.empty()) {
             cc.network.allowed_ports = bc.network.allowed_ports;

@@ -6,6 +6,7 @@
 #include "naab/stdlib_new_modules.h"
 #include "naab/interpreter.h"
 #include "naab/sandbox.h"
+#include "naab/safe_fs.h"
 #include "naab/utils/string_utils.h"
 #include <fstream>
 #include <sstream>
@@ -77,15 +78,7 @@ interpreter::NaabVal CsvModule::call(
         std::string path = getString(args[0]);
         checkCsvSandbox(path, "read");
 
-        std::ifstream file(path);
-        if (!file.is_open()) {
-            throw std::runtime_error("Failed to open CSV file: " + path);
-        }
-
-        std::stringstream buffer;
-        buffer << file.rdbuf();
-        std::string content = buffer.str();
-
+        std::string content = security::safe_fs::readGovernedFileOrThrow(path, "csv.read");
         return parseCSV(content, ",");
     }
 
@@ -97,15 +90,7 @@ interpreter::NaabVal CsvModule::call(
         std::string path = getString(args[0]);
         checkCsvSandbox(path, "read");
 
-        std::ifstream file(path);
-        if (!file.is_open()) {
-            throw std::runtime_error("Failed to open CSV file: " + path);
-        }
-
-        std::stringstream buffer;
-        buffer << file.rdbuf();
-        std::string content = buffer.str();
-
+        std::string content = security::safe_fs::readGovernedFileOrThrow(path, "csv.read_dict");
         return parseCSVDict(content, ",");
     }
 

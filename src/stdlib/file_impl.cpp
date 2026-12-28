@@ -6,6 +6,7 @@
 #include "naab/stdlib_new_modules.h"
 #include "naab/interpreter.h"
 #include "naab/sandbox.h"
+#include "naab/safe_fs.h"
 #include "naab/utils/string_utils.h"
 #include <fstream>
 #include <sstream>
@@ -32,7 +33,15 @@ static void checkFileSandbox(const std::string& path, const std::string& operati
     bool allowed = false;
     std::string capability;
 
-    if (operation == "read" || operation == "exists" || operation == "is_file" ||
+    if (operation == "is_symlink") {
+        // lstat inspects the directory entry itself without following the target;
+        // verify read permission on the containing directory instead of following
+        // an outside symlink target (Finding 10c).
+        fs::path p(path);
+        fs::path parent = p.parent_path();
+        allowed = sandbox->canRead(parent.empty() ? std::string(".") : parent.string());
+        capability = "FS_READ";
+    } else if (operation == "read" || operation == "exists" || operation == "is_file" ||
         operation == "is_dir" || operation == "list_dir" || operation == "size" ||
         operation == "read_lines") {
         allowed = sandbox->canRead(path);
@@ -87,40 +96,7 @@ static std::string resolveCanonical(const std::string& path) {
 // Closes the TOCTOU window that remains between the second checkFileSandbox() and the
 // actual open: an attacker cannot swap the verified path for a symlink after the check.
 // Only used when a sandbox is active (same guard as resolveCanonical).
-// Returns a read string on success; throws on error.
 #ifndef _WIN32
-static std::string readFileNoFollow(const std::string& path) {
-    int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW);
-    if (fd < 0) {
-        if (errno == ELOOP || errno == ENOTDIR) {
-            throw std::runtime_error(
-                "Security: file.read() denied — path is a symlink\n\n"
-                "  Path: " + path + "\n\n"
-                "  Symlinks are not followed when the sandbox is active.\n"
-                "  Use a direct (non-symlink) path instead.\n");
-        }
-        throw std::runtime_error("Failed to open file: " + path);
-    }
-    std::string result;
-    char buf[8192];
-    ssize_t n;
-    for (;;) {
-        n = ::read(fd, buf, sizeof(buf));
-        if (n > 0) {
-            result.append(buf, static_cast<size_t>(n));
-        } else if (n == 0) {
-            break;
-        } else if (errno == EINTR) {
-            continue;
-        } else {
-            ::close(fd);
-            throw std::runtime_error("Failed to read file: " + path);
-        }
-    }
-    ::close(fd);
-    return result;
-}
-
 static void writeFileNoFollow(const std::string& path, const std::string& content, bool append_mode) {
     int flags = O_WRONLY | O_CREAT | O_NOFOLLOW | (append_mode ? O_APPEND : O_TRUNC);
     int fd = ::open(path.c_str(), flags, 0644);
@@ -158,7 +134,7 @@ static bool getBool(const interpreter::NaabVal& val);
 bool FileModule::hasFunction(const std::string& name) const {
     static const std::unordered_set<std::string> functions = {
         "read", "write", "append", "exists", "delete",
-        "list_dir", "create_dir", "is_file", "is_dir",
+        "list_dir", "create_dir", "is_file", "is_dir", "is_symlink",
         "read_lines", "write_lines",
         "copy", "move", "size", "basename", "dirname", "extension"
     };
@@ -176,22 +152,8 @@ interpreter::NaabVal FileModule::call(
         }
         std::string path = getString(args[0]);
         checkFileSandbox(path, "read");
-#ifndef _WIN32
-        // Finding F fix: use O_NOFOLLOW on the ORIGINAL path to reject symlinks
-        // at the final component BEFORE canonicalization resolves them away.
-        if (security::ScopedSandbox::getCurrent()) {
-            return interpreter::NaabVal::makeString(readFileNoFollow(path));
-        }
-#endif
-        std::string safe_path = resolveCanonical(path);
-        if (safe_path != path) checkFileSandbox(safe_path, "read");
-        std::ifstream file(safe_path);
-        if (!file.is_open()) {
-            throw std::runtime_error("Failed to open file: " + path);
-        }
-        std::stringstream buffer;
-        buffer << file.rdbuf();
-        return interpreter::NaabVal::makeString(buffer.str());
+        return interpreter::NaabVal::makeString(
+            security::safe_fs::readGovernedFileOrThrow(path, "file.read"));
     }
 
     if (function_name == "write") {
@@ -321,14 +283,20 @@ interpreter::NaabVal FileModule::call(
         }
         std::string path = getString(args[0]);
         checkFileSandbox(path, "read");
-        std::string safe_path = resolveCanonical(path);
-        if (safe_path != path) checkFileSandbox(safe_path, "read");
+        auto opts = security::safe_fs::optionsFromActivePolicy();
+        auto res = security::safe_fs::listDirectory(path, opts.allowed_roots, opts.allow_internal_symlinks);
+        if (res.status == security::safe_fs::ReadStatus::PermissionDenied) {
+            throw std::runtime_error("Permission denied reading directory: " + path);
+        }
+        if (res.status == security::safe_fs::ReadStatus::SymlinkEscape ||
+            res.status == security::safe_fs::ReadStatus::SymlinkForbidden) {
+            throw std::runtime_error("Security: file.list_dir() denied — " + res.error);
+        }
         std::vector<interpreter::NaabVal> entries;
-        if (fs::exists(safe_path) && fs::is_directory(safe_path)) {
-            for (const auto& entry : fs::directory_iterator(safe_path)) {
-                entries.push_back(interpreter::NaabVal::makeString(
-                    entry.path().filename().string()
-                ));
+        if (res.ok()) {
+            entries.reserve(res.entries.size());
+            for (auto& name : res.entries) {
+                entries.push_back(interpreter::NaabVal::makeString(std::move(name)));
             }
         }
         return interpreter::NaabVal::makeList(std::move(entries));
@@ -380,38 +348,28 @@ interpreter::NaabVal FileModule::call(
         return interpreter::NaabVal::makeBool(fs::is_directory(safe_path));
     }
 
+    if (function_name == "is_symlink") {
+        if (args.size() != 1) {
+            throw std::runtime_error("is_symlink() takes exactly 1 argument");
+        }
+        std::string path = getString(args[0]);
+        checkFileSandbox(path, "is_symlink");
+        std::error_code ec;
+        auto st = fs::symlink_status(path, ec);
+        return interpreter::NaabVal::makeBool(!ec && fs::is_symlink(st));
+    }
+
     if (function_name == "read_lines") {
         if (args.size() != 1) {
             throw std::runtime_error("read_lines() takes exactly 1 argument");
         }
         std::string path = getString(args[0]);
         checkFileSandbox(path, "read");
-#ifndef _WIN32
-        // V12-S1 fix: O_NOFOLLOW on ORIGINAL path to reject symlinks
-        // before canonicalization resolves them away (same as read/write/append).
-        if (security::ScopedSandbox::getCurrent()) {
-            std::string content = readFileNoFollow(path);
-            std::vector<interpreter::NaabVal> lines;
-            std::istringstream stream(content);
-            std::string line;
-            while (std::getline(stream, line)) {
-                if (!line.empty() && line.back() == '\r') {
-                    line.pop_back();
-                }
-                lines.push_back(interpreter::NaabVal::makeString(line));
-            }
-            return interpreter::NaabVal::makeList(std::move(lines));
-        }
-#endif
-        std::string safe_path = resolveCanonical(path);
-        if (safe_path != path) checkFileSandbox(safe_path, "read");
-        std::ifstream file(safe_path);
-        if (!file.is_open()) {
-            throw std::runtime_error("Failed to open file: " + path);
-        }
+        std::string content = security::safe_fs::readGovernedFileOrThrow(path, "file.read_lines");
         std::vector<interpreter::NaabVal> lines;
+        std::istringstream stream(content);
         std::string line;
-        while (std::getline(file, line)) {
+        while (std::getline(stream, line)) {
             if (!line.empty() && line.back() == '\r') {
                 line.pop_back();
             }
@@ -461,14 +419,30 @@ interpreter::NaabVal FileModule::call(
         std::string dst = getString(args[1]);
         checkFileSandbox(src, "read");
         checkFileSandbox(dst, "write");
-        std::string safe_src = resolveCanonical(src);
-        if (safe_src != src) checkFileSandbox(safe_src, "read");
-        std::string safe_dst = resolveCanonical(dst);
-        if (safe_dst != dst) checkFileSandbox(safe_dst, "write");
+        // Read source through atomic non-blocking safe_fs (blocks FIFO hangs,
+        // dir-swap TOCTOU, and hard links when reject_hardlinks is enabled).
+        std::string data = security::safe_fs::readGovernedFileOrThrow(src, "file.copy");
         std::error_code ec;
-        fs::copy(safe_src, safe_dst, fs::copy_options::overwrite_existing, ec);
-        if (ec) {
-            throw std::runtime_error("Failed to copy file: " + src + " -> " + dst + "\n  Error: " + ec.message());
+        std::string target_dst = dst;
+        if (fs::is_directory(dst, ec) && !ec) {
+            target_dst = (fs::path(dst) / fs::path(src).filename()).string();
+            checkFileSandbox(target_dst, "write");
+        }
+#ifndef _WIN32
+        if (security::ScopedSandbox::getCurrent()) {
+            writeFileNoFollow(target_dst, data, false);
+            return interpreter::NaabVal::makeNull();
+        }
+#endif
+        std::string safe_dst = resolveCanonical(target_dst);
+        if (safe_dst != target_dst) checkFileSandbox(safe_dst, "write");
+        std::ofstream out(safe_dst, std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) {
+            throw std::runtime_error("Failed to copy file: " + src + " -> " + dst);
+        }
+        out.write(data.data(), static_cast<std::streamsize>(data.size()));
+        if (!out.good()) {
+            throw std::runtime_error("Failed to write copied file: " + src + " -> " + dst);
         }
         return interpreter::NaabVal::makeNull();
     }
@@ -590,7 +564,7 @@ interpreter::NaabVal FileModule::call(
     // Fuzzy matching for typos
     static const std::vector<std::string> FUNCTIONS = {
         "read", "write", "append", "exists", "delete",
-        "list_dir", "create_dir", "is_file", "is_dir",
+        "list_dir", "create_dir", "is_file", "is_dir", "is_symlink",
         "read_lines", "write_lines",
         "copy", "move", "size", "basename", "dirname", "extension"
     };

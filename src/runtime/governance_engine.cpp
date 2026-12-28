@@ -3514,7 +3514,7 @@ std::string GovernanceEngine::filesystemAccessMode(const std::string& module,
     if (module == "file") {
         if (method == "read" || method == "read_lines" || method == "exists" ||
             method == "size" || method == "list_dir" || method == "is_file" ||
-            method == "is_dir") return "read";
+            method == "is_dir" || method == "is_symlink") return "read";
         return "write";
     }
     if (module == "csv") {
@@ -3912,9 +3912,12 @@ std::string GovernanceEngine::resolvePolicyPath(const std::string& p) const {
     }
 }
 
-std::string GovernanceEngine::checkPathAccess(const std::string& filepath, const std::string& mode) {
+std::string GovernanceEngine::checkPathAccess(const std::string& filepath, const std::string& mode,
+                                              const std::string& op_name,
+                                              bool follow_final_symlink) {
     ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
-    return checkPathAccessImpl(filepath, mode, /*decide_only=*/false);
+    return checkPathAccessImpl(filepath, mode, /*decide_only=*/false, /*program_access=*/true,
+                               op_name, follow_final_symlink);
 }
 
 // The project path policy as a plain verdict: "" when allowed, otherwise a
@@ -4001,9 +4004,12 @@ std::string GovernanceEngine::runtimeReadDenial(const std::string& filepath,
 std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                                                   const std::string& mode,
                                                   bool decide_only,
-                                                  bool program_access) {
+                                                  bool program_access,
+                                                  const std::string& op_name,
+                                                  bool follow_final_symlink) {
     ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
     if (!decide_only) clearTrace();
+    const std::string call_label = op_name.empty() ? ("file." + mode) : op_name;
     // Every refusal below goes through deny(): enforcing callers get enforce()
     // exactly as before; decide_only callers get the short reason instead.
     auto deny = [&](const std::string& rule, EnforcementLevel lvl,
@@ -4049,7 +4055,21 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
     try {
         std::filesystem::path target(filepath);
         if (!filepath.empty() && target.is_relative()) target = std::filesystem::absolute(target);
-        canon = std::filesystem::weakly_canonical(target).string();
+        if (!follow_final_symlink) {
+            // For lstat-only operations (file.is_symlink): canonicalize the
+            // parent directory so symlinked ancestor dirs cannot escape, while
+            // keeping the final link name unresolved (Finding 10c).
+            std::filesystem::path norm = target.lexically_normal();
+            std::filesystem::path parent = norm.parent_path();
+            std::filesystem::path leaf = norm.filename();
+            if (!parent.empty() && !leaf.empty() && leaf != "." && leaf != "..") {
+                canon = (std::filesystem::weakly_canonical(parent) / leaf).string();
+            } else {
+                canon = std::filesystem::weakly_canonical(norm).string();
+            }
+        } else {
+            canon = std::filesystem::weakly_canonical(target).string();
+        }
     } catch (...) {
         canon = filepath;
     }
@@ -4251,7 +4271,7 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
         // Show first allowed path as example
         std::string example_path = fs_paths.allowed_paths.empty()
             ? "allowed/path/file.txt"
-            : fs_paths.allowed_paths[0] + "file.txt";
+            : (std::filesystem::path(fs_paths.allowed_paths[0]) / "file.txt").generic_string();
         return deny("capabilities.filesystem.path", EnforcementLevel::HARD,
             formatError(EnforcementLevel::HARD,
                 "File path not in allowed paths: " + filepath,
@@ -4259,8 +4279,8 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                 "capabilities.filesystem.allowed_paths",
                 "This path is not under any allowed directory.\n"
                 "Only paths under these directories are accessible: " + raw_list,
-                "file." + mode + "(\"" + filepath + "\", ...)",
-                "file." + mode + "(\"" + example_path + "\", ...)"),
+                call_label + "(\"" + filepath + "\", ...)",
+                call_label + "(\"" + example_path + "\", ...)"),
             "not in allowed paths: " + filepath);
     }
 
@@ -4280,8 +4300,8 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                 "This path is under the blocked entry \"" + project.rule + "\".\n"
                 "It is blocked by the project's governance configuration.\n"
                 "Use a path under an allowed directory (e.g., ./data or ./output).",
-                "file." + mode + "(\"" + filepath + "\", ...)",
-                "file." + mode + "(\"./data/my_file.txt\", ...)"),
+                call_label + "(\"" + filepath + "\", ...)",
+                call_label + "(\"./data/my_file.txt\", ...)"),
             "blocked by governance: " + filepath);
     }
 
@@ -4303,10 +4323,10 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                         "This path is under the role's blocked entry \"" + overlay.rule + "\".\n"
                         "Your agent role does not permit access to this path.\n"
                         "Use a path within your agent's allowed directories.",
-                        "file." + mode + "(\"" + filepath + "\", ...)",
+                        call_label + "(\"" + filepath + "\", ...)",
                         !role.allowed_paths.empty()
-                            ? "file." + mode + "(\"" + role.allowed_paths[0] + "/my_file.txt\", ...)"
-                            : "file." + mode + "(\"./data/my_file.txt\", ...)"),
+                            ? call_label + "(\"" + (std::filesystem::path(role.allowed_paths[0]) / "my_file.txt").generic_string() + "\", ...)"
+                            : call_label + "(\"./data/my_file.txt\", ...)"),
                     "blocked for this agent role: " + filepath);
             }
             if (overlay.result == PathVerdict::Result::NotAllowlisted) {
@@ -4318,8 +4338,8 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                         fmt::format("Your agent role restricts file access to: {}",
                             [&]() { std::string l; for (const auto& p : role.allowed_paths) {
                                 if (!l.empty()) l += ", "; l += p; } return l; }()),
-                        "file." + mode + "(\"" + filepath + "\", ...)",
-                        "file." + mode + "(\"" + role.allowed_paths[0] + "/my_file.txt\", ...)"),
+                        call_label + "(\"" + filepath + "\", ...)",
+                        call_label + "(\"" + (std::filesystem::path(role.allowed_paths[0]) / "my_file.txt").generic_string() + "\", ...)"),
                     "not in this agent role's allowed paths: " + filepath);
             }
             break;
@@ -4353,7 +4373,7 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                     std::string("manifest.") + list_name,
                     std::string("The program's approved capability manifest does not list this path under ") +
                         list_name + ".\nThe person who approves the manifest adds it and signs it again.",
-                    "file." + mode + "(\"" + filepath + "\", ...)",
+                    call_label + "(\"" + filepath + "\", ...)",
                     "use a path the manifest lists"),
                 std::string("not in the capability manifest's ") + list_name + ": " + filepath);
         }

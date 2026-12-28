@@ -6,6 +6,7 @@
 #include "naab/stdlib_new_modules.h"
 #include "naab/interpreter.h"
 #include "naab/sandbox.h"
+#include "naab/safe_fs.h"
 #include "naab/governance.h"
 #include "naab/platform.h"
 #include "naab/utils/string_utils.h"
@@ -329,18 +330,19 @@ interpreter::NaabVal EnvModule::call(
             }
         }
 
-        std::ifstream file(path);
-        if (!file.is_open()) {
-            if (strict) {
-                throw std::runtime_error("load_dotenv() failed to open file: " + path);
+        auto read_res = security::safe_fs::readRegularFile(
+            path, security::safe_fs::optionsFromActivePolicy());
+        if (!read_res.ok()) {
+            if (read_res.status == security::safe_fs::ReadStatus::HardLinkRejected) {
+                throw governance::GovernanceHardError(read_res.error);
             }
-            // In lenient mode, return empty map if file doesn't exist
-            return makeMap(std::unordered_map<std::string, std::string>());
+            if (!strict && read_res.status == security::safe_fs::ReadStatus::NotFound) {
+                // In lenient mode, return empty map if file doesn't exist
+                return makeMap(std::unordered_map<std::string, std::string>());
+            }
+            throw std::runtime_error("load_dotenv() failed: " + read_res.error);
         }
-
-        std::stringstream buffer;
-        buffer << file.rdbuf();
-        std::string content = buffer.str();
+        std::string content = std::move(read_res.content);
 
         auto env_vars = parseEnvFile(content);
 

@@ -183,6 +183,7 @@ struct NetworkCapability {
     int max_response_size = 0;
     bool allow_websockets = true;
     bool allow_raw_sockets = true;
+    bool ignore_operator_proxy = false;  // D2: direct egress, ignoring operator proxy/CA env vars
 };
 
 struct FilesystemCapability {
@@ -197,6 +198,7 @@ struct FilesystemCapability {
     bool allow_symlinks = true;
     bool allow_hidden_files = true;
     bool allow_absolute_paths = true;
+    bool reject_hardlinks = false;  // D3: reject st_nlink > 1 on regular-file reads
 };
 
 struct ShellCapability {
@@ -3686,7 +3688,9 @@ public:
     bool hasVMCallbacks() const { return vm_call_fn_ != nullptr; }
 
     // --- Path access control ---
-    std::string checkPathAccess(const std::string& filepath, const std::string& mode);
+    std::string checkPathAccess(const std::string& filepath, const std::string& mode,
+                                const std::string& op_name = "",
+                                bool follow_final_symlink = true);
     // The same path decision without enforcement: "" when allowed, otherwise a
     // short reason. Never throws, records nothing -- for callers that cannot
     // let a GovernanceHardError propagate (the embedded Python audit hook).
@@ -3703,7 +3707,9 @@ public:
     // ancestor of `root`. "" when allowed, else a short reason. Never throws.
     std::string runtimeReadDenial(const std::string& filepath, const std::string& root);
     std::string checkPathAccessImpl(const std::string& filepath, const std::string& mode,
-                                    bool decide_only, bool program_access = true);
+                                    bool decide_only, bool program_access = true,
+                                    const std::string& op_name = "",
+                                    bool follow_final_symlink = true);
 
     // --- OS confinement of the program's child processes (Bundle 24 PR 3) ---
     // What a child needs beyond the policy, named by the EXECUTOR that starts

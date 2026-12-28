@@ -5646,8 +5646,10 @@ void VM::stdlibCallGates(const std::string& mod, const std::string& method,
                 interpreter::NaabVal path_arg = args[0];
                 if (path_arg.isString()) {
                     // Gates: capabilities.filesystem allowed_paths/blocked_paths.
+                    const std::string op_label = mod + "." + method;
+                    const bool follow_final = !(mod == "file" && method == "is_symlink");
                     std::string perr = governance_->isActive()
-                        ? governance_->checkPathAccess(path_arg.asString(), fs_mode)
+                        ? governance_->checkPathAccess(path_arg.asString(), fs_mode, op_label, follow_final)
                         : std::string();
                     if (!perr.empty()) runtimeError("%s", perr.c_str());
                 }

@@ -1446,7 +1446,9 @@ void Interpreter::visit(ast::CallExpr& node) {
                             if (!err.empty()) throw std::runtime_error(err);
                             // Path-level access check (first arg = file path)
                             if (!args.empty() && args[0].isString()) {
-                                std::string perr = governance_->checkPathAccess(args[0].asString(), fs_mode);
+                                const std::string op_label = module_alias + "." + func_name;
+                                const bool follow_final = !(module_alias == "file" && func_name == "is_symlink");
+                                std::string perr = governance_->checkPathAccess(args[0].asString(), fs_mode, op_label, follow_final);
                                 if (!perr.empty()) throw std::runtime_error(perr);
                             }
                             // copy/move: also check destination path (second arg).
