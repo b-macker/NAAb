@@ -30,6 +30,7 @@
 #include "naab/subprocess_helpers.h"  // V-SC-006-ext: env scrub policy
 #include "naab/crypto_utils.h"       // run-identity fingerprint (E3)
 #include "naab/project_files.h"
+#include "naab/terminal_sanitize.h"
 #include <nlohmann/json.hpp>
 #ifdef NAAB_CONFIG_MUTATION
 #include "naab/testing/config_mutation.h"
@@ -318,7 +319,7 @@ std::string GovernanceEngine::formatError(
         oss << "\n  Note: This is an advisory warning — execution will continue\n";
     }
 
-    return oss.str();
+    return naab::sanitizeTerminalText(oss.str(), /*escape_newlines=*/false);
 }
 
 // ============================================================================

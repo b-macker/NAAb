@@ -26,6 +26,7 @@
 #include "naab/agent_provider.h"
 #include "naab/crypto_utils.h"
 #include "naab/project_files.h"
+#include "naab/terminal_sanitize.h"
 #include "naab/signed_text.h"
 #include "naab/code_spelling.h"
 #include "naab/literal_entry_match.h"
@@ -1019,9 +1020,23 @@ bool GovernanceEngine::discoverAndLoad(const std::string& start_dir) {
     last_error_.clear();
     if (project::inApp()) return loadPackedConfig();
     fs::path dir(start_dir);
+    if (start_dir.empty() || start_dir == ".") {
+        std::error_code cwd_ec;
+        fs::path cwd = fs::current_path(cwd_ec);
+        if (cwd_ec) {
+            last_error_ = "cwd_unavailable";
+            fprintf(stderr, "[governance] Current working directory is unavailable: %s\n",
+                    cwd_ec.message().c_str());
+            return false;
+        }
+        dir = cwd;
+    }
     while (true) {
         fs::path candidate = dir / "govern.json";
-        if (fs::exists(candidate)) return loadFoundConfig(candidate.string(), dir.string(), start_dir);
+        std::error_code ex_ec;
+        if (fs::exists(candidate, ex_ec) && !ex_ec) {
+            return loadFoundConfig(candidate.string(), dir.string(), start_dir);
+        }
 
         fs::path parent = dir.parent_path();
         if (parent == dir) break;  // Reached root
@@ -1039,8 +1054,8 @@ bool GovernanceEngine::loadPackedConfig() {
     const std::string here = std::filesystem::current_path(ec).string();
     if (ec) {
         // Without it a relative path in the rules would name nothing.
-        last_error_ = "the folder this app was started in is gone";
-        fprintf(stderr, "[governance] The folder this app was started in cannot be found: %s\n",
+        last_error_ = "cwd_unavailable";
+        fprintf(stderr, "[governance] Current working directory is unavailable: %s\n",
                 ec.message().c_str());
         return false;
     }
@@ -4272,12 +4287,15 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
 
     // `.naab_cache/` is engine state the engine reads back: a planted entry
     // could stand in for a review that never ran (A169). Every program write
+    const std::string safe_filepath = naab::sanitizeTerminalText(filepath, /*escape_newlines=*/true);
+    const std::string safe_canon = naab::sanitizeTerminalText(canon_n, /*escape_newlines=*/true);
+
     // under it -- or to the directory itself -- is refused. Reads stay
     // allowed. Subprocess languages do not reach this gate (CONTRA-013).
     if (mode == "write" && isEngineStateDir(canon_n)) {
         return deny("governance.state_files", EnforcementLevel::HARD,
             formatError(EnforcementLevel::HARD,
-                "Writing into the governance cache is blocked: " + filepath,
+                "Writing into the governance cache is blocked: " + safe_filepath,
                 currentFunction().empty() ? std::string()
                                           : ("in function '" + currentFunction() + "'"),
                 "governance.state_files",
@@ -4286,7 +4304,7 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                 "Write your own output to another directory.",
                 "file.write(\".naab_cache/x.json\", text)",
                 "file.write(\"output/x.json\", text)"),
-            "governance cache is not writable by the program: " + filepath);
+            "governance cache is not writable by the program: " + safe_filepath);
     }
 
     // Policy entries are resolved by resolvePolicyPath(), which the reload
@@ -4306,23 +4324,25 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
         std::string raw_list;
         for (const auto& ap : fs_paths.allowed_paths) {
             if (!resolved_list.empty()) { resolved_list += ", "; raw_list += ", "; }
-            resolved_list += canonAndNorm(ap);
-            raw_list += ap;
+            resolved_list += naab::sanitizeTerminalText(canonAndNorm(ap), /*escape_newlines=*/true);
+            raw_list += naab::sanitizeTerminalText(ap, /*escape_newlines=*/true);
         }
         // Show first allowed path as example
         std::string example_path = fs_paths.allowed_paths.empty()
             ? "allowed/path/file.txt"
-            : (std::filesystem::path(fs_paths.allowed_paths[0]) / "file.txt").generic_string();
+            : naab::sanitizeTerminalText(
+                (std::filesystem::path(fs_paths.allowed_paths[0]) / "file.txt").generic_string(),
+                /*escape_newlines=*/true);
         return deny("capabilities.filesystem.path", EnforcementLevel::HARD,
             formatError(EnforcementLevel::HARD,
-                "File path not in allowed paths: " + filepath,
-                "Resolved to: " + canon_n + "\n  Allowed (resolved): " + resolved_list,
+                "File path not in allowed paths: " + safe_filepath,
+                "Resolved to: " + safe_canon + "\n  Allowed (resolved): " + resolved_list,
                 "capabilities.filesystem.allowed_paths",
                 "This path is not under any allowed directory.\n"
                 "Only paths under these directories are accessible: " + raw_list,
-                call_label + "(\"" + filepath + "\", ...)",
+                call_label + "(\"" + safe_filepath + "\", ...)",
                 call_label + "(\"" + example_path + "\", ...)"),
-            "not in allowed paths: " + filepath);
+            "not in allowed paths: " + safe_filepath);
     }
 
     if (project.result == PathVerdict::Result::Blocked) {
@@ -4333,17 +4353,18 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
         const std::string& fn_at = currentFunction();
         std::string where = fn_at.empty() ? std::string()
                                           : ("in function '" + fn_at + "'");
+        const std::string safe_rule = naab::sanitizeTerminalText(project.rule, /*escape_newlines=*/true);
         return deny("capabilities.filesystem.path", EnforcementLevel::HARD,
             formatError(EnforcementLevel::HARD,
-                "File path blocked by governance: " + filepath,
+                "File path blocked by governance: " + safe_filepath,
                 where,
                 "capabilities.filesystem.blocked_paths",
-                "This path is under the blocked entry \"" + project.rule + "\".\n"
+                "This path is under the blocked entry \"" + safe_rule + "\".\n"
                 "It is blocked by the project's governance configuration.\n"
                 "Use a path under an allowed directory (e.g., ./data or ./output).",
-                call_label + "(\"" + filepath + "\", ...)",
+                call_label + "(\"" + safe_filepath + "\", ...)",
                 call_label + "(\"./data/my_file.txt\", ...)"),
-            "blocked by governance: " + filepath);
+            "blocked by governance: " + safe_filepath);
     }
 
     // Layer 3+4: Agent role path restrictions
@@ -4356,32 +4377,39 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                 PathPrecedence::DenyWins, canonAndNorm);
 
             if (overlay.result == PathVerdict::Result::Blocked) {
+                const std::string safe_orule = naab::sanitizeTerminalText(overlay.rule, /*escape_newlines=*/true);
                 return deny("agent_role.path", EnforcementLevel::HARD,
                     formatError(EnforcementLevel::HARD,
-                        "Agent '" + effectiveAgentId() + "' blocked from path: " + filepath,
+                        "Agent '" + effectiveAgentId() + "' blocked from path: " + safe_filepath,
                         "",
                         "agents." + effectiveAgentId() + ".blocked_paths",
-                        "This path is under the role's blocked entry \"" + overlay.rule + "\".\n"
+                        "This path is under the role's blocked entry \"" + safe_orule + "\".\n"
                         "Your agent role does not permit access to this path.\n"
                         "Use a path within your agent's allowed directories.",
-                        call_label + "(\"" + filepath + "\", ...)",
+                        call_label + "(\"" + safe_filepath + "\", ...)",
                         !role.allowed_paths.empty()
-                            ? call_label + "(\"" + (std::filesystem::path(role.allowed_paths[0]) / "my_file.txt").generic_string() + "\", ...)"
+                            ? call_label + "(\"" + naab::sanitizeTerminalText(
+                                (std::filesystem::path(role.allowed_paths[0]) / "my_file.txt").generic_string(),
+                                /*escape_newlines=*/true) + "\", ...)"
                             : call_label + "(\"./data/my_file.txt\", ...)"),
-                    "blocked for this agent role: " + filepath);
+                    "blocked for this agent role: " + safe_filepath);
             }
             if (overlay.result == PathVerdict::Result::NotAllowlisted) {
                 return deny("agent_role.path", EnforcementLevel::HARD,
                     formatError(EnforcementLevel::HARD,
-                        "Agent '" + effectiveAgentId() + "' not allowed to access: " + filepath,
+                        "Agent '" + effectiveAgentId() + "' not allowed to access: " + safe_filepath,
                         "",
                         "agents." + effectiveAgentId() + ".allowed_paths",
                         fmt::format("Your agent role restricts file access to: {}",
                             [&]() { std::string l; for (const auto& p : role.allowed_paths) {
-                                if (!l.empty()) l += ", "; l += p; } return l; }()),
-                        call_label + "(\"" + filepath + "\", ...)",
-                        call_label + "(\"" + (std::filesystem::path(role.allowed_paths[0]) / "my_file.txt").generic_string() + "\", ...)"),
-                    "not in this agent role's allowed paths: " + filepath);
+                                if (!l.empty()) l += ", ";
+                                l += naab::sanitizeTerminalText(p, /*escape_newlines=*/true);
+                            } return l; }()),
+                        call_label + "(\"" + safe_filepath + "\", ...)",
+                        call_label + "(\"" + naab::sanitizeTerminalText(
+                            (std::filesystem::path(role.allowed_paths[0]) / "my_file.txt").generic_string(),
+                            /*escape_newlines=*/true) + "\", ...)"),
+                    "not in this agent role's allowed paths: " + safe_filepath);
             }
             break;
         }

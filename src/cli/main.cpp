@@ -129,10 +129,13 @@ naab::security::SandboxConfig createEnterpriseConfig() {
     config.max_file_size_mb = 100;  // 100MB file limit
 
     // Allowed paths
-    std::filesystem::path cwd = std::filesystem::current_path();
+    std::error_code cwd_ec;
+    std::filesystem::path cwd = std::filesystem::current_path(cwd_ec);
     std::filesystem::path tmp = naab::paths::temp_dir();
-    config.allowReadPath(cwd.string());
-    config.allowWritePath(cwd.string());
+    if (!cwd_ec && !cwd.empty()) {
+        config.allowReadPath(cwd.string());
+        config.allowWritePath(cwd.string());
+    }
     config.allowReadPath(tmp.string());
     config.allowWritePath(tmp.string());
 
@@ -1384,6 +1387,12 @@ static int naabMain(int argc, char** argv) {
                                     "no approval was granted\n");
                     return 3;
                 }
+                if (!approve_loaded && approve_gov.getLastError() == "cwd_unavailable") {
+                    fprintf(stderr,
+                        "Error: current working directory is unavailable (deleted or inaccessible). "
+                        "No approval was granted.\n");
+                    return 4;
+                }
                 if (!approve_loaded && approve_gov.getLastError() != "not_found") {
                     fprintf(stderr,
                         "Error: govern.json was found but could not be loaded\n\n"
@@ -2129,7 +2138,26 @@ static int naabMain(int argc, char** argv) {
         // the run history, which says whether this project has seen them
         // (flushHeldLimitNotices() below, and on every exit path).
         if (!lint_only && contract_search.empty()) shared_governance.holdEngineLimitNotices(true);
-        auto gov_abs_file = std::filesystem::absolute(filename);
+        {
+            std::error_code cwd_ec;
+            (void)std::filesystem::current_path(cwd_ec);
+            if (cwd_ec) {
+                fprintf(stderr,
+                    "Error: current working directory is unavailable (deleted or inaccessible). "
+                    "Nothing was run.\n");
+                fflush(nullptr);
+                naab::exitProcess(4);
+            }
+        }
+        std::error_code abs_ec;
+        auto gov_abs_file = std::filesystem::absolute(filename, abs_ec);
+        if (abs_ec) {
+            fprintf(stderr,
+                "Error: current working directory is unavailable (deleted or inaccessible). "
+                "Nothing was run.\n");
+            fflush(nullptr);
+            naab::exitProcess(4);
+        }
         auto gov_script_dir = gov_abs_file.parent_path();
         // A297: until the program starts, a refusal stopped it before anything ran.
         shared_governance.markBeforeProgram();
@@ -2144,6 +2172,15 @@ static int naabMain(int argc, char** argv) {
         // --no-governance ran the program with none of the policy beside it.
         // discoverAndLoad() has printed what failed; an integrity failure keeps
         // its own exit 3 below.
+        if (!gov_loaded && !naab::governance::g_governance_hard_block &&
+            shared_governance.getLastError() == "cwd_unavailable") {
+            fprintf(stderr,
+                "Error: current working directory is unavailable (deleted or inaccessible). "
+                "Nothing was run.\n");
+            shared_governance.flushHeldLimitNotices();
+            fflush(nullptr);
+            naab::exitProcess(4);
+        }
         if (!gov_loaded && !naab::governance::g_governance_hard_block &&
             shared_governance.getLastError() != "not_found") {
             fprintf(stderr,
@@ -4849,7 +4886,16 @@ static int naabMain(int argc, char** argv) {
         naab::api::TlsFiles api_tls;
         {
             naab::governance::GovernanceEngine api_gov;
-            const bool api_loaded = api_gov.discoverAndLoad(std::filesystem::current_path().string());
+            std::error_code api_cwd_ec;
+            const auto api_cwd = std::filesystem::current_path(api_cwd_ec);
+            if (api_cwd_ec) {
+                fprintf(stderr,
+                    "Error: current working directory is unavailable (deleted or inaccessible). "
+                    "The server was not started.\n");
+                fflush(nullptr);
+                naab::exitProcess(4);
+            }
+            const bool api_loaded = api_gov.discoverAndLoad(api_cwd.string());
             // A govern.json that is FOUND and does not load refuses to start the
             // server, with or without --no-governance, as it refuses a run (A84).
             // Before this (A235) the server started with none of the file's
@@ -4857,6 +4903,13 @@ static int naabMain(int argc, char** argv) {
             // /execute answered without a key (observed), and a config asking
             // for HTTPS would have been served as plain HTTP.
             // discoverAndLoad() has printed what failed.
+            if (!api_loaded && api_gov.getLastError() == "cwd_unavailable") {
+                fprintf(stderr,
+                    "Error: current working directory is unavailable (deleted or inaccessible). "
+                    "The server was not started.\n");
+                fflush(nullptr);
+                naab::exitProcess(4);
+            }
             if (!api_loaded && api_gov.getLastError() != "not_found") {
                 fprintf(stderr,
                     "Error: govern.json was found but could not be loaded\n\n"
