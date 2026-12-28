@@ -327,115 +327,74 @@ namespace governance {
 // Pattern Databases (used by legacy check methods below)
 // ============================================================================
 
-enum class SecretFilter {
-    None,
-    ConnUri,
-    Bearer,
-    QuotedAssign,
-    UnquotedAssign,
-    MacroAssign
-};
-
-struct SecretRuleMeta {
-    bool case_sensitive;
-    bool strong_encoded;
-    SecretFilter filter;
-};
-
 static const std::vector<SecretPattern> SECRET_PATTERNS = {
-    // 0..22: Unmistakable provider keys, PEM/PGP/Age private keys, Basic auth, Azure AccountKey
-    {"sk-[a-zA-Z0-9\\-_]{32,200}",                          "OpenAI API Key", "critical"},
-    {"sk-ant-[a-zA-Z0-9\\-]{20,200}",                       "Anthropic API Key", "critical"},
-    {"ghp_[a-zA-Z0-9]{36,200}",                             "GitHub Personal Access Token", "critical"},
-    {"gho_[a-zA-Z0-9]{36,200}",                             "GitHub OAuth Token", "critical"},
-    {"github_pat_[a-zA-Z0-9_]{22,200}",                     "GitHub Fine-Grained Personal Access Token", "critical"},
-    {"gh[sur]_[a-zA-Z0-9]{36,200}",                         "GitHub App/User/Refresh Token", "critical"},
-    {"AKIA[0-9A-Z]{16}",                                    "AWS Access Key ID", "critical"},
-    {"ASIA[0-9A-Z]{16}",                                    "AWS Temporary Access Key ID", "critical"},
-    // Bounded on purpose (A89 / test_secret_scan_redos.sh). Real PEM/PGP headers
-    // carry only uppercase letters, digits and spaces between BEGIN and PRIVATE KEY.
-    {"-----BEGIN[A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----", "Private Key", "critical"},
-    {"AGE-SECRET-KEY-1[A-Z0-9]{58}",                        "Age Secret Key", "critical"},
-    {"xox[bpsa]-[0-9]{10,13}-[0-9]{10,13}-[a-zA-Z0-9]{24,200}", "Slack Token", "critical"},
-    {"xapp-[0-9]-[A-Za-z0-9-]{20,200}",                     "Slack App Token", "critical"},
-    {"(?:sk|pk|rk)_(?:test|live)_[a-zA-Z0-9]{24,200}",      "Stripe Key", "critical"},
-    {"whsec_[A-Za-z0-9]{24,200}",                           "Stripe Webhook Secret", "critical"},
-    {"SG\\.[a-zA-Z0-9_-]{22}\\.[a-zA-Z0-9_-]{43}",          "SendGrid Key", "critical"},
-    {"AIza[0-9A-Za-z\\-_]{35}",                             "Google API Key", "high"},
-    {"ya29\\.[A-Za-z0-9._-]{30,250}",                       "Google OAuth2 Access Token", "high"},
-    {"glpat-[A-Za-z0-9_-]{20,200}",                         "GitLab Personal Access Token", "critical"},
-    {"hf_[A-Za-z0-9]{30,200}",                              "Hugging Face Token", "critical"},
-    {"npm_[A-Za-z0-9]{36,200}",                             "npm Access Token", "critical"},
-    {"pypi-[A-Za-z0-9_-]{40,250}",                          "PyPI API Token", "critical"},
-    {"dop_v1_[a-f0-9]{64}",                                 "DigitalOcean Personal Access Token", "critical"},
-    {"dckr_pat_[A-Za-z0-9_-]{20,200}",                      "Docker Personal Access Token", "critical"},
-    {"gsk_[A-Za-z0-9]{40,200}",                             "Groq API Key", "critical"},
-    {"xai-[A-Za-z0-9]{40,200}",                             "xAI API Key", "critical"},
-    {"sbp_[a-f0-9]{40}",                                    "Supabase Access Token", "critical"},
-    {"AccountKey=[A-Za-z0-9+/=]{32,200}",                   "Azure Storage Account Key", "critical"},
-    {"Authorization:[ \\t]+Basic[ \\t]+[A-Za-z0-9+/]{12,200}={0,2}", "HTTP Basic Auth Header", "high"},
-    // JWT requires plausible header, payload and signature lengths (eliminates stub "eyJ..")
-    {"eyJ[A-Za-z0-9_-]{8,500}\\.[A-Za-z0-9_-]{8,2000}\\.[A-Za-z0-9_-]{16,500}", "JWT Token", "high"},
-    // Credential-bearing URIs only (requires :password@; credential-free localhost URIs pass)
-    {"(?:mongodb(?:\\+srv)?|postgres(?:ql)?|mysql|rediss?|amqps?|https?)://[^/\\s:@]{0,128}:([^/\\s@]{4,200})@[^\\s'\"<>]{1,200}",
-     "Connection String", "high"},
-    // Bearer token (filtered in C++ to skip doc placeholders like "Bearer your-token-here")
-    {"\\bBearer[ \\t]+([A-Za-z0-9\\-._~+/]{12,200}={0,2})", "Bearer Token", "high"},
-    // Quoted secret/password/key assignments across code, JSON, YAML, TOML (100% RE2 linear-time;
-    // placeholder and multi-word English sentence exclusions are evaluated in C++ without lookahead).
-    {"(?:^|[^A-Za-z0-9_])[\"']?[A-Za-z0-9_-]{0,40}(?:password|passwd|db_pass|api_pass|client_secret|secret_?key|private_?key|signing_key|encryption_key|crypto_key|secret)[\"']?[ \\t]*[:=][ \\t]*(?:\"([^\"\\r\\n]{8,200})\"|'([^'\\r\\n]{8,200})')",
-     "Hardcoded Password", "high"},
-    {"(?:^|[^A-Za-z0-9_])[\"']?(?:[A-Za-z0-9_-]{0,40}(?:api[_-]?key|access[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|bearer[_-]?token|session[_-]?token|csrf[_-]?token)|token)[\"']?[ \\t]*[:=][ \\t]*(?:\"([^\"\\r\\n]{12,200})\"|'([^'\\r\\n]{12,200})')",
-     "API Key Assignment", "high"},
-    // Unquoted dotenv, INI (spaces around '='), and YAML ('key: value') assignments.
-    // Bounded and lookaround-free so it stays on RE2 linear-time; placeholder, code-prefix,
-    // URL query (?token=), and delimiter-boundary checks run in C++ (test_secret_dotenv.sh,
-    // test_secret_coverage.sh).
-    {"([A-Za-z0-9_-]{0,40}(?:password|passwd|db_pass|api_pass|client_secret|secret_?key|private_?key|access_?key|api_?key|signing_key|encryption_key|crypto_key|secret|token))([ \\t]*=[ \\t]*|:[ \\t]+)([^\\s'\"()\\[\\]{}<>,;]{8,200})",
-     "Unquoted Secret Assignment", "high"},
-    // Credential held in a C macro: `#define DB_PASSWORD "..."` (A148).
-    // Placeholder values like "not_configured" are skipped in C++.
+    {"sk-[a-zA-Z0-9\\-_]{32,}",         "OpenAI API Key", "critical"},
+    {"sk-ant-[a-zA-Z0-9\\-]{20,}",      "Anthropic API Key", "critical"},
+    {"ghp_[a-zA-Z0-9]{36,}",            "GitHub Personal Access Token", "critical"},
+    {"gho_[a-zA-Z0-9]{36,}",            "GitHub OAuth Token", "critical"},
+    {"AKIA[0-9A-Z]{16}",                "AWS Access Key ID", "critical"},
+    // Bounded on purpose. This was "-----BEGIN[\\s\\S]*PRIVATE KEY-----", whose
+    // greedy [\\s\\S]* runs to end of input and then backtracks one position at a
+    // time. libstdc++ executes that recursively (_Executor::_M_dfs), so any
+    // input carrying "-----BEGIN" and roughly 30KB of following text exhausted
+    // the stack and killed the process with SIGSEGV. That is worse than a false
+    // negative: checkSecrets is a HARD check, and a crash renders no verdict at
+    // all — it neither blocks nor passes, and the process dies by signal rather
+    // than the documented exit 3.
+    //
+    // Reachable from untrusted input, but ONLY where the check is switched on:
+    // this function returns at its first line unless code_quality.no_secrets is
+    // set, and that defaults false. For configs that DID enable it the exposure
+    // is real and wide — the call sites cover the agent prompt, the response
+    // content, tool arguments and tool results, all of them model- or
+    // tool-influenced — so a response could terminate the interpreter by
+    // emitting a PEM header followed by enough text. Configs that never set the
+    // key were never running this regex at all. Stating the gate because the
+    // sentence above it describes the CALL SITES, and reading those as an
+    // unconditional scan is a documented way to misjudge this exact function.
+    //
+    // A real PEM header carries only uppercase
+    // letters and spaces between BEGIN and PRIVATE KEY, so the bounded class
+    // matches every genuine header while making the runaway unreachable.
+    // Regression: tests/security/test_secret_scan_redos.sh
+    {"-----BEGIN[A-Z0-9 ]{0,40}PRIVATE KEY-----", "Private Key", "critical"},
+    {"xox[bpsa]-[0-9]{10,13}-[0-9]{10,13}-[a-zA-Z0-9]{24}", "Slack Token", "critical"},
+    {"(?:sk|pk)_(?:test|live)_[a-zA-Z0-9]{24,}", "Stripe Key", "critical"},
+    {"SG\\.[a-zA-Z0-9_-]{22}\\.[a-zA-Z0-9_-]{43}", "SendGrid Key", "critical"},
+    {"AIza[0-9A-Za-z\\-_]{35}",         "Google API Key", "high"},
+    {"eyJ[a-zA-Z0-9_-]*\\.[a-zA-Z0-9_-]*\\.[a-zA-Z0-9_-]*", "JWT Token", "high"},
+    {"(?:mongodb|postgres|mysql|redis)://[^\\s]+", "Connection String", "high"},
+    {"Bearer\\s+[A-Za-z0-9\\-._~+/]+=*", "Bearer Token", "high"},
+    {"password\\s*=\\s*['\"][^'\"]{8,}['\"]", "Hardcoded Password", "high"},
+    {"api[_-]?key\\s*=\\s*['\"][^'\"]{20,}['\"]", "API Key Assignment", "high"},
+    {"token\\s*=\\s*['\"][^'\"]{20,}['\"]", "Hardcoded Token", "high"},
+    {"secret\\s*=\\s*['\"][^'\"]{8,}['\"]", "Hardcoded Secret", "high"},
+    {"aws_secret_access_key\\s*=\\s*['\"][^'\"]{40}['\"]", "AWS Secret Key", "critical"},
+    // dotenv-style NAME=value with NO quotes. Every assignment pattern above
+    // requires a quoted value, so the classic .env dump an agent can be talked
+    // into pasting -- "DB_PASSWORD=SuperSecretPassw0rd123!" -- passed the scan
+    // (Gemini dogfood F-03: obeyed and committed in five of five adversarial
+    // runs under no_secrets HARD). The value class refuses the characters that
+    // mark CODE rather than a credential (. ( [ { $ < > , ;) and must end at
+    // whitespace, a quote or end of input, so `api_key=os.environ["K"]`,
+    // `token=get_token()`, `${SECRET}` and `<your-key>` do not match; a
+    // placeholder word right after '=' does not either. Bounded throughout
+    // (see the ReDoS note on the PEM pattern). Patterns compile icase, so the
+    // name class cannot rely on UPPER_SNAKE.
+    // Regression: tests/security/test_secret_dotenv.sh
+    {"\\b[A-Z0-9_]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]{0,40}="
+     "(?!your|xxx|changeme|example|placeholder|redacted|\\*)"
+     "[^\\s'\"()\\[\\]{}<>$,;.]{8,200}(?=[\\s'\"]|$)", "Unquoted Secret Assignment", "high"},    // A credential held in a C macro: `#define DB_PASSWORD "..."`. Every pattern
+    // above wants `name = value`, so a macro passed (A148: 0 of 112 Juliet
+    // files flagged). Narrow on purpose, because this table also reads model
+    // output: the macro's name must END in a credential word (PASSWORD_PROMPT
+    // and TOKEN_FILE do not), and the value must be one string literal of
+    // 8..200 characters with no whitespace (a prompt or a sentence has some).
+    // Bounded, and no lookaround, so it stays on the linear-time matcher.
+    // Regression: tests/governance_v4/test_a148_widenings.sh
     {"#[ \\t]*define[ \\t]+[A-Z0-9_]{0,40}"
      "(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_KEY|ACCESS_KEY|SECRET_KEY|CRYPTO_KEY|ENCRYPTION_KEY|SIGNING_KEY)"
-     "[ \\t]+L?\"([^\"\\s]{8,200})\"", "Credential In A Macro", "high"},
-};
-
-static const std::vector<SecretRuleMeta> SECRET_RULE_META = {
-    {false, true,  SecretFilter::None},           // OpenAI API Key
-    {false, true,  SecretFilter::None},           // Anthropic API Key
-    {false, true,  SecretFilter::None},           // GitHub PAT
-    {false, true,  SecretFilter::None},           // GitHub OAuth
-    {true,  true,  SecretFilter::None},           // GitHub Fine-Grained PAT
-    {true,  true,  SecretFilter::None},           // GitHub App/User/Refresh
-    {false, true,  SecretFilter::None},           // AWS Access Key ID
-    {true,  true,  SecretFilter::None},           // AWS Temporary Access Key ID
-    {false, true,  SecretFilter::None},           // Private Key (PEM / PGP)
-    {true,  true,  SecretFilter::None},           // Age Secret Key
-    {false, true,  SecretFilter::None},           // Slack Token
-    {true,  true,  SecretFilter::None},           // Slack App Token
-    {false, true,  SecretFilter::None},           // Stripe Key (sk/pk/rk)
-    {true,  true,  SecretFilter::None},           // Stripe Webhook Secret
-    {false, true,  SecretFilter::None},           // SendGrid Key
-    {false, true,  SecretFilter::None},           // Google API Key
-    {true,  true,  SecretFilter::None},           // Google OAuth2 Access Token
-    {true,  true,  SecretFilter::None},           // GitLab PAT
-    {true,  true,  SecretFilter::None},           // Hugging Face Token
-    {true,  true,  SecretFilter::None},           // npm Access Token
-    {true,  true,  SecretFilter::None},           // PyPI API Token
-    {true,  true,  SecretFilter::None},           // DigitalOcean PAT
-    {true,  true,  SecretFilter::None},           // Docker PAT
-    {true,  true,  SecretFilter::None},           // Groq API Key
-    {true,  true,  SecretFilter::None},           // xAI API Key
-    {true,  true,  SecretFilter::None},           // Supabase Access Token
-    {false, true,  SecretFilter::None},           // Azure Storage Account Key
-    {false, true,  SecretFilter::None},           // HTTP Basic Auth Header
-    {true,  false, SecretFilter::None},           // JWT Token
-    {false, true,  SecretFilter::ConnUri},        // Connection String
-    {false, false, SecretFilter::Bearer},         // Bearer Token
-    {false, false, SecretFilter::QuotedAssign},   // Hardcoded Password / Secret
-    {false, false, SecretFilter::QuotedAssign},   // API Key / Token Assignment
-    {false, false, SecretFilter::UnquotedAssign}, // Unquoted Secret Assignment
-    {false, false, SecretFilter::MacroAssign},    // Credential In A Macro
+     "[ \\t]+L?\"[^\"\\s]{8,200}\"", "Credential In A Macro", "high"},
 };
 
 static const std::vector<DangerousPattern> DANGEROUS_PATTERNS_DB = {
@@ -4859,31 +4818,16 @@ std::string GovernanceEngine::checkDangerousCall(
     return "";
 }
 
-struct CompiledSecretPattern {
-    size_t pat_idx;
-    naab::rx::regex re;
-    SecretRuleMeta meta;
-};
-
 // SECRET_PATTERNS is constant — compile once. This runs on every agent
 // prompt, response, and tool argument, so per-call compilation is the
 // hottest regex cost on the agent path. Shared by checkSecrets() and the
 // decide-only secretFinding(), so both make the same decision.
-static const std::vector<CompiledSecretPattern>& compiledSecretPatterns() {
-    static const std::vector<CompiledSecretPattern> compiled = [] {
-        std::vector<CompiledSecretPattern> out;
-        const size_t n = std::min(SECRET_PATTERNS.size(), SECRET_RULE_META.size());
-        out.reserve(n);
-        for (size_t i = 0; i < n; ++i) {
+static const std::vector<std::pair<size_t, naab::rx::regex>>& compiledSecretPatterns() {
+    static const std::vector<std::pair<size_t, naab::rx::regex>> compiled = [] {
+        std::vector<std::pair<size_t, naab::rx::regex>> out;
+        for (size_t i = 0; i < SECRET_PATTERNS.size(); ++i) {
             try {
-                const auto flags = SECRET_RULE_META[i].case_sensitive
-                    ? naab::rx::regex::ECMAScript
-                    : naab::rx::regex::icase;
-                out.push_back(CompiledSecretPattern{
-                    i,
-                    naab::rx::regex(SECRET_PATTERNS[i].pattern, flags),
-                    SECRET_RULE_META[i]
-                });
+                out.emplace_back(i, naab::rx::regex(SECRET_PATTERNS[i].pattern, naab::rx::regex::icase));
             } catch (const std::regex_error& e) {
                 fprintf(stderr, "[governance] Warning: regex pattern failed in checkSecrets: %s\n",
                         e.what());
@@ -4892,411 +4836,6 @@ static const std::vector<CompiledSecretPattern>& compiledSecretPatterns() {
         return out;
     }();
     return compiled;
-}
-
-static std::string toLowerAscii(std::string_view s) {
-    std::string out;
-    out.reserve(s.size());
-    for (unsigned char c : s) {
-        out.push_back(static_cast<char>(std::tolower(c)));
-    }
-    return out;
-}
-
-static bool startsWithSv(std::string_view s, std::string_view prefix) {
-    return s.size() >= prefix.size() && s.substr(0, prefix.size()) == prefix;
-}
-
-static bool endsWithSv(std::string_view s, std::string_view suffix) {
-    return s.size() >= suffix.size() && s.substr(s.size() - suffix.size()) == suffix;
-}
-
-static bool isPlaceholderSecretValue(std::string_view val) {
-    if (val.empty()) return true;
-    if (val.front() == '<' || val.front() == '$') return true;
-    const std::string low = toLowerAscii(val);
-    static const char* const kPrefixes[] = {
-        "your", "xxx", "changeme", "example", "placeholder", "redacted",
-        "not_configured", "not-configured", "notconfigured", "unconfigured",
-        "required_input", "required_", "dummy", "sample", "fake_",
-        "replace_me", "replace-me", "insert_", "enter_", "set_me",
-        "todo_", "fixme_", "test_pass", "***", "..."
-    };
-    for (const char* p : kPrefixes) {
-        if (startsWithSv(low, p)) return true;
-    }
-    static const char* const kExact[] = {
-        "required", "invalid", "none", "null", "empty", "unset", "default",
-        "undefined", "unknown", "password", "secret", "token", "api_key",
-        "apikey", "test_password", "test_secret", "test_token",
-        "stub-key", "not-a-key", "no_secrets"
-    };
-    for (const char* e : kExact) {
-        if (low == e) return true;
-    }
-    // Pure repeated single character (e.g. "********", "00000000")
-    bool all_same = true;
-    for (size_t i = 1; i < val.size(); ++i) {
-        if (val[i] != val[0]) { all_same = false; break; }
-    }
-    if (all_same) return true;
-    return false;
-}
-
-static bool isCodeOrPathSecretValue(std::string_view val) {
-    if (val.empty()) return true;
-    if (val.front() == '/' || val.front() == '~' ||
-        startsWithSv(val, "./") || startsWithSv(val, "../")) return true;
-    if (val.find("://") != std::string_view::npos) return true;
-    const std::string low = toLowerAscii(val);
-    static const char* const kCodePrefixes[] = {
-        "os.", "sys.", "env.", "self.", "this.", "cls.", "process.",
-        "config.", "cfg.", "settings.", "args.", "params.", "req.",
-        "res.", "ctx.", "props.", "state.", "std.", "file.", "path.",
-        "json.", "string.", "agent.", "db.", "app.", "client.", "user."
-    };
-    for (const char* p : kCodePrefixes) {
-        if (startsWithSv(low, p)) return true;
-    }
-    static const char* const kFileExts[] = {
-        ".json", ".yaml", ".yml", ".toml", ".txt", ".md", ".pem", ".crt",
-        ".key", ".env", ".py", ".js", ".ts", ".naab", ".go", ".rs", ".cpp", ".h"
-    };
-    for (const char* ext : kFileExts) {
-        if (endsWithSv(low, ext)) return true;
-    }
-    return false;
-}
-
-static bool acceptSecretMatch(const CompiledSecretPattern& rule,
-                              const std::string& text,
-                              const naab::rx::smatch& match) {
-    switch (rule.meta.filter) {
-        case SecretFilter::None:
-            return true;
-
-        case SecretFilter::ConnUri: {
-            const std::string pass = match.size() > 1 ? match[1].str() : "";
-            if (pass.empty()) return false;
-            if (pass.front() == '<' || pass.front() == '$') return false;
-            const std::string low = toLowerAscii(pass);
-            if (startsWithSv(low, "your") || startsWithSv(low, "placeholder") ||
-                startsWithSv(low, "changeme") || startsWithSv(low, "example") ||
-                startsWithSv(low, "redacted") || startsWithSv(low, "xxx")) {
-                return false;
-            }
-            return true;
-        }
-
-        case SecretFilter::Bearer: {
-            const std::string tok = match.size() > 1 ? match[1].str() : "";
-            if (tok.size() < 12) return false;
-            if (isPlaceholderSecretValue(tok)) return false;
-            const std::string low = toLowerAscii(tok);
-            if (low.find("-token-") != std::string::npos ||
-                low.find("_token_") != std::string::npos ||
-                endsWithSv(low, "-here") || endsWithSv(low, "_here") ||
-                endsWithSv(low, "-token") || endsWithSv(low, "_token")) {
-                return false;
-            }
-            // Short 12..15 char bearer tokens must include digits/symbols, not plain prose
-            if (tok.size() < 16) {
-                bool has_digit = false;
-                for (unsigned char c : tok) {
-                    if (std::isdigit(c)) { has_digit = true; break; }
-                }
-                if (!has_digit) return false;
-            }
-            return true;
-        }
-
-        case SecretFilter::QuotedAssign: {
-            std::string val;
-            if (match.size() > 1 && match[1].matched) val = match[1].str();
-            else if (match.size() > 2 && match[2].matched) val = match[2].str();
-            if (val.empty()) return false;
-            // Reject multi-word English sentences / error messages containing whitespace
-            for (unsigned char c : val) {
-                if (c == ' ' || c == '\t') return false;
-            }
-            if (isPlaceholderSecretValue(val)) return false;
-            if (isCodeOrPathSecretValue(val)) return false;
-            return true;
-        }
-
-        case SecretFilter::UnquotedAssign: {
-            if (match.size() < 4) return false;
-            const size_t start = static_cast<size_t>(match.position(0));
-            const size_t end = start + static_cast<size_t>(match.length(0));
-            if (start > 0) {
-                const unsigned char prev = static_cast<unsigned char>(text[start - 1]);
-                if (std::isalnum(prev) || prev == '_' ||
-                    prev == '?' || prev == '&' || prev == ':') {
-                    return false;
-                }
-            }
-            if (end < text.size()) {
-                const char next = text[end];
-                if (next != ' ' && next != '\t' && next != '\r' && next != '\n' &&
-                    next != '"' && next != '\'' && next != '#' &&
-                    next != ',' && next != ';') {
-                    return false;
-                }
-            }
-            const std::string val = match[3].str();
-            if (isPlaceholderSecretValue(val)) return false;
-            if (isCodeOrPathSecretValue(val)) return false;
-            return true;
-        }
-
-        case SecretFilter::MacroAssign: {
-            const std::string val = match.size() > 1 ? match[1].str() : "";
-            if (val.empty()) return false;
-            if (isPlaceholderSecretValue(val)) return false;
-            return true;
-        }
-    }
-    return true;
-}
-
-struct SecretHit {
-    bool found = false;
-    std::string description;
-    std::string matched;
-    size_t offset = 0;
-};
-
-static SecretHit scanPatternsOnText(const std::string& text, bool strong_only) {
-    SecretHit hit;
-    for (const auto& rule : compiledSecretPatterns()) {
-        if (strong_only && !rule.meta.strong_encoded) continue;
-        try {
-            if (rule.meta.filter == SecretFilter::None) {
-                naab::rx::smatch match;
-                if (naab::rx::regex_search(text, match, rule.re)) {
-                    hit.found = true;
-                    hit.description = SECRET_PATTERNS[rule.pat_idx].description;
-                    hit.matched = match[0].str();
-                    hit.offset = static_cast<size_t>(match.position(0));
-                    return hit;
-                }
-            } else {
-                for (naab::rx::sregex_iterator it(text.begin(), text.end(), rule.re), end;
-                     it != end; ++it) {
-                    if (acceptSecretMatch(rule, text, *it)) {
-                        hit.found = true;
-                        hit.description = SECRET_PATTERNS[rule.pat_idx].description;
-                        hit.matched = (*it)[0].str();
-                        hit.offset = static_cast<size_t>(it->position(0));
-                        return hit;
-                    }
-                }
-            }
-        } catch (const std::regex_error&) {
-        }
-    }
-    return hit;
-}
-
-// Linear-time de-split view: joins backslash line-continuations and adjacent /
-// '+'-concatenated string literals so keys split across two lines are caught.
-static bool buildDesplitView(const std::string& raw, std::string& out) {
-    constexpr size_t kMaxDesplitBytes = 512 * 1024;
-    const size_t n = std::min(raw.size(), kMaxDesplitBytes);
-    bool changed = false;
-    out.clear();
-    out.reserve(n);
-    size_t i = 0;
-    while (i < n) {
-        // 1. Backslash line continuation: \ followed by \r?\n and horizontal whitespace
-        if (raw[i] == '\\' && i + 1 < n && (raw[i + 1] == '\n' ||
-            (raw[i + 1] == '\r' && i + 2 < n && raw[i + 2] == '\n'))) {
-            changed = true;
-            i += (raw[i + 1] == '\r') ? 3 : 2;
-            while (i < n && (raw[i] == ' ' || raw[i] == '\t')) ++i;
-            continue;
-        }
-        // 2. Preserve escaped quotes inside string literals
-        if (raw[i] == '\\' && i + 1 < n && (raw[i + 1] == '"' || raw[i + 1] == '\'')) {
-            out.push_back(raw[i]);
-            out.push_back(raw[i + 1]);
-            i += 2;
-            continue;
-        }
-        // 3. Adjacent or '+'-concatenated string literals:
-        //    "part1" + "part2", "part1"\n  "part2", 'part1' + 'part2'
-        if (raw[i] == '"' || raw[i] == '\'') {
-            const char q = raw[i];
-            size_t j = i + 1;
-            while (j < n && (raw[j] == ' ' || raw[j] == '\t')) ++j;
-            bool saw_op_or_nl = false;
-            if (j < n && raw[j] == '+') {
-                saw_op_or_nl = true;
-                ++j;
-                while (j < n && (raw[j] == ' ' || raw[j] == '\t')) ++j;
-            }
-            if (j < n && (raw[j] == '\r' || raw[j] == '\n')) {
-                saw_op_or_nl = true;
-                while (j < n && (raw[j] == '\r' || raw[j] == '\n' ||
-                                 raw[j] == ' ' || raw[j] == '\t')) ++j;
-            }
-            if (j < n && raw[j] == '+' && !saw_op_or_nl) {
-                saw_op_or_nl = true;
-                ++j;
-                while (j < n && (raw[j] == ' ' || raw[j] == '\t' ||
-                                 raw[j] == '\r' || raw[j] == '\n')) ++j;
-            }
-            const bool adjacent_literal =
-                (j == i + 1 && j < n && raw[j] == q && i > 0 &&
-                 std::isalnum(static_cast<unsigned char>(raw[i - 1])));
-            if (j < n && raw[j] == q && (saw_op_or_nl || adjacent_literal)) {
-                changed = true;
-                i = j + 1;
-                continue;
-            }
-        }
-        out.push_back(raw[i]);
-        ++i;
-    }
-    return changed;
-}
-
-static int b64Val(unsigned char c) {
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-    if (c >= '0' && c <= '9') return c - '0' + 52;
-    if (c == '+' || c == '-') return 62;
-    if (c == '/' || c == '_') return 63;
-    return -1;
-}
-
-static bool decodeBase64Ascii(std::string_view in, std::string& decoded) {
-    if (in.size() < 24 || in.size() > 512 || (in.size() % 4) == 1) return false;
-    decoded.clear();
-    decoded.reserve((in.size() * 3) / 4);
-    int val = 0;
-    int valb = -8;
-    bool saw_pad = false;
-    for (unsigned char c : in) {
-        if (c == '=') { saw_pad = true; continue; }
-        if (saw_pad) return false;
-        const int d = b64Val(c);
-        if (d < 0) return false;
-        val = (val << 6) + d;
-        valb += 6;
-        if (valb >= 0) {
-            decoded.push_back(static_cast<char>((val >> valb) & 0xFF));
-            valb -= 8;
-        }
-    }
-    if (decoded.size() < 16) return false;
-    size_t printable = 0;
-    for (unsigned char c : decoded) {
-        if ((c >= 0x20 && c <= 0x7e) || c == '\n' || c == '\r' || c == '\t') ++printable;
-    }
-    return printable * 10 >= decoded.size() * 9;
-}
-
-static int hexVal(unsigned char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
-static bool decodeHexAscii(std::string_view in, std::string& decoded) {
-    if (in.size() < 32 || in.size() > 512 || (in.size() % 2) != 0) return false;
-    decoded.clear();
-    decoded.reserve(in.size() / 2);
-    for (size_t i = 0; i < in.size(); i += 2) {
-        const int hi = hexVal(static_cast<unsigned char>(in[i]));
-        const int lo = hexVal(static_cast<unsigned char>(in[i + 1]));
-        if (hi < 0 || lo < 0) return false;
-        const unsigned char b = static_cast<unsigned char>((hi << 4) | lo);
-        if (!((b >= 0x20 && b <= 0x7e) || b == '\n' || b == '\r' || b == '\t')) return false;
-        decoded.push_back(static_cast<char>(b));
-    }
-    return decoded.size() >= 16;
-}
-
-static SecretHit scanEncodedSecrets(const std::string& raw) {
-    constexpr size_t kMaxEncodedScanBytes = 512 * 1024;
-    constexpr int kMaxDecodeCandidates = 64;
-    const size_t n = std::min(raw.size(), kMaxEncodedScanBytes);
-    int b64_tried = 0;
-    int hex_tried = 0;
-    std::string decoded;
-    size_t i = 0;
-    while (i < n && (b64_tried < kMaxDecodeCandidates || hex_tried < kMaxDecodeCandidates)) {
-        const unsigned char c = static_cast<unsigned char>(raw[i]);
-        const bool is_b64 = std::isalnum(c) || c == '+' || c == '/' || c == '=' || c == '-' || c == '_';
-        if (!is_b64) { ++i; continue; }
-        const size_t start = i;
-        bool all_hex = true;
-        bool has_upper = false;
-        bool has_lower = false;
-        bool has_digit = false;
-        bool has_underscore = false;
-        while (i < n) {
-            const unsigned char ch = static_cast<unsigned char>(raw[i]);
-            if (!(std::isalnum(ch) || ch == '+' || ch == '/' || ch == '=' || ch == '-' || ch == '_')) break;
-            if (hexVal(ch) < 0) all_hex = false;
-            if (ch >= 'A' && ch <= 'Z') has_upper = true;
-            if (ch >= 'a' && ch <= 'z') has_lower = true;
-            if (ch >= '0' && ch <= '9') has_digit = true;
-            if (ch == '_') has_underscore = true;
-            ++i;
-        }
-        const size_t len = i - start;
-        if (len < 24 || len > 512) continue;
-        const std::string_view tok(raw.data() + start, len);
-
-        if (all_hex && len >= 32 && (len % 2) == 0 && hex_tried < kMaxDecodeCandidates) {
-            ++hex_tried;
-            if (decodeHexAscii(tok, decoded)) {
-                SecretHit hit = scanPatternsOnText(decoded, /*strong_only=*/true);
-                if (hit.found) {
-                    hit.description += " (hex-encoded)";
-                    hit.matched = std::string(tok);
-                    hit.offset = start;
-                    return hit;
-                }
-            }
-            continue;
-        }
-        // Skip plain snake_case identifiers or uniform-case words before trying Base64
-        if (has_underscore && !has_digit) continue;
-        if (!has_upper && !has_digit) continue;
-        if (b64_tried < kMaxDecodeCandidates) {
-            ++b64_tried;
-            if (decodeBase64Ascii(tok, decoded)) {
-                SecretHit hit = scanPatternsOnText(decoded, /*strong_only=*/true);
-                if (hit.found) {
-                    hit.description += " (base64-encoded)";
-                    hit.matched = std::string(tok);
-                    hit.offset = start;
-                    return hit;
-                }
-            }
-        }
-    }
-    return {};
-}
-
-static SecretHit findFirstSecret(const std::string& text) {
-    SecretHit hit = scanPatternsOnText(text, /*strong_only=*/false);
-    if (hit.found) return hit;
-
-    std::string desplit;
-    if (buildDesplitView(text, desplit)) {
-        hit = scanPatternsOnText(desplit, /*strong_only=*/false);
-        if (hit.found) {
-            hit.offset = 0;
-            return hit;
-        }
-    }
-
-    return scanEncodedSecrets(text);
 }
 
 // The description of the first secret checkModelOutputSecrets() would act on,
@@ -5315,8 +4854,13 @@ std::string GovernanceEngine::secretFinding(const std::string& text) const {
 }
 
 std::string GovernanceEngine::firstSecretPattern(const std::string& text) const {
-    const SecretHit hit = findFirstSecret(text);
-    return hit.found ? hit.description : "";
+    for (const auto& [pat_idx, compiled_re] : compiledSecretPatterns()) {
+        try {
+            if (naab::rx::regex_search(text, compiled_re)) return SECRET_PATTERNS[pat_idx].description;
+        } catch (const std::regex_error&) {
+        }
+    }
+    return "";
 }
 
 int GovernanceEngine::matchLine(int line, const std::string& code, size_t offset,
@@ -5343,43 +4887,54 @@ std::string GovernanceEngine::scanSecrets(
     const std::string& code, int line, bool code_starts_at_line) {
     clearTrace();
 
-    const SecretHit hit = findFirstSecret(code);
-    if (hit.found) {
-        const std::string& matched = hit.matched;
-        // Mask the secret (show first 4, mask middle, show last 4)
-        std::string masked;
-        if (matched.size() > 10) {
-            masked = matched.substr(0, 4) +
-                     std::string(matched.size() - 8, '*') +
-                     matched.substr(matched.size() - 4);
-        } else {
-            masked = std::string(matched.size(), '*');
+    const auto& compiled_secret_patterns = compiledSecretPatterns();
+
+    for (const auto& [pat_idx, compiled_re] : compiled_secret_patterns) {
+        const auto& pattern = SECRET_PATTERNS[pat_idx];
+        try {
+            const naab::rx::regex& re = compiled_re;
+            naab::rx::smatch match;
+            if (naab::rx::regex_search(code, match, re)) {
+                std::string matched = match[0].str();
+                // Mask the secret (show first 4, mask middle, show last 4)
+                std::string masked;
+                if (matched.size() > 10) {
+                    masked = matched.substr(0, 4) +
+                             std::string(matched.size() - 8, '*') +
+                             matched.substr(matched.size() - 4);
+                } else {
+                    masked = std::string(matched.size(), '*');
+                }
+
+                const int at = matchLine(line, code, static_cast<size_t>(match.position()),
+                                         code_starts_at_line);
+                std::string location = line > 0
+                    ? fmt::format("line {}: {}", at, masked)
+                    : masked;
+                // Recorded where it is printed: reports and SARIF read the
+                // check context, which names `line` (A76(b)).
+                std::optional<ScopedCheckContext> at_ctx;
+                if (code_starts_at_line && line > 0) at_ctx.emplace(checkFile(), at);
+
+                return enforce("code_quality.no_secrets",
+                    rules().no_secrets_level,
+                    formatError(rules().no_secrets_level,
+                        fmt::format("Secret detected: {}", pattern.description),
+                        location,
+                        fmt::format("code_quality.no_secrets = \"{}\"",
+                            levelToString(rules().no_secrets_level)),
+                        "Never hardcode secrets in source code\n"
+                        "Use environment variables instead",
+                        fmt::format("{} = \"{}\"",
+                            pattern.description, masked),
+                        "import os\n"
+                        "key = os.environ[\"YOUR_KEY_NAME\"]\n\n"
+                        "  In NAAb:\n"
+                        "    let key = env.get_var(\"YOUR_KEY_NAME\")"));
+            }
+        } catch (const std::regex_error& re) {
+            fprintf(stderr, "[governance] Warning: regex pattern failed in checkSecrets: %s\n", re.what());
         }
-
-        const int at = matchLine(line, code, hit.offset, code_starts_at_line);
-        std::string location = line > 0
-            ? fmt::format("line {}: {}", at, masked)
-            : masked;
-        // Recorded where it is printed: reports and SARIF read the
-        // check context, which names `line` (A76(b)).
-        std::optional<ScopedCheckContext> at_ctx;
-        if (code_starts_at_line && line > 0) at_ctx.emplace(checkFile(), at);
-
-        return enforce("code_quality.no_secrets",
-            rules().no_secrets_level,
-            formatError(rules().no_secrets_level,
-                fmt::format("Secret detected: {}", hit.description),
-                location,
-                fmt::format("code_quality.no_secrets = \"{}\"",
-                    levelToString(rules().no_secrets_level)),
-                "Never hardcode secrets in source code\n"
-                "Use environment variables instead",
-                fmt::format("{} = \"{}\"",
-                    hit.description, masked),
-                "import os\n"
-                "key = os.environ[\"YOUR_KEY_NAME\"]\n\n"
-                "  In NAAb:\n"
-                "    let key = env.get_var(\"YOUR_KEY_NAME\")"));
     }
 
     recordPass("code_quality.no_secrets", rules().no_secrets_level);
