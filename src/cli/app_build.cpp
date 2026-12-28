@@ -51,6 +51,12 @@ using nlohmann::json;
 namespace naab::cli {
 namespace {
 
+#ifdef _WIN32
+#define APP_ENDING_NOTE ", with .exe at the end"
+#else
+#define APP_ENDING_NOTE ""
+#endif
+
 // Beside naab-lang in every download, and in an app that one of them built.
 constexpr const char* kLicences = "naab-licenses.txt";
 
@@ -316,6 +322,8 @@ private:
         std::string name;
         for (const auto& part : path.lexically_relative(rules_dir_))
             name += (name.empty() ? "" : "/") + (part == ".." ? std::string("_up") : part.generic_string());
+        // On Windows no path leads from one drive to another.
+        if (name.empty()) throw Refused(path.string() + " is on another drive than the rules. Keep them on one.");
         return name;
     }
 
@@ -404,17 +412,26 @@ std::string whyNotTrusted(const app::Contents& c) {
 class Quiet {
 public:
     Quiet() {
-#ifndef _WIN32
         fflush(stderr);
+#ifdef _WIN32
+        saved_ = ::_dup(2);
+        const int null = ::_open("NUL", _O_WRONLY);
+        if (null >= 0) { ::_dup2(null, 2); ::_close(null); }
+#else
         saved_ = ::dup(2);
         const int null = ::open("/dev/null", O_WRONLY);
         if (null >= 0) { ::dup2(null, 2); ::close(null); }
 #endif
     }
     ~Quiet() {
-#ifndef _WIN32
         fflush(stderr);
-        if (saved_ >= 0) { ::dup2(saved_, 2); ::close(saved_); }
+        if (saved_ < 0) return;
+#ifdef _WIN32
+        ::_dup2(saved_, 2);
+        ::_close(saved_);
+#else
+        ::dup2(saved_, 2);
+        ::close(saved_);
 #endif
     }
 private:
@@ -437,6 +454,8 @@ int build(const fs::path& program, const fs::path& out, bool leave_unsigned) {
                            "by naab-lang --keygen. Correct it, or build with --unsigned.");
     }
     const std::string self = govcli::selfPath(nullptr);
+    if (!fs::path(self).is_absolute())
+        return stop(4, "NAAb cannot find its own file. Move it to a folder with a plainer name.");
 
     // 1. The project's own check, by the run's own code: everything a run
     //    decides before it starts the program.
@@ -710,15 +729,21 @@ int buildApp(const std::vector<std::string>& args) {
         return usage(args, "Usage: naab-lang build PROGRAM [-o FILE] [--unsigned]\n"
                            "  Makes one file that holds NAAb, the program, its modules and its rules.\n"
                            "  It is signed when NAAB_SIGNING_KEY names your private key.\n"
-                           "  -o FILE      the file to make (the program's name without .naab)\n"
+                           "  -o FILE      the file to make (the program's name without .naab)" APP_ENDING_NOTE "\n"
                            "  --unsigned   do not sign it\n");
-#ifndef __linux__
-    return stop(4, "making an app works on Linux only for now");
+#if !defined(__linux__) && !defined(_WIN32)
+    return stop(4, "making an app works on Linux and Windows only for now");
 #endif
     std::error_code ec;
     const fs::path path = fs::absolute(program, ec).lexically_normal();
     if (!fs::is_regular_file(path, ec)) return stop(4, "there is no file " + program);
-    const fs::path target = fs::absolute(out.empty() ? path.stem() : fs::path(out), ec);
+    fs::path target = fs::absolute(out.empty() ? path.stem() : fs::path(out), ec);
+#ifdef _WIN32
+    // Windows starts a file by its ending. Without it there is an app nobody can open.
+    std::string ending = target.extension().string();
+    std::transform(ending.begin(), ending.end(), ending.begin(), ::tolower);
+    if (ending != ".exe") target += ".exe";
+#endif
     // A mistyped -o must not cost a file: only an app is replaced.
     if (fs::exists(target, ec) && app::openFile(target.string()).what == app::Opened::What::NotAnApp)
         return stop(4, target.string() + " exists and is not an app, so it was left alone. "
@@ -751,6 +776,10 @@ int inspectApp(const std::vector<std::string>& args) {
             fprintf(stderr, "%s holds no file named %s\n", plain(file).c_str(), plain(show).c_str());
             return 4;
         }
+#ifdef _WIN32
+        fflush(stdout);
+        ::_setmode(::_fileno(stdout), _O_BINARY);   // the bytes, not "\r\r\n"
+#endif
         fwrite(it->second.data(), 1, it->second.size(), stdout);
         return 0;
     }

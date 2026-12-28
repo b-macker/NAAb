@@ -3,6 +3,7 @@
 // how the child is started cannot reach one command and miss the others.
 #pragma once
 
+#include "naab/platform.h"
 #include "naab/subprocess_helpers.h"
 
 #include <fcntl.h>
@@ -21,9 +22,8 @@ namespace naab::govcli {
 // The running binary's own path: never looked up by name on PATH.
 inline std::string selfPath(const char* argv0) {
 #ifdef _WIN32
-    char buf[MAX_PATH];
-    DWORD n = GetModuleFileNameA(nullptr, buf, MAX_PATH);
-    if (n > 0 && n < MAX_PATH) return std::string(buf, n);
+    const std::string path = naab::platform::executablePath();
+    if (!path.empty()) return path;
 #else
     std::error_code ec;
     auto p = std::filesystem::read_symlink("/proc/self/exe", ec);

@@ -10,6 +10,7 @@
 #include "naab/atomic_file.h"
 #include "naab/bounded_jsonl.h"
 #include "naab/crypto_utils.h"
+#include "naab/platform.h"
 #include "naab/signed_text.h"
 
 #include <nlohmann/json.hpp>
@@ -129,6 +130,9 @@ bool goodName(const std::string& name) {
     return true;
 }
 
+// openFile(), and when `mine` is given, only for the file that holds that mark.
+Opened open(const std::string& path, const std::string* mine);
+
 }  // namespace
 
 std::string pack(const Contents& c, const std::string& private_key_pem) {
@@ -222,24 +226,34 @@ Contents unpack(const std::string& data) {
 
 Opened openSelf() {
     Opened o;
-#if defined(__linux__)
-    bool blank = true;
-    for (std::size_t i = kTag; i < kMarkSize; ++i)
-        if (kMark[i] != 0) blank = false;
-    if (blank) return o;
+#if defined(__linux__) || defined(_WIN32)
+    std::string mark(kMarkSize, '\0');
+    for (std::size_t i = 0; i < kMarkSize; ++i) mark[i] = static_cast<char>(kMark[i]);
+    if (mark.find_first_not_of('\0', kTag) == std::string::npos) return o;
     // This much is known already: whatever is wrong with the file, it is an app.
-    o = openFile("/proc/self/exe");
+    // On Linux this name is the file that was started, whatever has its path now.
+    // Windows has no such name, and lets the file of a running program be moved
+    // and another put there: the mark in memory says whose files belong to it.
+#ifdef _WIN32
+    const std::string self = platform::executablePath();
+#else
+    const std::string self = "/proc/self/exe";
+#endif
+    if (!self.empty()) o = open(self, &mark);
     if (o.what == Opened::What::NotAnApp) {
         o.what = Opened::What::Damaged;
-        o.why = "it cannot read its own file";
+        o.why = self.empty() ? "it cannot find its own file. Move it to a folder with a plainer name"
+                             : "it cannot read its own file";
     }
-    return o;
-#else
-    return o;
 #endif
+    return o;
 }
 
-Opened openFile(const std::string& path) {
+Opened openFile(const std::string& path) { return open(path, nullptr); }
+
+namespace {
+
+Opened open(const std::string& path, const std::string* mine) {
     Opened o;
     std::error_code ec;
     std::ifstream in(path, std::ios::binary | std::ios::ate);
@@ -261,6 +275,10 @@ Opened openFile(const std::string& path) {
     const std::string mark = bytes.substr(at, kMarkSize);
     if (mark.find_first_not_of('\0', kTag) == std::string::npos) {
         o.why = "it is NAAb itself, with nothing added";
+    } else if (mine && mark != *mine) {
+        o.what = Opened::What::Damaged;
+        o.why = "another file was put in its place while it started";
+        return o;
     } else {
         o = check(in, size, mark);
         bytes.resize(static_cast<std::size_t>(std::min<std::uint64_t>(number(mark, kTag), size)));
@@ -273,6 +291,8 @@ Opened openFile(const std::string& path) {
     }
     return o;
 }
+
+}  // namespace
 
 bool write(const std::string& naab_lang, const std::string& data, const std::string& out,
            std::string& error) {

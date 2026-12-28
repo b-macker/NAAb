@@ -179,6 +179,32 @@ jobs:
           name: windows-x86_64
           path: build/naab-windows-x86_64.zip*
 
+  # The Windows download that needs nothing installed, and codebase_qa as an app
+  # made with it.
+  build-windows-portable:
+    name: Windows portable x86_64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build and package
+        shell: pwsh
+        timeout-minutes: 60
+        run: ./.github/scripts/package_windows_portable.ps1 -Name naab-windows-x86_64-portable -App codebase_qa-windows-x86_64.exe
+      - name: Run both in folders of their own
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./.github/scripts/check_windows_portable.ps1 -Zip build/naab-windows-x86_64-portable.zip -App build/codebase_qa-windows-x86_64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable-x86_64
+          path: |
+            build/naab-windows-x86_64-portable.zip
+            build/naab-windows-x86_64-portable.zip.sha256
+            build/codebase_qa-windows-x86_64.exe
+            build/codebase_qa-windows-x86_64.exe.sha256
+
   # The supply-chain files: these three jobs were supply-chain.yml's, each
   # uploading straight to the release (A180). They now hand their files to
   # create-release as artifacts. Each artifact's paths share one directory, so
@@ -287,7 +313,7 @@ jobs:
 
   create-release:
     name: Create GitHub Release
-    needs: [build-linux-x86_64, build-linux-aarch64, build-linux-portable-x86_64, build-linux-portable-aarch64, build-macos, build-windows, sbom, sign, provenance]
+    needs: [build-linux-x86_64, build-linux-aarch64, build-linux-portable-x86_64, build-linux-portable-aarch64, build-macos, build-windows, build-windows-portable, sbom, sign, provenance]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -334,6 +360,10 @@ jobs:
             naab-macos-arm64.tar.gz.sha256
             naab-windows-x86_64.zip
             naab-windows-x86_64.zip.sha256
+            naab-windows-x86_64-portable.zip
+            naab-windows-x86_64-portable.zip.sha256
+            codebase_qa-windows-x86_64.exe
+            codebase_qa-windows-x86_64.exe.sha256
             naab-lang
             naab-lang.sig
             naab-lang.pem

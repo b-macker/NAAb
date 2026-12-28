@@ -23,7 +23,7 @@ skip() { SKIP=$((SKIP+1)); echo "  SKIP [$1] UNMEASURABLE: $2"; }
 
 [ -x "$NAAB" ] || { echo "FAIL: naab-lang not built at $NAAB"; exit 1; }
 if [ "$(uname -s)" != Linux ]; then
-    echo "SKIP: bundled apps are Linux-only"
+    echo "SKIP: this suite measures Linux only; test_build_app.sh and test_sign_app.sh run on Windows too"
     exit 0
 fi
 
