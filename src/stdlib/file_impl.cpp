@@ -8,17 +8,11 @@
 #include "naab/sandbox.h"
 #include "naab/safe_fs.h"
 #include "naab/utils/string_utils.h"
-#include <fstream>
 #include <sstream>
 #include <filesystem>
 #include <vector>
 #include <memory>
 #include <unordered_set>
-#ifndef _WIN32
-#  include <fcntl.h>   // open, O_RDONLY, O_WRONLY, O_CREAT, O_NOFOLLOW
-#  include <unistd.h>  // close
-#  include <cstdio>    // fdopen, fread, fwrite, fclose
-#endif
 
 namespace fs = std::filesystem;
 
@@ -92,39 +86,8 @@ static std::string resolveCanonical(const std::string& path) {
     return path;
 }
 
-// Finding F fix: open a file refusing to follow symlinks at the final path component.
-// Closes the TOCTOU window that remains between the second checkFileSandbox() and the
-// actual open: an attacker cannot swap the verified path for a symlink after the check.
-// Only used when a sandbox is active (same guard as resolveCanonical).
-#ifndef _WIN32
-static void writeFileNoFollow(const std::string& path, const std::string& content, bool append_mode) {
-    int flags = O_WRONLY | O_CREAT | O_NOFOLLOW | (append_mode ? O_APPEND : O_TRUNC);
-    int fd = ::open(path.c_str(), flags, 0644);
-    if (fd < 0) {
-        if (errno == ELOOP || errno == ENOTDIR) {
-            throw std::runtime_error(
-                "Security: file.write() denied — path is a symlink\n\n"
-                "  Path: " + path + "\n\n"
-                "  Symlinks are not followed when the sandbox is active.\n"
-                "  Use a direct (non-symlink) path instead.\n");
-        }
-        throw std::runtime_error("Failed to open file for writing: " + path);
-    }
-    const char* data = content.data();
-    size_t remaining = content.size();
-    while (remaining > 0) {
-        ssize_t written = ::write(fd, data, remaining);
-        if (written < 0) {
-            if (errno == EINTR) continue;
-            ::close(fd);
-            throw std::runtime_error("Failed to write file: " + path);
-        }
-        data += written;
-        remaining -= static_cast<size_t>(written);
-    }
-    ::close(fd);
-}
-#endif
+using security::safe_fs::GovernedWriter;
+using security::safe_fs::Links;
 
 // Forward declarations of helper functions
 static std::string getString(const interpreter::NaabVal& val);
@@ -164,10 +127,12 @@ interpreter::NaabVal FileModule::call(
         std::string content = getString(args[1]);
         checkFileSandbox(path, "write");
 #ifndef _WIN32
-        // Finding F fix: O_NOFOLLOW on ORIGINAL path to reject symlinks
-        // before canonicalization resolves them away.
+        // Finding F: a link is refused under a sandbox, by its own name, before
+        // canonicalization resolves it away.
         if (security::ScopedSandbox::getCurrent()) {
-            writeFileNoFollow(path, content, false);
+            GovernedWriter file(path, "file.write", GovernedWriter::How::Replace, Links::Refuse);
+            file.write(content);
+            file.flush();
             return interpreter::NaabVal::makeNull();
         }
 #endif
@@ -188,16 +153,9 @@ interpreter::NaabVal FileModule::call(
                 );
             }
         }
-        std::ofstream file(safe_path);
-        if (!file.is_open()) {
-            throw std::runtime_error(
-                "Failed to open file for writing: " + path + "\n\n"
-                "  Help:\n"
-                "  - Check that the path is valid and writable\n"
-                "  - Parent directory: " + parent.string() + "\n"
-            );
-        }
-        file << content;
+        GovernedWriter file(safe_path, "file.write", GovernedWriter::How::Replace, Links::Follow);
+        file.write(content);
+        file.flush();
         return interpreter::NaabVal::makeNull();
     }
 
@@ -210,9 +168,11 @@ interpreter::NaabVal FileModule::call(
         checkFileSandbox(path, "write");
 
 #ifndef _WIN32
-        // Finding F fix: O_NOFOLLOW BEFORE canonicalization — canonical resolves symlinks
+        // Finding F: as in write
         if (security::ScopedSandbox::getCurrent()) {
-            writeFileNoFollow(path, content, true);
+            GovernedWriter file(path, "file.append", GovernedWriter::How::Append, Links::Refuse);
+            file.write(content);
+            file.flush();
             return interpreter::NaabVal::makeNull();
         }
 #endif
@@ -234,16 +194,10 @@ interpreter::NaabVal FileModule::call(
                 );
             }
         }
-        std::ofstream file(safe_path, std::ios::app);
-        if (!file.is_open()) {
-            throw std::runtime_error(
-                "Failed to open file for appending: " + path + "\n\n"
-                "  Help:\n"
-                "  - Check that the path is valid and writable\n"
-                "  - Parent directory: " + parent.string() + "\n"
-            );
-        }
-        file << content;
+        GovernedWriter file(safe_path, "file.append", GovernedWriter::How::Append, Links::Follow,
+                            "Failed to open file for appending: ");
+        file.write(content);
+        file.flush();
         return interpreter::NaabVal::makeNull();
     }
 
@@ -303,21 +257,14 @@ interpreter::NaabVal FileModule::call(
         }
         std::string path = getString(args[0]);
         checkFileSandbox(path, "write");
-        // V-RCE-020: Resolve symlinks to prevent sandbox escape via directory creation
-        std::string safe_path = resolveCanonical(path);
-        if (safe_path != path) checkFileSandbox(safe_path, "write");
-        path = safe_path;
         bool recursive = true;  // Default to recursive for convenience
 
         if (args.size() == 2) {
             recursive = getBool(args[1]);
         }
 
-        if (recursive) {
-            fs::create_directories(path);  // Creates parent dirs as needed
-        } else {
-            fs::create_directory(path);    // Fails if parent missing
-        }
+        // V-RCE-020: the rules judge the folder it is made in, not the name.
+        security::safe_fs::createGovernedDirectory(path, "file.create_dir", recursive);
         return interpreter::NaabVal::makeNull();
     }
 
@@ -379,30 +326,19 @@ interpreter::NaabVal FileModule::call(
         }
         std::string path = getString(args[0]);
         checkFileSandbox(path, "write");
+        std::string content;
+        for (const auto& line : getStringArray(args[1])) {
+            content += line;
+            content += '\n';
+        }
+        Links links = Links::Follow;
 #ifndef _WIN32
-        // V12-S1 fix: O_NOFOLLOW on ORIGINAL path to reject symlinks
-        // before canonicalization resolves them away (same as read/write/append).
-        if (security::ScopedSandbox::getCurrent()) {
-            auto lines = getStringArray(args[1]);
-            std::string content;
-            for (const auto& line : lines) {
-                content += line;
-                content += '\n';
-            }
-            writeFileNoFollow(path, content, false);
-            return interpreter::NaabVal::makeNull();
-        }
+        // V12-S1: a link is refused under a sandbox, by its own name (as read/write/append).
+        if (security::ScopedSandbox::getCurrent()) links = Links::Refuse;
 #endif
-        std::string safe_path = resolveCanonical(path);
-        if (safe_path != path) checkFileSandbox(safe_path, "write");
-        auto lines = getStringArray(args[1]);
-        std::ofstream file(safe_path);
-        if (!file.is_open()) {
-            throw std::runtime_error("Failed to open file for writing: " + path);
-        }
-        for (const auto& line : lines) {
-            file << line << '\n';
-        }
+        GovernedWriter file(path, "file.write_lines", GovernedWriter::How::Replace, links);
+        file.write(content);
+        file.flush();
         return interpreter::NaabVal::makeNull();
     }
 
@@ -422,8 +358,7 @@ interpreter::NaabVal FileModule::call(
             target_dst = (fs::path(dst) / fs::path(src).filename()).string();
             checkFileSandbox(target_dst, "write");
         }
-        security::safe_fs::copyGovernedFileOrThrow(src, target_dst, "file.copy",
-                                                   security::ScopedSandbox::getCurrent() != nullptr);
+        security::safe_fs::copyGovernedFileOrThrow(src, target_dst, "file.copy");
         return interpreter::NaabVal::makeNull();
     }
 

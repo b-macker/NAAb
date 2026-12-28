@@ -107,6 +107,7 @@
       "blocked_paths": ["/etc/shadow", "/etc/passwd"],
       "_comment_blocked_extensions": "RESERVED, not in this template: blocked_extensions is parsed and enforced by nothing (the loader warns). Use blocked_paths for path-based blocking.",
       "allow_symlinks": true,
+      "_comment_allow_symlinks": "false: every function that reads or writes a file refuses a name that is a symbolic link, and so does an import. true: file.read and file.read_lines follow a link that stays inside allowed_paths (without allowed_paths they refuse it), file.write, file.append and file.write_lines refuse one, the others follow it. Either way the rules are asked about the file the link leads to. Code in another language is not covered.",
       "_comment_reject_hardlinks": "true: file.read, file.read_lines, file.copy, io.read_file, csv.read, csv.read_dict and env.load_dotenv refuse (HARD) a file with more than one name, because its other name can be a file the path rules do not allow. Code in another language is not covered. A reload cannot switch it back off.",
       "reject_hardlinks": false
     },

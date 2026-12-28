@@ -210,13 +210,10 @@ interpreter::NaabVal IOModule::write_file(
         );
     }
 
-    std::ofstream file(filename);
-    if (!file.is_open()) {
-        throw std::runtime_error("Failed to open file for writing: " + filename);
-    }
-
-    file << content;
-    file.close();
+    using security::safe_fs::GovernedWriter;
+    GovernedWriter file(filename, "io.write_file", GovernedWriter::How::Replace, security::safe_fs::Links::Follow);
+    file.write(content);
+    file.flush();
 
     return interpreter::NaabVal::makeBool(true);
 }

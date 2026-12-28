@@ -10,6 +10,8 @@
 #include <fstream>
 #include <memory>
 
+namespace naab { namespace security { namespace safe_fs { class GovernedWriter; } } }
+
 namespace naab {
 namespace interpreter {
 class Interpreter;  // Forward declaration for debug module
@@ -254,10 +256,9 @@ private:
     std::string level_  = "info";   // debug|info|warn|error|none
     std::string format_ = "text";   // text|json
     std::string output_ = "stderr"; // stderr|stdout|<filepath>
-    std::shared_ptr<std::ofstream> file_stream_;
+    std::shared_ptr<security::safe_fs::GovernedWriter> file_;   // the log file, opened at the first line
     bool shouldLog(const std::string& msg_level) const;
     void writeLog(const std::string& level, const std::string& msg);
-    std::ostream& getStream();
 };
 
 // UUID Module - Random and deterministic UUID generation

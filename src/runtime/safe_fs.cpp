@@ -15,10 +15,12 @@
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <utility>
 
 #ifndef _WIN32
 #  include <dirent.h>
 #  include <fcntl.h>
+#  include <poll.h>
 #  include <sys/stat.h>
 #  include <unistd.h>
 #  ifdef __linux__
@@ -276,10 +278,31 @@ std::string openedPath(int fd, const struct stat& st, const std::string& asked_f
     return (now.st_dev == st.st_dev && now.st_ino == st.st_ino) ? p : "";
 }
 
+// The names of the program's own open files: `cmd | naab-lang p.naab` and
+// `naab-lang p.naab <(cmd)` hand it text through one. Such a file may be a pipe
+// or a terminal. A pipe with a name in a folder is still refused (A386).
+bool isOwnOpenFile(const std::string& path) {
+    return path == "/dev/stdin" || path.rfind("/dev/fd/", 0) == 0 || path.rfind("/proc/self/fd/", 0) == 0;
+}
+
+// A file with no name in any folder: there is no path for a rule to judge.
+bool hasNoPath(int fd, const struct stat& st) {
+    if (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) return false;
+#ifdef __linux__
+    char proc_path[64], text[64];
+    std::snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", fd);
+    const ssize_t n = ::readlink(proc_path, text, sizeof(text));
+    return n > 0 && text[0] != '/';
+#else
+    (void)fd;
+    return S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode);
+#endif
+}
+
 // Is the file (or directory) that was opened one the rules allow?
 bool openedIsAllowed(int fd, const struct stat& st, const std::string& path,
                      const ReadOptions& opts, std::string& opened, std::string& error) {
-    if (!opts.post_open_path_check) return true;
+    if (!opts.post_open_path_check || hasNoPath(fd, st)) return true;
     opened = openedPath(fd, st, path);
     if (opened.empty()) {
         error = "the name changed while it was being opened: " + path;
@@ -314,10 +337,10 @@ void streamFd(int fd, const std::string& path, ReadResult& res, Sink&& sink) {
         } else if (errno == EINTR) {
             continue;
         } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            // Regular files should not block; treat non-blocking stall as non-regular.
-            res.status = ReadStatus::NotRegularFile;
-            res.error = "File would block on read (non-regular): " + path;
-            return;
+            // Only a pipe or a terminal the person handed over gets here. Wait
+            // for its text, and ask the time limit while waiting.
+            struct pollfd p {fd, POLLIN, 0};
+            ::poll(&p, 1, 100);
         } else {
             res.status = ReadStatus::IoError;
             res.error = "Failed to read file: " + path + " (" + std::strerror(errno) + ")";
@@ -383,7 +406,7 @@ ScopedFd openRegular(const std::string& path, const ReadOptions& opts, struct st
         res.error = "Failed to stat file: " + path + " (" + std::strerror(errno) + ")";
         return ScopedFd();
     }
-    if (!S_ISREG(st.st_mode)) {
+    if (!S_ISREG(st.st_mode) && (S_ISDIR(st.st_mode) || !isOwnOpenFile(path))) {
         res.status = ReadStatus::NotRegularFile;
         res.error = "Refused to read non-regular file (FIFO, device, socket, or directory): " + path;
         return ScopedFd();
@@ -407,6 +430,11 @@ ScopedFd openRegular(const std::string& path, const ReadOptions& opts, struct st
 // Windows: the checks a path allows before the open.
 bool checkRegular(const std::string& path, const ReadOptions& opts, ReadResult& res) {
     std::error_code ec;
+    if (opts.refuse_links && fs::is_symlink(fs::symlink_status(path, ec))) {
+        res.status = ReadStatus::SymlinkForbidden;
+        res.error = "Security: denied — path is a symlink: " + path;
+        return false;
+    }
     const auto st = fs::status(path, ec);
     if (ec || !fs::exists(st)) {
         res.status = ReadStatus::NotFound;
@@ -500,29 +528,138 @@ ReadResult readRegularFile(const std::string& path, const ReadOptions& opts) {
 
 namespace {
 
+naab::governance::GovernanceEngine* enforcingEngine() {
+    auto* gov = naab::governance::GovernanceEngine::getCurrent();
+    return gov && gov->isActive() &&
+                   gov->getMode() == naab::governance::GovernanceMode::ENFORCE
+               ? gov : nullptr;
+}
+
+// capabilities.filesystem.allow_symlinks, under enforce. A function that
+// refuses links by itself does so whatever this says.
+bool linksAllowed() {
+    auto* gov = enforcingEngine();
+    return !gov || gov->getRules().capabilities.filesystem.allow_symlinks;
+}
+
+// The run's rules and sandbox about the path that was opened.
+std::string openedPathDenial(const std::string& opened, bool write) {
+    if (auto* gov = enforcingEngine()) {
+        std::string why = gov->pathPolicyDenial(opened, write, /*program_access=*/true);
+        if (!why.empty()) return why;
+    }
+    auto* sb = naab::security::ScopedSandbox::getCurrent();
+    if (sb && !(write ? sb->canWrite(opened) : sb->canRead(opened))) return "outside what the sandbox allows";
+    return "";
+}
+
+// The rules refused the file that was opened. checkPathAccess() records it and,
+// at HARD, throws; this throws where it returned.
+[[noreturn]] void refuseOpened(const std::string& op_name, const std::string& path,
+                               const std::string& opened, const std::string& why, bool write = false) {
+    if (auto* gov = enforcingEngine(); gov && !opened.empty()) {
+        (void)gov->checkPathAccess(opened, write ? "write" : "read", op_name);
+    }
+    throw std::runtime_error(
+        "Security: " + op_name + "() denied — path escapes allowed directories\n\n"
+        "  Path: " + naab::sanitizeTerminalText(path, /*escape_newlines=*/true) +
+        "\n  Reason: " + naab::sanitizeTerminalText(why, /*escape_newlines=*/true) + "\n");
+}
+
+#ifndef _WIN32
+
+// Asks the rules about a write that lands on `opened`; "" is a name that
+// changed while it was being opened.
+void judgeWrite(const std::string& op_name, const std::string& path, const std::string& opened) {
+    if (!enforcingEngine() && !naab::security::ScopedSandbox::getCurrent()) return;
+    const std::string why = opened.empty() ? "the name changed while it was being opened"
+                                           : openedPathDenial(opened, /*write=*/true);
+    if (!why.empty()) refuseOpened(op_name, path, opened, why, /*write=*/true);
+}
+
+#ifdef O_PATH
+constexpr int kFolderFlags = O_DIRECTORY | O_CLOEXEC | O_PATH;   // one that may be written to but not listed
+#else
+constexpr int kFolderFlags = O_DIRECTORY | O_CLOEXEC | O_RDONLY;
+#endif
+
+ScopedFd openFolder(const std::string& folder, struct stat& st) {
+    ScopedFd fd(::open(folder.c_str(), kFolderFlags));
+    if (fd.fd >= 0 && ::fstat(fd.fd, &st) != 0) return ScopedFd();
+    return fd;
+}
+
+// Opens `path` for writing and asks the rules about the file that was opened,
+// before a byte of it changes; it is not emptied here. A file that is not there
+// is created in a folder that was opened and judged first, so nothing is made
+// where nothing may be. Returns -1 with errno when it cannot be opened.
+ScopedFd openToWrite(const std::string& path, const std::string& op_name, int extra_flags,
+                     bool follow, mode_t mode, struct stat& st) {
+    const int flags = O_WRONLY | O_CLOEXEC | extra_flags;
+    std::string name = path;
+    for (int hop = 0; hop < 16; ++hop) {
+        ScopedFd fd(::open(name.c_str(), flags | (follow ? 0 : O_NOFOLLOW)));
+        if (fd.fd >= 0) {
+            if (::fstat(fd.fd, &st) != 0) return ScopedFd();
+            if (!hasNoPath(fd.fd, st)) judgeWrite(op_name, path, openedPath(fd.fd, st, name));
+            return fd;
+        }
+        if (errno != ENOENT) return ScopedFd();
+
+        const fs::path p(name);
+        const std::string leaf = p.filename().string();
+        const std::string folder = p.has_parent_path() ? p.parent_path().string() : std::string(".");
+        if (leaf.empty() || leaf == "." || leaf == "..") { errno = ENOENT; return ScopedFd(); }
+        struct stat fst {};
+        ScopedFd dir = openFolder(folder, fst);
+        if (dir.fd < 0) return ScopedFd();
+        const std::string where = openedPath(dir.fd, fst, folder);
+        judgeWrite(op_name, path, where.empty() ? where : (fs::path(where) / leaf).string());
+        ScopedFd made(::openat(dir.fd, leaf.c_str(), flags | O_CREAT | O_EXCL | O_NOFOLLOW, mode));
+        if (made.fd >= 0) {
+            if (::fstat(made.fd, &st) != 0) return ScopedFd();
+            return made;
+        }
+        if (errno != EEXIST) return ScopedFd();
+        // Made by somebody else meanwhile, or a link to a file that is not there.
+        char to[PATH_MAX];
+        const ssize_t n = ::readlinkat(dir.fd, leaf.c_str(), to, sizeof(to) - 1);
+        if (n > 0) {
+            if (!follow) { errno = ELOOP; return ScopedFd(); }
+            const fs::path target(std::string(to, static_cast<std::size_t>(n)));
+            name = target.is_absolute() ? target.string() : (fs::path(folder) / target).string();
+        }
+    }
+    errno = ELOOP;
+    return ScopedFd();
+}
+
+#endif // !_WIN32
+
 // Copies src over dst, keeping src's permissions (as std::filesystem::copy()
 // did for file.copy). The destination is not touched until the source has
 // passed every check.
 ReadResult copyRegularFile(const std::string& src, const std::string& dst,
-                           const ReadOptions& opts, bool dst_no_follow) {
+                           const ReadOptions& opts, const std::string& op_name) {
     ReadResult res;
 #ifndef _WIN32
     struct stat st {};
     ScopedFd in = openRegular(src, opts, st, res);
     if (in.fd < 0) return res;
+    if (!S_ISREG(st.st_mode)) {
+        res.status = ReadStatus::NotRegularFile;
+        return res;
+    }
 
     auto writeError = [&](const std::string& why) {
         res.status = ReadStatus::WriteError;
         res.error = why;
         return res;
     };
-    ScopedFd out(::open(dst.c_str(), O_WRONLY | O_CREAT | O_NONBLOCK | O_CLOEXEC |
-                                         (dst_no_follow ? O_NOFOLLOW : 0), S_IRUSR | S_IWUSR));
-    if (out.fd < 0) {
-        return writeError(errno == ELOOP ? "the destination is a symlink" : std::strerror(errno));
-    }
     struct stat ost {};
-    if (::fstat(out.fd, &ost) != 0 || !S_ISREG(ost.st_mode)) return writeError("the destination is not a regular file");
+    ScopedFd out = openToWrite(dst, op_name, O_NONBLOCK, linksAllowed(), S_IRUSR | S_IWUSR, ost);
+    if (out.fd < 0) return writeError(errno == ELOOP ? "the destination is a symlink" : std::strerror(errno));
+    if (!S_ISREG(ost.st_mode)) return writeError("the destination is not a regular file");
     if (ost.st_dev == st.st_dev && ost.st_ino == st.st_ino) return writeError("source and destination are the same file");
     if (::ftruncate(out.fd, 0) != 0) return writeError(std::strerror(errno));
 
@@ -542,7 +679,7 @@ ReadResult copyRegularFile(const std::string& src, const std::string& dst,
     if (res.ok() && ::fchmod(out.fd, st.st_mode & 0777) != 0) return writeError(std::strerror(errno));
     return res;
 #else
-    (void)dst_no_follow;
+    (void)op_name;
     if (!checkRegular(src, opts, res)) return res;
     std::error_code ec;
     fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
@@ -567,37 +704,6 @@ ReadResult readRegularFileNoFollow(const std::string& path,
 }
 
 namespace {
-
-naab::governance::GovernanceEngine* enforcingEngine() {
-    auto* gov = naab::governance::GovernanceEngine::getCurrent();
-    return gov && gov->isActive() &&
-                   gov->getMode() == naab::governance::GovernanceMode::ENFORCE
-               ? gov : nullptr;
-}
-
-// The run's rules and sandbox about the path that was opened.
-std::string openedPathDenial(const std::string& opened) {
-    if (auto* gov = enforcingEngine()) {
-        std::string why = gov->pathPolicyDenial(opened, /*write=*/false, /*program_access=*/true);
-        if (!why.empty()) return why;
-    }
-    auto* sb = naab::security::ScopedSandbox::getCurrent();
-    if (sb && !sb->canRead(opened)) return "outside what the sandbox allows";
-    return "";
-}
-
-// The rules refused the file that was opened. checkPathAccess() records it and,
-// at HARD, throws; this throws where it returned.
-[[noreturn]] void refuseOpened(const std::string& op_name, const std::string& path,
-                               const std::string& opened, const std::string& why) {
-    if (auto* gov = enforcingEngine(); gov && !opened.empty()) {
-        (void)gov->checkPathAccess(opened, "read", op_name);
-    }
-    throw std::runtime_error(
-        "Security: " + op_name + "() denied — path escapes allowed directories\n\n"
-        "  Path: " + naab::sanitizeTerminalText(path, /*escape_newlines=*/true) +
-        "\n  Reason: " + naab::sanitizeTerminalText(why, /*escape_newlines=*/true) + "\n");
-}
 
 // Runs `attempt` under `opts` and settles what the rules say about the result.
 template <typename Attempt>
@@ -655,9 +761,10 @@ ReadOptions optionsFromActivePolicy(Links links) {
         opts.reject_hardlinks = gov->getRules().capabilities.filesystem.reject_hardlinks;
     }
     // The gate before the call judged the name; this judges what it led to.
-    if (enforcing || sb) opts.post_open_path_check = openedPathDenial;
+    if (enforcing || sb) opts.post_open_path_check = [](const std::string& p) { return openedPathDenial(p, false); };
 
-    if (links == Links::Follow) {
+    opts.refuse_links = !linksAllowed();
+    if (links == Links::Follow && !opts.refuse_links) {
         opts.no_follow_unconfined = false;
         return opts;
     }
@@ -686,9 +793,9 @@ std::string readGovernedFileOrThrow(const std::string& path, const std::string& 
 }
 
 void copyGovernedFileOrThrow(const std::string& src, const std::string& dst,
-                             const std::string& op_name, bool dst_no_follow) {
+                             const std::string& op_name) {
     const ReadResult res = underRules(src, op_name, optionsFromActivePolicy(Links::Follow),
-        [&](const ReadOptions& o) { return copyRegularFile(src, dst, o, dst_no_follow); });
+        [&](const ReadOptions& o) { return copyRegularFile(src, dst, o, op_name); });
     if (res.ok()) return;
     if (res.status == ReadStatus::WriteError) {
         throw std::runtime_error("Failed to copy file: " + naab::sanitizeTerminalText(src, true) + " -> " +
@@ -697,11 +804,128 @@ void copyGovernedFileOrThrow(const std::string& src, const std::string& dst,
     throwReadFailure(res, src, op_name);
 }
 
+struct GovernedWriter::Impl {
+    std::string path;
+#ifndef _WIN32
+    ScopedFd fd;
+    std::string waiting;
+#else
+    std::ofstream file;
+#endif
+};
+
+GovernedWriter::GovernedWriter(const std::string& path, const std::string& op_name, How how, Links links,
+                               const std::string& cannot_open)
+    : impl_(std::make_unique<Impl>()) {
+    impl_->path = path;
+    const std::string shown = naab::sanitizeTerminalText(path, /*escape_newlines=*/true);
+#ifndef _WIN32
+    struct stat st {};
+    impl_->fd = openToWrite(path, op_name, how == How::Append ? O_APPEND : 0,
+                            links == Links::Follow && linksAllowed(), 0666, st);
+    if (impl_->fd.fd < 0) {
+        if (errno == ELOOP) {
+            throw std::runtime_error(
+                "Security: " + op_name + "() denied — path is a symlink\n\n"
+                "  Path: " + shown + "\n\n"
+                "  Symlinks are not followed here.\n"
+                "  Use a direct (non-symlink) path instead.\n");
+        }
+        throw std::runtime_error(cannot_open + shown);
+    }
+    if (how == How::Replace && S_ISREG(st.st_mode) && ::ftruncate(impl_->fd.fd, 0) != 0) {
+        throw std::runtime_error(cannot_open + shown);
+    }
+#else
+    (void)links;
+    std::error_code ec;
+    if (!linksAllowed() && fs::is_symlink(fs::symlink_status(path, ec))) {
+        throw std::runtime_error("Security: " + op_name + "() denied — path is a symlink\n\n  Path: " + shown + "\n");
+    }
+    impl_->file.open(path, how == How::Append ? std::ios::app : std::ios::out);
+    if (!impl_->file.is_open()) throw std::runtime_error(cannot_open + shown);
+#endif
+}
+
+GovernedWriter::~GovernedWriter() {
+    try { flush(); } catch (const std::exception&) {}   // flush() first to hear of it
+}
+
+void GovernedWriter::write(std::string_view text) {
+#ifndef _WIN32
+    impl_->waiting.append(text);
+    if (impl_->waiting.size() >= 65536) flush();
+#else
+    impl_->file.write(text.data(), static_cast<std::streamsize>(text.size()));
+#endif
+}
+
+void GovernedWriter::flush() {
+    bool ok = true;
+#ifndef _WIN32
+    const std::string out = std::exchange(impl_->waiting, std::string());
+    for (std::size_t at = 0; ok && at < out.size();) {
+        const ssize_t n = ::write(impl_->fd.fd, out.data() + at, out.size() - at);
+        if (n >= 0) at += static_cast<std::size_t>(n);
+        else ok = errno == EINTR;
+    }
+#else
+    impl_->file.flush();
+    ok = static_cast<bool>(impl_->file);
+#endif
+    if (!ok) {
+        throw std::runtime_error("Failed to write file: " +
+                                 naab::sanitizeTerminalText(impl_->path, /*escape_newlines=*/true));
+    }
+}
+
+void createGovernedDirectory(const std::string& path, const std::string& op_name, bool recursive) {
+    std::error_code ec;
+    if (fs::is_directory(path, ec)) return;
+#ifndef _WIN32
+    auto fail = [&](int err) {
+        throw std::runtime_error("Failed to create directory: " +
+                                 naab::sanitizeTerminalText(path, /*escape_newlines=*/true) +
+                                 "\n  Error: " + std::strerror(err));
+    };
+    fs::path base(path);
+    if (!base.has_filename()) base = base.parent_path();   // "a/b/"
+    // The part that is not there yet, last name first.
+    std::vector<std::string> missing;
+    struct stat st {};
+    ScopedFd dir;
+    for (;;) {
+        missing.push_back(base.filename().string());
+        if (missing.back().empty() || missing.back() == "..") fail(ENOENT);
+        base = base.has_parent_path() ? base.parent_path() : fs::path(".");
+        dir = openFolder(base.string(), st);
+        if (dir.fd >= 0) break;
+        if (errno != ENOENT || !recursive) fail(errno);
+    }
+    std::string where = openedPath(dir.fd, st, base.string());
+    while (!missing.empty()) {
+        const std::string leaf = missing.back();
+        missing.pop_back();
+        if (leaf == ".") continue;
+        if (!where.empty()) where = (fs::path(where) / leaf).string();
+        judgeWrite(op_name, path, where);
+        if (::mkdirat(dir.fd, leaf.c_str(), 0777) != 0 && errno != EEXIST) fail(errno);
+        ScopedFd next(::openat(dir.fd, leaf.c_str(), kFolderFlags | O_NOFOLLOW));
+        if (next.fd < 0) fail(errno == ELOOP ? ENOTDIR : errno);
+        dir = std::move(next);
+    }
+#else
+    (void)op_name;
+    if (recursive) fs::create_directories(path); else fs::create_directory(path);
+#endif
+}
+
 ListDirResult listGovernedDirectory(const std::string& path, const std::string& op_name) {
     ListDirResult res;
 #ifndef _WIN32
     const ReadOptions opts = optionsFromActivePolicy(Links::Follow);
-    ScopedFd fd(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC));
+    ScopedFd fd(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_CLOEXEC |
+                                         (linksAllowed() ? 0 : O_NOFOLLOW)));
     if (fd.fd < 0) {
         const int err = errno;
         res.status = errnoToStatus(err, false, true);

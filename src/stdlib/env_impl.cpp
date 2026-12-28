@@ -334,6 +334,10 @@ interpreter::NaabVal EnvModule::call(
         auto read_res = security::safe_fs::readGovernedFile(path, "env.load_dotenv",
                                                              security::safe_fs::Links::Follow);
         if (!read_res.ok()) {
+            if (read_res.status == security::safe_fs::ReadStatus::SymlinkForbidden ||
+                read_res.status == security::safe_fs::ReadStatus::SymlinkEscape) {
+                throw std::runtime_error("load_dotenv() failed: " + read_res.error);
+            }
             if (strict) {
                 throw std::runtime_error("load_dotenv() failed to open file: " + path);
             }

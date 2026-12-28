@@ -14,7 +14,9 @@
 
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace naab {
@@ -47,6 +49,8 @@ struct ReadOptions {
     // When allowed_roots is empty, refuse final-component symlinks (O_NOFOLLOW)
     // to preserve Finding F (test_sandbox_symlink_f.sh).
     bool no_follow_unconfined = true;
+    // allow_symlinks: false under enforce, for a platform whose open cannot say so.
+    bool refuse_links = false;
     // Reject files with st_nlink > 1 (D3 / capabilities.filesystem.reject_hardlinks).
     bool reject_hardlinks = false;
     // Maximum bytes to read (0 = unlimited). A program's own reads have no
@@ -90,11 +94,13 @@ ReadResult readRegularFileNoFollow(const std::string& path,
                                    std::size_t max_bytes,
                                    bool truncate_at_max = false);
 
-// What a reader does with a name that is a symbolic link. file.read and
-// file.read_lines refuse one while a sandbox is active (Finding F), except
-// inside allowed_paths; every other reader follows it. Both judge the file the
-// name led to: the check runs on what was opened, so a name that changes
-// between the check and the open gains nothing.
+// What a function does with a name that is a symbolic link. Readers: file.read
+// and file.read_lines refuse one while a sandbox is active (Finding F), except
+// inside allowed_paths; every other reader follows it. Writers: file.write,
+// file.append and file.write_lines refuse one; the others follow it. All judge
+// the file the name led to: the check runs on what was opened, so a name that
+// changes between the check and the open gains nothing. `allow_symlinks: false`
+// under enforce makes Follow mean Refuse, for all of them.
 enum class Links { Refuse, Follow };
 
 // ReadOptions for a program's read under the run's rules and sandbox. Only
@@ -113,11 +119,38 @@ std::string readGovernedFileOrThrow(const std::string& path, const std::string& 
                                     Links links = Links::Refuse);
 
 // Copy a regular file under the active rules: the source is read as above
-// (links followed), the destination keeps the source's permissions, and
-// `dst_no_follow` refuses a destination that is a link. Nothing is held in
-// memory. Throws as readGovernedFileOrThrow() does.
+// (links followed), the destination is opened as GovernedWriter opens it and
+// keeps the source's permissions. Nothing is held in memory. Throws as
+// readGovernedFileOrThrow() does.
 void copyGovernedFileOrThrow(const std::string& src, const std::string& dst,
-                             const std::string& op_name, bool dst_no_follow);
+                             const std::string& op_name);
+
+// The one way a program's text reaches a file: open, check the file that was
+// opened, and only then empty it or add to it. A std::ofstream empties the file
+// in its constructor, after a check of the name alone. A refusal by the rules
+// is recorded and at HARD throws GovernanceHardError; every other failure
+// throws std::runtime_error (`cannot_open` + the path when it is the open).
+class GovernedWriter {
+public:
+    enum class How { Replace, Append };
+    GovernedWriter(const std::string& path, const std::string& op_name, How how, Links links,
+                   const std::string& cannot_open = "Failed to open file for writing: ");
+    ~GovernedWriter();
+    GovernedWriter(const GovernedWriter&) = delete;
+    GovernedWriter& operator=(const GovernedWriter&) = delete;
+
+    void write(std::string_view text);
+    void flush();   // throws when the text cannot be written
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+// Create a directory as `op_name` under the active rules; `recursive` creates
+// its parents too. One that is there already is no error. The rules are asked
+// about the folder it lands in, not the one its name led to a moment before.
+void createGovernedDirectory(const std::string& path, const std::string& op_name, bool recursive);
 
 // List a directory as `op_name` under the active rules (links followed).
 ListDirResult listGovernedDirectory(const std::string& path, const std::string& op_name);

@@ -34,6 +34,7 @@
 #
 #   OF-09  Python is started by the main thread, also when the first block is an
 #          async fn's, in the program or in a module it imports
+#   OF-10  `cmd | naab-lang p.naab`: io.read_file("/dev/stdin") reads the text
 # OF-05/05a are UNMEASURABLE on a build that does not know the setting.
 # ============================================================
 set -uo pipefail
@@ -234,6 +235,17 @@ where
     elif [ "$GOT_async" = HERE:OTHER ] && [ "$GOT_module" = HERE:OTHER ]; then
         pass OF-09 "Python belongs to the main thread, also when an async fn's block is the first"
     else fail OF-09 "a side thread started Python (async: '$GOT_async', in a module: '$GOT_module')" ""; fi
+fi
+
+# --- OF-10 ---------------------------------------------------------------
+if [ "$WIN" -eq 1 ]; then unm OF-10 "Windows has no /dev/stdin"
+else
+    project c10 off "$OPEN" '    print("GOT " + io.read_file("/dev/stdin"))'
+    A="$(cd "$D" && echo handed-over | timeout 60 "$NAAB" p.naab 2>&1)"
+    B="$(cd "$D" && (sleep 1; echo later) | timeout 60 "$NAAB" p.naab 2>&1)"
+    if grep -q '^GOT handed-over' <<<"$A" && grep -q '^GOT later' <<<"$B"; then
+        pass OF-10 "text piped to a program is read, also when it comes a second later"
+    else fail OF-10 "text piped to a program cannot be read" "$(grep -E 'GOT|rror' <<<"$A$B" | head -2)"; fi
 fi
 
 echo ""

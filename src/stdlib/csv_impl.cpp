@@ -8,7 +8,6 @@
 #include "naab/sandbox.h"
 #include "naab/safe_fs.h"
 #include "naab/utils/string_utils.h"
-#include <fstream>
 #include <sstream>
 #include <vector>
 #include <unordered_map>
@@ -17,6 +16,8 @@
 
 namespace naab {
 namespace stdlib {
+
+using security::safe_fs::GovernedWriter;
 
 // Forward declarations of helper functions
 static std::string getString(const interpreter::NaabVal& val);
@@ -126,14 +127,13 @@ interpreter::NaabVal CsvModule::call(
         auto rows = getArrayOfArrays(args[1]);
         std::string delimiter = args.size() == 3 ? getString(args[2]) : ",";
 
-        std::ofstream file(path);
-        if (!file.is_open()) {
-            throw std::runtime_error("Failed to open CSV file for writing: " + path);
-        }
+        GovernedWriter file(path, "csv.write", GovernedWriter::How::Replace, security::safe_fs::Links::Follow,
+                            "Failed to open CSV file for writing: ");
 
         for (const auto& row : rows) {
-            file << formatCSVRow(row, delimiter) << "\n";
+            file.write(formatCSVRow(row, delimiter) + "\n");
         }
+        file.flush();
 
         return interpreter::NaabVal::makeNull();
     }
@@ -152,10 +152,8 @@ interpreter::NaabVal CsvModule::call(
             return interpreter::NaabVal::makeNull();
         }
 
-        std::ofstream file(path);
-        if (!file.is_open()) {
-            throw std::runtime_error("Failed to open CSV file for writing: " + path);
-        }
+        GovernedWriter file(path, "csv.write_dict", GovernedWriter::How::Replace, security::safe_fs::Links::Follow,
+                            "Failed to open CSV file for writing: ");
 
         // Get headers from first row
         std::vector<std::string> headers;
@@ -165,7 +163,7 @@ interpreter::NaabVal CsvModule::call(
         size_t expected_keys = headers.size();
 
         // Write header row
-        file << formatCSVRow(headers, delimiter) << "\n";
+        file.write(formatCSVRow(headers, delimiter) + "\n");
 
         // Write data rows
         int row_num = 0;
@@ -187,9 +185,10 @@ interpreter::NaabVal CsvModule::call(
                                            " missing key '" + header + "'");
                 }
             }
-            file << formatCSVRow(row_values, delimiter) << "\n";
+            file.write(formatCSVRow(row_values, delimiter) + "\n");
             row_num++;
         }
+        file.flush();
 
         return interpreter::NaabVal::makeNull();
     }

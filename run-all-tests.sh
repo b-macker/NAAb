@@ -2723,12 +2723,14 @@ fi
 
 # What the file readers refuse: a pipe, a changed folder, a second name
 # (test_safe_fs_toctou.sh; that ordinary use still works is
-# tests/governance_v4/test_ordinary_file_use.sh, run by the sweep below). What a one-file app takes from the machine
+# tests/governance_v4/test_ordinary_file_use.sh, run by the sweep below). Where a
+# write lands when a link leads there (test_links_and_writes.sh). What a one-file app takes from the machine
 # around it (test_app_boundary.sh), what a refusal prints
 # (test_refusal_sanitize_and_inspect.sh) and a stderr that is closed or full
 # (test_stderr_closed.sh).
 for HARDENED_SCRIPT in \
     tests/security/test_safe_fs_toctou.sh \
+    tests/security/test_links_and_writes.sh \
     tests/cli/test_app_boundary.sh \
     tests/cli/test_refusal_sanitize_and_inspect.sh \
     tests/cli/test_stderr_closed.sh; do
