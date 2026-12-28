@@ -13,6 +13,7 @@
 #include "naab/error_sanitizer.h"
 #include "naab/naab_val.h"
 #include "naab/governance.h"
+#include "naab/project_files.h"
 #include "naab/agent_provider.h"
 #include "naab/code_provenance.h"
 #include "naab/keyword_extract.h"
@@ -2222,10 +2223,16 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
         if (!runtime::resolveApiKey(k).empty()) { any_key = true; break; }
     }
     if (!any_key) {
+        if (naab::project::inApp()) {
+            throw std::runtime_error(
+                "Agent error: API key not available\n\n"
+                "  Help:\n"
+                "  - Set the required API key environment variable: " + keys[0] + "\n");
+        }
         throw std::runtime_error(
             "Agent error: API key not available\n\n"
             "  Help:\n"
-            "  - Set the required API key environment variable, or\n"
+            "  - Set the required API key environment variable (" + keys[0] + "), or\n"
             "  - Place the key in ~/.naab/keys/" + keys[0] + "\n");
     }
 

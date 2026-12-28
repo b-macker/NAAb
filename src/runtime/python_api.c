@@ -152,7 +152,19 @@ static int try_library(const char* name, int minor) {
 #define NAAB_PY_MULTIARCH "aarch64-linux-gnu"
 #endif
 
-/* Python 3.`minor`'s library: beside its program (in the directory `bin`),
+static int s_app_mode = 0;
+static int s_disallow_bytecode = 0;
+
+void naabPythonSetAppMode(int enabled) {
+    s_app_mode = enabled ? 1 : 0;
+}
+
+void naabPythonSetDisallowBytecode(int enabled) {
+    s_disallow_bytecode = enabled ? 1 : 0;
+}
+
+/* Python 3.`minor`'s library: beside its program (in the directory `bin`,
+ * skipped in bundled-app mode to prevent PATH ../lib/ injection, F-NEW-02),
  * then where the system's loader looks. */
 static int load_version(const char* bin, int minor) {
     static const char* const kBeside[] = {
@@ -175,9 +187,11 @@ static int load_version(const char* bin, int minor) {
         NULL
     };
     char name[PATH_MAX + 64];
-    for (size_t i = 0; i < sizeof kBeside / sizeof kBeside[0]; i++) {
-        snprintf(name, sizeof name, kBeside[i], bin, minor);
-        if (try_library(name, minor)) return 1;
+    if (!s_app_mode) {
+        for (size_t i = 0; i < sizeof kBeside / sizeof kBeside[0]; i++) {
+            snprintf(name, sizeof name, kBeside[i], bin, minor);
+            if (try_library(name, minor)) return 1;
+        }
     }
     for (size_t i = 0; kSystem[i]; i++) {
         snprintf(name, sizeof name, kSystem[i], minor);
@@ -226,14 +240,72 @@ const char* naabPythonLoadError(void) {
     return load_error;
 }
 
-void naabPythonStart(void) {
+int naabPythonStart(void) {
+    if (naab_py.Py_IsInitialized && naab_py.Py_IsInitialized()) {
+        return 0;
+    }
     /* Python's extension modules are not linked to libpython: they find it
      * among the process's global symbols. */
     dlopen(library, RTLD_NOW | RTLD_GLOBAL);
-    naab_py.Py_Initialize();
+
+    /* Opaque max-aligned buffers so this binary depends on zero CPython
+     * version-specific PyPreConfig / PyConfig struct field offsets (3.10+). */
+    union { max_align_t align; unsigned char bytes[1024]; } precfg;
+    union { max_align_t align; unsigned char bytes[4096]; } cfg;
+    memset(&precfg, 0, sizeof precfg);
+    memset(&cfg, 0, sizeof cfg);
+
+    if (s_app_mode) {
+        naab_py.PyPreConfig_InitIsolatedConfig(precfg.bytes);
+        NaabPyStatus pst = naab_py.Py_PreInitialize(precfg.bytes);
+        if (naab_py.PyStatus_Exception(pst)) {
+            snprintf(load_error, sizeof load_error, "Python pre-init failed: %s",
+                     pst.err_msg ? pst.err_msg : "unknown error");
+            return -1;
+        }
+        naab_py.PyConfig_InitPythonConfig(cfg.bytes);
+        char* av[4] = { (char*)"python3", (char*)"-I", (char*)"-S", (char*)"-B" };
+        NaabPyStatus st = naab_py.PyConfig_SetBytesArgv(cfg.bytes, 4, av);
+        if (!naab_py.PyStatus_Exception(st)) {
+            st = naab_py.Py_InitializeFromConfig(cfg.bytes);
+        }
+        naab_py.PyConfig_Clear(cfg.bytes);
+        if (naab_py.PyStatus_Exception(st)) {
+            snprintf(load_error, sizeof load_error, "Python isolated init failed: %s",
+                     st.err_msg ? st.err_msg : "unknown error");
+            return -1;
+        }
+        return 0;
+    }
+
+    /* Normal CLI run: preserve A257 PYTHONPATH support, suppress __pycache__
+     * writes (-B) when filesystem writes are disallowed, and return error on
+     * bad PYTHON* env instead of calling exit(1) (F-NEW-06). */
+    naab_py.PyConfig_InitPythonConfig(cfg.bytes);
+    NaabPyStatus st;
+    if (s_disallow_bytecode) {
+        char* av[2] = { (char*)"python3", (char*)"-B" };
+        st = naab_py.PyConfig_SetBytesArgv(cfg.bytes, 2, av);
+    } else {
+        char* av[1] = { (char*)"python3" };
+        st = naab_py.PyConfig_SetBytesArgv(cfg.bytes, 1, av);
+    }
+    if (!naab_py.PyStatus_Exception(st)) {
+        st = naab_py.Py_InitializeFromConfig(cfg.bytes);
+    }
+    naab_py.PyConfig_Clear(cfg.bytes);
+    if (naab_py.PyStatus_Exception(st)) {
+        snprintf(load_error, sizeof load_error, "Python init failed: %s",
+                 st.err_msg ? st.err_msg : "unknown error");
+        return -1;
+    }
+    return 0;
 }
 
 #else /* _WIN32 */
+
+void naabPythonSetAppMode(int enabled) { (void)enabled; }
+void naabPythonSetDisallowBytecode(int enabled) { (void)enabled; }
 
 int naabPythonLoad(void) {
     return 0;

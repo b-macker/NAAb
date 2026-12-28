@@ -1,8 +1,11 @@
 #include "naab/utc_time.h"
 #include "naab/audit_logger.h"
+#include "naab/governance.h"
 #include "naab/paths.h"
+#include "naab/project_files.h"
 #include "naab/tamper_evident_logger.h"
 #include <chrono>
+#include <cstdio>
 #include <iomanip>
 #include <sstream>
 #include <ctime>
@@ -152,20 +155,46 @@ std::string AuditLogger::eventToString(AuditEvent event) {
     }
 }
 
+static std::string escapeAuditJson(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"':  out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned int>(c));
+                    out += buf;
+                } else {
+                    out += static_cast<char>(c);
+                }
+                break;
+        }
+    }
+    return out;
+}
+
 std::string AuditLogger::formatLogEntry(const AuditLogEntry& entry) {
     // Simple JSON formatting (avoiding dependency on nlohmann/json for now)
     std::ostringstream oss;
     oss << "{";
-    oss << "\"timestamp\":\"" << entry.timestamp << "\",";
+    oss << "\"timestamp\":\"" << escapeAuditJson(entry.timestamp) << "\",";
     oss << "\"event\":\"" << eventToString(entry.event) << "\",";
-    oss << "\"details\":\"" << entry.details << "\"";
+    oss << "\"details\":\"" << escapeAuditJson(entry.details) << "\"";
 
     if (!entry.metadata.empty()) {
         oss << ",\"metadata\":{";
         bool first = true;
         for (const auto& [key, value] : entry.metadata) {
             if (!first) oss << ",";
-            oss << "\"" << key << "\":\"" << value << "\"";
+            oss << "\"" << escapeAuditJson(key) << "\":\"" << escapeAuditJson(value) << "\"";
             first = false;
         }
         oss << "}";
@@ -178,15 +207,29 @@ std::string AuditLogger::formatLogEntry(const AuditLogEntry& entry) {
 void AuditLogger::writeLogEntry(const std::string& json) {
     std::lock_guard<std::mutex> lock(mutex_);
 
+    // F-NEW-05 / A376: a bundled app writes nothing to $HOME, and a run whose
+    // governance forbids writes must not create ~/.naab/logs/security.log on a
+    // sandbox refusal unless an explicit log_file_path_ was configured.
+    if (naab::project::inApp() && log_file_path_.empty()) {
+        return;
+    }
+
     // Determine log file path
     std::string log_path = log_file_path_;
     if (log_path.empty()) {
+        auto* gov = naab::governance::GovernanceEngine::getCurrent();
+        if (gov && gov->isActive()) {
+            const std::string& fs_mode = gov->getRules().capabilities.filesystem.mode;
+            if (fs_mode == "read" || fs_mode == "none") {
+                return;
+            }
+        }
+        const std::string home = naab::paths::home();
+        if (home.empty()) {
+            return;
+        }
         // Default to ~/.naab/logs/security.log
-        // THE SECURITY LOG LOCATION. HOME is normally unset on Windows, so the
-        // old guard fell through and this landed wherever the caller's default
-        // pointed -- not the user profile, and not where anyone auditing would
-        // look. trust_store.cpp already did this correctly; this did not.
-        log_path = naab::paths::home() + "/.naab/logs/security.log";
+        log_path = home + "/.naab/logs/security.log";
     }
 
     // Create directory if it doesn't exist

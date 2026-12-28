@@ -578,6 +578,22 @@ std::string runRecordAddress(const app::Contents& c) {
     return runRecords(chain).empty() ? "" : plain(text(first(chain, {"telemetry", "webhook_url"})));
 }
 
+AppNeeds appNeeds(const app::Contents& c) {
+    const Needs n = needsOf(c);
+    AppNeeds out;
+    out.python = n.computed || n.languages.count("python") > 0;
+    out.subprocess = n.computed || !n.programs.empty();
+    if (!out.subprocess) {
+        for (const auto& l : n.languages) {
+            if (!builtIn(l) && l != "python") {
+                out.subprocess = true;
+                break;
+            }
+        }
+    }
+    return out;
+}
+
 std::string describeApp(const app::Contents& c) {
     const auto chain = rulesAsWritten(c);
     std::string out;

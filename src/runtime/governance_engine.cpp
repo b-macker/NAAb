@@ -9375,6 +9375,7 @@ std::vector<AttestationResult> GovernanceEngine::runAttestation() {
 // a <<python>> block is a separate process. Written as a lambda inside
 // CONTRA-013 (Bundle 17, F-03) and moved here unchanged (Bundle 24 PR 2).
 bool separateProcessLanguageReachable(const GovernanceRules& r) {
+    if (project::inApp() && !project::appNeedsSubprocess()) return false;
     if (r.sandbox_level_config == "restricted") return false;
     if (!r.shell_allowed || !r.capabilities.shell.enabled) return false;
     auto inProcess = [](const std::string& rt) {
@@ -9401,6 +9402,7 @@ bool separateProcessLanguageReachable(const GovernanceRules& r) {
 // Python can be loaded (a <<python>> block is then a separate process, above),
 // under `restricted`, or where the language lists refuse python.
 bool embeddedPythonReachable(const GovernanceRules& r) {
+    if (project::inApp() && !project::appNeedsPython()) return false;
     if (r.sandbox_level_config == "restricted") return false;
     if (naab::lang::languageListBlocks(r.languages.blocked, "python")) return false;
     if (!r.languages.allowed.empty() && !naab::lang::languageListAdmits(r.languages.allowed, "python"))

@@ -19,6 +19,7 @@
 //   4  — config error
 
 #include "naab/compiler.h"
+#include "naab/crypto_utils.h"
 #include "naab/governance.h"
 #include "naab/language_descriptors.h"
 #include "naab/lexer.h"
@@ -986,6 +987,7 @@ static int cmdRatchet(const std::vector<std::string>& args) {
 
 
 int main(int argc, char* argv[]) {
+    naab::security::lockdownOpenSslConfig();
     if (argc < 2) {
         printHelp();
         return 1;

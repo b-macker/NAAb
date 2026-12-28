@@ -3,20 +3,63 @@
 
 #include "naab/interpreter.h"  // Phase 2.3: MUST be first for Value definition
 #include "naab/python_executor_adapter.h"
+#include "naab/generic_subprocess_executor.h"
 #include "naab/governance.h"
+#include "naab/polyglot_async_executor.h"
+#include "naab/project_files.h"
+#include "naab/python_api.h"
+#include "naab/python_interpreter_manager.h"
 #include <fmt/core.h>
-
 #include "naab/safe_print.h"
+
 namespace naab {
 namespace runtime {
 
 PyExecutorAdapter::PyExecutorAdapter() {
-    // PythonCExecutor uses pure C API - no pybind11, no CFI crashes
-    // No need to acquire GIL here - PythonCExecutor acquires it when needed
-    executor_ = std::make_unique<PythonCExecutor>();
+    // Lazy initialization (WS1.2): do not dlopen libpython or call
+    // Py_Initialize() at process startup. Programs without <<python>> blocks
+    // never load Python, and programs with <<python>> blocks initialize Python
+    // only after governance and ScopedSandbox are active.
+}
+
+void PyExecutorAdapter::ensureReady() {
+    std::lock_guard<std::mutex> lock(init_mutex_);
+    if (ready_) return;
+
+    if (project::inApp() && !project::appNeedsPython()) {
+        throw std::runtime_error("Security: Python execution is not permitted in this app");
+    }
+
+    if (auto* gov = governance::GovernanceEngine::getCurrent(); gov && gov->isActive()) {
+        const std::string& fs_mode = gov->getRules().capabilities.filesystem.mode;
+        if (fs_mode == "read" || fs_mode == "none") {
+            naabPythonSetDisallowBytecode(1);
+        }
+    }
+
+    if (naabPythonLoad()) {
+        PythonInterpreterManager::initialize();
+        naab::polyglot::initializePolyglotThreadPool();
+        executor_ = std::make_unique<PythonCExecutor>();
+    } else {
+        subprocess_fallback_ = std::make_unique<GenericSubprocessExecutor>(
+            "python", "python3 {}", ".py");
+    }
+    ready_ = true;
+}
+
+bool PyExecutorAdapter::runsInProcess() const {
+    if (project::inApp() && !project::appNeedsPython()) {
+        return false;
+    }
+    return naabPythonLoad() != 0;
 }
 
 bool PyExecutorAdapter::execute(const std::string& code) {
+    ensureReady();
+    if (subprocess_fallback_) {
+        return subprocess_fallback_->execute(code);
+    }
     // PythonCExecutor handles GIL acquisition internally
     try {
         executor_->execute(code);
@@ -32,6 +75,10 @@ bool PyExecutorAdapter::execute(const std::string& code) {
 // Phase 2.3: Execute code and return result value
 interpreter::NaabVal PyExecutorAdapter::executeWithReturn(
     const std::string& code) {
+    ensureReady();
+    if (subprocess_fallback_) {
+        return subprocess_fallback_->executeWithReturn(code);
+    }
     // PythonCExecutor handles GIL acquisition internally
     try {
         auto result = executor_->executeWithReturn(code);
@@ -97,17 +144,23 @@ interpreter::NaabVal PyExecutorAdapter::executeWithReturn(
 interpreter::NaabVal PyExecutorAdapter::callFunction(
     const std::string& function_name,
     const std::vector<interpreter::NaabVal>& args) {
-
+    ensureReady();
+    if (subprocess_fallback_) {
+        return subprocess_fallback_->callFunction(function_name, args);
+    }
     // PythonCExecutor handles GIL acquisition internally
     auto result = executor_->callFunction(function_name, args);
     return result;
 }
 
 bool PyExecutorAdapter::isInitialized() const {
-    return executor_ != nullptr;
+    return true;
 }
 
 std::string PyExecutorAdapter::getCapturedOutput() {
+    if (subprocess_fallback_) {
+        return subprocess_fallback_->getCapturedOutput();
+    }
     if (executor_) {
         return executor_->getCapturedOutput();
     }
@@ -123,9 +176,15 @@ std::string PyExecutorAdapter::getCapturedOutput() {
 std::string PyExecutorAdapter::getRuntimeVersion() const {
     std::lock_guard<std::mutex> lock(version_mutex_);
     if (!cached_version_.empty()) return cached_version_;
-    std::string v = python_c_version();
-    v = v.substr(0, v.find(' '));
-    if (!v.empty()) cached_version_ = "Python " + v;
+    if (subprocess_fallback_) {
+        cached_version_ = subprocess_fallback_->getRuntimeVersion();
+        return cached_version_;
+    }
+    if (naabPythonLoad()) {
+        std::string v = python_c_version();
+        v = v.substr(0, v.find(' '));
+        if (!v.empty()) cached_version_ = "Python " + v;
+    }
     return cached_version_;
 }
 

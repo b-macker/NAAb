@@ -406,28 +406,23 @@ void initialize_executors() {
     registry.registerExecutor("sql", std::make_unique<naab::runtime::SqlExecutor>());
     registry.registerExecutor("sqlite", std::make_unique<naab::runtime::SqlExecutor>());
 
-    // Python inside this process where the machine's can be loaded
-    // (python_api.h), else through python3: always on Windows, and on a
-    // machine whose python3 has no shared library.
-    if (!naabPythonLoad()) {
-        registry.registerExecutor("python",
-            std::make_unique<naab::runtime::GenericSubprocessExecutor>("python", "python3 {}", ".py"));
-    }
-
+    // Python executor (WS1.2): registered lazily on POSIX so programs without
+    // <<python>> blocks never dlopen libpython or invoke Py_Initialize(), and
+    // programs with <<python>> blocks initialize Python only after governance
+    // and ScopedSandbox are active.
+#ifdef _WIN32
+    registry.registerExecutor("python",
+        std::make_unique<naab::runtime::GenericSubprocessExecutor>("python", "python3 {}", ".py"));
+#else
     // === POSIX-only executors (use fork/execvp/mkdtemp/dlfcn) ===
-#ifndef _WIN32
 
     // C++ executor (dlfcn.h, mkdtemp)
     registry.registerExecutor("cpp",
         std::make_unique<naab::runtime::CppExecutorAdapter>());
 
-    // Embedded Python (uses POSIX resource limits for containment)
-    if (naabPythonLoad()) {
-        naab::runtime::PythonInterpreterManager::initialize();
-        registry.registerExecutor("python",
-            std::make_unique<naab::runtime::PyExecutorAdapter>());
-        naab::polyglot::initializePolyglotThreadPool();
-    }
+    // Lazy embedded-or-subprocess Python executor
+    registry.registerExecutor("python",
+        std::make_unique<naab::runtime::PyExecutorAdapter>());
 
     // Rust executor (Phase 3.1-3.3)
 #ifdef HAVE_RUST
@@ -812,7 +807,18 @@ static bool startAsApp(int argc, char** argv, std::vector<std::string>& args) {
         fflush(nullptr);
         naab::exitProcess(5);
     }
+    // WS1.1 / Finding 3: scrub SSLKEYLOGFILE before any TLS handshake.
+#ifdef _WIN32
+    ::_putenv_s("SSLKEYLOGFILE", "");
+#else
+    ::unsetenv("SSLKEYLOGFILE");
+#endif
+    // WS1.2 / F-NEW-02 / F-NEW-03: enable bundled-app Python isolation before
+    // any Python block can load or initialize libpython.
+    naabPythonSetAppMode(1);
+
     const std::string address = naab::cli::runRecordAddress(app.contents);
+    const auto app_needs = naab::cli::appNeeds(app.contents);
     naab::project::Packed packed;
     packed.root = naab::platform::executablePath();
     packed.files = std::move(app.contents.files);
@@ -820,6 +826,8 @@ static bool startAsApp(int argc, char** argv, std::vector<std::string>& args) {
     packed.imports = std::move(app.contents.imports);
     packed.signature = {app.contents.signature, app.contents.signed_text,
                         naab::security::CryptoUtils::ed25519Fingerprint(app.contents.signer)};
+    packed.needs_python = app_needs.python;
+    packed.needs_subprocess = app_needs.subprocess;
     args = {argc > 0 ? argv[0] : packed.root, "run", "--", packed.root + "/" + app.contents.program};
     for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
     naab::project::runFrom(std::move(packed));
@@ -830,6 +838,8 @@ static bool startAsApp(int argc, char** argv, std::vector<std::string>& args) {
 }
 
 static int naabMain(int argc, char** argv) {
+    // WS1.1 / F-NEW-01: ensure OpenSSL never loads OPENSSL_CONF / providers.
+    naab::security::lockdownOpenSslConfig();
     // Enable ANSI colours + UTF-8 console on Windows; no-op on POSIX.
     naab::platform::enableAnsiConsole();
 

@@ -19,6 +19,8 @@ static Packed s_app;
 void runFrom(Packed app) { s_app = std::move(app); }
 bool inApp() { return !s_app.root.empty(); }
 const std::string& appFile() { return s_app.root; }
+bool appNeedsPython() { return !inApp() || s_app.needs_python; }
+bool appNeedsSubprocess() { return !inApp() || s_app.needs_subprocess; }
 const PackedSignature& packedSignature() { return s_app.signature; }
 std::string packedRules() { return s_app.root + "/" + s_app.rules.at(0); }
 

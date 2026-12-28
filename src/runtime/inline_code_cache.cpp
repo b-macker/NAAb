@@ -5,6 +5,7 @@
 #include "naab/inline_code_cache.h"
 #include "naab/paths.h"
 #include "naab/project_files.h"
+#include "naab/safe_fs.h"
 #include "naab/atomic_file.h"
 #include "naab/crypto_utils.h"
 #include <fmt/core.h>
@@ -25,28 +26,36 @@ namespace fs = std::filesystem;
 // ============================================================================
 
 InlineCodeCache::InlineCodeCache() {
-    cache_root_ = naab::paths::cache_dir();
+    // A376 + Finding 8 + F-NEW-06: a bundled app touches nothing in $HOME
+    // (neither creating directories nor opening metadata.txt, which could be a
+    // FIFO or wiped on static destruction).
+    if (project::inApp()) {
+        return;
+    }
+
+    const std::string root = naab::paths::cache_dir();
+    if (root.empty()) {
+        return;
+    }
+    cache_root_ = root;
 
     try {
-        // Not in an app: whoever runs one did not ask for a folder in their
-        // home, so it is made when a compiled block is kept (getCacheDir()).
-        // naab-lang makes it at every start, and `blocks index` and `stats`
-        // need ~/.naab to exist (A376).
-        if (!project::inApp() && !fs::exists(cache_root_)) {
+        // naab-lang makes ~/.naab/cache at start so `blocks index` and `stats`
+        // find ~/.naab (A376).
+        if (!fs::exists(cache_root_)) {
             fs::create_directories(cache_root_);
-            // Created inline code cache (silent)
         }
 
-        // Load existing metadata
+        // Load existing metadata (non-blocking regular-file read)
         loadMetadata();
 
-    } catch (const std::exception& e) {
+    } catch (const std::exception&) {
         // Failed to create cache directory (silent - will use temp files as fallback)
     }
 }
 
 InlineCodeCache::~InlineCodeCache() {
-    // Save metadata on shutdown
+    // Save metadata on shutdown only if entries were modified
     saveMetadata();
 }
 
@@ -143,6 +152,7 @@ void InlineCodeCache::storeBinary(
         entry.code_size = code.length();
 
         entries_[cache_key] = entry;
+        dirty_ = true;
 
         // Stored binary in cache (silent)
 
@@ -278,6 +288,7 @@ void InlineCodeCache::removeEntry(const std::string& cache_key) {
 
     // Remove from map
     entries_.erase(it);
+    dirty_ = true;
 }
 
 size_t InlineCodeCache::getCacheSize() const {
@@ -320,14 +331,20 @@ void InlineCodeCache::printStats() const {
 }
 
 void InlineCodeCache::loadMetadata() {
+    if (project::inApp() || cache_root_.empty()) {
+        return;
+    }
     std::string metadata_path = getMetadataPath();
 
-    if (!fs::exists(metadata_path)) {
-        return; // No metadata file yet
+    // Non-blocking regular-file read (Finding 8 / A386): never hang on a FIFO
+    // or follow a symlink placed at ~/.naab/cache/metadata.txt.
+    auto read_res = security::safe_fs::readRegularFileNoFollow(metadata_path, 10ULL * 1024 * 1024);
+    if (!read_res.ok()) {
+        return;
     }
 
     try {
-        std::ifstream file(metadata_path);
+        std::istringstream file(read_res.content);
         std::string line;
 
         while (std::getline(file, line)) {
@@ -375,8 +392,13 @@ void InlineCodeCache::loadMetadata() {
 }
 
 void InlineCodeCache::saveMetadata() {
-    std::string metadata_path = getMetadataPath();
     std::lock_guard<std::mutex> lock(cache_mutex_);  // entries_ is iterated below
+    // F-NEW-06 / A376: never touch disk in bundled apps, when HOME is unavailable,
+    // or when nothing in this cache was modified during the run.
+    if (!dirty_ || project::inApp() || cache_root_.empty()) {
+        return;
+    }
+    std::string metadata_path = getMetadataPath();
 
     try {
         // Built in memory and installed whole, for the same reason as
@@ -401,6 +423,7 @@ void InlineCodeCache::saveMetadata() {
         if (!writeFileAtomically(metadata_path, file.str(), ec)) {
             throw fs::filesystem_error("write cache metadata", metadata_path, ec);
         }
+        dirty_ = false;
         // Saved metadata (silent)
 
     } catch (const std::exception& e) {
