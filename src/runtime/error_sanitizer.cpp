@@ -216,7 +216,10 @@ std::string ErrorSanitizer::sanitizeFilePaths(const std::string& msg) {
                     components++;
                 }
             }
-            result += relative_path.string();
+            // Written as it was: on Windows string() would turn the '/' in a
+            // program's own line into a backslash (A393).
+            result += m[0].str().find('\\') == std::string::npos ? relative_path.generic_string()
+                                                                  : relative_path.string();
             it = m[0].second;  // advance past the match
         }
         result.append(it, sanitized.cend());  // remaining text
