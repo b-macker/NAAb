@@ -348,15 +348,16 @@ SHELL_TEST_CAPTURE_DIR="${SHELL_TEST_CAPTURE_DIR:-$(mktemp -d 2>/dev/null || ech
 # so call sites keep their existing shape and exit status. Output still streams
 # live; tee only copies it aside in case the summary needs to quote it.
 run_shell_test() {
+    unit_asked || return 0
     if [ -n "${NAAB_TEST_LIST:-}" ]; then list_unit shell "$SHELL_TEST_TIMEOUT" "$@"; return; fi
     local rc=0
     local cap=""
     [ -n "$SHELL_TEST_CAPTURE_DIR" ] && cap="$SHELL_TEST_CAPTURE_DIR/$(basename "$1").log"
     if [ -n "$cap" ]; then
-        "${SHELL_TEST_TIMEOUT_ARGV[@]}" bash "$@" 2>&1 | tee "$cap"
+        "${SHELL_TEST_TIMEOUT_ARGV[@]}" bash "$@" 2>&1 3>&- | tee "$cap" 3>&-
         rc=${PIPESTATUS[0]}
     else
-        "${SHELL_TEST_TIMEOUT_ARGV[@]}" bash "$@" || rc=$?
+        "${SHELL_TEST_TIMEOUT_ARGV[@]}" bash "$@" 3>&- || rc=$?
     fi
     # 124 = TERM'd at the deadline; 137 = SIGKILL followed (128+9).
     if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
@@ -435,6 +436,32 @@ if [ -n "${NAAB_TEST_LIST:-}" ] && [ "${NAAB_TEST_PHASE#shell}" = "$NAAB_TEST_PH
     echo "Error: NAAB_TEST_LIST lists shell-phase units only; set NAAB_TEST_PHASE=shell" >&2
     exit 1
 fi
+
+# NAAB_TEST_UNITS=A-B or A- (with a shell phase): only the phase's units from A to
+# B, or from A on, counted from 1 in the order they are listed. The Windows job
+# runs each half in blocks of these, one step a block, because the step is all
+# GitHub keeps of a machine it lost (A363). Nothing is printed about the other
+# units: the lines below would say "ALL PASSED" of a suite that did not run.
+NAAB_TEST_UNITS="${NAAB_TEST_UNITS:-}"
+export -n NAAB_TEST_UNITS     # this run's, not that of a suite that starts this file
+UNIT=0
+UNITS_RUN=0
+if [ -n "$NAAB_TEST_UNITS" ]; then
+    if ! [[ "$NAAB_TEST_UNITS" =~ ^([1-9][0-9]*)-([1-9][0-9]*)?$ ]] || [ "${NAAB_TEST_PHASE#shell}" = "$NAAB_TEST_PHASE" ]; then
+        echo "Error: NAAB_TEST_UNITS is A-B or A-, with NAAB_TEST_PHASE=shell, shell-1 or shell-2 (got: $NAAB_TEST_UNITS, $NAAB_TEST_PHASE)" >&2
+        exit 1
+    fi
+    FIRST_UNIT="${BASH_REMATCH[1]}"
+    LAST_UNIT="${BASH_REMATCH[2]:-1000000}"
+    exec 3>&1       # not handed to a suite: one left running would hold the step open
+fi
+unit_asked() {
+    [ -n "$NAAB_TEST_UNITS" ] || return 0
+    UNIT=$((UNIT + 1))
+    if [ "$UNIT" -lt "$FIRST_UNIT" ] || [ "$UNIT" -gt "$LAST_UNIT" ]; then exec 1>/dev/null; return 1; fi
+    exec 1>&3
+    UNITS_RUN=$((UNITS_RUN + 1))
+}
 
 # Function to check if a path should be skipped
 should_skip() {
@@ -3658,7 +3685,7 @@ fi
 # Nothing could reach the merger while it was inline in the workflow YAML.
 SARIFMERGE_SCRIPT=".github/scripts/merge_sarif.py"
 if [ -f "$SARIFMERGE_SCRIPT" ]; then
-    if { [ -n "${NAAB_TEST_LIST:-}" ] && list_unit python - "$SARIFMERGE_SCRIPT" --selftest; } \
+    if ! unit_asked || { [ -n "${NAAB_TEST_LIST:-}" ] && list_unit python - "$SARIFMERGE_SCRIPT" --selftest; } \
        || python3 "$SARIFMERGE_SCRIPT" --selftest > /dev/null 2>&1; then
         echo "  merge_sarif.py --selftest: ALL PASSED"
     else
@@ -4974,8 +5001,8 @@ fi
 # S23 response_degenerate + adaptive absorption cap + propose diversity (stub-backed)
 ABSORB_SCRIPT="tests/governance_v4/test_absorption_degenerate.sh"
 if [ -f "$ABSORB_SCRIPT" ]; then
-    if { [ -n "${NAAB_TEST_LIST:-}" ] && list_unit shell-skip124 120s "$ABSORB_SCRIPT"; } \
-       || timeout 120s bash "$ABSORB_SCRIPT" 2>&1; then
+    if ! unit_asked || { [ -n "${NAAB_TEST_LIST:-}" ] && list_unit shell-skip124 120s "$ABSORB_SCRIPT"; } \
+       || timeout 120s bash "$ABSORB_SCRIPT" 2>&1 3>&-; then
         echo "  test_absorption_degenerate.sh: ALL PASSED"
     else
         ABSORB_EXIT=$?
@@ -6978,6 +7005,14 @@ else
 fi
 fi  # phase_runs shell-2
 
+if [ -n "$NAAB_TEST_UNITS" ]; then
+    exec 1>&3 3>&-
+    if [ "$UNITS_RUN" = 0 ]; then
+        echo "Error: $NAAB_TEST_PHASE has $UNIT units, so none of $NAAB_TEST_UNITS" >&2
+        exit 1
+    fi
+fi
+
 # Report-only: interpreters a suite left running. A python3 was still alive at
 # the end of one Linux CI job (master run 37204130521) and never again in the
 # runs examined since, so the leak could not be attributed after the fact.
@@ -7018,6 +7053,7 @@ echo "════════════════════════�
 echo "  TEST SUMMARY"
 if [ "$NAAB_TEST_PHASE" != "all" ]; then
     echo "  (phase: $NAAB_TEST_PHASE — counts cover this phase only)"
+    [ -z "$NAAB_TEST_UNITS" ] || echo "  (units $NAAB_TEST_UNITS: $UNITS_RUN of the phase's $UNIT)"
 fi
 echo "═══════════════════════════════════════════════════════════"
 echo ""

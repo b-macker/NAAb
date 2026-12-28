@@ -30,8 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **NAAb no longer stops with a crash when its stderr is closed or full.**
 - **A one-file app takes less from the machine it runs on.** It starts Python only for a program that has a Python block, and then without the machine's own start-up files; it reads keys from environment variables only, and writes nothing to the home folder.
 - **Without a home folder NAAb no longer looks for trusted keys in `/tmp`.** It asks the system for the user's home, and has none if there is none.
+- **`codebase_qa` copes with a busy model and with long files (A393).** It tries again and then asks a second model, where one refusal ended it, with exit 0. A long file gets the room the others leave, not 4,000 characters, and what was not sent is named. An empty line no longer ends the session, and several lines can be pasted as one question. A session that has used its tokens says so and ends.
+- **A model call that fails says what to do about it:** the name of the key when the key was refused, to wait when the provider is busy. The advice was printed twice, and with a second try the reason a key was refused was lost.
+- **`file.list_dir` and `io.list_dir` return the names sorted.** They came in whatever order the system had them.
+- **Shortened paths in messages and run records no longer end in `/`.** A file below `/home`, `/usr` or `C:\Users` was shown as `src/app.naab/`.
 
 ### Added
+- **`io.at_end()`** says whether the input has ended. `io.read_line()` answers `""` both for an empty line and at the end.
 - **`file.is_symlink(path)`** says whether a path is a link, without following it.
 - **`file.can_follow(path)`** says whether the rules would let the program read what a link leads to. Asking is not refused, so a program can pass over a link that leads out of its folder; reading it still ends the run.
 - **`codebase_qa` skips a link that leads out of the folder and names it (A392).** One such link used to end the run.

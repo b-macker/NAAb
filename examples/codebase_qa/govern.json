@@ -4,14 +4,19 @@
     "agents": {
         "gemma_qa": {
             "provider": "gemini",
-            "model": "gemma-4-31b-it",
+            "model": ["gemma-4-31b-it", "gemini-3.1-flash-lite"],
             "api_key_env": "GEMINI_API_KEY",
-            "max_tokens": 1024,
+            "max_tokens": 2048,
             "max_turns": 100,
-            "max_total_tokens": 120000,
+            "max_total_tokens": 400000,
             "temperature": 0.3,
             "timeout": 120,
-            "system_prompt": "You are a code analysis assistant. The user will ask questions about a codebase. Answer concisely and accurately based only on the provided source files. If the answer cannot be determined from the provided code, say so explicitly. Do not speculate beyond what the code shows."
+            "retry": {
+                "max_attempts": 4,
+                "backoff_ms": 2000,
+                "fallback_model_on": [404, 429, 500, 503]
+            },
+            "system_prompt": "You are a code analysis assistant. The user first sends the source files of a codebase, then asks about it. Say what the code does from those files only: if they do not tell, say so and do not guess. A file may have been sent in part; say so when the answer could be in the rest. When the user asks for advice or an example, such as how to add or change something, you may use what you know, and say which part does not come from the files. Be concise."
         }
     },
     "security": {

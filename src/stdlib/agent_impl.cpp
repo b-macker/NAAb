@@ -378,6 +378,31 @@ static bool retryAllowed(governance::GovernanceEngine* gov_engine) {
     return cap <= 0 || s_dispatch.total_retries.load() <= cap;
 }
 
+// What agent.send() says when every try failed: the last reason, and what the
+// person at the keyboard can do about it. Whoever runs an app cannot edit the
+// rules inside it, so an app does not name them.
+static std::string noAnswer(int tries, size_t models, std::string why, int status, const std::string& key_env) {
+    const bool bad_key = tries == 0 || status == 401 || status == 403 ||
+                         (status == 400 && (why.find("API key not valid") != std::string::npos ||
+                                            why.find("API_KEY_INVALID") != std::string::npos));
+    why.resize(std::min(why.find("\n\n  Help:"), why.size()));   // one list of advice, not two
+    if (why.rfind("Agent error: ", 0) == 0) why.erase(0, 13);
+    const std::string advice =
+        bad_key         ? "Check the key in " + key_env
+        : status == 429 ? std::string("The key's limit is used up for now: wait a minute and try again")
+        : status >= 500 ? std::string("The provider is busy or down: try again in a few minutes")
+        : status == 404 ? std::string("The provider does not have this model")
+        : status == 0   ? std::string("Check the network connection")
+        : status < 300  ? std::string("The answer could not be read: try again")
+                        : "Check that the key in " + key_env + " is valid and has quota left";
+    if (naab::project::inApp())
+        return fmt::format("Agent error: The model did not answer ({} {})\n\n  Last error: {}\n\n  Help:\n  - {}\n",
+                           tries, tries == 1 ? "try" : "tries", why, advice);
+    return fmt::format("Agent error: All {} attempts exhausted\n\n  Last error: {}\n  Models tried: {}\n\n"
+                       "  Help:\n  - {}\n  - Review retry configuration in govern.json agents section\n",
+                       tries, why, models, advice);
+}
+
 static std::string chargeCallBudget(
         const governance::GovernanceRules::AgentDispatchConfig::HardStopConfig& hs,
         governance::GovernanceEngine* gov_engine,
@@ -3377,6 +3402,8 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
     }
     int attempts_made = 0;
     std::string last_error;
+    int last_status = 0;
+    std::string last_key_env = keys[0];
     // Set by any attempt that failed for a reason that counts toward the
     // run-level consecutive_failure_limit. Charged ONCE, after the retry loop.
     bool send_countable_failure = false;
@@ -3397,7 +3424,8 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
         bool found_key = selectAttemptKey(keys, config, gov_engine,
                                           key_offset, api_key, key_env);
         if (!found_key) {
-            last_error = "All API keys exhausted or dead";
+            // Why the last key was refused says more than that none is left.
+            if (last_error.empty()) last_error = "All API keys exhausted or dead";
             break;
         }
 
@@ -3463,6 +3491,7 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
                 // max_retries_per_run spent: the empty reply stands.
                 if (retryAllowed(gov_engine)) {
                     last_error = "empty response (0 output tokens)";
+                    last_status = 200;
                     key_offset = key_offset_before;  // don't rotate key for empty response
                     if (config->retry.backoff_ms > 0)
                         std::this_thread::sleep_for(std::chrono::milliseconds(config->retry.backoff_ms));
@@ -3554,6 +3583,8 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
         // Failure — classify error by HTTP status
         int status = result.http_status;
         last_error = result.response.error;
+        last_status = status;
+        last_key_env = key_env;
         s_dispatch.total_retries++;
 
         // Classify error before incrementing consecutive failures.
@@ -3740,14 +3771,7 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
             gov_engine->getRules().context_drift.enabled) {
             gov_engine->checkContextDrift(handle_id, current_turn, "infrastructure:api_call_failed");
         }
-        throw std::runtime_error(fmt::format(
-            "Agent error: All {} attempts exhausted\n\n"
-            "  Last error: {}\n"
-            "  Models tried: {}\n\n"
-            "  Help:\n"
-            "  - Check API key validity and quota\n"
-            "  - Review retry configuration in govern.json agents section\n",
-            attempts_made, last_error, model_idx + 1));
+        throw std::runtime_error(noAnswer(attempts_made, model_idx + 1, last_error, last_status, last_key_env));
     }
 
     std::string content = stripMarkdownFences(agent_resp.content);

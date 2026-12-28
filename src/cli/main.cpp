@@ -363,7 +363,7 @@ static void applyGovernanceSandbox(
         config.max_cpu_seconds = timeout;
         config.max_memory_mb = memory_limit;
         level_changed = true;
-        naab::safePrint(stderr,
+        if (!naab::project::inApp()) naab::safePrint(stderr,   // the author's to set, and build says it
             "[governance] Sandbox: upgraded {} → standard "
             "(enforce mode; set security.sandbox_level in govern.json to override)\n", from);
     }
@@ -838,6 +838,14 @@ static bool startAsApp(int argc, char** argv, std::vector<std::string>& args) {
         fprintf(stderr, "[app] This app sends a record of what it does to %s\n", address.c_str());
     }
     return true;
+}
+
+// A thrown error nobody caught, as an app shows it: the words its author threw,
+// without "Uncaught exception" and the places in a program its user cannot open.
+static std::string thrownWords(const std::string& message) {
+    const std::string mark = "Uncaught exception: ";
+    if (message.rfind(mark, 0) != 0) return message;
+    return message.substr(mark.size(), message.find("\n  at ") - mark.size());
 }
 
 static int naabMain(int argc, char** argv) {
@@ -2933,7 +2941,7 @@ static int naabMain(int argc, char** argv) {
                         security_config.max_cpu_seconds = timeout;
                         security_config.max_memory_mb = memory_limit;
                         upgraded_to_standard = true;
-                        naab::safePrint(stderr,
+                        if (!in_app) naab::safePrint(stderr,   // the author's to set, and build says it
                             "[governance] Sandbox: upgraded {} → standard "
                             "(enforce mode; set security.sandbox_level in govern.json to override)\n",
                             clamped_from);
@@ -3964,7 +3972,7 @@ static int naabMain(int argc, char** argv) {
             flushGovernanceOnFatalExit();
             std::string raw_msg = e.what();
             std::string msg = naab::error::ErrorSanitizer::sanitize(raw_msg);
-            naab::safePrint(own_output, "Error: {}\n", msg);
+            naab::safePrint(own_output, "Error: {}\n", in_app ? thrownWords(msg) : msg);
             fflush(stdout);
             fflush(stderr);
             if (naab::governance::g_governance_hard_block) {

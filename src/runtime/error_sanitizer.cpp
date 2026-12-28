@@ -211,11 +211,15 @@ std::string ErrorSanitizer::sanitizeFilePaths(const std::string& msg) {
             int components = 0;
             for (auto pit = fs_path.end(); pit != fs_path.begin() && components < 3; --pit) {
                 if (pit != fs_path.end()) {
-                    relative_path = *pit / relative_path;
+                    // Nothing to join the last one to: "name" / "" is "name/".
+                    relative_path = components == 0 ? *pit : *pit / relative_path;
                     components++;
                 }
             }
-            result += relative_path.string();
+            // Written as it was: on Windows string() would turn the '/' in a
+            // program's own line into a backslash (A393).
+            result += m[0].str().find('\\') == std::string::npos ? relative_path.generic_string()
+                                                                  : relative_path.string();
             it = m[0].second;  // advance past the match
         }
         result.append(it, sanitized.cend());  // remaining text

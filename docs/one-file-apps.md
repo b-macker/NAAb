@@ -21,7 +21,7 @@ export GEMINI_API_KEY=...                         # yours, from Google AI Studio
 cd ~/my-project && ~/Downloads/codebase_qa-linux-x86_64
 ```
 
-It sends up to 20 files of that folder to Google. Its rules let it read that folder and no other (with hard links rejected via `reject_hardlinks: true`), write nothing, and connect directly to Google (ignoring launch-time proxy/CA variables via `ignore_operator_proxy: true`). They refuse the run when one of those files holds something that looks like a key. A link that leads out of the folder is skipped, and the app says which one; a link to a file inside it is followed.
+It sends up to 20 files and 40,000 characters of that folder to Google, and says which files it cut short or left out. When one model is busy it asks another, and it ends with exit 1 if none answers. Its rules let it read that folder and no other (with hard links rejected via `reject_hardlinks: true`), write nothing, and connect directly to Google (ignoring launch-time proxy/CA variables via `ignore_operator_proxy: true`). They refuse the run when one of those files holds something that looks like a key. A link that leads out of the folder is skipped, and the app says which one; a link to a file inside it is followed.
 
 ## What goes in
 
@@ -42,6 +42,7 @@ Building the same project twice gives the same bytes, wherever the folder is. In
 - **The program cannot change its own app.** Its file is protected as `govern.json` is in a folder. So where Linux confines blocks in other languages, a Python or shell block cannot create a file right beside the app: start it from another folder, or have the block write to a subfolder. NAAb's own `file.write` can.
 - **It keeps nothing.** No `.naab_cache` and no history between runs. If your rules ask for a run record or a report, that file is written in the folder it is started in.
 - **What NAAb says goes to stderr**, so `./app | jq` sees only what the program prints. Refusal messages strip terminal control codes and Unicode BiDi overrides. An app whose rules send its record to a web address says so, with the address, every time it starts.
+- **An error your program throws and does not catch is shown in your words**, without the place in the program, and the app ends with exit 1. A failed call to a model says what its user can do, and does not send them to `govern.json`.
 
 ## What build refuses
 
