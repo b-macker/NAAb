@@ -118,6 +118,29 @@ bool matchAllowedRoot(const std::string& path,
         return true;
     };
 
+    // "OPEN/a.txt" below the allowed folder "Open", on a disk where they are one
+    // folder (most Macs). What is opened is looked up from that folder either way.
+    auto tryLetters = [&](const fs::path& target, const fs::path& base, const std::string& real_root) -> bool {
+        const auto lower = [](std::string t) {
+            for (char& c : t) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+            return t;
+        };
+        std::error_code err;
+        fs::path front, rest;
+        auto at = target.begin();
+        for (const auto& part : base) {
+            if (at == target.end() || lower(at->string()) != lower(part.string())) return false;
+            front /= *at;
+            if (*at != part && fs::is_symlink(fs::symlink_status(front, err))) return false;
+            ++at;
+        }
+        for (; at != target.end(); ++at) rest /= *at;
+        if (!fs::equivalent(front, real_root, err) || err) return false;
+        out_root = real_root;
+        out_rel = rest.empty() ? "." : rest.generic_string();
+        return true;
+    };
+
     for (const auto& root : allowed_roots) {
         if (root.empty()) continue;
         const std::string root_real = canonicalOrWeak(root);
@@ -127,6 +150,8 @@ bool matchAllowedRoot(const std::string& path,
             ? fs::path(root).lexically_normal()
             : (fs::current_path(ec) / root).lexically_normal();
         if (!ec && tryBase(target_lex, root_lex, root_real)) return true;
+        if (tryLetters(target_cwd_real, root_real, root_real) || tryLetters(target_lex, root_real, root_real) ||
+            tryLetters(target_lex, root_lex, root_real)) return true;
     }
     return false;
 }

@@ -7,6 +7,7 @@
 #include <fstream>
 
 #include "naab/platform.h"
+#include "naab/safe_fs.h"
 #include "naab/scoped_temp_dir.h"
 
 namespace fs = std::filesystem;
@@ -54,6 +55,27 @@ TEST_F(RealNameTest, ALinkIsWhereItLeadsUnlessAskedForItself) {
     EXPECT_EQ(realName("way/file.txt", /*follow_last=*/false), at("work/inner/file.txt"));
 }
 #endif
+
+// Where the disk says "inner" and "INNER" are one folder (most Macs), a file is
+// read below an allowed folder by either name; where they are two, by one.
+TEST_F(RealNameTest, AnAllowedFolderIsTheSameInOtherLetters) {
+    naab::security::safe_fs::ReadOptions allowed;
+    allowed.allowed_roots = {at("work/inner")};
+    const auto read = [&](const std::string& path) {
+        const auto got = naab::security::safe_fs::readRegularFile(path, allowed);
+        return got.ok() ? got.content : "refused";
+    };
+    const bool one = fs::exists(dir_ / "work" / "INNER");
+    if (!one) {
+        fs::create_directories(dir_ / "work" / "INNER");
+        std::ofstream(dir_ / "work" / "INNER" / "FILE.TXT") << "another";
+    }
+    EXPECT_EQ(read("inner/file.txt"), "x");
+    EXPECT_EQ(read("INNER/FILE.TXT"), one ? "x" : "refused");
+    EXPECT_EQ(read(at("work/INNER/FILE.TXT")), one ? "x" : "refused");
+    std::ofstream(dir_ / "work" / "beside.txt") << "beside";
+    EXPECT_EQ(read("INNER/../beside.txt"), "refused");
+}
 
 TEST_F(RealNameTest, ARelativePathStartsInTheFolderGiven) {
     EXPECT_EQ(realName(pathFrom(at("work/inner"), "file.txt")), at("work/inner/file.txt"));
