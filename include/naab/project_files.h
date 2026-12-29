@@ -143,5 +143,9 @@ std::optional<PackedName> packedData(const std::string& path);
 // only data/prices.csv was packed. A listing shows them beside the person's.
 std::vector<std::string> packedNamesIn(const std::string& folder);
 
+// A path in the letters packed names are compared in: Windows takes "Data" and
+// "data" for one name, whatever the person's own folder is called.
+std::string oneCase(std::string path);
+
 }  // namespace project
 }  // namespace naab

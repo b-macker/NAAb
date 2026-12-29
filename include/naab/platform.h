@@ -58,6 +58,18 @@ void sleep_ms(uint32_t ms);
 // Resolve a symlink / canonical path.  Returns empty string on error.
 std::string realpath(const std::string& path);
 
+// The one name the system has for the file `path` leads to, whether the file is
+// there or not: absolute, links followed, with "/" on Windows. The rules compare
+// these names and no others, so two ways of writing one file get one answer
+// (A396). With follow_last = false a link is itself and not where it leads.
+// "" for "". Throws when the system cannot say, or says it in letters a path in
+// NAAb cannot hold.
+std::string realName(const std::string& path, bool follow_last = true);
+
+// `path` as it stands when it is a whole path, else as one that starts in
+// `folder`. Windows' "\\?\C:\x" is whole, which GCC's std::filesystem does not see.
+std::string pathFrom(const std::string& folder, const std::string& path);
+
 // Get the path of the current executable.  Returns empty string on error.
 std::string executablePath();
 

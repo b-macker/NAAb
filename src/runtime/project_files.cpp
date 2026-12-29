@@ -18,7 +18,8 @@ static thread_local ReadOnce::Kept* t_kept = nullptr;
 static Packed s_app;
 static std::string s_root;   // s_app.root with "/" between folders
 static std::string s_home;   // the folder it was started in, where its data files stand; no "/" at its end
-static std::map<std::string, std::string> s_data;   // folded(name) -> name in s_app.data
+static std::string s_home_real;   // the same, as platform::realName() has it and the rules compare it
+static std::map<std::string, std::string> s_data;   // oneCase(name) -> name in s_app.data
 
 // A precaution on Windows, where std::filesystem may write "\\" for the "/" NAAb
 // wrote: two spellings of one packed file. No path that needs it was found.
@@ -30,7 +31,7 @@ static std::string slashes(std::string path) {
 }
 
 // Windows' disks take "Data" and "data" for one name, so its apps do.
-static std::string folded(std::string name) {
+std::string oneCase(std::string name) {
 #ifdef _WIN32
     for (char& c : name)
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
@@ -48,7 +49,8 @@ void runFrom(Packed app) {
     s_root = slashes(s_app.root);
     std::error_code ec;
     s_home = unended(slashes(std::filesystem::current_path(ec).string()));
-    if (!ec) for (const auto& [name, bytes] : s_app.data) s_data[folded(name)] = name;
+    try { s_home_real = unended(platform::realName(s_home)); } catch (const std::exception&) { s_home_real = s_home; }
+    if (!ec) for (const auto& [name, bytes] : s_app.data) s_data[oneCase(name)] = name;
 }
 bool inApp() { return !s_app.root.empty(); }
 const std::string& appFile() { return s_app.root; }
@@ -91,12 +93,12 @@ std::optional<std::string> packedParentRules(const std::string& folder) {
     return std::nullopt;
 }
 
-// `path` below the folder the app was started in, "" for that folder itself.
-static std::optional<std::string> belowHome(const std::filesystem::path& path) {
+// `path` below `home`, "" for that folder itself.
+static std::optional<std::string> belowHome(const std::filesystem::path& path, const std::string& home) {
     const std::string at = unended(slashes(path.lexically_normal().string()));
-    if (folded(at) == folded(s_home)) return "";
-    if (folded(at).compare(0, s_home.size() + 1, folded(s_home) + "/") != 0) return std::nullopt;
-    return at.substr(s_home.size() + 1);
+    if (oneCase(at) == oneCase(home)) return "";
+    if (oneCase(at).compare(0, home.size() + 1, oneCase(home) + "/") != 0) return std::nullopt;
+    return at.substr(home.size() + 1);
 }
 
 static std::vector<std::string> namesBelow(const std::string& folder) {
@@ -112,16 +114,16 @@ static std::vector<std::string> namesBelow(const std::string& folder) {
 }
 
 static std::optional<PackedName> dataAt(const std::string& name) {
-    const std::string key = folded(name);
+    const std::string key = oneCase(name);
     PackedName out;
-    out.path = s_home + "/" + name;
+    out.path = s_home_real + "/" + name;
     if (const auto it = s_data.find(key); it != s_data.end()) {
         out.is = PackedName::Is::File;
         out.bytes = &s_app.data.at(it->second);
         return out;
     }
     for (const auto& owned : s_app.data_folders) {
-        const std::string folder = folded(owned);
+        const std::string folder = oneCase(owned);
         if (key != folder && key.compare(0, folder.size() + 1, folder + "/") != 0) continue;
         out.names = namesBelow(key);
         if (!out.names.empty()) out.is = PackedName::Is::Folder;
@@ -138,20 +140,20 @@ std::optional<PackedName> packedData(const std::string& path) {
     std::error_code ec;
     const auto full = std::filesystem::absolute(platform::plainPath(path), ec);
     if (ec) return std::nullopt;
-    if (const auto name = belowHome(full)) {
+    if (const auto name = belowHome(full, s_home)) {
         if (auto found = dataAt(*name)) return found;
     }
-    const auto real = std::filesystem::weakly_canonical(full, ec);
-    if (ec) return std::nullopt;
-    const auto name = belowHome(real);
+    std::string real;
+    try { real = platform::realName(path); } catch (const std::exception&) { return std::nullopt; }
+    const auto name = belowHome(real, s_home_real);
     return name ? dataAt(*name) : std::nullopt;
 }
 
 std::vector<std::string> packedNamesIn(const std::string& folder) {
     if (s_data.empty()) return {};
     std::error_code ec;
-    const auto below = belowHome(std::filesystem::absolute(platform::plainPath(folder), ec));
-    return below ? namesBelow(folded(*below)) : std::vector<std::string>{};
+    const auto below = belowHome(std::filesystem::absolute(platform::plainPath(folder), ec), s_home);
+    return below ? namesBelow(oneCase(*below)) : std::vector<std::string>{};
 }
 
 ReadOnce::ReadOnce() : outermost_(t_kept == nullptr) {

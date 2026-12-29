@@ -488,6 +488,14 @@ jobs:
         timeout-minutes: 5
         run: bash tests/api/https_smoke.sh build/naab-lang.exe
 
+      # The file rules hold for every name Windows has for a file (A396), on the
+      # compiler and the libraries of the release. build-windows measures the same
+      # with GCC, whose std::filesystem reads such names differently.
+      - name: The file rules hold for every name of a file
+        shell: bash
+        timeout-minutes: 15
+        run: NAAB="$PWD/build/naab-lang.exe" bash tests/security/test_one_file_many_names.sh
+
   # The release builds for macOS (release.yml), and nothing else did: v2.0.0's
   # macOS job was the first macOS compile since v1.8.0 and failed on a
   # pthread_t cast. Same steps as the release, so a PR that breaks it is red here.
@@ -523,6 +531,11 @@ jobs:
           grep -q "HTTPS for naab-lang api: available" <<<"$(./build/naab-lang version)"
           # ...and answers one verified request (A248(c)).
           bash tests/api/https_smoke.sh build/naab-lang
+
+      # A Mac's usual disk takes "Notes" and "notes" for one name (A396).
+      - name: The file rules hold for every name of a file
+        timeout-minutes: 10
+        run: bash tests/security/test_one_file_many_names.sh
 
   # The Linux download, built and packed as release.yml does it, run on clean
   # Ubuntu and Debian machines with the packages INSTALL.md names and nothing

@@ -20,6 +20,7 @@
 #include "naab/env_policy.h"
 #include <cstdarg>
 #include "naab/paths.h"
+#include "naab/platform.h"
 #include "naab/limits.h"
 #include "naab/stdlib_new_modules.h"
 #include "naab/agent_review.h"
@@ -103,13 +104,12 @@ namespace governance {
 // A manifest entry as the gates compare it: relative entries rebased on the
 // manifest's directory, canonicalised, '/' separators.
 static std::string resolveManifestEntry(const std::string& base_dir, const std::string& entry) {
-    std::filesystem::path p(entry);
-    if (p.is_relative()) p = std::filesystem::path(base_dir) / p;
+    const std::string p = platform::pathFrom(base_dir, entry);
     std::string out;
     try {
-        out = std::filesystem::weakly_canonical(p).string();
+        out = platform::realName(p);
     } catch (...) {
-        out = p.lexically_normal().string();
+        out = std::filesystem::path(p).lexically_normal().string();
     }
     std::replace(out.begin(), out.end(), '\\', '/');
     return out;
@@ -1230,9 +1230,7 @@ static bool recordedPathMatches(const std::vector<std::string>& paths,
     for (const auto& p : paths) {
         std::string ep;
         try {
-            std::filesystem::path t(p);
-            if (t.is_relative()) t = std::filesystem::absolute(t);
-            ep = std::filesystem::weakly_canonical(t).string();
+            ep = platform::realName(p);
         } catch (...) {
             continue;
         }
@@ -1253,11 +1251,11 @@ void GovernanceEngine::addGovernanceProtectedPaths(GovernanceRules& target_rules
     auto addProtectedPath = [&](const std::string& path) {
         if (path.empty()) return;
         std::string canon;
-        try { canon = std::filesystem::weakly_canonical(path).string(); }
+        try { canon = platform::realName(path); }
         catch (...) { canon = path; }
         for (const auto& bp : fs_cfg.blocked_paths) {
             std::string bp_canon;
-            try { bp_canon = std::filesystem::weakly_canonical(bp).string(); }
+            try { bp_canon = platform::realName(bp); }
             catch (...) { bp_canon = bp; }
             if (bp_canon == canon) return;
         }
@@ -1282,9 +1280,8 @@ void GovernanceEngine::addGovernanceProtectedPaths(GovernanceRules& target_rules
         std::vector<std::string> files;
         for (size_t i = 1; i < chain.size(); ++i) {   // [0] is the file itself
             for (const char* suffix : {"", ".sig"}) {
-                std::error_code ec;
-                const auto canon = std::filesystem::weakly_canonical(chain[i] + suffix, ec);
-                files.push_back(ec ? chain[i] + suffix : canon.string());
+                try { files.push_back(platform::realName(chain[i] + suffix)); }
+                catch (...) { files.push_back(chain[i] + suffix); }
             }
         }
         return files;
@@ -1543,7 +1540,7 @@ bool GovernanceEngine::isEngineStateDir(const std::string& canon_n) const {
     for (const auto& d : dirs) {
         std::string dir;
         try {
-            dir = fs::weakly_canonical(fs::path(d)).string();
+            dir = platform::realName(d);
         } catch (...) {
             continue;
         }
@@ -1582,7 +1579,7 @@ bool GovernanceEngine::isGovernancePluginPath(const std::string& canon_n) const 
     for (const auto& plugin : rules_hold->governance_plugins) {
         std::string pp;
         try {
-            pp = fs::weakly_canonical(fs::absolute(fs::path(resolvePluginPath(plugin)))).string();
+            pp = platform::realName(resolvePluginPath(plugin));
         } catch (...) {
             continue;
         }
@@ -1606,7 +1603,13 @@ bool GovernanceEngine::isGovernancePluginPath(const std::string& canon_n) const 
     }
     if (recordedPathMatches(reads, canon_n)) return true;
     for (const auto& l : lookups) {
-        if (canon_n == l || canon_n.rfind(l + "/", 0) == 0) return true;
+        if (pathPrefixMatch(canon_n, l)) return true;
+        // The place can be there by now, and is then called as the disk calls it.
+        try {
+            std::string now = platform::realName(l);
+            std::replace(now.begin(), now.end(), '\\', '/');
+            if (pathPrefixMatch(canon_n, now)) return true;
+        } catch (...) {}
     }
     return false;
 }
@@ -4010,10 +4013,9 @@ std::string GovernanceEngine::resolvePolicyPath(const std::string& p) const {
         return q;
     };
     try {
-        std::filesystem::path pp(p);
         // A RELATIVE entry in govern.json means "relative to the project",
         // not "relative to wherever the process happened to be started".
-        // weakly_canonical() resolves a relative path against the PROCESS
+        // realName() resolves a relative path against the PROCESS
         // CWD, so the same config gave different verdicts for the same
         // file -- and the direction it failed was OPEN. Measured with
         // blocked_paths:["shared"] and an absolute target:
@@ -4023,8 +4025,7 @@ std::string GovernanceEngine::resolvePolicyPath(const std::string& p) const {
         //
         // rule_paths_dir_ is the project root the config was loaded from
         // and is the only stable base available. Empty for inline configs,
-        // where the old behaviour is kept because there is no project to
-        // be relative to.
+        // which have no project: there it is the working directory.
         // An EMPTY entry must keep matching nothing. #224 defined that
         // case deliberately -- it previously read prefix.back() on an empty
         // string, undefined behaviour that behaved as "matches everything".
@@ -4032,10 +4033,8 @@ std::string GovernanceEngine::resolvePolicyPath(const std::string& p) const {
         // project root would resolve it to the project directory and
         // silently restore "matches everything". test_path_precedence.sh
         // PP-08/PP-09 caught exactly that.
-        if (!p.empty() && pp.is_relative() && !rule_paths_dir_.empty()) {
-            pp = std::filesystem::path(rule_paths_dir_) / pp;
-        }
-        return normSep(std::filesystem::weakly_canonical(pp).string());
+        if (p.empty() || rule_paths_dir_.empty()) return normSep(platform::realName(p));
+        return normSep(platform::realName(platform::pathFrom(rule_paths_dir_, p)));
     } catch (...) {
         return normSep(p);
     }
@@ -4080,9 +4079,7 @@ std::string GovernanceEngine::runtimeReadDenial(const std::string& filepath,
     auto canonical = [](const std::string& p) {
         std::string c;
         try {
-            std::filesystem::path t(p);
-            if (!p.empty() && t.is_relative()) t = std::filesystem::absolute(t);
-            c = std::filesystem::weakly_canonical(t).string();
+            c = platform::realName(p);
         } catch (...) {
             c = p;
         }
@@ -4147,7 +4144,7 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
         return enforce(rule, lvl, formatted);
     };
 
-    // Bound the input BEFORE weakly_canonical() below, which is linear in the
+    // Bound the input BEFORE realName() below, which is linear in the
     // path length (~26us/byte measured). Nothing upstream caps this: a path is
     // an ordinary runtime string, and even with string growth capped a 38MB
     // path is legal, costing ~17 minutes inside a HARD check — observed as a
@@ -4171,7 +4168,7 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
     // Canonicalize path for consistent prefix matching
     // A relative target is made absolute against the PROCESS cwd first, because
     // that is what the OS resolves it against when the file is opened -- the
-    // point of effect. weakly_canonical() alone returns a relative path
+    // point of effect. weakly_canonical() alone, as it was, returned a relative path
     // unchanged when its first component does not exist yet, so a bare name
     // for a NEW file ("out.txt") stayed relative while every policy entry is
     // absolute, and no prefix ever matched. Both directions were wrong:
@@ -4179,34 +4176,36 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
     // passed), and the auto-protected govern.json.sig of an UNSIGNED project
     // -- blocked, but not yet on disk -- was writable as "govern.json.sig".
     // Policy ENTRIES stay project-relative (canonAndNorm below); this is the
-    // target, which the program opens from its own cwd.
+    // target, which the program opens from its own cwd. platform::realName()
+    // does both, and gives one file one name on a disk that takes several (A396).
     std::string canon;
     const auto own = project::packedData(filepath);
     if (own) {
         // An app's own data file. No function goes to the disk for it, so what
         // the person has under that name, a link that leads elsewhere above
         // all, says nothing about it: the rules judge the name.
-        canon = own->path;
+        canon = project::oneCase(own->path);
     } else try {
-        std::filesystem::path target(filepath);
-        if (!filepath.empty() && target.is_relative()) target = std::filesystem::absolute(target);
-        if (!follow_final_symlink) {
-            // For lstat-only operations (file.is_symlink): canonicalize the
-            // parent directory so symlinked ancestor dirs cannot escape, while
-            // keeping the final link name unresolved (Finding 10c).
-            std::filesystem::path norm = target.lexically_normal();
-            std::filesystem::path parent = norm.parent_path();
-            std::filesystem::path leaf = norm.filename();
-            if (!parent.empty() && !leaf.empty() && leaf != "." && leaf != "..") {
-                canon = (std::filesystem::weakly_canonical(parent) / leaf).string();
-            } else {
-                canon = std::filesystem::weakly_canonical(norm).string();
-            }
-        } else {
-            canon = std::filesystem::weakly_canonical(target).string();
-        }
-    } catch (...) {
+        // For lstat-only operations (file.is_symlink) a link is judged by its
+        // own name, in the folder it is really in (Finding 10c).
+        canon = platform::realName(filepath, follow_final_symlink);
+    } catch (const std::exception&) {
+#ifdef _WIN32
+        // Windows opens names this cannot tell apart, so none of them is let by.
+        const std::string shown = naab::sanitizeTerminalText(filepath, /*escape_newlines=*/true);
+        return deny("capabilities.filesystem.path", EnforcementLevel::HARD,
+            formatError(EnforcementLevel::HARD,
+                "Cannot tell which file this path names: " + shown,
+                "",
+                "capabilities.filesystem",
+                "The project's rules are about files, and this name does not lead to one they can compare.\n"
+                "Use the plain path of the file.",
+                call_label + "(\"" + shown + "\", ...)",
+                call_label + "(\"data/notes.txt\", ...)"),
+            "cannot tell which file this path names: " + shown);
+#else
         canon = filepath;
+#endif
     }
 
     // Normalize path separators: replace backslashes with forward slashes so that
@@ -4409,7 +4408,9 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
 
     // Policy entries are resolved by resolvePolicyPath(), which the reload
     // ratchet also uses.
-    auto canonAndNorm = [this](const std::string& p) { return resolvePolicyPath(p); };
+    auto canonAndNorm = [&](const std::string& p) {
+        return own ? project::oneCase(resolvePolicyPath(p)) : resolvePolicyPath(p);
+    };
 
     // Layers 1 and 2: the project path policy. Precedence lives in
     // decidePathAccess(), not here.

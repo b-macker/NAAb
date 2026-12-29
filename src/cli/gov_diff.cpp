@@ -26,6 +26,7 @@
 
 #include "naab/governance.h"
 #include "naab/language_descriptors.h"
+#include "naab/platform.h"
 #include "naab/policy_probes.h"
 
 #include <nlohmann/json.hpp>
@@ -181,24 +182,20 @@ void addUnique(std::vector<std::string>& v, std::set<std::string>& seen, const s
 // side judges its own file.
 bool isSelfProtectedEntry(const std::string& entry, const std::vector<fs::path>& dirs,
                           const std::vector<const GovernanceEngine*>& engines) {
-    fs::path p(entry);
-    if (!p.is_absolute()) return false;
-    std::error_code ec;
-    const auto canon = fs::weakly_canonical(p, ec);
-    for (const auto& d : dirs) {
-        for (const char* name : {"govern.json", "govern.json.sig"}) {
-            std::error_code ec2;
-            if (fs::weakly_canonical(d / name, ec2) == canon && !ec && !ec2) return true;
-        }
-    }
+    if (!fs::path(entry).is_absolute()) return false;
+    // The engine puts them in as naab::platform::realName() has them (A396).
+    auto same = [&entry](const std::string& file) {
+        try { return naab::platform::realName(file) == naab::platform::realName(entry); }
+        catch (const std::exception&) { return false; }
+    };
+    for (const auto& d : dirs)
+        for (const char* name : {"govern.json", "govern.json.sig"})
+            if (same((d / name).string())) return true;
     for (const auto* e : engines) {
         const auto& chain = e->configChainFiles();
-        for (size_t i = 1; i < chain.size(); ++i) {   // [0] is the file compared
-            for (const char* suffix : {"", ".sig"}) {
-                std::error_code ec2;
-                if (fs::weakly_canonical(chain[i] + suffix, ec2) == canon && !ec && !ec2) return true;
-            }
-        }
+        for (size_t i = 1; i < chain.size(); ++i)   // [0] is the file compared
+            for (const char* suffix : {"", ".sig"})
+                if (same(chain[i] + suffix)) return true;
     }
     return false;
 }

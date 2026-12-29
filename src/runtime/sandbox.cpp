@@ -150,32 +150,9 @@ std::string Sandbox::normalizePath(const std::string& path) const {
     // that name leads nowhere the app reads.
     if (const auto own = project::packedData(path)) return own->path;
     try {
-        // Use platform-portable realpath to resolve symlinks and normalize
-        std::string resolved = naab::platform::realpath(path);
-        if (!resolved.empty()) {
-            return resolved;
-        }
-
-        // If realpath fails (file doesn't exist), use filesystem for basic
-        // normalization. A relative path is made absolute against the working
-        // directory first: weakly_canonical() returns a relative path unchanged
-        // when its first component does not exist, so a bare new name
-        // ("out.txt") never matched an absolute allowed path and was refused
-        // (A73; the governance gate had the same defect, checkPathAccessImpl()).
-        std::error_code ec;
-        std::filesystem::path target(path);
-        if (target.is_relative()) {
-            auto abs = std::filesystem::absolute(target, ec);
-            if (!ec) target = abs;
-            ec.clear();
-        }
-        auto fs_path = std::filesystem::weakly_canonical(target, ec);
-        if (!ec) {
-            return fs_path.string();
-        }
-
-        // Last resort: return original
-        return path;
+        // The name the rules compare too. A bare name of a file that is not
+        // there yet ("out.txt") is one in the working directory (A73).
+        return naab::platform::realName(path);
     } catch (...) {
         return path;  // Return original on error
     }
