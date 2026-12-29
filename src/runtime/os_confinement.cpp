@@ -19,6 +19,7 @@
 #include "naab/governance.h"
 #include "naab/landlock.h"
 #include "naab/path_policy.h"
+#include "naab/platform.h"
 #include "naab/project_files.h"
 #include "naab/sandbox.h"
 
@@ -274,6 +275,8 @@ GovernanceEngine::ChildConfinementPlan GovernanceEngine::childConfinementPlan(
     }
     plan.abi = sup.abi;
     plan.handled_fs = ol::handledFsRights(sup.abi);
+    // Every name beside a protected file is held against every rule below.
+    platform::NamesOnce once;
 
     ChildFsGrants grants = childFsGrants(r);
     // Decision 31: the confined Python thread's grants hold only where every

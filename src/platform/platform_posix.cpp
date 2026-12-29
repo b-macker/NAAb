@@ -8,15 +8,21 @@
 
 #include "naab/platform.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <thread>
+#include <unordered_map>
+#include <vector>
 #include <chrono>
 
+#include <dirent.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -68,6 +74,11 @@ std::string realpath(const std::string& path) {
     return std::string(resolved);
 }
 
+static std::string inSmallLetters(std::string s) {   // the 26 of English
+    for (char& c : s) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+    return s;
+}
+
 #ifdef __APPLE__
 // On the usual Mac disk "a" and "A" are one name. realpath() gives a file's name
 // as the disk has it; the part of a path that is not there yet has none, and is
@@ -82,12 +93,145 @@ static std::string foldWhatIsNotThere(const std::filesystem::path& real) {
         there = there.parent_path();
     }
     if (rest.empty() || ::pathconf(there.c_str(), _PC_CASE_SENSITIVE) != 0) return real.string();
-    for (char& c : rest) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
-    return (there == there.root_path() ? "" : there.string()) + rest;
+    return (there == there.root_path() ? "" : there.string()) + inSmallLetters(rest);
+}
+#else
+// On Linux some folders take "a" and "A" for one name too: a USB stick (FAT, exFAT),
+// a Windows drive or share, the shared storage of a phone, a folder set up to do so
+// (A397). realpath() gives the letters it was asked in, and nothing says of a folder
+// whether it is one of these. So each name is asked for in its other letters: where
+// that is not there, as everywhere else, the name is the disk's.
+static std::string inOtherLetters(std::string s) {
+    for (char& c : s)
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) c = static_cast<char>(c ^ 0x20);
+    return s;
+}
+
+static bool isThere(const std::string& path, struct stat* st = nullptr) {
+    struct stat own;
+    return ::lstat(path.c_str(), st ? st : &own) == 0;
+}
+
+// Every name in `folder`; none when `enough` is true for one of them.
+template <class F>
+static std::vector<std::string> namesIn(const std::string& folder, F enough) {
+    std::vector<std::string> names;
+    if (DIR* d = ::opendir(folder.c_str())) {
+        while (const dirent* e = ::readdir(d)) {
+            if (enough(e->d_name)) { names.clear(); break; }
+            names.emplace_back(e->d_name);
+        }
+        ::closedir(d);
+    }
+    return names;
+}
+
+// `name` is in `folder` (which ends in "/"): the letters the disk has it in.
+static std::string asTheDiskHasIt(const std::string& folder, const std::string& name) {
+    const std::string other = inOtherLetters(name);
+    // Without a letter of English in it: "2024" has one name, "2024-F~1" and "\u00c9" may not.
+    const bool plain = std::all_of(name.begin(), name.end(), [](unsigned char c) { return c < 0x80 && c != '~'; });
+    if (other == name ? plain : !isThere(folder + other)) return name;
+    const auto names = namesIn(folder, [](const std::string&) { return false; });
+    const auto listed = [&](const std::string& n) { return std::find(names.begin(), names.end(), n) != names.end(); };
+    if (listed(name)) return name;   // two files, or asked for as it is written
+    for (const auto& n : names)
+        if (inSmallLetters(n) == inSmallLetters(name)) return n;
+    struct stat asked, st;           // a short name (PLAN-F~1.TXT), a dot at the end, other letters than English
+    if (isThere(folder + name, &asked))
+        for (const auto& n : names)
+            if (isThere(folder + n, &st) && st.st_dev == asked.st_dev && st.st_ino == asked.st_ino) return n;
+    return inSmallLetters(name);     // a folder that may be entered and not listed
+}
+
+// How a folder takes a name that is not in it yet. What is there answers it; for an
+// empty folder, the one around it on the same disk.
+enum class Takes { AsWritten, AnyLetters, AnyLettersAndADot };   // the last: "a." is "a" (FAT)
+
+static Takes askHowItTakes(const std::string& folder) {
+    // The usual answer is the first name's: it is not there in other letters, and still
+    // there in its own.
+    bool apart = false;
+    const auto names = namesIn(folder, [&](const std::string& n) {
+        const std::string other = inOtherLetters(n);
+        return apart = other != n && !isThere(folder + other) && isThere(folder + n);
+    });
+    if (apart) return Takes::AsWritten;
+    const auto listed = [&](const std::string& n) { return std::find(names.begin(), names.end(), n) != names.end(); };
+    for (const auto& n : names) {
+        const std::string other = inOtherLetters(n);
+        if (other == n || listed(other)) continue;
+        return isThere(folder + n + ".") && !listed(n + ".") ? Takes::AnyLettersAndADot : Takes::AnyLetters;
+    }
+    struct stat here, around;
+    if (folder == "/" || !isThere(folder + ".", &here)) return Takes::AsWritten;
+    const std::string outer = folder.substr(0, folder.rfind('/', folder.size() - 2) + 1);
+    if (!isThere(outer + ".", &around) || here.st_dev != around.st_dev) return Takes::AsWritten;
+    return askHowItTakes(outer);
+}
+
+static thread_local std::unordered_map<std::string, Takes>* t_folders = nullptr;   // NamesOnce
+
+static Takes howItTakes(const std::string& folder) {
+    if (!t_folders) return askHowItTakes(folder);
+    auto it = t_folders->find(folder);
+    if (it == t_folders->end()) it = t_folders->emplace(folder, askHowItTakes(folder)).first;
+    return it->second;
+}
+
+static std::string inTheDisksLetters(const std::filesystem::path& real) {
+    std::filesystem::path there = real, rest;
+    while (there.has_relative_path() && !isThere(there.string())) {
+        rest = rest.empty() ? there.filename() : there.filename() / rest;
+        there = there.parent_path();
+    }
+    std::string out = "/";
+    for (const auto& name : there.relative_path()) out += asTheDiskHasIt(out, name.string()) + "/";
+    const Takes takes = rest.empty() ? Takes::AsWritten : howItTakes(out);
+    for (const auto& part : rest) {
+        std::string name = takes == Takes::AsWritten ? part.string() : inSmallLetters(part.string());
+        if (takes == Takes::AnyLettersAndADot)
+            while (name.size() > 1 && name.back() == '.') name.pop_back();
+        out += name + "/";
+    }
+    if (out.size() > 1 && (rest.empty() || real.has_filename())) out.pop_back();   // "new/" stays "new/"
+    return out;
 }
 #endif
 
+static thread_local std::unordered_map<std::string, std::string>* t_names = nullptr;
+struct NamesOnce::Answers {
+    std::unordered_map<std::string, std::string> names;
+#ifndef __APPLE__
+    std::unordered_map<std::string, Takes> folders;
+#endif
+};
+NamesOnce::NamesOnce() {
+    if (t_names) return;   // an outer one remembers
+    answers_ = std::make_unique<Answers>();
+    t_names = &answers_->names;
+#ifndef __APPLE__
+    t_folders = &answers_->folders;
+#endif
+}
+NamesOnce::~NamesOnce() {
+    if (!answers_) return;
+    t_names = nullptr;
+#ifndef __APPLE__
+    t_folders = nullptr;
+#endif
+}
+
+static std::string askRealName(const std::string& path, bool follow_last);
 std::string realName(const std::string& path, bool follow_last) {
+    if (!t_names) return askRealName(path, follow_last);
+    const std::string key = (follow_last ? "f" : "l") + path;
+    auto it = t_names->find(key);
+    if (it == t_names->end()) it = t_names->emplace(key, askRealName(path, follow_last)).first;
+    return it->second;
+}
+
+static std::string askRealName(const std::string& path, bool follow_last) {
     namespace fs = std::filesystem;
     if (path.empty()) return path;
     fs::path full(path);
@@ -103,7 +247,7 @@ std::string realName(const std::string& path, bool follow_last) {
 #ifdef __APPLE__
     return foldWhatIsNotThere(real);
 #else
-    return real.string();
+    return inTheDisksLetters(real);
 #endif
 }
 

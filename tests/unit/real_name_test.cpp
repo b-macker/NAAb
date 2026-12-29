@@ -54,6 +54,21 @@ TEST_F(RealNameTest, ALinkIsWhereItLeadsUnlessAskedForItself) {
     EXPECT_EQ(realName("way/second.txt", /*follow_last=*/false), at("work/inner/second.txt"));
     EXPECT_EQ(realName("way/file.txt", /*follow_last=*/false), at("work/inner/file.txt"));
 }
+
+// One check holds a file against many rules and asks for each name once; the next
+// check asks again.
+TEST_F(RealNameTest, AnAnswerIsKeptForAsLongAsNamesOnceLives) {
+    {
+        naab::platform::NamesOnce once;
+        EXPECT_EQ(realName("later/file.txt"), at("work/later/file.txt"));
+        fs::create_symlink(dir_ / "work" / "inner", dir_ / "work" / "later");
+        {
+            naab::platform::NamesOnce inner;
+        }
+        EXPECT_EQ(realName("later/file.txt"), at("work/later/file.txt"));
+    }
+    EXPECT_EQ(realName("later/file.txt"), at("work/inner/file.txt"));
+}
 #endif
 
 // Where the disk says "inner" and "INNER" are one folder (most Macs), a file is

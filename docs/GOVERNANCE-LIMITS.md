@@ -88,13 +88,11 @@ The interactive prompt loads no `govern.json`. It refuses to start beside one th
 
 ### 5.4 The File Rules Hold for the File, Not for Its Name
 
-On Windows and on a Mac a path in a rule holds for every name the system has for that file: other letters where the disk takes them for the same, a link, and on Windows a dot at the end, the short name, the `\\?\` form and your own folder reached through the network (`\\localhost\C$\work`). A file that is not there yet is held the same way.
+A path in a rule holds for every name the system has for that file: a link, other letters where the disk takes them for the same (Windows, most Macs, and on Linux a USB stick, a Windows drive under WSL or `/sdcard` on Android), a dot at the end and the short name (`PLAN-F~1.TXT`) where the disk knows them, and on Windows the `\\?\` form and your own folder reached through the network (`\\localhost\C$\work`). A file that is not there yet is held the same way.
 
 A second name made on the disk (a hard link) is still a second file to `allowed_paths` and `blocked_paths`. `"reject_hardlinks": true` under `capabilities.filesystem` refuses to read a file that has one.
 
-On Linux a link is followed too, but not other letters: on a disk that takes `Notes` and `notes` for one name (a USB stick, a Windows drive under WSL, `/sdcard` on Android), a rule in `blocked_paths` holds for the spelling it has. Keep such a project on the system's own disk, or name in `allowed_paths` only the folders the program needs: what is outside them is refused in every spelling.
-
-On a Mac, a rule for a file that is not there yet takes only the letters A to Z for the same in both sizes.
+On a Mac and on Linux, a rule for a file that is not there yet takes only the letters A to Z for the same in both sizes. On Linux NAAb learns from the names in a folder whether it does so, so on a stick or share with nothing on it a rule for a file to come holds for the spelling it has.
 
 **Test:** `tests/security/test_one_file_many_names.sh`
 

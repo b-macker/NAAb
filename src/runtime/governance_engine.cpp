@@ -4135,6 +4135,7 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
                                                   const std::string& op_name,
                                                   bool follow_final_symlink) {
     ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
+    platform::NamesOnce once;   // the file is held against every rule
     if (!decide_only) clearTrace();
     const std::string call_label = op_name.empty() ? ("file." + mode) : op_name;
     // Every refusal below goes through deny(): enforcing callers get enforce()
