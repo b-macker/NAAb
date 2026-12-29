@@ -80,7 +80,7 @@ KNOWN_NON_JSON_LITERALS = {"telemetry.tamper_evidence.enabled"}  # explicitly_se
 
 # ---------------------------------------------------------------- tokenizer
 TOK = re.compile(r'''
- (?P<ws>\s+)
+ (?P<ws>(?:\s|\\\r?\n)+)     # a macro goes on after a backslash at the end of a line
 |(?P<lc>//[^\n]*)
 |(?P<bc>/\*.*?\*/)
 |(?P<rstr>R"(?P<delim>[^(\s]*)\(.*?\)(?P=delim)")
