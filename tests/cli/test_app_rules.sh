@@ -62,6 +62,7 @@ trap 'stop_stub; chmod -R u+rwx "${W:?}" 2>/dev/null; rm -rf "${W:?}"' EXIT
 export HOME="$W/home"; mkdir -p "$HOME"
 [ -z "$EXE" ] || export USERPROFILE="$(native_path "$HOME")"
 TABLE="$SCRIPT_DIR/app_user_rules.tsv"
+MAC=""; [ "$(uname -s)" != Darwin ] || MAC=1
 
 if [[ "$(uname -s)" != Linux && "$(uname -sm)" != "Darwin arm64" && -z "$EXE" ]]; then
     skip AR-00 "an app is made on Linux, Windows and Macs with Apple's chips only"; echo "=== Results: 0 passed, 0 failed, 1 skipped ==="; exit 0
@@ -202,7 +203,7 @@ sweep() {
     local name="$1" i=0 key act strict loose says needs v rules args out rc running=(); shift
     rm -rf "${W:?}/$name/r"; mkdir -p "$W/$name/r"
     while IFS=$'\t' read -r key act strict loose says needs; do
-        case "$needs" in AR-*) continue ;; posix) [ -z "$EXE" ] || continue ;; model) [ -n "$MODEL" ] || continue ;; esac
+        case "$needs" in AR-*) continue ;; posix) [ -z "$EXE" ] || continue ;; linux) [ -z "$EXE$MAC" ] || continue ;; model) [ -n "$MODEL" ] || continue ;; esac
         i=$((i+1))
         (
             d="$W/$name/r/$i"; mkdir -p "$d"; cp -R "$W/$name/u" "$d/u"; cd "$d/u" || exit
@@ -235,6 +236,7 @@ if program | project all "$LOOSE"; then
     else fail AR-01 "$(grep -c . <<<"$BAD") of $((RAN*3)) runs went otherwise ($RAN settings)" "$BAD"; fi
 fi
 [ -n "$MODEL$EXE" ] || skip AR-01 "the settings of agents: the stand-in model did not start"
+[ -z "$MAC" ] || skip AR-01 "the two limits of memory: a Mac takes none for a program that is started (A405)"
 # The agents have to be there to have a budget, and codegen to run anything.
 if program | project bare '{"mode":"enforce","codegen":{"enabled":true},"security":{"sandbox_level":"elevated"},"restrictions":{'"$BY_DEFAULT"'},'"$(helper)"'}'; then
     sweep bare strict
@@ -418,7 +420,7 @@ for act in $ACTS; do
     k="$(keeps "$act" cfg/mine.json)$(keeps "$act" cfg/beside.json)"; [ "$k" = 10 ] || bad+="$act: kept/beside $k (want 10): $(grep "^$act " "$W/keep/said" | tr '\n' ' ')"$'\n'
 done
 if [ -z "$bad" ]; then pass AR-09 "the program cannot write, move, remove or replace the file with its rules ($ACTS; c: the one beside it)"; else fail AR-09 "it can" "$bad"; fi
-if [ -n "$EXE" ] || [ "$(ll_abi "$NAAB")" -lt 3 ]; then skip AR-09s "a shell block is held to the rules by Landlock only"
+if [ -n "$EXE" ] || [ "$(ll_abi "$NAAB" | grep . || echo 0)" -lt 3 ]; then skip AR-09s "a shell block is held to the rules by Landlock only"
 else
     mkdir -p "$W/keep/u/out"; k="$(keeps shell cfg/mine.json)$(keeps shell in/a.txt; cat "$W/keep/u/in/a.txt")"
     if [ "${k:0:1}" = 1 ] && has "$k" "{}"; then pass AR-09s "nor can a shell block (c: it writes another file)"; else fail AR-09s "kept '$k'" "$OUT"; fi

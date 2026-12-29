@@ -326,6 +326,9 @@ static void apply_posix_containment(const SubprocessContainment& c) {
     // RLIMIT_DATA does not count SHARED anonymous mappings, so an address-space
     // ceiling stays as a backstop against that route: 4x the budget, at least
     // 2 GB -- loose enough for runtime reservations, still finite.
+    //
+    // A Mac refuses both here (A405): a limit may not be below what the process
+    // has mapped, and before exec that is all of NAAb.
 #ifndef __ANDROID__
     if (c.max_memory_bytes > 0) {
         struct rlimit data = {(rlim_t)c.max_memory_bytes, (rlim_t)c.max_memory_bytes};

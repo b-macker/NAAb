@@ -165,7 +165,10 @@ void naabPythonSetDisallowBytecode(int enabled) {
 
 /* Python 3.`minor`'s library: beside its program (in the directory `bin`,
  * skipped in bundled-app mode to prevent PATH ../lib/ injection, F-NEW-02),
- * then where the system's loader looks. */
+ * then where the system's loader looks. A Mac's loader has no such place, so an
+ * app looks where Homebrew and python.org's installer put it, wherever PATH
+ * leads (A401). A folder run does not: it has looked beside the program, and one
+ * of those would have other packages. */
 static int load_version(const char* bin, int minor) {
     static const char* const kBeside[] = {
 #ifdef __APPLE__
@@ -180,7 +183,10 @@ static int load_version(const char* bin, int minor) {
 #endif
     };
     static const char* const kSystem[] = {
-#ifndef __APPLE__
+#ifdef __APPLE__
+        "/opt/homebrew/opt/python@3.%d/Frameworks/Python.framework/Versions/3.%d/Python",
+        "/Library/Frameworks/Python.framework/Versions/3.%d/Python",
+#else
         "libpython3.%d.so.1.0",
         "libpython3.%d.so",   /* Termux */
 #endif
@@ -192,9 +198,12 @@ static int load_version(const char* bin, int minor) {
             snprintf(name, sizeof name, kBeside[i], bin, minor);
             if (try_library(name, minor)) return 1;
         }
+#ifdef __APPLE__
+        return 0;
+#endif
     }
     for (size_t i = 0; kSystem[i]; i++) {
-        snprintf(name, sizeof name, kSystem[i], minor);
+        snprintf(name, sizeof name, kSystem[i], minor, minor);   /* the second only where asked for */
         if (try_library(name, minor)) return 1;
     }
     return 0;

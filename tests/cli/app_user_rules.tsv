@@ -7,8 +7,8 @@
 # setting<TAB>action<TAB>stricter<TAB>looser<TAB>says<TAB>needs
 #   action  a branch of the suite's program with its argument, or "code:" and a
 #           JavaScript text that the program runs through codegen
-#   needs   -, posix (not on Windows), model (the stand-in model), or the arm that
-#           measures it instead
+#   needs   -, posix (not on Windows), linux (not on a Mac either), model (the
+#           stand-in model), or the arm that measures it instead
 capabilities.shell	shell	false	true	SYS_EXEC	posix
 capabilities.shell.enabled	shell	false	true	SYS_EXEC	posix
 capabilities.shell.blocked_commands	shell	["true"]	[]	blocked_commands	posix
@@ -40,8 +40,8 @@ codegen.enabled	codegen	false	true	codegen	-
 runtime.timeout	sleep	1	90	timeout	-
 limits.timeout.global	sleep	1	90	timeout	-
 limits.execution.timeout_seconds	sleep	1	90	timeout	-
-runtime.memory_limit	memory	300	2000	307200	posix
-limits.memory.total_mb	memory	300	2000	307200	posix
+runtime.memory_limit	memory	300	2000	307200	linux
+limits.memory.total_mb	memory	300	2000	307200	linux
 limits.execution.call_depth	deep	20	900	call_depth	-
 limits.data.array_size	array	10	5000	array_size	-
 limits.timeout.per_block	block	1	90	per_block	-

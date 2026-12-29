@@ -417,7 +417,10 @@ if [ -z "$EXE" ]; then
     ln -s data "$P/way"; stops "a link on the way" "way is a link" '["way/prices.csv"]'
     mkdir "$P/linked"; echo x > "$P/linked/x"; ln -s ../data/prices.csv "$P/linked/y"; stops "a link in a folder" "linked/y is a link" '["linked"]'
     mkfifo "$P/data/pipe"; stops "a pipe" "not a file that can be packed" '["data/pipe"]'; rm "$P/data/pipe"
-    printf 'x' > "$P/data/$(printf 'b\377d')"; stops "a name that is not UTF-8" "cannot hold a file of that name" '["data"]'; rm -f "$P"/data/b*d; rm "$P/data/link.csv"
+    rm "$P/data/link.csv"
+    # A Mac's disk takes no such name.
+    if { printf 'x' > "$P/data/$(printf 'b\377d')"; } 2>/dev/null; then stops "a name that is not UTF-8" "cannot hold a file of that name" '["data"]'; rm -f "$P"/data/b*d
+    elif [ -z "$MAC" ]; then bad+="no file with a name that is not UTF-8 could be made; "; fi
 fi
 if [ "$control" = 0/0runs ] && [ -z "$bad" ]; then pass AD-07 "$((N_STOPS+2)) projects that must not become an app stop the build, the reason named; 24 MB of text do not"
 else fail AD-07 "control $control; $bad" "$BERR"; fi
