@@ -2,9 +2,9 @@
     "version": "3.0",
     "mode": "enforce",
     "agents": {
-        "gemma_qa": {
+        "qa": {
             "provider": "gemini",
-            "model": ["gemma-4-31b-it", "gemini-3.1-flash-lite"],
+            "model": ["gemini-3.1-flash-lite", "gemma-4-31b-it"],
             "api_key_env": "GEMINI_API_KEY",
             "max_tokens": 2048,
             "max_turns": 100,
@@ -48,8 +48,17 @@
     "code_quality": {
         "no_secrets": {
             "enabled": true,
-            "level": "hard",
-            "rationale": "The files go to the model's provider, so a key in one of them must not"
+            "level": "detect",
+            "rationale": "What is sent goes to the model's provider, so a key in it must not. Whatever holds one is held back; the level lets the program say so and go on"
+        }
+    },
+    "contracts": {
+        "level": "hard",
+        "functions": {
+            "start_session": {
+                "requires": "files_hold_no_key == true",
+                "rationale": "A folder with a key in it is refused as a whole (code_quality.no_secrets), and no question can be asked about it"
+            }
         }
     },
     "limits": {
