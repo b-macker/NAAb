@@ -445,9 +445,7 @@ $OUT"; fi
 project trail '{"mode":"enforce","telemetry":{"enabled":true,"output_file":"trail.jsonl","tamper_evidence":{"enabled":true}}}' <<<'main { print("DONE") }'
 R='{"capabilities":{"shell":false}}'
 app trail ""; app trail "$R"; app trail "$R"; app trail '{"capabilities":{"network":false}}'
-PRINTS="$(python3 -I - < "$W/trail/u/trail.jsonl" <<'P' 2>/dev/null || true
-P
-python3 -I -c 'import json, sys
+PRINTS="$(python3 -I -c 'import json, sys
 seen = [json.loads(l).get("config_fingerprint", "") for l in sys.stdin.buffer if b"RunStart" in l]
 sys.stdout.buffer.write(" ".join(str(seen.index(x)) if x else "-" for x in seen).encode())' < "$W/trail/u/trail.jsonl")"
 if [ "$PRINTS" = "0 1 1 3" ]; then pass AR-11 "the run's record goes where the author sends it, and names other rules for a run with the person's (c: alike for two runs with the same)"
