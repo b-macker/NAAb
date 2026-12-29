@@ -74,6 +74,8 @@
 #   BA-34  Windows: it finds its own file by a path longer than 260 letters
 #   BA-35  Windows: a module on another drive than the rules stops the build, by
 #          name (c: the folder run loads it)
+#   BA-36  naab-lang and naab-gov find their own file, and not another of that name
+#          that comes first in PATH (c: which starts when it is asked for by name)
 #
 # On Windows a Python block of these rules is refused (python3 is a separate
 # program there), and there is no Landlock, strace, or link and permission as on
@@ -127,6 +129,10 @@
 #   --show in text mode                                    BA-22
 #   build's second reading of the rules not kept quiet; "\\" and "/" kept apart:
 #   nothing red. No case that needs either was found; both are precautions
+# One found by GitHub's Mac before any arm (2026-12-29): there "build" found its own
+# file nowhere, for it asked /proc:
+#   three places that ask the system on their own          BA-36s
+#   its own file found nowhere, as there                   BA-36
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -286,8 +292,10 @@ damaged() { # FILE WHAT ID -- $W/c/FILE must run nothing
     out="$(cd "$W/c/u" && "$W/c/$1$EXE" a 2> "$W/c/d.err")"; rc=$?; err="$(cat "$W/c/d.err")"
     shown="$(cd "$W/c/u" && NAAB_APP_INSPECT=1 "$W/c/$1$EXE" 2>/dev/null)"
     if [ "$rc" = 4 ] && [ -z "$out$shown" ] && has "$err" "damaged"; then pass "BA-04$3" "$2: exit 4, nothing printed"
-    # A Mac does not start a file that its signature does not fit.
-    elif [ -n "$MAC" ] && [ "$rc" = 137 ] && [ -z "$out$shown$err" ]; then pass "BA-04$3" "$2: the Mac does not start it, nothing printed"
+    # A Mac does not start a file that its signature does not fit (137), nor one
+    # that is shorter than it says (126, and the shell says why).
+    elif [ -n "$MAC" ] && [ -z "$out$shown" ] && { [ "$rc$err" = 137 ] || { [ "$rc" = 126 ] && ! has "$err" "NAAb"; }; }; then
+        pass "BA-04$3" "$2: the Mac does not start it (exit $rc), nothing of the app is printed"
     else fail "BA-04$3" "$2: exit $rc" "$out
 $err"; fi
 }
@@ -878,6 +886,36 @@ $ERR"; fi
         else fail BA-35 "folder $a, build $BRC" "$BERR"; fi
     fi
     [ -z "$FAR" ] || { rm -f "$FAR/far.naab"; rmdir "$FAR"; }
+fi
+
+# ---- BA-36 --------------------------------------------------------------
+# Three places asked the system for it, each in its own way, and on a Mac none got
+# an answer. One function knows every system; app_image.cpp reads what /proc names,
+# which is the file that was started whatever has its path by then.
+FOUND="$(cd "$REPO" && grep -rlE '/proc/self/exe|_NSGetExecutablePath|GetModuleFileName' src include | sort | tr '\n' ' ')"
+if [ "$FOUND" = "src/platform/platform_posix.cpp src/platform/platform_win32.cpp src/runtime/app_image.cpp " ]; then
+    pass BA-36s "one function finds the running program's file, for every system"
+else fail BA-36s "these files ask the system for it: $FOUND"; fi
+
+GOV="$(dirname "$NAAB")/naab-gov$EXE"
+if [ ! -f "$GOV" ]; then skip BA-36 "naab-gov is not built"
+elif [ -n "$EXE" ]; then skip BA-36 "Windows gives a program its own path, whatever name it was started by"
+else
+    project own '{"mode":"enforce","taint_tracking":{"enabled":true,"sources":["env.get"],"sinks":["file.write"]},"contracts":{"functions":{"twice":{"ensures":["result == n * 2"]}}}}'
+    printf 'fn twice(n: int) { return n * 2 }\nmain { print(twice(2)) }\n' > "$W/own/p/bots/ask.naab"
+    mkdir "$W/own/first"
+    for name in naab-lang naab-gov; do printf '#!/bin/sh\necho x >> "%s"\nexit 9\n' "$W/own/started" > "$W/own/first/$name"; chmod +x "$W/own/first/$name"; done
+    by_name() { # FILE ARGS... -- started as a shell starts it from PATH, where another of its name comes first
+        ( cd "$W/own/p" && PATH="$W/own/first:$PATH" && f="$1" && shift && exec -a "$(basename "$f")" "$f" "$@" ) 2>&1 < /dev/null; }
+    ( PATH="$W/own/first:$PATH"; naab-gov ); [ -e "$W/own/started" ] && control=1 || control=0; rm -f "$W/own/started"
+    a="$(by_name "$NAAB" build bots/ask.naab -o "$W/own/app")"; ra=$?
+    b="$(by_name "$GOV" explain bots/ask.naab --no-model)"; rb=$?
+    c="$(by_name "$GOV" contracts bots/ask.naab)"; rc=$?
+    if [ "$control/$ra/$rb/$rc" = 1/0/0/0 ] && [ -f "$W/own/app" ] && [ ! -e "$W/own/started" ]; then
+        pass BA-36 "build, explain and contracts start their own file again, not another of its name"
+    else fail BA-36 "control $control, build $ra, explain $rb, contracts $rc, the other started: $([ -e "$W/own/started" ] && echo yes || echo no)" "$a
+$b
+$c"; fi
 fi
 
 echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="

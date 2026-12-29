@@ -7,7 +7,6 @@
 #include "naab/subprocess_helpers.h"
 
 #include <fcntl.h>
-#include <filesystem>
 #include <string>
 #include <vector>
 #ifdef _WIN32
@@ -21,14 +20,8 @@ namespace naab::govcli {
 
 // The running binary's own path: never looked up by name on PATH.
 inline std::string selfPath(const char* argv0) {
-#ifdef _WIN32
     const std::string path = naab::platform::executablePath();
     if (!path.empty()) return path;
-#else
-    std::error_code ec;
-    auto p = std::filesystem::read_symlink("/proc/self/exe", ec);
-    if (!ec && !p.empty()) return p.string();
-#endif
     return argv0 ? std::string(argv0) : std::string("naab-gov");
 }
 

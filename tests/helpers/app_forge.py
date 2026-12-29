@@ -121,6 +121,10 @@ def write(app, path):
     raw = e[:at + 16] + mark + e[at + 64:] + data
     if app["mac"]:
         raw = mac_signed(raw + bytes(-len(raw) % 16))
+    # A new file, not new bytes in the old one: a Mac remembers the signature of a
+    # file it has started, and ends the changed one.
+    if os.path.exists(path):
+        os.remove(path)
     with open(path, "wb") as f:
         f.write(raw)
     os.chmod(path, 0o755)

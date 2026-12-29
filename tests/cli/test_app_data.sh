@@ -487,7 +487,7 @@ python3 -I "$FORGE" "$W/seal/signed$EXE" "$W/seal/app$EXE" data-only data/prices
 python3 -I "$FORGE" "$W/seal/signed$EXE" "$W/seal/app$EXE" data data/prices.csv "changed"
 NAAB_TRUST_STORE_DIR="$W/author" "$NAAB" --trust-key "$W/key.pem.pub" > /dev/null 2>&1
 export NAAB_TRUST_STORE_DIR_KEEP="${NAAB_TRUST_STORE_DIR:-}" NAAB_TRUST_STORE_DIR="$W/author"
-in_app seal; c="$RC$OUT"; cp "$W/seal/signed$EXE" "$W/seal/app$EXE"; in_app seal; d="$RC$OUT"
+in_app seal; c="$RC$OUT"; rm "$W/seal/app$EXE"; cp "$W/seal/signed$EXE" "$W/seal/app$EXE"; in_app seal; d="$RC$OUT"
 export NAAB_TRUST_STORE_DIR="$NAAB_TRUST_STORE_DIR_KEEP"
 python3 -I "$FORGE" "$W/seal/signed$EXE" "$W/seal/app$EXE" unsign; python3 -I "$FORGE" "$W/seal/app$EXE" "$W/seal/app2$EXE" data data/prices.csv "changed"
 mv "$W/seal/app2$EXE" "$W/seal/app$EXE"; in_app seal; e="$RC$OUT"

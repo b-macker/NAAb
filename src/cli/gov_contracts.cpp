@@ -21,6 +21,7 @@
 #include "naab/governance.h"
 #include "naab/lexer.h"
 #include "naab/parser.h"
+#include "naab/platform.h"
 #include "naab/ast.h"
 #include "naab/scoped_temp_dir.h"
 #include <nlohmann/json.hpp>
@@ -212,9 +213,8 @@ std::vector<json> generateCases(const Target& t, int count, uint32_t seed) {
 
 std::string selfDir(const char* argv0) {
 #ifndef _WIN32
-    std::error_code ec;
-    auto p = fs::read_symlink("/proc/self/exe", ec);
-    if (!ec && !p.empty()) return p.parent_path().string();
+    const std::string self = naab::platform::executablePath();
+    if (!self.empty()) return fs::path(self).parent_path().string();
 #endif
     if (argv0 && std::string(argv0).find('/') != std::string::npos) {
         return fs::absolute(fs::path(argv0)).parent_path().string();
