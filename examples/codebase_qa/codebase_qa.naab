@@ -3,8 +3,8 @@ use agent
 use string
 use env
 use path
-use time
 use regex
+use math
 
 // Answers questions about the source files of one folder, with a Gemini model.
 //
@@ -285,7 +285,7 @@ fn build_context(dir) {
     const MAX_FILES = 20
     const MAX_CONTEXT_CHARS = 40000
     const FIRST_SHARE = 4000      // what each file gets before the rest is shared out
-    const FRAME = 40              // a file's label and fences, beside its name
+    const FRAME = 100             // a file's label and fences, and the line that says it was cut
     const MAX_SKIPPED_SHOWN = 10
 
     let scan = collect_files(dir)
@@ -329,7 +329,23 @@ fn build_context(dir) {
         shares.push(share)
     }
 
-    // What is still free goes to the files that were cut, in the same order
+    // What is still free is shared out evenly among the files that were cut, until
+    // each is whole or nothing is left
+    while true {
+        let cut = 0
+        for i in 0..len(names) {
+            if shares[i] < len(texts[i]) { cut = cut + 1 }
+        }
+        if cut == 0 || MAX_CONTEXT_CHARS - used < cut { break }
+        let each = math.floor((MAX_CONTEXT_CHARS - used) / cut)
+        for i in 0..len(names) {
+            let more = len(texts[i]) - shares[i]
+            if more > each { more = each }
+            shares[i] = shares[i] + more
+            used = used + more
+        }
+    }
+
     let context = ""
     let shown_names = []
     let i = 0
@@ -338,13 +354,7 @@ fn build_context(dir) {
         let size = len(content)
         let share = shares[i]
         if share < size {
-            let more = size - share
-            let room = MAX_CONTEXT_CHARS - used
-            if more > room { more = room }
-            share = share + more
-            used = used + more
-        }
-        if share < size {
+            share = line_end(content, share)
             content = string.substring(content, 0, share) + "\n[the other " + string(size - share) + " characters of this file were not sent]"
             shown_names.push(names[i] + " (only the first " + string(share) + " of " + string(size) + " characters)")
         } else {
@@ -386,6 +396,17 @@ fn build_context(dir) {
     return {"context": context, "error": ""}
 }
 
+// Where the last whole line within the first `limit` characters ends, or `limit`
+// when it is one long line
+fn line_end(text, limit) {
+    let at = limit
+    while at > 0 {
+        if string.substring(text, at - 1, at) == "\n" { return at }
+        at = at - 1
+    }
+    return limit
+}
+
 // Strip ASCII C0 (except tab/newline), UTF-8 C1, and Unicode BiDi controls
 fn shown(text) {
     return regex.replace(text, "[\\x00-\\x08\\x0b-\\x1f\\x7f]|\\xc2[\\x80-\\x9f]|\\xe2\\x80[\\x8e\\x8f\\xaa-\\xae]|\\xe2\\x81[\\xa6-\\xa9]|\\xd8\\x9c", "?")
@@ -411,17 +432,35 @@ fn waiting(what) {
     io.write_error("(" + what + ", this can take a minute)\n")
 }
 
-// One question: a line, or everything between two lines that hold only """
+// Whether a message was held back for what looks like a password or a key in it.
+// The rules ask for that check (no_secrets), at a level that can be caught, so an
+// example in a question or an answer costs that message and not the session.
+fn held_back(why) {
+    return string.contains(why, "code_quality.no_secrets")
+}
+
+// The rules let this be called with true only (contracts in govern.json), so that a
+// key in the files ends the run there, whatever is written after the call.
+fn start_session(files_hold_no_key) {
+    return files_hold_no_key
+}
+
+// One question: a line, or everything between a line that holds only <<< and one
+// that holds only >>>
 fn read_question() {
     let line = string.trim(io.read_line())
-    if line != "\"\"\"" { return line }
+    if line != "<<<" { return line }
+    io.write_error("(paste your lines, then type >>> on a line of its own)\n")
     let lines = []
     while true {
         let next = io.read_line()
-        if io.at_end() || string.trim(next) == "\"\"\"" { break }
+        if string.trim(next) == ">>>" { return string.trim(string.join(lines, "\n")) }
+        if io.at_end() {
+            io.write_error("(not sent: the line with >>> never came)\n")
+            return ""
+        }
         lines.push(next)
     }
-    return string.trim(string.join(lines, "\n"))
 }
 
 main {
@@ -455,7 +494,7 @@ main {
     print("")
 
     // Initialize the agent
-    let handle = agent.create("gemma_qa")
+    let handle = agent.create("qa")
 
     // Prime with codebase context — suppress the ack response
     let prime_msg = "Here are the source files for a codebase I will ask you about:\n\n" + context + "\n\nAcknowledge by saying only: Ready"
@@ -466,18 +505,16 @@ main {
     } catch (e) {
         failed = reason(e)
     }
-    if failed != "" { throw failed }
-
-    // For large contexts the priming turn burns through the rate limit window.
-    // A short pause lets the token budget partially recover before the first question.
-    if len(context) > 20000 {
-        print("(pausing 5s for rate limit recovery...)")
-        time.sleep(5)
+    if held_back(failed) {
+        print("Nothing was sent: one of these files holds what looks like a password or a key, and the files go to the model's provider. Take it out, or start this in another folder.")
+        start_session(false)
     }
+    if failed != "" { throw failed }
+    start_session(true)
 
     print("Agent ready. Ask questions about the codebase.")
     print("Commands: 'usage' — token stats | 'quit' — exit")
-    print("To paste several lines, type \"\"\" on a line of its own before and after them.")
+    print("To paste several lines, type <<< on a line of its own, then them, then >>>.")
     print("")
 
     let answered = 0
@@ -512,11 +549,12 @@ main {
         }
 
         if cmd == "help" {
-            print("Commands: usage | quit | <any question about the codebase> | \"\"\" around several lines")
+            print("Commands: usage | quit | <any question about the codebase> | <<< and >>> around several lines")
             continue
         }
 
         waiting("asking the model")
+        let before = agent.usage(handle).get("total_tokens") ?? 0
         try {
             let resp = agent.send(handle, question)
             answered = answered + 1
@@ -532,7 +570,14 @@ main {
                 print("")
             }
         } catch (e) {
-            print("The model did not answer: " + reason(e))
+            let why = reason(e)
+            if !held_back(why) {
+                print("The model did not answer: " + why)
+            } else if (agent.usage(handle).get("total_tokens") ?? 0) == before {
+                print("Not sent: your question holds what looks like a password or a key. Ask again without it.")
+            } else {
+                print("The answer was held back: it holds what looks like a password or a key, maybe only an example. Ask again, and say that you want no example value.")
+            }
         }
     }
 

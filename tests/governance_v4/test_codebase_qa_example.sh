@@ -39,6 +39,11 @@
 #          and does not end the session, and several lines can be one question;
 #          the files come in one order; a session that has used its tokens says so
 #          and ends
+#   CQ-25 to CQ-28: what its second run with a real key found (A402). A question or
+#          an answer that holds what looks like a password costs that message and not
+#          the session; lines pasted between <<< and >>> may hold """, and a paste
+#          that never ended is not sent; long files share the room evenly; an app
+#          gives no advice about a govern.json its user does not have
 #   CQ-08  a pipe named like a source file is passed over, and a file name or an
 #          answer is shown without its terminal codes
 #
@@ -46,7 +51,12 @@
 # CQ-01; mode write CQ-03; the old key variable every arm; the released file
 # with the new variable CQ-01 CQ-03 (2026-12-27: and CQ-05 to CQ-07);
 # allowed_paths removed CQ-05 CQ-07; timeout_seconds for timeout CQ-06; of the
-# program: a pipe read, a name or an answer shown raw, each CQ-08. no_secrets at advisory survives by design:
+# program: a pipe read, a name or an answer shown raw, each CQ-08. 2026-12-28 (A402): the run goes on after a key in the files,
+# or the contract is gone, CQ-01; nothing counts as held back CQ-01 CQ-25; no_secrets
+# hard, or an answer held back called a question, CQ-25; a paste without an end sent
+# CQ-26; the free room to the first file, a cut inside a line, the notes not counted,
+# each CQ-27; of the engine: a refused answer not counted CQ-25, its hints in an app
+# CQ-28. no_secrets at advisory survives by design:
 # the engine raises it to soft, which refuses too (F3).
 # ============================================================
 set -uo pipefail
@@ -378,9 +388,9 @@ PY
     fi
 fi
 
-# CQ-19: gemma busy (503, as seen for 80 of 94 calls on 2026-12-28), the other model answers
-QUICK='g["agents"]["gemma_qa"].setdefault("retry", {})["backoff_ms"] = 10'
-printf '{"path_routes": {"models/gemma-4-31b-it:": {"responses": [{"status": 503, "error": "high demand"}]}, "models/gemini-3.1-flash-lite:": {"responses": [{"content": "It adds two numbers.", "input_tokens": 5, "output_tokens": 5}]}}, "responses": [{"content": "WRONG MODEL"}]}\n' > "$W/busy.json"
+# CQ-19: the first model busy (503, as seen for 80 of 94 calls on 2026-12-28), the other one answers
+QUICK='g["agents"]["qa"].setdefault("retry", {})["backoff_ms"] = 10'
+printf '{"path_routes": {"models/gemini-3.1-flash-lite:": {"responses": [{"status": 503, "error": "high demand"}]}, "models/gemma-4-31b-it:": {"responses": [{"content": "It adds two numbers.", "input_tokens": 5, "output_tokens": 5}]}}, "responses": [{"content": "WRONG MODEL"}]}\n' > "$W/busy.json"
 FIXTURE="$W/busy.json" ask busy "$W/clean" "$QUICK"
 if [ "$RC" = 0 ] && [ "$REQS" = 4 ] && grep -q 'It adds two numbers' <<<"$OUT"; then
     pass CQ-19 "when the model is busy the other one answers ($REQS requests for the files and one question)"
@@ -435,7 +445,7 @@ grep -q 'Not sent: at least 6 more source file' <<<"$OUT" || bad21="$bad21 longe
 if [ -z "$bad21" ]; then pass CQ-21 "a 30,000-character file is sent whole; of a longer one, and of 26 files, it says what was not sent ($size21 characters)"
 else fail CQ-21 "long files:$bad21" "$long"$'\n'"$OUT"; fi
 
-# CQ-22: what is typed. Two empty lines, then a question; three lines between """; then the input ends
+# CQ-22: what is typed. Two empty lines, then a question; four lines between the marks; then the input ends
 mkdir -p "$W/arm/clean/stub2"
 start_stub "$W/fixture.json" "$W/arm/clean/stub2"
 python3 - "$W/arm/clean/app/govern.json" "$STUB_PORT" <<'PY'
@@ -444,7 +454,7 @@ g = json.load(open(sys.argv[1], encoding="utf-8"))
 for a in g["agents"].values(): a["api_base"] = "http://127.0.0.1:" + sys.argv[2]
 json.dump(g, open(sys.argv[1], "w", encoding="utf-8"))
 PY
-out22="$(cd "$W/arm/clean/app" && printf '\n\nFIRST_QUESTION\n\n\n\n"""\ndef f():\n\n    return PASTED_LINE\n"""\nusage' | timeout 30 "$NAAB" codebase_qa.naab 2>&1)"; rc22=$?
+out22="$(cd "$W/arm/clean/app" && printf '\n\nFIRST_QUESTION\n\n\n\n<<<\ndef f():\n\n    return PASTED_LINE\n>>>\nusage' | timeout 30 "$NAAB" codebase_qa.naab 2>&1)"; rc22=$?
 stop_stub
 n22=$(find "$W/arm/clean/stub2" -name 'req_*' | wc -l)
 paste22=$(python3 - "$W/arm/clean/stub2" <<'PY'
@@ -479,6 +489,84 @@ n24=$(find "$W/arm/clean/stub" -name 'req_*' | wc -l)
 if [ "$rc24" = 0 ] && [ "$n24" = 3 ] && [ "$(grep -c '^ANSWER' <<<"$out24")" = 2 ] && [ "$(grep -c 'Start it again to ask more' <<<"$out24")" = 1 ] && ! grep -q 'agent handle' <<<"$out24"; then
     pass CQ-24 "a session that has used its tokens says so once and ends"
 else fail CQ-24 "the tokens used up (exit $rc24, $n24 requests)" "$(tail -14 <<<"$out24")"; fi
+
+# point FOLDER PORT -- the config there asks the stand-in model
+point() {
+    python3 - "$1/govern.json" "$2" <<'PY'
+import json, sys
+g = json.load(open(sys.argv[1], encoding="utf-8"))
+for a in g["agents"].values(): a["api_base"] = "http://127.0.0.1:" + sys.argv[2]
+json.dump(g, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+}
+# talk NAME FIXTURE-JSON TYPED -- a session about the clean folder -> OUT, RC, REQS; and
+# LAST, the last message of each request, one JSON string a line
+talk() {
+    local d="$W/arm/$1"; mkdir -p "$d/stub"; cp -R "$W/arm/clean/app" "$d/app"; printf '%s' "$2" > "$d/fixture.json"
+    start_stub "$d/fixture.json" "$d/stub"; point "$d/app" "$STUB_PORT"
+    OUT="$(cd "$d/app" && printf '%b' "$3" | timeout 60 "$NAAB" codebase_qa.naab 2>&1)"; RC=$?; stop_stub
+    REQS=$(find "$d/stub" -name 'req_*' | wc -l)
+    LAST="$(python3 - "$d/stub" <<'PY'
+import glob, json, sys
+for f in sorted(glob.glob(sys.argv[1] + "/req_*")):
+    print(json.dumps(json.load(open(f, encoding="utf-8"))["contents"][-1]["parts"][0]["text"]))
+PY
+)"
+}
+
+# CQ-25: an answer with an example password, a question, a question with one, a question
+PW='my_pass''word_0815'
+talk held '{"responses": [{"content": "Ready", "input_tokens": 5, "output_tokens": 5}, {"content": "Like this:\npassword = \"'"$PW"'\"", "input_tokens": 5, "output_tokens": 5}, {"content": "ANSWER", "input_tokens": 5, "output_tokens": 5}]}' \
+    'ONE\nTWO\npassword = "'"$PW"'" THREE\nFOUR\n'
+bad25=""
+[ "$RC" = 0 ] && [ "$REQS" = 4 ] || bad25="$bad25 exit=$RC,requests=$REQS"
+said25="$(grep -oE 'The answer was held back|Not sent: your question|^ANSWER' <<<"$OUT" | tr '\n' ',')"
+[ "$said25" = 'The answer was held back,ANSWER,Not sent: your question,ANSWER,' ] || bad25="$bad25 said:$said25"
+grep -q 'Answers: 2  |  Total tokens: 40' <<<"$OUT" || bad25="$bad25 the-count"
+! grep -q "$PW" <<<"$OUT$LAST" || bad25="$bad25 shown-or-sent"
+if [ -z "$bad25" ]; then pass CQ-25 "a question or an answer with a password in it is held back, the session goes on, and the call is counted"
+else fail CQ-25 "a password in the conversation:$bad25" "$(sed -n '/Agent ready/,$p' <<<"$OUT" | head -20)"; fi
+
+# CQ-26: """ inside pasted lines; then a paste that never ends
+talk paste "$(cat "$W/fixture.json")" '<<<\ndef f():\n    """\n    Doc.\n    """\n    return 1\n>>>\n<<<\nHALF_A_QUESTION\n'
+if [ "$RC" = 0 ] && [ "$REQS" = 2 ] && grep -qF 'Doc.\n    \"\"\"\n    return 1"' <<<"$LAST" && ! grep -q HALF_A_QUESTION <<<"$LAST" &&
+   [ "$(grep -c 'type >>> on a line of its own' <<<"$OUT")" = 2 ] && grep -q 'not sent: the line with >>> never came' <<<"$OUT"; then
+    pass CQ-26 "pasted lines may hold a docstring, and a paste that never ended is not sent"
+else fail CQ-26 "pasted lines (exit $RC, $REQS requests)" "$LAST"$'\n'"$(sed -n '/Agent ready/,$p' <<<"$OUT" | head -12)"; fi
+
+# CQ-27: three long files and a short one: equal parts, whole lines, and no more than
+# 40,000 characters with all that is said about them
+ask share "$W/clean" '
+import os; os.mkdir(app + "/own"); app += "/own"
+for n in "abc": open(app + "/" + n + ".py", "w").write("".join("%s_line_%05d = 1\n" % (n, i) for i in range(2000)))
+open(app + "/d.py", "w").write("whole = 1\n")
+app = app[:-4]
+' ./own
+got27="$(python3 - "$W/arm/share/stub" <<'PY'
+import glob, json, re, sys
+t = max((json.load(open(f, encoding="utf-8"))["contents"][0]["parts"][0]["text"] for f in glob.glob(sys.argv[1] + "/req_*")), key=len)
+body = t[t.index("FILE: "):t.rindex("\n\nAcknowledge")]
+parts = [len(re.findall(r"(?m)^%s_line_\d{5} = 1$" % n, body)) for n in "abc"]
+broken = len([x for x in re.findall(r"(?m)^(.*)\n\[the other ", body) if x])   # a cut after a line leaves an empty one here
+fine = max(parts) - min(parts) <= 1 and not broken and "whole = 1" in body and 38000 < len(body) <= 40000
+print("ok" if fine else "no", parts, "lines,", broken, "broken,", len(body), "characters")
+PY
+)"
+if [ "$RC" = 0 ] && [[ "$got27" == ok* ]]; then pass CQ-27 "long files share the room evenly and are cut at the end of a line (${got27#ok })"
+else fail CQ-27 "the parts of long files (exit $RC)" "$got27"; fi
+
+# CQ-28: an answer cut off at its limit: an app says so in its own words only (c: naab-lang run also tells the author)
+if [ "$(uname -s)" = Linux ]; then
+    talk cut '{"responses": [{"content": "Ready", "input_tokens": 5, "output_tokens": 5}, {"content": "HALF", "input_tokens": 5, "output_tokens": 2048, "finish_reason": "MAX_TOKENS"}]}' 'ONE\n'
+    said() { echo "$(grep -c 'the answer was cut off here' <<<"$OUT")/$(grep -c 'Response truncated' <<<"$OUT")/$(grep -c 'govern\.json' <<<"$1")"; }
+    a="$(said "")"; d="$W/arm/cut"
+    start_stub "$d/fixture.json" "$d/stub"; point "$d/app" "$STUB_PORT"
+    "$NAAB" build "$d/app/codebase_qa.naab" -o "$d/qa" > "$d/build.log" 2>&1
+    OUT="$(cd "$W/clean" && printf 'ONE\n' | timeout 60 "$d/qa" 2>&1)"; stop_stub
+    b="$(said "$OUT")"
+    if [ "$a" = 1/1/0 ] && [ "$b" = 1/0/0 ]; then pass CQ-28 "an app says that an answer was cut off, and nothing of govern.json (c: under naab-lang run its author is told)"
+    else fail CQ-28 "a cut answer: run $a (want 1/1/0), app $b (want 1/0/0)" "$(tail -12 <<<"$OUT")"; fi
+fi
 
 unset GEMINI_API_KEY; export GK1=stub-key
 ask nokey "$W/clean" 'pass'

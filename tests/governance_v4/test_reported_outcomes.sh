@@ -254,7 +254,7 @@ run_contract_case() {
     start_stub fixture.json . >/dev/null 2>&1 || { echo "STUBFAIL"; return; }
     cat > govern.json <<GEOF
 { "mode": "enforce", "security": { "sandbox_level": "elevated" },
-  "telemetry": { "enabled": true, "output_file": "tel.jsonl" },
+  "telemetry": { "enabled": true, "output_file": "tel.jsonl" }, ${MORE:-}
   "agents": { "w": { "provider": "gemini", "model": "stub",
     "api_base": "http://127.0.0.1:$STUB_PORT", "api_key_env": "FAKE_KEY_ROUT",
     "max_tokens": 50, "max_turns": 20, "output_contract": $2 } } }
@@ -294,6 +294,13 @@ case "$O" in
     STUBFAIL*) skip "CT-02" "stub did not start - UNMEASURABLE" ;;
     *"CAUGHT="*"missing required field"*"USAGE=1/9"*) pass "CT-02" "a violating reply's call is still counted (turns 1, 9 tokens)" ;;
     *) fail "CT-02" "a contract violation skipped the accounting commit" "$(printf '%s' "$O" | grep -E 'CAUGHT|USAGE' | head -2)" ;;
+esac
+# The same for a reply whose own text is refused, at a level a program can catch (A402).
+O="$(MORE='"code_quality": { "no_secrets": { "enabled": true, "level": "detect" } },' run_contract_case '{"responses":[{"content":"password = \"my_pass''word_0815\"","output_tokens":9}]}' '{}')"
+case "$O" in
+    STUBFAIL*) skip "CT-02b" "stub did not start - UNMEASURABLE" ;;
+    *"CAUGHT="*"no_secrets"*"USAGE=1/9"*) pass "CT-02b" "so is the call whose reply held a password (turns 1, 9 tokens)" ;;
+    *) fail "CT-02b" "a refused reply skipped the accounting commit" "$(printf '%s' "$O" | grep -E 'DELIVERED|CAUGHT|USAGE' | head -2)" ;;
 esac
 O="$(run_contract_case '{"responses":[{"content":"{\"a\": 1}","output_tokens":9}]}' "$JSON_CONTRACT")"
 case "$O" in

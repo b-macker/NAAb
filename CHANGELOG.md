@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`file.list_dir` and `io.list_dir` return the names sorted.** They came in whatever order the system had them.
 - **Shortened paths in messages and run records no longer end in `/`.** A file below `/home`, `/usr` or `C:\Users` was shown as `src/app.naab/`.
 
+- **A password in the conversation no longer ends `codebase_qa` (A402).** A question or an answer that holds one, even as an example, is held back and the session goes on; a key in the folder's files still ends it before anything is sent. It asks `gemini-3.1-flash-lite` first. Several lines are pasted between `<<<` and `>>>`, so they may hold a docstring, and a paste that never ended is not sent. Long files share the free room evenly.
+- **A model's answer counts toward its agent's limits also when its text is refused (A402).** A program that catches such a refusal could go on past `max_turns` and `max_total_tokens`.
+- **An app no longer tells whoever runs it to change `govern.json`** when a model's answer was cut short.
+
 ### Added
 - **`io.at_end()`** says whether the input has ended. `io.read_line()` answers `""` both for an empty line and at the end.
 - **`file.is_symlink(path)`** says whether a path is a link, without following it.

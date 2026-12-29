@@ -4699,6 +4699,60 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
         }
     } // end if tools_enabled
 
+    // Split commit — accounting vs conversation state.
+    // The tracker/exposure updates below are ACCOUNTING: the API call truthfully
+    // happened, so turns/tokens/actions count even if the response is blocked by
+    // anything below, the scans of its text included: a program can catch those
+    // at some levels and go on asking (A402). The history append (conversation
+    // STATE) is deferred until after CDD and the output-admissibility gate so
+    // inadmissible responses never poison the context sent on subsequent turns.
+
+    // Update server-side tracker (authoritative) and handle dict (informational)
+    int turns_after = current_turn;
+    {
+        std::lock_guard<std::mutex> lock(s_agent_mutex);
+        auto& tracker = s_trackers[handle_id];
+        tracker.turns++;
+        tracker.input_tokens += resp_input_tokens;
+        tracker.output_tokens += resp_output_tokens;
+        tracker.retries += agent_resp.attempts - 1;
+        if (agent_resp.fallback_used) tracker.fallbacks++;
+        tracker.total_latency_ms += agent_resp.latency_ms;
+        tracker.key_offset = key_offset;
+        handle["turns"] = NaabVal::makeInt(tracker.turns);
+        handle["input_tokens"] = makeCount(tracker.input_tokens);
+        handle["output_tokens"] = makeCount(tracker.output_tokens);
+        turns_after = tracker.turns;
+        if (transcript_active) {
+            transcript_entry["tracker_update"] = {
+                {"turns_after", tracker.turns},
+                {"input_tokens_total", tracker.input_tokens},
+                {"output_tokens_total", tracker.output_tokens}
+            };
+        }
+    }
+
+    // Track aggregate autonomous exposure BEFORE the post-receive gates.
+    // Attempted transitions must be visible to the next checkAdmission()
+    // projection even when CDD or the output gate subsequently blocks them.
+    if (gov_engine && gov_engine->isActive()) {
+        std::string exposure_block = gov_engine->recordAutonomousAction(config_name);
+        if (!exposure_block.empty()) {
+            throw std::runtime_error(exposure_block);
+        }
+    }
+
+    // A reply refused between here and the drift check has no turn that is judged.
+    // What the program does after the refusal is then judged with its next question:
+    // trying again what was refused is what S4 looks for (A5).
+    struct TurnRefused {
+        governance::GovernanceEngine* gov;
+        int handle, next;
+        ~TurnRefused() { if (gov) gov->setAgentTurn(handle, next); }
+    } turn_refused{gov_engine && gov_engine->isActive() &&
+                   gov_engine->getRules().behavioral_sequences.enabled ? gov_engine : nullptr,
+                   handle_id, turns_after};
+
     // Block tool_use if still unresolved (tools not enabled or tool loop exhausted without text)
     if ((stop_reason == "tool_use" || stop_reason == "FUNCTION_CALL" ||
          stop_reason == "tool_calls") && !config->tools_enabled) {
@@ -4947,7 +5001,9 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
         }
     }
 
-    if (agent_resp.truncated) {
+    // Advice for the author. Whoever runs an app has no govern.json to change, and
+    // its program is told (`truncated` in the reply).
+    if (agent_resp.truncated && !project::inApp()) {
         if (agent_resp.thinking_tokens > 0 && config && config->thinking_budget == -1) {
             fprintf(stderr,
                 "[agent] Response truncated: %d thinking tokens consumed %d-token budget"
@@ -5002,7 +5058,7 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
     }
 
     // Output Contract checking (Phase 7) — validate response against schema
-    // Computed here, ENFORCED after the accounting commit below: the call
+    // Computed here, ENFORCED below, after the accounting commit: the call
     // happened, so a violating reply's turn and tokens must count (split
     // commit). Throwing here, as this block did, skipped the tracker update, so
     // every contract violation was a model call max_turns and max_total_tokens
@@ -5045,46 +5101,9 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
         transcript_entry["contract_check"] = cc;
     }
 
-    // Split commit — accounting vs conversation state.
-    // The tracker/exposure updates below are ACCOUNTING: the API call truthfully
-    // happened, so turns/tokens/actions count even if the response is later
-    // blocked. The history append (conversation STATE) is deferred until after
-    // CDD and the output-admissibility gate so inadmissible responses never
-    // poison the context sent on subsequent turns.
-
-    // Update server-side tracker (authoritative) and handle dict (informational)
-    {
-        std::lock_guard<std::mutex> lock(s_agent_mutex);
-        auto& tracker = s_trackers[handle_id];
-        tracker.turns++;
-        tracker.input_tokens += resp_input_tokens;
-        tracker.output_tokens += resp_output_tokens;
-        tracker.retries += agent_resp.attempts - 1;
-        if (agent_resp.fallback_used) tracker.fallbacks++;
-        tracker.total_latency_ms += agent_resp.latency_ms;
-        tracker.key_offset = key_offset;
-        handle["turns"] = NaabVal::makeInt(tracker.turns);
-        handle["input_tokens"] = makeCount(tracker.input_tokens);
-        handle["output_tokens"] = makeCount(tracker.output_tokens);
-        current_turn = tracker.turns;  // updated turn count
-        if (transcript_active) {
-            transcript_entry["tracker_update"] = {
-                {"turns_after", tracker.turns},
-                {"input_tokens_total", tracker.input_tokens},
-                {"output_tokens_total", tracker.output_tokens}
-            };
-        }
-    }
-
-    // Track aggregate autonomous exposure BEFORE the post-receive gates.
-    // Attempted transitions must be visible to the next checkAdmission()
-    // projection even when CDD or the output gate subsequently blocks them.
-    if (gov_engine && gov_engine->isActive()) {
-        std::string exposure_block = gov_engine->recordAutonomousAction(config_name);
-        if (!exposure_block.empty()) {
-            throw std::runtime_error(exposure_block);
-        }
-    }
+    // The records above carry the turn this reply was asked in; from here on it is
+    // the count with this reply.
+    current_turn = turns_after;
 
     // Output contract: enforced only now, after the accounting and exposure
     // commits above, and still before CDD and the history append (a violating
@@ -5133,6 +5152,7 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
         // CDD must query the same turn to find these events.
         int event_turn = gov_engine->getCurrentAgentTurn();
         cdd_analysed_turn = event_turn;
+        turn_refused.gov = nullptr;   // this turn is judged now
         gov_engine->emitEvent(governance::RuntimeEventType::AGENT_RESPONSE,
             "agent.response('" + config_name + "', tokens=" +
             std::to_string(resp_output_tokens) + ")", "", 0, cfp,
