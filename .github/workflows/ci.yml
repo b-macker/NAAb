@@ -181,6 +181,20 @@ jobs:
           grep -q ", 0 failed, 0 unmeasurable" <<<"$out" || { echo "FAIL: an arm failed or was not measured"; exit 1; }
           exit "$rc"
 
+      # A USB stick takes "Notes" and "NOTES" for one name, and this runner's disk
+      # does not, so the step above cannot measure the file rules there. The step
+      # fails if the disk made here tells letters apart after all.
+      - name: File rules on a disk that takes any letters (A397)
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get install -y dosfstools
+          truncate -s 64M /tmp/fat.img; /usr/sbin/mkfs.vfat /tmp/fat.img; mkdir -p /tmp/fat
+          sudo mount -o "loop,uid=$(id -u),gid=$(id -g)" /tmp/fat.img /tmp/fat
+          rc=0; out="$(TMPDIR=/tmp/fat bash tests/security/test_one_file_many_names.sh 2>&1)" || rc=$?
+          printf '%s\n' "$out"
+          ! grep -q "tells letter case apart" <<<"$out" || { echo "FAIL: this disk does not take any letters"; exit 1; }
+          exit "$rc"
+
   # Every suite must be able to FAIL when the interpreter does nothing.
   #
   # tools/testrunner/dead_gate.py replaces build/naab-lang -- in a scratch copy,

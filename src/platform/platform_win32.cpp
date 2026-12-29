@@ -219,6 +219,10 @@ std::string pathFrom(const std::string& folder, const std::string& path) {
     return p.is_relative() ? (std::filesystem::path(folder) / p).string() : path;
 }
 
+struct NamesOnce::Answers {};
+NamesOnce::NamesOnce() = default;
+NamesOnce::~NamesOnce() = default;
+
 std::string realName(const std::string& path, bool follow_last) {
     if (path.empty()) return path;
     const std::wstring full = inFull(wide(path));

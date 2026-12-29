@@ -24,6 +24,7 @@
 #include <string>
 #include <cstdint>
 #include <optional>
+#include <memory>
 
 namespace naab {
 namespace platform {
@@ -65,6 +66,22 @@ std::string realpath(const std::string& path);
 // "" for "". Throws when the system cannot say, or says it in letters a path in
 // NAAb cannot hold.
 std::string realName(const std::string& path, bool follow_last = true);
+
+// While one is alive, realName() on this thread asks the disk once for each path.
+// For work that holds a file, or many, against the same rules in one go: what it
+// decides is then the state of the disk at one moment. Keep none over the opening of
+// a file, which is judged again by where it led. (On Windows it does nothing.)
+class NamesOnce {
+public:
+    NamesOnce();
+    ~NamesOnce();
+    NamesOnce(const NamesOnce&) = delete;
+    NamesOnce& operator=(const NamesOnce&) = delete;
+
+private:
+    struct Answers;
+    std::unique_ptr<Answers> answers_;
+};
 
 // `path` as it stands when it is a whole path, else as one that starts in
 // `folder`. Windows' "\\?\C:\x" is whole, which GCC's std::filesystem does not see.

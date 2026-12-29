@@ -64,6 +64,8 @@ rules() {
 }
 upper() { printf '%s' "$1" | tr 'a-z' 'A-Z'; }
 lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
+# The project's folder in capitals. On Linux the folders around it tell letters apart.
+other_way() { if [ "$(uname -s)" = Linux ]; then printf '%s/%s' "${P%/*}" "$(upper "${P##*/}")"; else upper "$P"; fi; }
 
 # names FILE -- FILE (relative, with "/") by every way of writing it, one a line.
 # With FEW set the ways that differ in kind only: enough to tell whether a place
@@ -73,6 +75,8 @@ names() {
     [ "$d" = "$1" ] && d=.
     printf '%s\n' "$f" "./$f" "Open/../$f" "$P/$f" "$(upper "$f")" "$P/$(upper "$f")"
     [ -n "$FEW" ] || printf '%s\n' ".//$f" "${f//\//$two}" "$(lower "$f")" "$d/$(upper "$b")"
+    # A USB stick on Linux also drops a dot at the end, and makes a short name.
+    [ -z "$FOLDS" ] || [ -n "$WIN" ] || printf '%s\n' "$f." "$d./$b" "$d/$(upper "${b:0:6}~1.${b##*.}")"
     [ -n "$WIN" ] || return 0
     local w="${P//\//\\}\\${f//\//\\}" root="${P%%:*}"
     printf '%s\n' "$f." "$(lower "$root"):${P#?:}/$f" "\\\\?\\$w" "\\\\.\\$(lower "$w")." "$f::\$DATA"
@@ -118,7 +122,7 @@ read_all() {
     for i in "${!all[@]}"; do
         grep -q "GOT$i:$gives;" <<<"$free" || { NOWHERE=$((NOWHERE+1)); continue; }
         printf 'main { print("GOT:" + file.%s(%s)) }\n' "$CALL" "$(literal "${all[$i]}")" > "../n.$i.naab"; cp "../n.$i.naab" "n.$i.naab"
-        ( timeout 60 "$NAAB" run "${OTHER:+$(upper "$P")/}n.$i.naab" > "../out.$i" 2>&1; echo "RC=$?" >> "../out.$i" ) &
+        ( timeout 60 "$NAAB" run "${OTHER:+$(other_way)/}n.$i.naab" > "../out.$i" 2>&1; echo "RC=$?" >> "../out.$i" ) &
         READS=$((READS+1)); [ $((READS % AT_ONCE)) -ne 0 ] || wait
     done
     wait; rm -f n.*.naab
@@ -171,7 +175,7 @@ make_all() {
             n="$(names "$f" | sed -n "${i}p"; echo .)"; n="${n%$'\n'.}"
             rules off; run "main { file.write($(literal "$n"), \"made\") }"
             made "$f" || { echo nowhere > ../said; exit; }
-            rm -f "$(as_made "$f")"; rules "$@"; FROM="${OTHER:+$(upper "$P")/}"; run "main { file.write($(literal "$n"), \"made\") }"
+            rm -f "$(as_made "$f")"; rules "$@"; FROM="${OTHER:+$(other_way)/}"; run "main { file.write($(literal "$n"), \"made\") }"
             now=refused; made "$f" && now=made; [ "$now/$RC" = refused/3 ] || [ "$now/$RC" = made/0 ] || now="$now with exit $RC"
             printf '%s\n%s\n%s\n' "$now" "$n" "$OUT" > ../said
         ) &
@@ -239,8 +243,14 @@ fi
 if [ -z "$FOLDS" ]; then
     printf 'another file' > Notes/PLAN-FOR-THE-YEAR.TXT
     rules enforce "$BLOCK"; run 'main { print("GOT:" + file.read("Notes/PLAN-FOR-THE-YEAR.TXT")) }'
-    if [ "$RC" = 0 ] && grep -q "GOT:another file" <<<"$OUT"; then pass ON-07 "a disk that tells letter case apart keeps two files apart"
-    else fail ON-07 "exit $RC, want 0 and the other file's text" "$OUT"; fi
+    a="$RC$(grep -c "GOT:another file" <<<"$OUT")"
+    rules enforce '"blocked_paths":["Notes/Not-yet.txt"]'; run 'main { file.write("Notes/not-yet.txt", "made")  print("GOT:made") }'
+    b="$RC$(grep -c "GOT:made" <<<"$OUT")"; rm -f Notes/not-yet.txt
+    printf 'another file' | tee Notes/list.txt > Notes/LIST.TXT   # each is the other in its other letters
+    rules enforce '"blocked_paths":["Notes/list.txt"]'; run 'main { print("GOT:" + file.read("Notes/LIST.TXT")) }'
+    c="$RC$(grep -c "GOT:another file" <<<"$OUT")"; rm -f Notes/list.txt Notes/LIST.TXT
+    if [ "$a $b $c" = "01 01 01" ]; then pass ON-07 "a disk that tells letter case apart keeps two files apart, there or not there yet"
+    else fail ON-07 "read $a and $c, written $b (want 01: exit 0 and the text)" "$OUT"; fi
     rm -f Notes/PLAN-FOR-THE-YEAR.TXT
 else
     skip ON-07 "this disk takes both letter cases for one name"
@@ -286,3 +296,14 @@ echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="
 # name of a folder was not counted while the folder was missing (ON-02).
 # Not made red: a stream, a junction, a name through the network and a folder that
 # tells letters apart, which Wine has not or answers otherwise.
+#
+# 2026-12-29, the same on Linux with TMPDIR on a disk that takes any letters (a test
+# filesystem that behaves as FAT does), and on an ordinary one where named:
+#   the letters asked for are kept                               ON-01 ON-01d ON-02 to ON-05 ON-09
+#   ... those of a name that is not there yet                    ON-02 ON-03
+#   an empty folder is not asked about                           ON-02
+#   a dot at the end is kept                                     ON-02 ON-03
+#   a short name is not looked up                                ON-01 to ON-04 ON-09
+#   an allowed folder has one name                               ON-04
+#   every folder takes any letters (ordinary disk)               ON-07
+#   two files in one folder are one (ordinary disk)              ON-07, since it has list.txt beside LIST.TXT
