@@ -270,7 +270,7 @@ if [ -n "$WIN" ]; then
     elif [ "$RC" -ne 0 ]; then fail ON-08 "control: a file no rule blocks was not packed" "$OUT"
     else pass ON-08 "build packs a blocked file by none of its names (c: another file is packed)"; fi
 else
-    skip ON-08 "apps are made on Linux and Windows; the names differ on Windows"
+    skip ON-08 "measured on Windows only, where one file has the most names"
 fi
 
 echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="

@@ -16,6 +16,9 @@ NAAB="$ROOT/build/naab-lang"
 PASS=0
 FAIL=0
 
+# NOT_REFUSED is what a program below prints when its call went through. It has a "_":
+# the output also names the temporary folder, and mktemp's random letters once
+# spelled the plain word used before ("bad", in tmp.CbadiFyUIo).
 pass() { echo "  PASS: $1"; PASS=$((PASS+1)); }
 fail() { echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
 skip() { echo "  SKIP: $1"; }
@@ -100,14 +103,14 @@ else
 use env
 main {
     env.set_var("PATH", "/tmp/evil")
-    print("bad")
+    print("NOT_REFUSED")
 }
 EOF
     set +e
     OUT=$("$NAAB" "$WORK_DIR/test_path.naab" 2>&1)
     CODE=$?
     set -e
-    if [ "$CODE" -ne 0 ] && ! grep <<<"$OUT" -q "bad"; then
+    if [ "$CODE" -ne 0 ] && ! grep <<<"$OUT" -q "NOT_REFUSED"; then
         pass "T-RCE2-1: env.set_var(PATH) throws (exit=$CODE)"
     else
         fail "T-RCE2-1: expected error but got exit=$CODE (out=$OUT)"
@@ -118,14 +121,14 @@ EOF
 use env
 main {
     env.set_var("BASH_ENV", "/tmp/evil.sh")
-    print("bad")
+    print("NOT_REFUSED")
 }
 EOF
     set +e
     OUT=$("$NAAB" "$WORK_DIR/test_bash_env.naab" 2>&1)
     CODE=$?
     set -e
-    if [ "$CODE" -ne 0 ] && ! grep <<<"$OUT" -q "bad"; then
+    if [ "$CODE" -ne 0 ] && ! grep <<<"$OUT" -q "NOT_REFUSED"; then
         pass "T-RCE2-2: env.set_var(BASH_ENV) throws (exit=$CODE)"
     else
         fail "T-RCE2-2: expected error but got exit=$CODE (out=$OUT)"
@@ -153,14 +156,14 @@ else
 use env
 main {
     env.set_var("ld_preload", "/tmp/evil.so")
-    print("bad")
+    print("NOT_REFUSED")
 }
 EOF
     set +e
     OUT=$("$NAAB" "$WORK_DIR/test_lower.naab" 2>&1)
     CODE=$?
     set -e
-    if [ "$CODE" -ne 0 ] && ! grep <<<"$OUT" -q "bad"; then
+    if [ "$CODE" -ne 0 ] && ! grep <<<"$OUT" -q "NOT_REFUSED"; then
         pass "T-RCE3-1: env.set_var(ld_preload) throws — case-insensitive block works"
     else
         fail "T-RCE3-1: lowercase ld_preload bypassed denylist (exit=$CODE, out=$OUT)"
@@ -171,14 +174,14 @@ EOF
 use env
 main {
     env.set_var("PythonPath", "/tmp/malicious")
-    print("bad")
+    print("NOT_REFUSED")
 }
 EOF
     set +e
     OUT=$("$NAAB" "$WORK_DIR/test_mixed.naab" 2>&1)
     CODE=$?
     set -e
-    if [ "$CODE" -ne 0 ] && ! grep <<<"$OUT" -q "bad"; then
+    if [ "$CODE" -ne 0 ] && ! grep <<<"$OUT" -q "NOT_REFUSED"; then
         pass "T-RCE3-2: env.set_var(PythonPath) throws — case-insensitive block works"
     else
         fail "T-RCE3-2: mixed-case PythonPath bypassed denylist (exit=$CODE, out=$OUT)"

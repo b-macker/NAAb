@@ -1,6 +1,8 @@
-# One-file apps
+# Kobans: one-file apps
 
-`naab-lang build` makes one file that holds NAAb, your program, the modules it imports and its `govern.json`. Whoever gets the file runs it; they install nothing, and the program runs under the rules you wrote.
+A **koban** is one file that holds NAAb, your program, the modules it imports and its `govern.json`. `naab-lang build` makes one. Whoever gets the file runs it; they install nothing, and the program runs under the rules you wrote.
+
+The name is the word for Japan's small neighborhood police stations, often called police boxes in English: a little box with its own police inside. This page says "app" for the same thing.
 
 ```bash
 naab-lang build codebase_qa.naab -o codebase_qa
