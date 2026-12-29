@@ -11,7 +11,7 @@ On Linux, Windows and Macs with Apple's chips. An app runs on the kind of system
 
 ## Try one
 
-[`examples/codebase_qa`](../examples/codebase_qa) answers questions about the source files of a folder, with a Gemini model. It is on the release page as an app, from the first release after 2.0.4 on:
+[`examples/codebase_qa`](../examples/codebase_qa) answers questions about the source files of a folder, with a Gemini model. It is on the release page as an app, from 2.0.5 on:
 
 ```bash
 curl -LO https://github.com/b-macker/NAAb/releases/latest/download/codebase_qa-linux-x86_64
