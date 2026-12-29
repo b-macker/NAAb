@@ -7,7 +7,7 @@ naab-lang build codebase_qa.naab -o codebase_qa
 ./codebase_qa ./my-project
 ```
 
-Linux and Windows for now. An app runs on the kind of system and processor it was made on, and needs the same system libraries as the `naab-lang` that made it. Make it with a `portable` download and it needs none, on Linux systems from 2022 on and on 64-bit Windows 10 and 11 ([INSTALL.md](../INSTALL.md)). On Windows `build` adds `.exe` to the name.
+On Linux, Windows and Macs with Apple's chips. An app runs on the kind of system and processor it was made on, and needs the same system libraries as the `naab-lang` that made it. Make it with a `portable` download and it needs none, on Linux systems from 2022 on and on 64-bit Windows 10 and 11 ([INSTALL.md](../INSTALL.md)). An app made on a Mac with the download needs macOS 15 or newer and nothing else. On Windows `build` adds `.exe` to the name.
 
 ## Try one
 
@@ -32,6 +32,18 @@ cd ~\my-project; & $app
 ```
 
 Start it from a terminal: a window opened by a double click closes when the app ends. Windows may warn about a program it has not seen before, because NAAb's releases have no certificate from Microsoft's program. Compare the file with its `.sha256` on the release page (`Get-FileHash $app`).
+
+On a Mac:
+
+```bash
+curl -LO https://github.com/b-macker/NAAb/releases/latest/download/codebase_qa-macos-arm64
+chmod +x codebase_qa-macos-arm64
+NAAB_APP_INSPECT=1 ./codebase_qa-macos-arm64      # what is in it and what it may do
+export GEMINI_API_KEY=...                         # yours, from Google AI Studio
+cd ~/my-project && ~/Downloads/codebase_qa-macos-arm64
+```
+
+An app downloaded with a browser is one macOS does not know, because NAAb has no membership in Apple's developer program: it says so and does not open it. If you trust the file, open System Settings, Privacy & Security, scroll down to it and choose **Open Anyway**, then start it again. A file fetched with `curl`, as above, is not marked as downloaded. (GitHub's own Macs run the app before each release; opening it on an ordinary Mac has not been tried yet.)
 
 It sends up to 20 files and 40,000 characters of that folder to Google, and says which files it cut short or left out. When one model is busy it asks another, and it ends with exit 1 if none answers. Its rules let it read that folder and no other (with hard links rejected via `reject_hardlinks: true`), write nothing, and connect directly to Google (ignoring launch-time proxy/CA variables via `ignore_operator_proxy: true`). They refuse the run when one of those files holds something that looks like a key or a password. A question or an answer that holds one, even as an example, is held back: the app says so and the session goes on. A link that leads out of the folder is skipped, and the app says which one; a link to a file inside it is followed.
 

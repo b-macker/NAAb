@@ -4,12 +4,16 @@
 // or nothing), each with its length before it (8 bytes, little endian), then each
 // file's bytes in the order the page lists them. The page names every file with
 // its size and SHA-256, so the one signature covers the whole app.
+//
+// They end the file, but on a Mac, where the system's own signature comes after
+// them (naab/macho.h).
 
 #include "naab/app_image.h"
 
 #include "naab/atomic_file.h"
 #include "naab/bounded_jsonl.h"
 #include "naab/crypto_utils.h"
+#include "naab/macho.h"
 #include "naab/platform.h"
 #include "naab/signed_text.h"
 
@@ -83,23 +87,18 @@ std::string hashBytes(const std::string& data) {
     return raw;
 }
 
-// Do the bytes after the mark's offset match what the mark says?
-Opened check(std::istream& in, std::uint64_t file_size, const std::string& mark) {
+// Do the bytes from the mark's offset up to `end` match what the mark says? Fewer
+// than `align` zeros may follow them.
+Opened check(const std::string& file, std::uint64_t end, std::uint64_t align, const std::string& mark) {
     Opened o;
     o.what = Opened::What::Damaged;
     const std::uint64_t offset = number(mark, kTag), size = number(mark, kTag + 8);
-    if (offset > file_size || size > file_size - offset || offset + size != file_size) {
+    if (offset > end || size > end - offset || end - offset - size >= align ||
+        file.find_first_not_of('\0', static_cast<std::size_t>(offset + size)) < end) {
         o.why = "its files are missing or cut short";
         return o;
     }
-    std::string data(static_cast<std::size_t>(size), '\0');
-    in.clear();
-    in.seekg(static_cast<std::streamoff>(offset));
-    in.read(&data[0], static_cast<std::streamsize>(size));
-    if (static_cast<std::uint64_t>(in.gcount()) != size) {
-        o.why = "its files cannot be read";
-        return o;
-    }
+    const std::string data = file.substr(static_cast<std::size_t>(offset), static_cast<std::size_t>(size));
     if (hashBytes(data) != mark.substr(kTag + 16)) {
         o.why = "its files were changed after it was built";
         return o;
@@ -242,15 +241,15 @@ Contents unpack(const std::string& data) {
 
 Opened openSelf() {
     Opened o;
-#if defined(__linux__) || defined(_WIN32)
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
     std::string mark(kMarkSize, '\0');
     for (std::size_t i = 0; i < kMarkSize; ++i) mark[i] = static_cast<char>(kMark[i]);
     if (mark.find_first_not_of('\0', kTag) == std::string::npos) return o;
     // This much is known already: whatever is wrong with the file, it is an app.
     // On Linux this name is the file that was started, whatever has its path now.
-    // Windows has no such name, and lets the file of a running program be moved
-    // and another put there: the mark in memory says whose files belong to it.
-#ifdef _WIN32
+    // Windows and macOS have no such name, and let the file of a running program be
+    // moved and another put there: the mark in memory says whose files belong to it.
+#ifndef __linux__
     const std::string self = platform::executablePath();
 #else
     const std::string self = "/proc/self/exe";
@@ -281,6 +280,10 @@ Opened open(const std::string& path, const std::string* mine) {
     std::string bytes(static_cast<std::size_t>(size), '\0');
     in.seekg(0);
     in.read(&bytes[0], static_cast<std::streamsize>(size));
+    if (static_cast<std::uint64_t>(in.gcount()) != size) {
+        o.why = "it cannot be read";
+        return o;
+    }
     // The first one: the files are added after the executable, and a program
     // may hold the same text.
     const std::size_t at = bytes.find(tag());
@@ -289,16 +292,25 @@ Opened open(const std::string& path, const std::string* mine) {
         return o;
     }
     const std::string mark = bytes.substr(at, kMarkSize);
-    if (mark.find_first_not_of('\0', kTag) == std::string::npos) {
+    const bool marked = mark.find_first_not_of('\0', kTag) != std::string::npos;
+    const auto mac = macho::layoutOf(bytes);
+    const std::uint64_t end = mac ? mac->signature : size;
+    if (!marked) {
         o.why = "it is NAAb itself, with nothing added";
+        bytes.resize(static_cast<std::size_t>(end));
     } else if (mine && mark != *mine) {
         o.what = Opened::What::Damaged;
         o.why = "another file was put in its place while it started";
         return o;
+    } else if (macho::isProgram(bytes) && !(mac && mac->names_end == mac->signature)) {
+        o.what = Opened::What::Damaged;
+        o.why = "its files, or the Mac's signature after them, are missing or cut short";
+        return o;
     } else {
-        o = check(in, size, mark);
+        o = check(bytes, end, mac ? macho::kSignatureAlign : 1, mark);
         bytes.resize(static_cast<std::size_t>(std::min<std::uint64_t>(number(mark, kTag), size)));
     }
+    if (mac && bytes.size() >= mac->entries_end) macho::blankSizes(bytes, *mac);
     if (bytes.size() >= at + kMarkSize) std::memset(&bytes[at + kTag], 0, kMarkSize - kTag);
     o.engine_sha256 = security::CryptoUtils::sha256(bytes);
     if (o.what == Opened::What::App && o.engine_sha256 != o.contents.naab_sha256) {
@@ -324,10 +336,21 @@ bool write(const std::string& naab_lang, const std::string& data, const std::str
         error = "this naab-lang cannot be made into an app: its mark was not found exactly once";
         return false;
     }
+    const auto mac = macho::layoutOf(exe);
+    if (macho::isProgram(exe) && !mac) {
+        error = "this naab-lang cannot be made into an app: it is not signed, as every program for Apple's chips is";
+        return false;
+    }
+    if (mac) exe.resize(mac->signature);
     const std::string mark = eightBytes(exe.size()) + eightBytes(data.size()) + hashBytes(data);
     exe.replace(at + kTag, mark.size(), mark);
+    exe = mac ? macho::withData(std::move(exe), *mac, data) : exe + data;
+    if (exe.empty()) {
+        error = "it would be larger than 4 GB, which a Mac cannot start";
+        return false;
+    }
     std::error_code ec;
-    if (!runtime::writeFileAtomically(out, exe + data, ec)) {
+    if (!runtime::writeFileAtomically(out, exe, ec)) {
         error = "cannot write " + out + ": " + ec.message();
         return false;
     }

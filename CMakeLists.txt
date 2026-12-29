@@ -396,6 +396,7 @@ add_library(naab_security
     src/runtime/crypto_utils.cpp
     src/runtime/project_files.cpp           # The one reader of the program, its modules, the rules and their signatures
     src/runtime/app_image.cpp                # An app made by naab-lang build: the file format
+    src/runtime/macho.cpp                    # ... and where its files go on a Mac, before the signature
     src/runtime/audit_logger.cpp
     src/runtime/sandbox.cpp
     src/runtime/governance_engine.cpp        # Governance engine core (init, enforce, recordPass)

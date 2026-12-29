@@ -6,7 +6,8 @@
 What someone who has the file can do: everything but sign. The mark's SHA-256,
 and the SHA-256 and size of a changed file on the contents page, are always put
 right, so an app that refuses the result does so for its signature. The layout is
-the one src/runtime/app_image.cpp describes.
+the one src/runtime/app_image.cpp describes; on a Mac also include/naab/macho.h, and
+the Mac's own signature, which names nobody, is made anew as well.
 
     same                    nothing: the result must run, or this tool is broken
     file NAME TEXT          one of its files holds TEXT
@@ -36,13 +37,53 @@ TAG = b"NAAb-app-" + b"mark\x01\xf7\x0a"
 SIGNED_AS = b"The contents page of a NAAb app\n"
 
 
+def mac_entries(raw):
+    """Where a Mac's program file says how long it is: {name: place}, or {}."""
+    if struct.unpack_from("<I", raw)[0] != 0xFEEDFACF:
+        return {}
+    count, = struct.unpack_from("<I", raw, 16)
+    at, found = 32, {}
+    for _ in range(count):
+        kind, size = struct.unpack_from("<II", raw, at)
+        if kind == 0x19 and raw[at + 8:at + 24].rstrip(b"\0") == b"__LINKEDIT":
+            found.update(memory=at + 32, begin=at + 40, length=at + 48)
+        elif kind == 0x19 and raw[at + 8:at + 24].rstrip(b"\0") == b"__TEXT":
+            found["code"] = at + 48
+        elif kind == 0x02:
+            found.update(names=at + 16, names_size=at + 20)
+        elif kind == 0x1D:
+            found.update(signature=at + 8, signature_size=at + 12)
+        at += size
+    return found
+
+
+def mac_signed(raw):
+    """raw, which ends where the signature goes, with one: a list of the SHA-256 of its pages."""
+    m, raw, end, name = mac_entries(raw), bytearray(raw), len(raw), b"naab-app\0"
+    pages = [bytes(raw[i:i + 4096]) for i in range(0, end, 4096)]
+    size = 20 + 88 + len(name) + 32 * len(pages)
+    length = end + size - struct.unpack_from("<Q", raw, m["begin"])[0]
+    struct.pack_into("<Q", raw, m["length"], length)
+    struct.pack_into("<Q", raw, m["memory"], (length + 16383) // 16384 * 16384)
+    struct.pack_into("<I", raw, m["names_size"], end - struct.unpack_from("<I", raw, m["names"])[0])
+    struct.pack_into("<II", raw, m["signature"], end, size)
+    code, = struct.unpack_from("<Q", raw, m["code"])
+    head = struct.pack(">IIIII", 0xFADE0CC0, size, 1, 0, 20)
+    head += struct.pack(">IIIIIIIII4B4IQQQQ", 0xFADE0C02, size - 20, 0x20400, 0x20002, 88 + len(name), 88, 0, len(pages), end,
+                        32, 2, 0, 12, 0, 0, 0, 0, 0, 0, code, 1)
+    return bytes(raw) + head + name + b"".join(hashlib.sha256(bytes(raw[i:i + 4096])).digest() for i in range(0, end, 4096))
+
+
 def read(path):
     raw = open(path, "rb").read()
+    mac = mac_entries(raw)
+    if mac:
+        raw = raw[:struct.unpack_from("<I", raw, mac["signature"])[0]]
     at = raw.find(TAG)
     offset, size = struct.unpack_from("<QQ", raw, at + 16)
-    if at < 0 or offset + size != len(raw):
+    if at < 0 or not 0 <= len(raw) - offset - size < (16 if mac else 1):
         sys.exit("app_forge.py: %s is not an app" % path)
-    data, pos = raw[offset:], 0
+    data, pos = raw[offset:offset + size], 0
 
     def block():
         nonlocal pos
@@ -55,12 +96,16 @@ def read(path):
         for f in json.loads(page).get(kind, []):
             held[kind][f["name"]] = data[pos:pos + f["size"]]
             pos += f["size"]
-    return {"engine": raw[:offset], "at": at, "page": json.loads(page), "raw_page": page, "seal": seal, **held}
+    return {"engine": raw[:offset], "at": at, "mac": mac, "page": json.loads(page), "raw_page": page, "seal": seal, **held}
 
 
 def blanked(app):
-    e, at = app["engine"], app["at"]
-    return e[:at + 16] + bytes(48) + e[at + 64:]
+    e, at = bytearray(app["engine"]), app["at"]
+    e[at + 16:at + 64] = bytes(48)
+    for name, size in (("memory", 8), ("length", 8), ("names_size", 4), ("signature", 4), ("signature_size", 4)):
+        if app["mac"]:
+            e[app["mac"][name]:app["mac"][name] + size] = bytes(size)
+    return bytes(e)
 
 
 def page_bytes(app):
@@ -73,8 +118,11 @@ def write(app, path):
     data += b"".join(app[kind][f["name"]] for kind in ("files", "data") for f in json.loads(page).get(kind, []))
     e, at = app["engine"], app["at"]
     mark = struct.pack("<QQ", len(e), len(data)) + hashlib.sha256(data).digest()
+    raw = e[:at + 16] + mark + e[at + 64:] + data
+    if app["mac"]:
+        raw = mac_signed(raw + bytes(-len(raw) % 16))
     with open(path, "wb") as f:
-        f.write(e[:at + 16] + mark + e[at + 64:] + data)
+        f.write(raw)
     os.chmod(path, 0o755)
 
 
@@ -110,9 +158,10 @@ def main():
         app["page"][args[0]] = json.loads(args[1])
         app["raw_page"] = None
     elif change in ("engine", "engine-only"):
-        # In the ELF header's padding, and a part of the Windows header that only
-        # DOS read: the program still runs.
-        app["engine"] = app["engine"][:9] + b"\x01" + app["engine"][10:]
+        # In the ELF header's padding, a part of the Windows header that only DOS
+        # read, and a field of the Mac's kept for later: the program still runs.
+        i = 29 if app["mac"] else 9
+        app["engine"] = app["engine"][:i] + b"\x01" + app["engine"][i + 1:]
         if change == "engine":
             app["page"]["naab_sha256"] = hashlib.sha256(blanked(app)).hexdigest()
             app["raw_page"] = None

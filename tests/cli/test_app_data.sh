@@ -38,7 +38,7 @@
 #   AD-13  a file extended by the rules can list files too: read only in the
 #          project, refused by build
 #   AD-14  a data file with NAAb code in it is no module
-#   AD-15  Windows: letter case and "\" make no second name
+#   AD-15  Windows and a Mac: letter case makes no second name; Windows: nor does "\"
 #
 # Kill table: at the end of this file.
 # ============================================================
@@ -64,8 +64,9 @@ trap 'chmod -R u+rwx "${W:?}" 2>/dev/null; rm -rf "${W:?}"' EXIT
 export HOME="$W/home"; mkdir -p "$HOME"
 [ -z "$EXE" ] || export USERPROFILE="$(native_path "$HOME")"
 
-if [ "$(uname -s)" != Linux ] && [ -z "$EXE" ]; then
-    skip AD-00 "an app is made on Linux and Windows only"; echo "=== Results: 0 passed, 0 failed, 1 skipped ==="; exit 0
+MAC=""; [ "$(uname -s)" != Darwin ] || MAC=1
+if [ "$(uname -s)" != Linux ] && [ -z "$EXE$MAC" ]; then
+    skip AD-00 "an app is made on Linux, Windows and macOS only"; echo "=== Results: 0 passed, 0 failed, 1 skipped ==="; exit 0
 fi
 
 LISTED='["data/prices.csv", "prompts/"]'
@@ -329,7 +330,8 @@ $ERR"; fi
 project pymove; mkdir "$W/pymove/p/free"; echo x > "$W/pymove/p/free/x"
 moved() { printf 'main { let r = try { <<python\nimport os\nos.rename("%s", "%s2")\n>> } catch (e) { "cannot" } print("" + r) }\n' "$1" "$1" > "$W/pymove/p/ask.naab"
     OUT="$(cd "$W/pymove/p" && timeout 60 "${@:2}" "$NAAB" run ask.naab 2> /dev/null < /dev/null)"; OUT="${OUT//$'\r'/}"; }
-NOLL=(); [ -n "$EXE" ] || [ "$(ll_abi "$NAAB")" -lt 1 ] 2>/dev/null || NOLL=(python3 "$LL_NOLL")
+ABI="$(ll_abi "$NAAB")"; ABI="${ABI:-0}"   # 0: no Landlock
+NOLL=(); [ "$ABI" = 0 ] || NOLL=(python3 "$LL_NOLL")
 if ! python_embedded "$NAAB"; then skip AD-04m "Python is a separate program here"
 else
     moved data "${NOLL[@]}"; a="$OUT"; moved prompts "${NOLL[@]}"; b="$OUT"; moved free "${NOLL[@]}"; c="$OUT"
@@ -339,7 +341,7 @@ else
 fi
 
 # ---- AD-05 --------------------------------------------------------------
-if [ -n "$EXE" ] || [ "$(ll_abi "$NAAB")" -lt 1 ]; then skip AD-05 "no Landlock here, which is what holds a shell block (CONTRA-013)"
+if [ "$ABI" = 0 ]; then skip AD-05 "no Landlock here, which is what holds a shell block (CONTRA-013)"
 else
     SHELL_ON=true project sh; program sh <<'N'
 use file
@@ -530,8 +532,9 @@ if [ "$BRC/$RC" = 0/0 ] && has "$SHOWN" "notes/sample.naab" && ! has "$SHOWN" "m
 else fail AD-14 "build $BRC, app $RC" "$SHOWN"; fi
 
 # ---- AD-15 --------------------------------------------------------------
-if [ -n "$EXE" ]; then
-    project case; printf 'use file\nmain {\n print(file.read("DATA/Prices.CSV").slice(0, 4) + file.read("data\\\\prices.csv").slice(0, 4) + file.list_dir("PROMPTS"))\n file.write("Data/PRICES.csv", "x")\n print("DONE") }\n' > "$W/case/p/ask.naab"
+if [ -n "$EXE$MAC" ]; then
+    back='data\\\\prices.csv'; [ -n "$EXE" ] || back='data/PRICES.csv'
+    project case; printf 'use file\nmain {\n print(file.read("DATA/Prices.CSV").slice(0, 4) + file.read("%b").slice(0, 4) + file.list_dir("PROMPTS"))\n file.write("Data/PRICES.csv", "x")\n print("DONE") }\n' "$back" > "$W/case/p/ask.naab"
     yours case; build case; in_app case
     if [ "$BRC/$RC" = 0/3 ] && [ "$OUT" = "namename[a.md, deep, vars]" ] && [ "$(cat "$W/case/u/data/prices.csv")" = "YOURS,YOURS" ]; then
         pass AD-15 "other letters and \\ name the packed file, for reading and for writing"

@@ -4,11 +4,15 @@
 
 #include "naab/app_image.h"
 #include "naab/crypto_utils.h"
+#include "naab/platform.h"
 #include "naab/project_files.h"
 #include "naab/signed_text.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -270,6 +274,160 @@ TEST_F(AppFile, AnythingElseIsNotAnApp) {
     EXPECT_EQ(naab::app::openFile(dir_.string()).what, Opened::What::NotAnApp);
     std::string error;
     EXPECT_FALSE(naab::app::write((dir_ / "x").string(), "data", (dir_ / "z").string(), error));
+    EXPECT_FALSE(fs::exists(dir_ / "z"));
+}
+
+// ---- A Mac's app -----------------------------------------------------------
+// A made-up program file for a Mac, small and with everything such a file must say
+// about itself, so that this runs on every system. The Mac job of ci.yml makes a
+// real one and asks Apple's own tool.
+namespace {
+
+template <class T>
+void number(std::string& s, T n) { for (std::size_t i = 0; i < sizeof(T); ++i) s += static_cast<char>((n >> (8 * i)) & 0xFF); }
+template <class T>
+T read(const std::string& s, std::size_t at, bool big = false) {
+    T n = 0;
+    for (std::size_t i = 0; i < sizeof(T); ++i) n = static_cast<T>((n << 8) | static_cast<unsigned char>(s[at + (big ? i : sizeof(T) - 1 - i)]));
+    return n;
+}
+std::string named(std::string s) { s.resize(16, '\0'); return s; }
+
+// Where the numbers are that change when files are added.
+constexpr std::size_t kSegment = 32 + 72, kNames = kSegment + 72, kSignature = kNames + 24, kEntriesEnd = kSignature + 16;
+
+std::string macProgram(bool with_signature = true) {
+    // The mark of this test program, which is as naab-lang's.
+    const std::string self = slurp(naab::platform::executablePath());
+    const std::size_t at = self.find(std::string("NAAb-app") + "-mark");
+    if (at == std::string::npos) return "";
+    const std::string code = std::string(40000, 'c') + self.substr(at, 64) + std::string(1000, 'd');
+    const std::string names = "\0_main\0", signature(50, 's');
+    const std::uint64_t names_at = kEntriesEnd + code.size(), names_end = names_at + 8;
+    const std::uint64_t signature_at = (names_end + 15) / 16 * 16, size = signature_at + signature.size();
+    std::string f;
+    for (const std::uint32_t n : {0xFEEDFACFu, 0x0100000Cu, 0u, 2u, with_signature ? 4u : 3u, 184u, 0u, 0u}) number(f, n);
+    const auto segment = [&](const std::string& name, std::uint64_t begin, std::uint64_t length) {
+        number(f, std::uint32_t{0x19}); number(f, std::uint32_t{72}); f += named(name);
+        for (const std::uint64_t n : {begin, (length + 16383) / 16384 * 16384, begin, length}) number(f, n);
+        f += std::string(16, '\0');
+    };
+    segment("__TEXT", 0, names_at);
+    segment("__LINKEDIT", names_at, size - names_at);
+    for (const std::uint32_t n : {2u, 24u, 0u, 0u, static_cast<std::uint32_t>(names_at), 8u}) number(f, n);
+    for (const std::uint32_t n : {with_signature ? 0x1Du : 0x26u, 16u, static_cast<std::uint32_t>(signature_at), 50u}) number(f, n);
+    f += code + std::string(names, 0, 8);
+    f.resize(names_end, '\0');
+    f.resize(signature_at, '\0');
+    return f + signature;
+}
+
+class MacApp : public ::testing::Test {
+protected:
+    void SetUp() override {
+        dir_ = fs::temp_directory_path() / ("naab_mac_" + std::to_string(std::random_device{}()));
+        fs::create_directories(dir_);
+        spill(dir_ / "naab", macProgram());
+        const auto plain = naab::app::openFile((dir_ / "naab").string());
+        ASSERT_EQ(plain.why, "it is NAAb itself, with nothing added");
+        contents_ = sample();
+        contents_.data["prices.csv"] = std::string(20000, 'p');   // more than one page of memory
+        contents_.naab_sha256 = plain.engine_sha256;
+        std::string error;
+        ASSERT_TRUE(naab::app::write((dir_ / "naab").string(), naab::app::pack(contents_), (dir_ / "app").string(), error)) << error;
+    }
+    void TearDown() override { fs::remove_all(dir_); }
+    Opened open(const std::string& bytes) {
+        spill(dir_ / "x", bytes);
+        return naab::app::openFile((dir_ / "x").string());
+    }
+    fs::path dir_;
+    Contents contents_;
+};
+
+}  // namespace
+
+TEST_F(MacApp, HoldsItsFilesBeforeASignatureThatFits) {
+    const auto o = naab::app::openFile((dir_ / "app").string());
+    ASSERT_EQ(o.what, Opened::What::App) << o.why;
+    EXPECT_EQ(o.contents.files, sample().files);
+
+    const std::string app = slurp(dir_ / "app");
+    const std::size_t at = read<std::uint32_t>(app, kSignature + 8), size = read<std::uint32_t>(app, kSignature + 12);
+    ASSERT_EQ(at + size, app.size());
+    EXPECT_EQ(at % 16, 0u);
+    const auto begin = read<std::uint64_t>(app, kSegment + 40), length = read<std::uint64_t>(app, kSegment + 48);
+    EXPECT_EQ(begin + length, app.size());
+    EXPECT_EQ(read<std::uint64_t>(app, kSegment + 32), (length + 16383) / 16384 * 16384);
+    EXPECT_EQ(read<std::uint32_t>(app, kNames + 16) + read<std::uint32_t>(app, kNames + 20), at);
+
+    const std::string s = app.substr(at);
+    EXPECT_EQ(read<std::uint32_t>(s, 0, true), 0xFADE0CC0u);
+    EXPECT_EQ(read<std::uint32_t>(s, 4, true), size);
+    const std::string d = s.substr(read<std::uint32_t>(s, 16, true));
+    EXPECT_EQ(read<std::uint32_t>(d, 0, true), 0xFADE0C02u);
+    EXPECT_EQ(read<std::uint32_t>(d, 4, true), d.size());
+    EXPECT_EQ(read<std::uint32_t>(d, 32, true), at);   // it covers all before it
+    const std::size_t hashes = read<std::uint32_t>(d, 16, true), pages = read<std::uint32_t>(d, 28, true);
+    ASSERT_EQ(pages, (at + 4095) / 4096);
+    ASSERT_EQ(hashes + 32 * pages, d.size());
+    EXPECT_EQ(std::string(d.c_str() + read<std::uint32_t>(d, 20, true)), "naab-app");
+    for (std::size_t i = 0; i < pages; ++i) {
+        std::string hex;
+        for (const char c : d.substr(hashes + 32 * i, 32)) {
+            char two[3];
+            std::snprintf(two, sizeof two, "%02x", static_cast<unsigned char>(c));
+            hex += two;
+        }
+        EXPECT_EQ(hex, naab::security::CryptoUtils::sha256(app.substr(i * 4096, std::min<std::size_t>(4096, at - i * 4096)))) << i;
+    }
+}
+
+TEST_F(MacApp, CutChangedOrLongerIsDamaged) {
+    const std::string whole = slurp(dir_ / "app");
+    ASSERT_EQ(open(whole).what, Opened::What::App);
+    EXPECT_EQ(open(whole.substr(0, whole.size() - 1)).what, Opened::What::Damaged);
+    EXPECT_EQ(open(whole.substr(0, kEntriesEnd + 40000 + 64)).what, Opened::What::Damaged);   // right after the mark
+    EXPECT_EQ(open(whole + "x").what, Opened::What::Damaged);
+    // A length of the names that is 8 less leaves a gap a Mac may start with.
+    std::string gap = whole, less;
+    number(less, read<std::uint32_t>(whole, kNames + 20) - 8);
+    EXPECT_EQ(open(gap.replace(kNames + 20, 4, less)).what, Opened::What::Damaged);
+    // Every byte before the signature; what is after it is the Mac's to judge.
+    const std::size_t end = read<std::uint32_t>(whole, kSignature + 8);
+    std::vector<std::size_t> places{40000, kEntriesEnd, end - 1};
+    for (std::size_t i = 0; i < kEntriesEnd; ++i) places.push_back(i);
+    for (std::size_t i = end - naab::app::pack(contents_).size() - 40; i < end; i += 61) places.push_back(i);
+    for (const std::size_t i : places) {
+        std::string one = whole;
+        one[i] = static_cast<char>(one[i] ^ 1);
+        EXPECT_NE(open(one).what, Opened::What::App) << i;
+    }
+}
+
+// A Mac's own tool may sign it again, in somebody's name: another signature of
+// another length, and the numbers that say so.
+TEST_F(MacApp, SignedAgainItIsTheSameApp) {
+    std::string app = slurp(dir_ / "app");
+    const std::size_t at = read<std::uint32_t>(app, kSignature + 8);
+    app = app.substr(0, at) + std::string(9000, 'D');
+    std::string size, length;
+    number(size, std::uint32_t{9000});
+    const std::uint64_t all = app.size() - read<std::uint64_t>(app, kSegment + 40);
+    number(length, (all + 16383) / 16384 * 16384);
+    app.replace(kSignature + 12, 4, size);
+    app.replace(kSegment + 32, 8, length);
+    length.clear();
+    number(length, all);
+    app.replace(kSegment + 48, 8, length);
+    EXPECT_EQ(open(app).what, Opened::What::App) << open(app).why;
+}
+
+TEST_F(MacApp, AProgramWithoutASignatureIsLeftAlone) {
+    spill(dir_ / "bare", macProgram(false));
+    std::string error;
+    EXPECT_FALSE(naab::app::write((dir_ / "bare").string(), "data", (dir_ / "z").string(), error));
+    EXPECT_NE(error.find("not signed"), std::string::npos) << error;
     EXPECT_FALSE(fs::exists(dir_ / "z"));
 }
 

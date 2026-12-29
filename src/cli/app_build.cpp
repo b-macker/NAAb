@@ -421,9 +421,11 @@ public:
                                       [&](const std::string& n) { return c_.data.count(n) > 0; }), left_out.end());
         std::sort(left_out.begin(), left_out.end());   // the disk's order differs from machine to machine
         for (const auto& written : filesWritten(chain)) {
-            const std::string name = fs::path(written).lexically_normal().generic_string();
-            const bool inside = c_.data.count(name) || std::any_of(c_.data_folders.begin(), c_.data_folders.end(),
-                [&](const std::string& f) { return name.rfind(f + "/", 0) == 0; });
+            const std::string name = project::oneCase(fs::path(written).lexically_normal().generic_string());
+            const bool inside =
+                std::any_of(c_.data.begin(), c_.data.end(), [&](const auto& d) { return project::oneCase(d.first) == name; }) ||
+                std::any_of(c_.data_folders.begin(), c_.data_folders.end(),
+                            [&](const std::string& f) { return name.rfind(project::oneCase(f) + "/", 0) == 0; });
             if (inside) throw Refused("NAAb writes its record to " + written + ", which app.files lists as read only");
         }
     }
@@ -490,6 +492,9 @@ private:
                           "folder it is run in.");
         const auto bytes = project::readBytes(path.string());
         if (!bytes) throw Refused("cannot read " + name);
+        for (const auto& [other, _] : c_.data)   // on a disk that tells letters apart
+            if (other != name && project::oneCase(other) == project::oneCase(name))
+                throw Refused("app.files lists " + other + " and " + name + ", which are one name on most machines of this kind");
         c_.data[name] = *bytes;
     }
 };
@@ -881,8 +886,8 @@ int buildApp(const std::vector<std::string>& args) {
                            "  It is signed when NAAB_SIGNING_KEY names your private key.\n"
                            "  -o FILE      the file to make (the program's name without .naab)" APP_ENDING_NOTE "\n"
                            "  --unsigned   do not sign it\n");
-#if !defined(__linux__) && !defined(_WIN32)
-    return stop(4, "making an app works on Linux and Windows only for now");
+#if !defined(__linux__) && !defined(_WIN32) && !defined(__APPLE__)
+    return stop(4, "making an app works on Linux, Windows and macOS only");
 #endif
     std::error_code ec;
     const fs::path path = fs::absolute(program, ec).lexically_normal();

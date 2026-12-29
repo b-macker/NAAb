@@ -200,12 +200,13 @@ run_folder() {
 has() { grep -qF -- "$2" <<<"$1"; }
 
 project c
-if [ "$(uname -s)" != Linux ] && [ -z "$EXE" ]; then
+MAC=""; [ "$(uname -s)" != Darwin ] || MAC=1
+if [ "$(uname -s)" != Linux ] && [ -z "$EXE$MAC" ]; then
     build c
-    if [ "$BRC" = 4 ] && has "$BERR" "Linux and Windows only" && [ ! -e "$W/c/app$EXE" ]; then
-        pass BA-00 "elsewhere than on Linux and Windows build says so and makes nothing"
+    if [ "$BRC" = 4 ] && has "$BERR" "Linux, Windows and macOS only" && [ ! -e "$W/c/app$EXE" ]; then
+        pass BA-00 "elsewhere than on Linux, Windows and macOS build says so and makes nothing"
     else fail BA-00 "build on $(uname -s): exit $BRC" "$BERR"; fi
-    skip BA-01 "an app is made on Linux and Windows only; the other arms need one"
+    skip BA-01 "an app is made on Linux, Windows and macOS only; the other arms need one"
     echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="; [ "$FAIL" = 0 ]; exit
 fi
 
@@ -285,20 +286,25 @@ damaged() { # FILE WHAT ID -- $W/c/FILE must run nothing
     out="$(cd "$W/c/u" && "$W/c/$1$EXE" a 2> "$W/c/d.err")"; rc=$?; err="$(cat "$W/c/d.err")"
     shown="$(cd "$W/c/u" && NAAB_APP_INSPECT=1 "$W/c/$1$EXE" 2>/dev/null)"
     if [ "$rc" = 4 ] && [ -z "$out$shown" ] && has "$err" "damaged"; then pass "BA-04$3" "$2: exit 4, nothing printed"
+    # A Mac does not start a file that its signature does not fit.
+    elif [ -n "$MAC" ] && [ "$rc" = 137 ] && [ -z "$out$shown$err" ]; then pass "BA-04$3" "$2: the Mac does not start it, nothing printed"
     else fail "BA-04$3" "$2: exit $rc" "$out
 $err"; fi
 }
 SIZE=$(stat -c %s "$W/c/app$EXE"); PLAIN=$(stat -c %s "$NAAB")
 cp "$W/c/app$EXE" "$W/c/whole$EXE"; OUT="$(cd "$W/c/u" && "$W/c/whole$EXE" 2>/dev/null)"; plain_lines
 if [ "$OUT" = "two: 42" ]; then pass BA-04c "a whole copy runs"; else fail BA-04c "a whole copy does not run" "$OUT"; fi
-if command -v strip >/dev/null; then strip -o "$W/c/stripped$EXE" "$W/c/app$EXE" && damaged stripped "stripped" a; else skip BA-04a "no strip here"; fi
+if ! command -v strip >/dev/null; then skip BA-04a "no strip here"
+elif ! strip -o "$W/c/stripped$EXE" "$W/c/app$EXE" 2>/dev/null; then skip BA-04a "strip refuses it here"
+else damaged stripped "stripped" a; fi
 head -c "$PLAIN" "$W/c/app$EXE" > "$W/c/cut$EXE"; damaged cut "cut where the added part begins" b
 head -c $((SIZE-1)) "$W/c/app$EXE" > "$W/c/short$EXE"; damaged short "one byte short" s
 cp "$W/c/app$EXE" "$W/c/longer$EXE"; printf x >> "$W/c/longer$EXE"; damaged longer "one byte longer" d
 flip() { python3 -I -c 'import sys
 with open(sys.argv[1], "r+b") as f:
     f.seek(int(sys.argv[2])); b = f.read(1); f.seek(int(sys.argv[2])); f.write(bytes([b[0] ^ 1]))' "$1" "$2"; }
-cp "$W/c/app$EXE" "$W/c/changed$EXE"; flip "$W/c/changed$EXE" $((SIZE-3)); damaged changed "one byte of the program changed" e
+TEXT_AT="$(grep -abo 'print("two: "' "$W/c/app$EXE" | tail -1 | cut -d: -f1)"
+cp "$W/c/app$EXE" "$W/c/changed$EXE"; flip "$W/c/changed$EXE" $((TEXT_AT+8)); damaged changed "one byte of the program changed" e
 RULE_AT="$(grep -abo '"mode":"enforce"' "$W/c/app$EXE" | tail -1 | cut -d: -f1)"
 cp "$W/c/app$EXE" "$W/c/looser$EXE"; flip "$W/c/looser$EXE" $((RULE_AT+9)); damaged looser "one byte of the rules changed" f
 # Each file has a SHA-256 of its own on the contents page; the page has only the mark's.

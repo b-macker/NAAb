@@ -79,8 +79,9 @@ source "$SCRIPT_DIR/../helpers/native_path.sh"
 unset NAAB_APP_INSPECT NAAB_GOVERN_KEY NAAB_SIGNING_KEY 2>/dev/null || true
 
 echo "=== signed apps ==="
-if [ "$(uname -s)" != Linux ] && [ -z "$EXE" ]; then
-    skip SA-00 "an app is made on Linux and Windows only"
+MAC=""; [ "$(uname -s)" != Darwin ] || MAC=1
+if [ "$(uname -s)" != Linux ] && [ -z "$EXE$MAC" ]; then
+    skip SA-00 "an app is made on Linux, Windows and macOS only"
     # The dead-interpreter gate asks every suite for one thing that ran.
     if grep -qF "NAAb" <<<"$("$NAAB" version 2>&1)"; then pass SA-V "naab-lang runs here"; else fail SA-V "naab-lang does not run"; fi
     finish

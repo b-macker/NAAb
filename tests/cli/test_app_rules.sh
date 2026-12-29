@@ -63,8 +63,8 @@ export HOME="$W/home"; mkdir -p "$HOME"
 [ -z "$EXE" ] || export USERPROFILE="$(native_path "$HOME")"
 TABLE="$SCRIPT_DIR/app_user_rules.tsv"
 
-if [ "$(uname -s)" != Linux ] && [ -z "$EXE" ]; then
-    skip AR-00 "an app is made on Linux and Windows only"; echo "=== Results: 0 passed, 0 failed, 1 skipped ==="; exit 0
+if [[ "$(uname -s)" != Linux && "$(uname -sm)" != "Darwin arm64" && -z "$EXE" ]]; then
+    skip AR-00 "an app is made on Linux, Windows and Macs with Apple's chips only"; echo "=== Results: 0 passed, 0 failed, 1 skipped ==="; exit 0
 fi
 
 # project NAME RULES < PROGRAM -- makes $W/NAME/app; the person's folder is $W/NAME/u
