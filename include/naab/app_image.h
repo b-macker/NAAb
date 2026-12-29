@@ -2,8 +2,9 @@
 
 // An app made by `naab-lang build`: one file holding NAAb, a program, the NAAb
 // modules it imports and its rules. It is a copy of naab-lang with the files
-// added at its end, and a mark inside the copy that says how many bytes belong
-// to it and what their SHA-256 is.
+// added at its end (on a Mac: before the system's signature, naab/macho.h), and
+// a mark inside the copy that says how many bytes belong to it and what their
+// SHA-256 is.
 //
 // The mark is why a damaged app refuses instead of turning into something else:
 // `strip`, or a download cut short, leaves a program that still starts, and
@@ -22,7 +23,7 @@ namespace app {
 
 struct Contents {
     std::string naab_version;            // the NAAb that built it
-    std::string naab_sha256;             // the NAAb part, its mark blanked (Opened::engine_sha256)
+    std::string naab_sha256;             // the NAAb part (Opened::engine_sha256)
     std::string program;                 // the name of the file that starts
     std::vector<std::string> rules;      // govern.json, then each file it extends, in order
     std::map<std::string, std::string> files;   // name -> bytes
@@ -62,7 +63,7 @@ struct Opened {
     } what = What::NotAnApp;
     std::string why;        // for Damaged and NotAnApp, one line
     Contents contents;      // for App
-    std::string engine_sha256;   // the NAAb part, its mark blanked
+    std::string engine_sha256;   // the NAAb part, with zeros for what build writes into it
 };
 
 // Is the running executable an app? Costs nothing when it is not one.

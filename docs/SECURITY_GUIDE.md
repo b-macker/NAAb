@@ -41,7 +41,7 @@ Web requests are a separate switch. `capabilities.network.enabled` decides in a 
 | CPU time per block | 10 s | 30 s | 60 s | none |
 | Largest file a block may write | 10 MB | 100 MB | 1000 MB | none |
 
-Memory per block is 512 MB unless `runtime.memory_limit` says otherwise. `limits.timeout.global` or `--timeout` bounds the whole run.
+Memory per block is 512 MB unless `runtime.memory_limit` says otherwise. On a Mac that holds for JavaScript only: a program that a run starts has no memory limit there, and NAAb says so when it starts. `limits.timeout.global` or `--timeout` bounds the whole run.
 
 ---
 

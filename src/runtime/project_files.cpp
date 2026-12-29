@@ -30,9 +30,10 @@ static std::string slashes(std::string path) {
     return path;
 }
 
-// Windows' disks take "Data" and "data" for one name, so its apps do.
+// The usual disk of Windows and of a Mac takes "Data" and "data" for one name, so
+// their apps do.
 std::string oneCase(std::string name) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     for (char& c : name)
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
 #endif

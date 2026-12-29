@@ -135,7 +135,7 @@ disables nothing.
 |---|---|---|
 | `trust_policy.check_revocation` | revoked keys are skipped **unconditionally** | `trust_store.cpp`, which never reads governance config |
 | `trust_policy.check_key_expiry` | expired keys skipped unconditionally | same |
-| `limits.memory.total_mb`, `per_block_mb` | a child process's private memory, through `RLIMIT_DATA` | `runtime.memory_limit` (512 MB when unset). Step 3 (2026-11-16): `per_block_mb` is warned at load and out of the template. **`total_mb` works since 2026-11-18** (A175): it caps that budget and never raises it (`run_limits.h`) |
+| `limits.memory.total_mb`, `per_block_mb` | a child process's private memory, through `RLIMIT_DATA`; not on a Mac, which refuses such a limit (A405) | `runtime.memory_limit` (512 MB when unset). Step 3 (2026-11-16): `per_block_mb` is warned at load and out of the template. **`total_mb` works since 2026-11-18** (A175): it caps that budget and never raises it (`run_limits.h`) |
 | `limits.execution.parallel_blocks` | concurrency capped | a hardcoded `ThreadPool(2)` |
 | `limits.data.input_size` | source size capped at 100 MB | `limits::checkStringSize` at `lexer.cpp`. Warned at load and out of the template since step 3 |
 | `limits.timeout.per_block` | **enforced since 2026-11-14** (A2): a block past it is refused at HARD | `underBlockTimeLimit()`; no longer an inert toggle |

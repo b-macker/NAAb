@@ -567,7 +567,13 @@ std::string GovernanceEngine::osConfinementStatus() const {
         // rules, and this line prints whatever the rules are. Citing it named
         // a warning the run might not give, and suites that count CONTRA-013
         // lines read this line as the advisory (build-windows, 2026-12-04).
-        return "OS confinement: not available (" + sup.reason + "); " + blocks + " are not confined";
+        return "OS confinement: not available (" + sup.reason + "); " + blocks + " are not confined"
+#ifdef __APPLE__
+               // setrlimit() refuses a data limit below what the process has mapped,
+               // and between fork and exec that is all of NAAb (A405).
+               ", and no memory limit holds the programs a run starts"
+#endif
+               ;
     }
     std::string what = "files";
     if (sup.abi >= 4) what += ", TCP";

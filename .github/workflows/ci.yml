@@ -528,11 +528,11 @@ jobs:
 
       # The same build, file and check as release.yml's macOS job.
       - name: Build and package
-        run: bash .github/scripts/package_unix.sh naab-macos-arm64
+        run: bash .github/scripts/package_unix.sh naab-macos-arm64 codebase_qa-macos-arm64
 
       - name: Run the download as a user's Mac would
         timeout-minutes: 10
-        run: bash .github/scripts/check_macos_download.sh build/naab-macos-arm64.tar.gz
+        run: bash .github/scripts/check_macos_download.sh build/naab-macos-arm64.tar.gz build/codebase_qa-macos-arm64
 
       - name: Smoke test
         timeout-minutes: 10
@@ -550,6 +550,21 @@ jobs:
       - name: The file rules hold for every name of a file
         timeout-minutes: 10
         run: bash tests/security/test_one_file_many_names.sh
+
+      # naab-lang build on a Mac, whose apps carry the system's signature after
+      # their files (naab/macho.h). The suites are written for GNU's tools and a
+      # bash from this century.
+      - name: One-file apps
+        timeout-minutes: 45
+        run: |
+          brew install bash coreutils gnu-sed grep
+          for tool in coreutils gnu-sed grep; do PATH="$(brew --prefix)/opt/$tool/libexec/gnubin:$PATH"; done
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          failed=0
+          for suite in build_app app_data sign_app app_rules; do
+            "$(brew --prefix)/bin/bash" "tests/cli/test_$suite.sh" || failed=1
+          done
+          exit $failed
 
   # The Linux download, built and packed as release.yml does it, run on clean
   # Ubuntu and Debian machines with the packages INSTALL.md names and nothing

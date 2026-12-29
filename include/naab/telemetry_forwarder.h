@@ -53,7 +53,8 @@ public:
 
 private:
     void workerLoop();
-    bool postBatch(const std::string& payload);
+    enum class Posted { Taken, NoAnswer, Refused };   // NoAnswer: not in the time there was
+    Posted postBatch(const std::string& payload);
     // Stops the worker and posts what is buffered, all by `deadline`; joins
     // the worker when `join` (a destructor must), else leaves it to the exit.
     void shutdownBy(std::chrono::steady_clock::time_point deadline, bool join);
@@ -65,6 +66,11 @@ private:
     std::condition_variable idle_cv_;   // the worker finished its in-flight batch
     bool worker_busy_ = false;          // guarded by mutex_
     size_t in_flight_ = 0;              // events in that batch; guarded by mutex_
+    // What the exit has to say of the worker's own batches (A406): lost once the
+    // shutdown had begun, by reason, and lost before. Guarded by mutex_.
+    size_t unanswered_ = 0;
+    size_t refused_ = 0;
+    size_t lost_before_ = 0;
     std::thread worker_;
     std::atomic<bool> running_{true};
     // Shutdown deadline (steady_clock ticks since epoch; 0 = none). Every POST

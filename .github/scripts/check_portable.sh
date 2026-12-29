@@ -11,8 +11,7 @@
 #   2. the download, as check_unix_download.sh runs the other one
 #   3. without a certificate list an HTTPS address fails, and the message says
 #      what is missing; with the system's package installed it answers
-#   4. the app: it shows what is in it; it reads the folder it is started in and
-#      none other; a folder that holds a key is refused before anything is sent
+#   4. the app (check_app.sh)
 #
 # NAAB_DOCKER_ARGS: more `docker run` arguments, for a network behind a proxy.
 set -euo pipefail
@@ -20,7 +19,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 file="$1"; app="$2"; shift 2
 images=("$@"); [ $# -gt 0 ] || images=(ubuntu:22.04 ubuntu:24.04 debian:12 debian:13 fedora:latest)
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-cp "$file" "$work/naab.tar.gz"; cp "$app" "$work/app"; cp "$here/check_unix_download.sh" "$work/"
+cp "$file" "$work/naab.tar.gz"; cp "$app" "$work/app"; cp "$here/check_unix_download.sh" "$here/check_app.sh" "$work/"
 cat > "$work/machine.sh" <<'IN'
 #!/bin/sh
 set -u
@@ -54,20 +53,7 @@ fi
 # shellcheck disable=SC2086
 expect "with one, HTTPS works" 0 '^STATUS_200$' $fetch
 
-cp /w/app /tmp/app && chmod +x /tmp/app
-mkdir /tmp/project /tmp/keyed
-printf 'def add(a, b): return a + b\n' | tee /tmp/project/main.py > /tmp/keyed/main.py
-printf '{"key": "%s%s"}\n' sk-ant-api03- aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa > /tmp/keyed/config.json
-cd /tmp/project
-expect "the app shows what is in it" 5 'codebase_qa.naab' env NAAB_APP_INSPECT=1 /tmp/app
-expect "it carries the licence texts" 5 'licences  *of NAAb' env NAAB_APP_INSPECT=1 /tmp/app
-expect "without a key it names the variable" 1 'GEMINI_API_KEY' /tmp/app
-export GEMINI_API_KEY=not-a-key
-expect "it reads the folder it is started in, and says when no model answers" 1 'Loaded 1 file' /tmp/app
-expect "it refuses another folder" 3 'filesystem' /tmp/app /etc
-cd /tmp/keyed
-expect "a folder with a key in it is refused" 3 'no_secrets' /tmp/app
-[ -z "$(ls -A /tmp/project | grep -v '^main.py$')" ] || { echo "FAILED: it left files behind: $(ls -A /tmp/project)"; failed=1; }
+sh /w/check_app.sh /w/app || failed=1
 exit $failed
 IN
 failed=0; control=no

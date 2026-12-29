@@ -34,7 +34,7 @@ sudo apt-get install libcurl4 libffi8 libsqlite3-0 libssl3
 
 The `portable` files carry those libraries inside, and run on Ubuntu 22.04, Debian 12, Fedora and other systems from 2022 on. Apps you make with one need nothing installed either ([One-file apps](docs/one-file-apps.md)). The libraries inside are as new as the release, so take each NAAb release for their security fixes. A bare container may also lack the list of certificate authorities that every HTTPS address needs: `sudo apt-get install ca-certificates`.
 
-The macOS download needs macOS 15 or newer, and nothing else.
+The macOS download needs macOS 15 or newer, and nothing else. If a browser downloaded it, macOS does not open the programs at first, because NAAb has no membership in Apple's developer program: choose **Open Anyway** for each in System Settings, Privacy & Security.
 
 On Windows, unpack the whole zip into one folder and add that folder to `PATH`: the programs need the DLLs beside them, and Microsoft's [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). The two programs in the `portable` zip need neither, and so do the apps you make with them. Each file has a `.sha256` beside it on the release page.
 

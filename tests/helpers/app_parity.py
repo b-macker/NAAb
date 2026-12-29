@@ -33,6 +33,7 @@ import sys
 import time
 
 NAAB, REPO, WORK = sys.argv[1:4]
+WORK = os.path.realpath(WORK)   # as programs name it: a Mac's folder for temporary files is a link
 STUB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent_stub.py")
 VARIABLES = ["GEMINI_API_KEY", "ANTHROPIC_API_KEY", "GK1", "GK2", "GK3", "GK4", "GK5"]
 

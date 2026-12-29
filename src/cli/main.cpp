@@ -272,8 +272,8 @@ using naab::runlimits::applyConfiguredRunLimits;  // naab/run_limits.h
 static std::string selfExecutablePath(const char* argv0) {
     std::string self;
     std::error_code ec;
-#ifdef __linux__
-    self = std::filesystem::read_symlink("/proc/self/exe", ec).string();
+#ifndef _WIN32
+    self = naab::platform::executablePath();
 #endif
     std::string a0 = argv0 ? argv0 : "";
     if (self.empty() && a0.find('/') != std::string::npos) {
@@ -879,7 +879,7 @@ static int naabMain(int argc, char** argv) {
     // script that ran it to run a program would start the app again.
     if (!in_app) {
 #ifdef _WIN32
-        // On Windows, GetModuleFileName is more reliable than argv[0].
+        // On Windows argv[0] is often a bare name.
         std::string exe_str = naab::platform::executablePath();
         if (!exe_str.empty()) {
             naab::platform::setenv("NAAB_INTERPRETER_PATH", exe_str, true);

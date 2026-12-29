@@ -7,7 +7,7 @@ naab-lang build codebase_qa.naab -o codebase_qa
 ./codebase_qa ./my-project
 ```
 
-Linux and Windows for now. An app runs on the kind of system and processor it was made on, and needs the same system libraries as the `naab-lang` that made it. Make it with a `portable` download and it needs none, on Linux systems from 2022 on and on 64-bit Windows 10 and 11 ([INSTALL.md](../INSTALL.md)). On Windows `build` adds `.exe` to the name.
+On Linux, Windows and Macs with Apple's chips. An app runs on the kind of system and processor it was made on, and needs the same system libraries as the `naab-lang` that made it. Make it with a `portable` download and it needs none, on Linux systems from 2022 on and on 64-bit Windows 10 and 11 ([INSTALL.md](../INSTALL.md)). An app made on a Mac with the download needs macOS 15 or newer and nothing else. On Windows `build` adds `.exe` to the name.
 
 ## Try one
 
@@ -32,6 +32,18 @@ cd ~\my-project; & $app
 ```
 
 Start it from a terminal: a window opened by a double click closes when the app ends. Windows may warn about a program it has not seen before, because NAAb's releases have no certificate from Microsoft's program. Compare the file with its `.sha256` on the release page (`Get-FileHash $app`).
+
+On a Mac:
+
+```bash
+curl -LO https://github.com/b-macker/NAAb/releases/latest/download/codebase_qa-macos-arm64
+chmod +x codebase_qa-macos-arm64
+NAAB_APP_INSPECT=1 ./codebase_qa-macos-arm64      # what is in it and what it may do
+export GEMINI_API_KEY=...                         # yours, from Google AI Studio
+cd ~/my-project && ~/Downloads/codebase_qa-macos-arm64
+```
+
+An app downloaded with a browser is one macOS does not know, because NAAb has no membership in Apple's developer program: it says so and does not open it. If you trust the file, open System Settings, Privacy & Security, scroll down to it and choose **Open Anyway**, then start it again. A file fetched with `curl`, as above, is not marked as downloaded. (GitHub's own Macs run the app before each release; opening it on an ordinary Mac has not been tried yet.)
 
 It sends up to 20 files and 40,000 characters of that folder to Google, and says which files it cut short or left out. When one model is busy it asks another, and it ends with exit 1 if none answers. Its rules let it read that folder and no other (with hard links rejected via `reject_hardlinks: true`), write nothing, and connect directly to Google (ignoring launch-time proxy/CA variables via `ignore_operator_proxy: true`). They refuse the run when one of those files holds something that looks like a key or a password. A question or an answer that holds one, even as an example, is held back: the app says so and the session goes on. A link that leads out of the folder is skipped, and the app says which one; a link to a file inside it is followed.
 
@@ -74,6 +86,7 @@ List them in the project's own `govern.json`. In a file it `extends`, `app.files
 - **The rules inside are the only rules**, unless whoever starts the app names [stricter ones](#give-an-app-stricter-rules). A `govern.json`, `naab.toml` or `CLAUDE.md` in the folder where the app is started changes nothing. The rules cannot change while it runs.
 - **A path in the rules means the folder the app is started in.** `"allowed_paths": ["./data"]` is the `data` folder of whoever runs it. A link that leads out of the folder, a pipe and a device are refused, and the rules judge the file that was opened, so a name swapped in between gains nothing. Set `capabilities.filesystem.reject_hardlinks: true` to also reject hard-linked files (`st_nlink > 1`); otherwise standard OS hard-link permissions apply.
 - **Keys come from the declared environment variable only.** A one-file app never reads `~/.naab/keys/` or writes `~/.naab/cache` or `~/.naab/logs`.
+- **On a Mac, Python blocks use Homebrew's Python or the one from python.org**, of the version `python3` names there. Another Python cannot be loaded into an app, and the app then says why a block was not run.
 - **Network proxy, TLS, and startup environment.** By default, operator launch-time proxy and CA variables (`HTTPS_PROXY`, `SSL_CERT_FILE`, `CURL_CA_BUNDLE`) are honored so corporate proxies work, and `inspect` states this explicitly. Set `capabilities.network.ignore_operator_proxy: true` to require direct connections using system CAs only. OpenSSL config/module hooks (`OPENSSL_CONF`, `OPENSSL_MODULES`, `OPENSSL_ENGINES`) and `SSLKEYLOGFILE` are disabled unconditionally, and apps without Python blocks never load `libpython` or read Python environment variables.
 - **The program cannot change its own app.** Its file is protected as `govern.json` is in a folder. So where Linux confines blocks in other languages, a Python or shell block cannot create a file right beside the app: start it from another folder, or have the block write to a subfolder. NAAb's own `file.write` can. Windows, and Linux from before 2022, cannot confine such a block: see [Limits](GOVERNANCE-LIMITS.md) before you turn the shell on in an app's rules.
 - **It keeps nothing.** No `.naab_cache` and no history between runs. If your rules ask for a run record or a report, that file is written in the folder it is started in.
@@ -175,7 +188,7 @@ In PowerShell: `$env:NAAB_APP_RULES="$HOME\my-rules.json"; .\app.exe`
 | Other programs | `capabilities.shell`: `enabled`, `blocked_commands` |
 | Environment variables | `capabilities.env_vars`: `read`, `write`, `allowed_read`, `allowed_write`, `blocked_read`, `blocked_write` |
 | Languages | `languages.allowed`, `languages.blocked`, `codegen.enabled`, and per language in `languages.per_language`: `banned_functions`, `banned_commands`, `banned_keywords`, `banned_globals`, `banned_namespaces` |
-| Time and memory | `runtime.timeout`, `runtime.memory_limit`, `limits.timeout`: `global`, `per_block`, `total_polyglot`; `limits.memory.total_mb`, `limits.execution.timeout_seconds` |
+| Time and memory | `runtime.timeout`, `runtime.memory_limit`, `limits.timeout`: `global`, `per_block`, `total_polyglot`; `limits.memory.total_mb`, `limits.execution.timeout_seconds`. On a Mac a memory limit holds for JavaScript blocks only, not for a program the app starts |
 | Size and number | `limits.execution`: `call_depth`, `loop_iterations`, `polyglot_blocks`; `limits.data`: `array_size`, `dict_size`, `output_size`; `limits.code`: `max_lines_per_block`, `max_total_polyglot_lines`; `limits.rate`: `max_polyglot_per_second`, `max_stdlib_calls_per_second`, `max_file_ops_per_second` |
 | AI agents | `agent_dispatch.hard_stop`: `max_calls_per_run`, `max_tokens_per_run`, `max_agent_time_ms`; for an agent of the app, `agents.NAME`: `max_turns`, `max_total_tokens`, `max_tool_calls_per_turn`, `max_tool_loop_turns` |
 | Checks, `true` or a level | `code_quality`: `no_secrets`, `no_pii`, `no_placeholders`, `no_hardcoded_results`, `no_unsafe_deserialization`, `no_sql_injection`, `no_path_traversal`; `restrictions`: `dangerous_calls`, `shell_injection`, `code_injection`, `privilege_escalation`, `data_exfiltration`, `resource_abuse`, `information_disclosure`, `crypto`, `obfuscation`, `vcs_secret_extraction` |
