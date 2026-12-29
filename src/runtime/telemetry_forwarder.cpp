@@ -53,6 +53,7 @@ void TelemetryForwarder::enqueue(const std::string& json_line) {
         // Drop oldest to make room
         buffer_.pop_front();
         events_dropped_++;
+        lost_before_++;
     }
     buffer_.push_back(json_line);
     cv_.notify_one();
@@ -88,11 +89,17 @@ void TelemetryForwarder::shutdownBy(std::chrono::steady_clock::time_point deadli
     // The worker may be posting a batch it already took off the buffer: give
     // it until the deadline (its POST is capped by the same deadline).
     size_t abandoned = 0;
-    size_t rejected = 0;   // A274: a final-drain POST refused before the deadline
+    size_t rejected = 0;   // A274: a final-drain POST the webhook refused
+    size_t before = 0;
     {
         std::unique_lock<std::mutex> lock(mutex_);
         if (!idle_cv_.wait_until(lock, deadline, [this] { return !worker_busy_; }))
             abandoned = in_flight_;   // still posting at the deadline: lost with the exit
+        // The worker's POST ends at that same deadline, so it may have given up
+        // first (A406). Then nothing is in flight, and what it lost is here.
+        abandoned += unanswered_;
+        rejected += refused_;
+        before = lost_before_;
     }
 
     // M2: Final drain -- post what is still buffered, by the deadline. The
@@ -116,7 +123,8 @@ void TelemetryForwarder::shutdownBy(std::chrono::steady_clock::time_point deadli
                 count++;
             }
             payload += "]";
-            if (postBatch(payload)) {
+            const Posted posted = postBatch(payload);
+            if (posted == Posted::Taken) {
                 events_forwarded_ += static_cast<size_t>(count);
             } else {
                 // A274: the final drain posts a batch itself when the worker
@@ -126,7 +134,7 @@ void TelemetryForwarder::shutdownBy(std::chrono::steady_clock::time_point deadli
                 // events_dropped_, so a webhook that never answered lost the
                 // run's last events without a word.
                 events_dropped_ += static_cast<size_t>(count);
-                if (std::chrono::steady_clock::now() >= deadline) abandoned += static_cast<size_t>(count);
+                if (posted == Posted::NoAnswer) abandoned += static_cast<size_t>(count);
                 else rejected += static_cast<size_t>(count);
             }
         }
@@ -137,6 +145,9 @@ void TelemetryForwarder::shutdownBy(std::chrono::steady_clock::time_point deadli
     }
     if (rejected > 0) {
         fprintf(stderr, "[telemetry] Shutdown drain: %zu events not forwarded (the webhook did not accept them)\n", rejected);
+    }
+    if (before > 0) {
+        fprintf(stderr, "[telemetry] %zu events not forwarded while the program ran (the webhook took none of the tries, or the buffer was full)\n", before);
     }
 
     if (worker_.joinable()) {
@@ -182,11 +193,11 @@ void TelemetryForwarder::workerLoop() {
         payload += "]";
 
         // POST with retry
-        bool sent = false;
+        Posted posted = Posted::NoAnswer;
         for (int attempt = 0; attempt <= config_.retry_count; attempt++) {
-            if (postBatch(payload)) {
+            posted = postBatch(payload);
+            if (posted == Posted::Taken) {
                 events_forwarded_ += batch.size();
-                sent = true;
                 break;
             }
             // Brief backoff before retry
@@ -197,7 +208,7 @@ void TelemetryForwarder::workerLoop() {
             }
         }
 
-        if (!sent) {
+        if (posted != Posted::Taken) {
             forward_errors_++;
             // Events are lost after retry exhaustion — don't re-enqueue
             // to avoid infinite loops
@@ -206,6 +217,8 @@ void TelemetryForwarder::workerLoop() {
 
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            if (posted != Posted::Taken)
+                (running_.load() ? lost_before_ : posted == Posted::NoAnswer ? unanswered_ : refused_) += batch.size();
             worker_busy_ = false;
             in_flight_ = 0;
         }
@@ -221,9 +234,9 @@ static int deadlineProgress(void* clientp, curl_off_t, curl_off_t, curl_off_t, c
     return (t != 0 && std::chrono::steady_clock::now() >= timeOf(t)) ? 1 : 0;
 }
 
-bool TelemetryForwarder::postBatch(const std::string& payload) {
+TelemetryForwarder::Posted TelemetryForwarder::postBatch(const std::string& payload) {
     CURL* curl = curl_easy_init();
-    if (!curl) return false;
+    if (!curl) return Posted::Refused;
 
     curl_easy_setopt(curl, CURLOPT_URL, config_.webhook_url.c_str());
     curl_easy_setopt(curl, CURLOPT_POST, 1L);
@@ -236,7 +249,7 @@ bool TelemetryForwarder::postBatch(const std::string& payload) {
     if (long long t = deadline_ticks_.load()) {
         auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
             timeOf(t) - std::chrono::steady_clock::now()).count();
-        if (left <= 0) { curl_easy_cleanup(curl); return false; }
+        if (left <= 0) { curl_easy_cleanup(curl); return Posted::NoAnswer; }
         timeout_ms = std::min<long>(timeout_ms, static_cast<long>(left));
     }
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeout_ms);
@@ -272,9 +285,9 @@ bool TelemetryForwarder::postBatch(const std::string& payload) {
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
 
-    if (res != CURLE_OK) return false;
+    if (res == CURLE_OPERATION_TIMEDOUT || res == CURLE_ABORTED_BY_CALLBACK) return Posted::NoAnswer;
     // Accept 2xx status codes
-    return (status_code >= 200 && status_code < 300);
+    return res == CURLE_OK && status_code >= 200 && status_code < 300 ? Posted::Taken : Posted::Refused;
 }
 
 } // namespace naab

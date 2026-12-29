@@ -225,6 +225,10 @@ fi
 #           the loss is reported, and its count is file lines - received lines
 #   FW-05c  CONTROL: the first batch landed and something was left behind
 #   FW-06   the same with the later POSTs refused (500): reported as not accepted
+#   FW-07   A406: every POST gives up before the deadline and none is answered, the
+#           worker's own too: all lines are reported, as a timeout
+#   FW-08   A406: what was lost while the program ran is reported apart, and with
+#           what the exit lost it is every line of the file
 # Kill table (each mutant rebuilt, this suite re-run; observed 2026-10-28):
 #   drainAll() a no-op (the pre-fix exit)       -> FW-01, FW-04 red (FW-02 can
 #                                                  pass: a block run's worker may
@@ -233,6 +237,9 @@ fi
 #   RunEnd not forwarded                        -> FW-01, FW-02, FW-03 red
 #   GovernanceCheckSummary not forwarded        -> FW-03 red
 #   end-of-run health warning not forwarded     -> FW-03 red
+# And of 2026-12-29: the worker's own batch not reported -> FW-07, FW-08 red; a POST
+# nobody answered reported as refused -> FW-07 red. Before, 5 of 600 runs under
+# load said nothing and 125 gave the wrong reason; now none of 600 (observed).
 # Red first: on master 6055ac3c FW-01/02/03/04 fail, FW-00 and FW-04c pass. The
 # per-POST deadline cap and the in-flight abort have no arm: they matter only
 # when the worker is idle with events buffered at the exit (traced).
@@ -434,6 +441,41 @@ if [ "$SINK_OK" = 1 ]; then
         ok "FW-06 a final-drain batch the webhook refuses is reported as not accepted ($C6 events, = $N6 - $R6)"
     else
         fail "FW-06 the final drain lost $((N6 - R6)) refused events and reported ${C6:-0} as not accepted"
+        echo "    stderr: $(grep -i telemetry <<<"$FW_ERR")"
+    fi
+
+    # Each POST may take 300 ms and the exit 8 s, so whoever posts a batch, the
+    # worker or the final drain, has given up long before the deadline.
+    lost_as() { awk -v what="$1" 'index($0, what) {for(i=1;i+3<=NF;i++) if($(i+1)=="events" && $(i+2)=="not" && $(i+3)=="forwarded") s+=$i} END{print s+0}' <<<"$FW_ERR"; }
+    FW7="$WORKDIR/fw7"; mkdir -p "$FW7"
+    fwd_config "$FW7" "$(start_sink "$FW7" --hang)" '
+        "forward_batch_size": 1,
+        "forward_shutdown_drain_ms": 8000,
+        "forward_timeout_ms": 300,' ""
+    printf 'main {\n    print("fw7")\n}\n' > "$FW7/quiet.naab"
+    run_fw "$FW7" quiet.naab
+    N7=$(awk 'NF{n++} END{print n+0}' "$FW7/tel.jsonl" 2>/dev/null) || N7=0
+    if [ "$FW_RC" -eq 0 ] && [ "$N7" -ge 2 ] && [ "$(lost_as "Shutdown drain timeout")" -eq "$N7" ] && [ "$(lost_as "events not forwarded")" -eq "$N7" ]; then
+        ok "FW-07 all $N7 events a silent webhook never took are reported, as a timeout"
+    else
+        fail "FW-07 $N7 events were lost to a silent webhook; $(lost_as "Shutdown drain timeout") reported as a timeout, $(lost_as "events not forwarded") in all (rc=$FW_RC)"
+        echo "    stderr: $(grep -i telemetry <<<"$FW_ERR")"
+    fi
+
+    FW8="$WORKDIR/fw8"; mkdir -p "$FW8"
+    CLOSED=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    fwd_config "$FW8" "${CLOSED//$'\r'/}" '
+        "forward_batch_size": 1,
+        "forward_shutdown_drain_ms": 3000,
+        "forward_timeout_ms": 300,' ""
+    printf 'use time\nmain {\n    let v = <<javascript\n1\n>>\n    time.sleep(2)\n    print("fw8")\n}\n' > "$FW8/during.naab"
+    run_fw "$FW8" during.naab
+    N8=$(awk 'NF{n++} END{print n+0}' "$FW8/tel.jsonl" 2>/dev/null) || N8=0
+    D8=$(lost_as "while the program ran"); A8=$(lost_as "events not forwarded")
+    if [ "$FW_RC" -eq 0 ] && [ "$D8" -ge 1 ] && [ "$A8" -eq "$N8" ]; then
+        ok "FW-08 of $N8 events nobody took, $D8 lost while the program ran and $((A8 - D8)) at its end are all reported"
+    else
+        fail "FW-08 $N8 events were lost; $D8 reported as lost while the program ran, $A8 in all (rc=$FW_RC)"
         echo "    stderr: $(grep -i telemetry <<<"$FW_ERR")"
     fi
 fi
