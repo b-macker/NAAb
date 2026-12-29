@@ -52,12 +52,18 @@
 #          "must return a number"
 #   CT-19  a throwing agent tool: the reply is returned, the next r.get()
 #          works; CT-19c: a returning tool. VM only (tree-walker tools: F36);
-#          skipped on Windows, where the agent stub hangs the runner
+#          skipped on Windows, where the agent stub hangs the runner.
+#          CT-19m, CT-19t: a model's call the tool does not take -- an argument
+#          too few, one of another type than declared -- is a failed result too
 #   CT-20  contract golden tests after a throwing one still run (clean
 #          before the fix, kept as the regression arm for that route). Runs
 #          before CT-19, which installs a trusted key, so it needs no signature
 #   CT-21  a NATIVE error inside a comparator is caught in main, its message
 #          carrying the stack trace once
+#   CT-22  100 callbacks refused before they start, for an argument too few, then
+#          a working one (A399: the call itself was made outside the guard A41 put
+#          around the callback, so its function and arguments stayed on the stack
+#          and its depth stayed counted)
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -248,6 +254,27 @@ for eng in vm tw; do
     fi
 done
 
+# CT-22 -- the same for a callback refused before its first instruction.
+for eng in vm tw; do
+    run "ct22-$eng" "$eng" 'fn two(x, y) { return x }
+main {
+    let a = [3, 1, 2]
+    let caught = 0
+    let i = 0
+    while i < 100 {
+        try { a.for_each(two) } catch (e) { caught = caught + 1 }
+        i = i + 1
+    }
+    a.sort(fn(x, y) { return x - y })
+    print("CAUGHT=" + string(caught) + " a0=" + string(a[0]))
+}'
+    if [ "$RC" -eq 0 ] && grep -qx 'CAUGHT=100 a0=1' <<<"$OUT"; then
+        ok "CT-22/$eng" "100 callbacks refused for a missing argument, then a working callback"
+    else
+        bad "CT-22/$eng" "callbacks after 100 refused ones (rc=$RC)" "$(show)"
+    fi
+done
+
 # CT-14 -- value fidelity: the catch gets the thrown dict.
 for eng in vm tw; do
     run "ct14-$eng" "$eng" 'main {
@@ -395,7 +422,7 @@ if [ "$ON_WINDOWS" -eq 0 ]; then
     ( cd "$T" && "$NAAB" --keygen k.pem >/dev/null 2>&1 && "$NAAB" --trust-key k.pem.pub >/dev/null 2>&1 )
     export NAAB_SIGNING_KEY="$T/k.pem"; export FAKE_KEY_A41=fake
 fi
-tool_run() { # NAME ENGINE TOOL_BODY
+tool_run() { # NAME ENGINE TOOL_BODY [PARAMETERS]
     local d="$T/tool-$1-$2"; mkdir -p "$d"
     printf '%s\n' '{"responses":[{"tool_calls":[{"name":"g","args":{"q":"1"}}],"input_tokens":10,"output_tokens":10},{"content":"done","input_tokens":10,"output_tokens":10}]}' > "$d/fx.json"
     OUT=""; RC=0
@@ -409,7 +436,7 @@ EOF
     (cd "$d" && "$NAAB" --sign-governance >/dev/null 2>&1) || true
     cat > "$d/t.naab" <<EOF
 use agent
-fn g(q) { $3 }
+fn g(${4:-q}) { $3 }
 main {
   agent.register_tool("g", g, {"description":"d","parameters":{"q":{"type":"string","description":"q"}}})
   let h = agent.create("a")
@@ -444,6 +471,15 @@ for eng in $( [ "$ON_WINDOWS" -eq 0 ] && echo vm ); do
     else
         bad "CT-19/$eng" "throwing tool (rc=$RC)" "$(show)"
     fi
+    for how in "m|q, more|an argument too few" "t|q: int|an argument of another type"; do
+        IFS='|' read -r id parameters what <<<"$how"
+        tool_run "refused-$id" "$eng" 'return "ok"' "$parameters"
+        if [ "$RC" -eq 0 ] && grep -qx 'CONTENT=done TOOL_OK=false' <<<"$OUT" && grep -qx 'K=7' <<<"$OUT"; then
+            ok "CT-19$id/$eng" "a model's call with $what is a failed tool result; the script carries on"
+        else
+            bad "CT-19$id/$eng" "a model's call with $what (rc=$RC)" "$(show)"
+        fi
+    done
 done
 
 echo ""

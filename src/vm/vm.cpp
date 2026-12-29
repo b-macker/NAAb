@@ -4740,27 +4740,22 @@ interpreter::NaabVal VM::callNaabFunction(interpreter::NaabVal fn,
     const size_t caller_cond_taint = cond_taint_.size();
     const size_t caller_pending = pending_errors_.size();
 
-    // Set up the call
-    auto& closure = fn.asVMClosure();
-    if (!callFunction(closure.get(), static_cast<int>(args.size()))) {
-        interpreter::NaabVal* old_top = stack_top_;
-        stack_top_ = saved_stack_top;
-        for (auto* p = stack_top_; p < old_top; p++)
-            *p = interpreter::NaabVal();
-        runtimeError("callNaabFunction: failed to call function");
-    }
-
-    // Run dispatch loop for this call (stops when OP_RETURN pops back)
-    // Use frame_count_ - 1 so that inner function returns (which bring
-    // frame_count_ back to this level) don't prematurely exit run().
-    // Only when THIS function's own OP_RETURN fires (frame_count_ drops
-    // below this level) does run() return.
     int saved_stop = stop_frame_count_;
-    const int caller_frames = frame_count_ - 1;  // frames below the callback's own
+    const int caller_frames = frame_count_;  // frames below the callback's own
     const size_t caller_handlers = exception_handlers_.size();
-    stop_frame_count_ = frame_count_ - 1;
     interpreter::NaabVal result;
     try {
+        // Set up the call. A call the function does not take -- an argument too
+        // few, one of another type than declared, a contract -- throws here, with
+        // the function and its arguments on the stack (A399).
+        if (!callFunction(fn.asVMClosure().get(), static_cast<int>(args.size())))
+            runtimeError("callNaabFunction: failed to call function");
+        // Run dispatch loop for this call (stops when OP_RETURN pops back)
+        // Use frame_count_ - 1 so that inner function returns (which bring
+        // frame_count_ back to this level) don't prematurely exit run().
+        // Only when THIS function's own OP_RETURN fires (frame_count_ drops
+        // below this level) does run() return.
+        stop_frame_count_ = frame_count_ - 1;
         result = run();
     } catch (...) {
         // The callback threw out of run() (A41). Put the VM back as the
