@@ -402,6 +402,16 @@ ScopedFd openRegular(const std::string& path, const ReadOptions& opts, struct st
             res.error = "Security: path is outside allowed directories: " + path;
             return ScopedFd();
         }
+        if (rel_path == ".") {
+            // The rule names this very file, so it is looked up in the folder that holds
+            // it (A403).
+            const fs::path name = fs::path(path).lexically_normal();
+            const std::string folder = naab::platform::realpath(name.has_parent_path() ? name.parent_path().string() : ".");
+            if (!folder.empty() && name.has_filename()) {
+                root_dir = folder;
+                rel_path = name.filename().string();
+            }
+        }
         int flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC;
         if (!opts.allow_internal_symlinks) flags |= O_NOFOLLOW;
         fd = ScopedFd(openConfined(root_dir, rel_path, flags, opts.allow_internal_symlinks, open_err));

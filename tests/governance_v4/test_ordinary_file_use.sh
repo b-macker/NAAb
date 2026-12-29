@@ -35,6 +35,9 @@
 #   OF-09  Python is started by the main thread, also when the first block is an
 #          async fn's, in the program or in a module it imports
 #   OF-10  `cmd | naab-lang p.naab`: io.read_file("/dev/stdin") reads the text
+#   OF-11  a rule that names one file: every reader reads it, by either spelling
+#   OF-11c CONTROL  the file beside it is refused, and so is a link put in the place
+#          of the one it names, where links may not be followed (A403)
 # OF-05/05a are UNMEASURABLE on a build that does not know the setting.
 # ============================================================
 set -uo pipefail
@@ -247,6 +250,22 @@ else
         pass OF-10 "text piped to a program is read, also when it comes a second later"
     else fail OF-10 "text piped to a program cannot be read" "$(grep -E 'GOT|rror' <<<"$A$B" | head -2)"; fi
 fi
+
+# --- OF-11 ---------------------------------------------------------------
+ONE='{"mode":"read","allow_symlinks":false,"allowed_paths":["in/one.txt"]}'
+one() { project "one-$1" enforce "$ONE" "    print(\"GOT \" + string($2))"; mkdir "$D/in"; printf 'k,v\n1,2\n' | tee "$D/in/one.txt" > "$D/in/two.txt"; }
+bad=""; i=0
+for r in 'file.read("in/one.txt")' 'file.read("./in/one.txt")' 'file.read(env.get("PWD") + "/in/one.txt")' 'file.read_lines("in/one.txt")' 'io.read_file("in/one.txt")' 'csv.read("in/one.txt")'; do
+    [ "$WIN" -eq 1 ] && [[ "$r" == *PWD* ]] && continue   # the shell's PWD is no Windows path
+    i=$((i+1)); one $i "$r"; run
+    [ "$RC" -eq 0 ] && grep -q '^GOT .*v' <<<"$OUT" || bad="$bad $r(exit $RC)"
+done
+if [ -z "$bad" ]; then pass OF-11 "a rule that names one file lets every reader read it"
+else fail OF-11 "a file the rules name cannot be read" "$bad"; fi
+one two 'file.read("in/two.txt")'; run; a="$RC/$(grep -c '^GOT' <<<"$OUT")"; b=link
+if [ "$WIN" -eq 0 ]; then one link 'file.read("in/one.txt")'; ln -sf two.txt "$D/in/one.txt"; run; b="$RC/$(grep -c '^GOT' <<<"$OUT")"; fi
+if [ "$a" = 3/0 ] && [[ "$b" == link || "$b" == [!0]*/0 ]]; then pass OF-11c "CONTROL: the file beside it is refused, and a link in its place"
+else fail OF-11c "beside it $a (want 3/0), a link in its place $b (want a refusal)" "$(tail_of)"; fi
 
 echo ""
 echo "=== Results: $PASS passed, $FAIL failed, $SKIP unmeasurable ==="

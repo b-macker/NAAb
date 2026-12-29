@@ -1265,6 +1265,7 @@ void GovernanceEngine::addGovernanceProtectedPaths(GovernanceRules& target_rules
     // An app is one file that holds its rules, so protecting it protects them.
     // Without this a program could put another file in the app's place.
     if (project::inApp()) addProtectedPath(project::appFile());
+    addProtectedPath(user_rules_path_);   // what the person laid over them (layUserRules)
 
     // Block govern.json and .sig sidecar (skip for inline configs with no file)
     if (!govern_json_dir_.empty()) {

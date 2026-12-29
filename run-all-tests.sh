@@ -2976,6 +2976,19 @@ else
     echo "  test_app_data.sh: not found, skipping"
 fi
 
+# ... and the stricter rules of whoever runs it (NAAB_APP_RULES).
+APP_RULES_SCRIPT="tests/cli/test_app_rules.sh"
+if [ -f "$APP_RULES_SCRIPT" ]; then
+    if run_shell_test "$APP_RULES_SCRIPT" 2>&1; then
+        echo "  test_app_rules.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_app_rules.sh")
+    fi
+else
+    echo "  test_app_rules.sh: not found, skipping"
+fi
+
 # A383: NAAb finds the system's list of certificate authorities, and says so when
 # a machine has none.
 CA_LIST_SCRIPT="tests/cli/test_no_certificate_list.sh"

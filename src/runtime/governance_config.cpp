@@ -10354,6 +10354,39 @@ static void floorWebhook(const TelemetryOutputConfig& p, TelemetryOutputConfig& 
     else if (c.forward_buffer_max > 0) c.forward_buffer_max = std::max(c.forward_buffer_max, p.forward_buffer_max);
 }
 
+// A path entry as the gate resolves it: against the directory of the config the
+// program runs under (resolvePolicyPath).
+static std::function<std::string(const std::string&)> pathEntryResolver(const std::string& run_dir) {
+    return [run_dir](const std::string& p) -> std::string {
+        if (p.empty()) return "";   // names no path (pathPrefixMatch)
+        try {
+            std::string s = platform::realName(run_dir.empty() ? p : platform::pathFrom(run_dir, p));
+            std::replace(s.begin(), s.end(), '\\', '/');
+            return s;
+        } catch (...) {
+            return "";
+        }
+    };
+}
+
+// The longest matching entry wins (decidePathAccess), so an allowed entry
+// more specific than a blocked one is an exception to it: a child's
+// `allowed_paths: ["vault/inner/"]` under its parent's `blocked_paths:
+// ["vault/"]` opened vault/inner/ (measured by the property harness). An
+// allowed entry the PARENT's own rule refuses is blocked here too, at the
+// same specificity, where ties deny; an exception the parent itself made
+// (its own allowed entry inside its own blocked one) is kept.
+static void blockWhatParentRefuses(const FilesystemCapability& parent, FilesystemCapability& merged,
+                                   const std::function<std::string(const std::string&)>& resolve) {
+    for (const auto& a : std::vector<std::string>(merged.allowed_paths)) {
+        const std::string ra = resolve(a);
+        if (ra.empty()) continue;
+        const PathVerdict v = decidePathAccess(ra, parent.allowed_paths, parent.blocked_paths,
+                                               PathPrecedence::LongestPrefixWins, resolve);
+        if (v.result != PathVerdict::Result::Allow) addOnce(merged.blocked_paths, a);
+    }
+}
+
 bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, GovernanceRules& child,
                                          const std::string& run_dir, std::string& error) {
     // The parent as it is ENFORCED: the minimum-level rule raises an advisory
@@ -10439,18 +10472,7 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
     if (!meetAllowlist(cc.env_vars.allowed_write, bc.env_vars.allowed_write, env_admits))
         disjoint.push_back("capabilities.env_vars.allowed_write");
 
-    // Path entries resolve against the directory of the config the program
-    // runs under, as resolvePolicyPath() resolves them at the gate.
-    auto resolve = [&run_dir](const std::string& p) -> std::string {
-        if (p.empty()) return "";   // names no path (pathPrefixMatch)
-        try {
-            std::string s = platform::realName(run_dir.empty() ? p : platform::pathFrom(run_dir, p));
-            std::replace(s.begin(), s.end(), '\\', '/');
-            return s;
-        } catch (...) {
-            return "";
-        }
-    };
+    const auto resolve = pathEntryResolver(run_dir);
     const Admits path_admits = [&resolve](const std::string& e, const std::vector<std::string>& list) {
         const std::string re = resolve(e);
         if (re.empty()) return false;
@@ -10459,21 +10481,7 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
     };
     if (!meetAllowlist(cc.filesystem.allowed_paths, bc.filesystem.allowed_paths, path_admits))
         disjoint.push_back("capabilities.filesystem.allowed_paths");
-    // The longest matching entry wins (decidePathAccess), so an allowed entry
-    // more specific than a blocked one is an exception to it: a child's
-    // `allowed_paths: ["vault/inner/"]` under its parent's `blocked_paths:
-    // ["vault/"]` opened vault/inner/ (measured by the property harness). An
-    // allowed entry the PARENT's own rule refuses is blocked here too, at the
-    // same specificity, where ties deny; an exception the parent itself made
-    // (its own allowed entry inside its own blocked one) is kept.
-    for (const auto& a : std::vector<std::string>(cc.filesystem.allowed_paths)) {
-        const std::string ra = resolve(a);
-        if (ra.empty()) continue;
-        const PathVerdict v = decidePathAccess(ra, bc.filesystem.allowed_paths,
-                                               bc.filesystem.blocked_paths,
-                                               PathPrecedence::LongestPrefixWins, resolve);
-        if (v.result != PathVerdict::Result::Allow) addOnce(cc.filesystem.blocked_paths, a);
-    }
+    blockWhatParentRefuses(bc.filesystem, cc.filesystem, resolve);
 
     const Admits host_admits = [](const std::string& e, const std::vector<std::string>& list) {
         return naab::net::hostMatchesAny(e, list);
@@ -10977,6 +10985,500 @@ bool GovernanceEngine::applyExtendsFloor(const GovernanceRules& parent, Governan
     return true;
 }
 
+// ----------------------------------------------------------------------------
+// The rules a person adds to an app they run (A398):
+//
+//   NAAB_APP_RULES=my-rules.json ./app
+//
+// They only ever tighten. The file is read by the loader every govern.json goes
+// through; then each setting it names is laid over the app's rules, and the
+// stricter of the two values stays (the owner's decisions of 2026-12-28). What
+// the file does not name stays the author's, to the letter -- as an `extends`
+// child it would not: mergeRules() hands a child only what somebody wrote down.
+//
+// kUserRules is every setting the file may name. One that has no stricter side
+// (a model, a prompt, where the run's record goes), or that nothing enforces, is
+// not in it and stops the app, by name: a line without effect would read as
+// protection. A new line needs its setting enforced by something, and an arm in
+// tests/cli/app_user_rules.tsv.
+// ----------------------------------------------------------------------------
+namespace {
+
+struct Laying {
+    const GovernanceRules& mine;
+    GovernanceRules& app;
+    std::string name;   // what stands for "<>" in the line, a language by its first name
+    // A path as the gate reads it: from the folder the app was started in, as in
+    // the app's own rules.
+    std::function<std::string(const std::string&)> resolve;
+};
+
+// Why a line cannot be kept.
+struct Unusable { std::string why; };
+
+struct UserRule {
+    const char* key;     // "<>" stands for one name the file chooses
+    const char* takes;   // "number", "yes/no", "list", "allow list", "check", or its words: "a|b"
+    bool (*lay)(Laying& r);   // true when the app is stricter for it
+};
+
+// The smaller of two limits, where 0 means none is set.
+bool lower(int mine, int& app) {
+    if (mine <= 0 || (app > 0 && app <= mine)) return false;
+    app = mine;
+    return true;
+}
+
+// A limit a language can also have of its own, which then counts in its place.
+bool lowerEach(int mine, int& app, int LanguageConfig::*own, LanguagesConfig& languages) {
+    bool lowered = lower(mine, app);
+    for (auto& [_, l] : languages.per_language)
+        if (l.*own > 0) lowered = lower(mine, l.*own) || lowered;
+    return lowered;
+}
+
+bool turn(bool to, bool mine, bool& app) {
+    if (mine != to || app == to) return false;
+    app = to;
+    return true;
+}
+
+bool add(const std::vector<std::string>& mine, std::vector<std::string>& app) {
+    const size_t was = app.size();
+    unionInto(app, mine);
+    return app.size() != was;
+}
+
+bool meet(const std::vector<std::string>& mine, std::vector<std::string>& app, const Admits& admits) {
+    const std::set<std::string> was(app.begin(), app.end());
+    // An empty list would mean "everything", so there is no rule to put in its place.
+    if (!meetAllowlist(app, mine, admits)) throw Unusable{"what you allow and what the app allows have nothing in common"};
+    return std::set<std::string>(app.begin(), app.end()) != was;
+}
+
+const Admits kSameVariable = [](const std::string& e, const std::vector<std::string>& list) {
+    return std::any_of(list.begin(), list.end(), [&](const std::string& l) { return envNameEquals(e, l); });
+};
+
+template <class Check>
+bool layCheck(Check mine, Check& app, const GovernanceRules& rules) {
+    // An app may let what is refused at "soft" through (governance.override).
+    // Asked for by the person who runs it, it holds.
+    if (rules.allow_override && levelRefusal(mine.level, true) < levelRefusal(mine.level, false))
+        mine.level = EnforcementLevel::HARD;
+    const bool was_on = app.enabled;
+    const EnforcementLevel was = app.level;
+    floorCheck(mine, app);
+    return app.enabled != was_on || app.level != was;
+}
+
+// Neither side's allowed folder opens one the other side blocks around it
+// (blockWhatParentRefuses, in both).
+bool layAllowedPaths(Laying& r) {
+    FilesystemCapability& app = r.app.capabilities.filesystem;
+    const FilesystemCapability author = app;
+    const bool fewer = meet(r.mine.capabilities.filesystem.allowed_paths, app.allowed_paths,
+        [&r](const std::string& e, const std::vector<std::string>& list) {
+            const std::string at = r.resolve(e);
+            return !at.empty() && std::any_of(list.begin(), list.end(),
+                [&](const std::string& l) { return pathPrefixMatch(at, r.resolve(l)); });
+        });
+    blockWhatParentRefuses(author, app, r.resolve);
+    return fewer;
+}
+
+bool layBlockedPaths(Laying& r) {
+    FilesystemCapability& app = r.app.capabilities.filesystem;
+    const size_t was = app.blocked_paths.size();
+    unionInto(app.blocked_paths, r.mine.capabilities.filesystem.blocked_paths);
+    blockWhatParentRefuses(r.mine.capabilities.filesystem, app, r.resolve);
+    return app.blocked_paths.size() != was;
+}
+
+bool layFilesystemMode(Laying& r) {
+    if (fsModeStrictnessRank(r.mine.filesystem_mode) >= fsModeStrictnessRank(r.app.filesystem_mode)) return false;
+    r.app.filesystem_mode = r.mine.filesystem_mode;
+    return true;
+}
+
+bool laySandbox(Laying& r) {
+    static const std::vector<std::string> levels{"restricted", "standard", "elevated", "unrestricted"};
+    const auto rank = [](const std::string& l) { return std::find(levels.begin(), levels.end(), l) - levels.begin(); };
+    std::string has = r.app.sandbox_level_config;
+    if (rank(has) == static_cast<std::ptrdiff_t>(levels.size())) has = "standard";   // what enforce gives without it
+    if (rank(r.mine.sandbox_level_config) >= rank(has)) return false;
+    r.app.sandbox_level_config = r.mine.sandbox_level_config;
+    return true;
+}
+
+// The run's own time limit, by whichever of its three names.
+bool layRunTime(Laying& r) {
+    int has = r.app.runtime.timeout > 0 ? r.app.runtime.timeout : GovernanceRules::RuntimeConfig{}.timeout;
+    if (!lower(r.mine.runtime.timeout, has)) return false;
+    r.app.runtime.timeout = has;
+    r.app.runtime.timeout_configured = true;
+    return true;
+}
+
+bool layMemory(size_t mine, Laying& r) {
+    size_t has = r.app.runtime.memory_limit > 0 ? r.app.runtime.memory_limit : 512;   // main.cpp's default
+    if (r.app.memory_limit_mb > 0) has = std::min(has, static_cast<size_t>(r.app.memory_limit_mb));
+    if (mine == 0 || mine >= has) return false;
+    r.app.runtime.memory_limit = mine;
+    return true;
+}
+
+bool layAgent(Laying& r, int AgentConfig::*limit) {
+    for (const auto& m : r.mine.agents)
+        for (auto& a : r.app.agents) {
+            if (m.name != r.name || a.name != r.name) continue;
+            // Of these only the token limit takes 0 for "none"; 0 turns are no turn.
+            if (limit != &AgentConfig::max_total_tokens && m.*limit >= a.*limit) return false;
+            return lower(m.*limit, a.*limit);
+        }
+    throw Unusable{"the app has no agent of that name"};
+}
+
+bool layBan(Laying& r, std::vector<std::string> LanguageConfig::*ban) {
+    const auto it = r.mine.languages.per_language.find(r.name);
+    return it != r.mine.languages.per_language.end() &&
+           add(it->second.*ban, r.app.languages.per_language[r.name].*ban);
+}
+
+#define USER_CHECK(section, check) \
+    {#section "." #check, "check", [](Laying& r) { return layCheck(r.mine.section.check, r.app.section.check, r.app); }}
+#define USER_LIMIT(field) \
+    {"limits." #field, "number", [](Laying& r) { return lower(r.mine.limits.field, r.app.limits.field); }}
+#define USER_BUDGET(field) \
+    {"agent_dispatch.hard_stop." #field, "number", [](Laying& r) { \
+        return lower(r.mine.agent_dispatch.hard_stop.field, r.app.agent_dispatch.hard_stop.field); }}
+#define USER_AGENT(field) \
+    {"agents.<>." #field, "number", [](Laying& r) { return layAgent(r, &AgentConfig::field); }}
+#define USER_BAN(field) \
+    {"languages.per_language.<>." #field, "list", [](Laying& r) { return layBan(r, &LanguageConfig::field); }}
+
+const UserRule kUserRules[] = {
+    // Taken, because a govern.json starts with it: an app enforces in any case (build makes no other).
+    {"mode", "enforce|audit|off", [](Laying& r) {
+        const bool raised = static_cast<int>(r.mine.mode) < static_cast<int>(r.app.mode);
+        if (raised) r.app.mode = r.mine.mode;
+        return raised; }},
+
+    {"capabilities.shell", "yes/no", [](Laying& r) { return turn(false, r.mine.shell_allowed, r.app.shell_allowed); }},
+    {"capabilities.shell.enabled", "yes/no", [](Laying& r) { return turn(false, r.mine.shell_allowed, r.app.shell_allowed); }},
+    {"capabilities.shell.blocked_commands", "list", [](Laying& r) {
+        return add(r.mine.capabilities.shell.blocked_commands, r.app.capabilities.shell.blocked_commands); }},
+
+    {"capabilities.network", "yes/no", [](Laying& r) { return turn(false, r.mine.network_allowed, r.app.network_allowed); }},
+    {"capabilities.network.enabled", "yes/no", [](Laying& r) { return turn(false, r.mine.network_allowed, r.app.network_allowed); }},
+    {"capabilities.network.https_only", "yes/no", [](Laying& r) {
+        return turn(true, r.mine.capabilities.network.https_only, r.app.capabilities.network.https_only); }},
+    {"capabilities.network.blocked_hosts", "list", [](Laying& r) {
+        return add(r.mine.capabilities.network.blocked_hosts, r.app.capabilities.network.blocked_hosts); }},
+    {"capabilities.network.allowed_hosts", "allow list", [](Laying& r) {
+        return meet(r.mine.capabilities.network.allowed_hosts, r.app.capabilities.network.allowed_hosts,
+                    [](const std::string& e, const std::vector<std::string>& list) { return naab::net::hostMatchesAny(e, list); }); }},
+
+    {"capabilities.filesystem", "none|read|write", layFilesystemMode},
+    {"capabilities.filesystem.mode", "none|read|write", layFilesystemMode},
+    {"capabilities.filesystem.allowed_paths", "allow list", layAllowedPaths},
+    {"capabilities.filesystem.blocked_paths", "list", layBlockedPaths},
+    {"capabilities.filesystem.allow_symlinks", "yes/no", [](Laying& r) {
+        return turn(false, r.mine.capabilities.filesystem.allow_symlinks, r.app.capabilities.filesystem.allow_symlinks); }},
+    {"capabilities.filesystem.reject_hardlinks", "yes/no", [](Laying& r) {
+        return turn(true, r.mine.capabilities.filesystem.reject_hardlinks, r.app.capabilities.filesystem.reject_hardlinks); }},
+
+    {"capabilities.env_vars.read", "yes/no", [](Laying& r) {
+        return turn(false, r.mine.capabilities.env_vars.read, r.app.capabilities.env_vars.read); }},
+    {"capabilities.env_vars.write", "yes/no", [](Laying& r) {
+        return turn(false, r.mine.capabilities.env_vars.write, r.app.capabilities.env_vars.write); }},
+    {"capabilities.env_vars.blocked_read", "list", [](Laying& r) {
+        return add(r.mine.capabilities.env_vars.blocked_read, r.app.capabilities.env_vars.blocked_read); }},
+    {"capabilities.env_vars.blocked_write", "list", [](Laying& r) {
+        return add(r.mine.capabilities.env_vars.blocked_write, r.app.capabilities.env_vars.blocked_write); }},
+    {"capabilities.env_vars.allowed_read", "allow list", [](Laying& r) {
+        return meet(r.mine.capabilities.env_vars.allowed_read, r.app.capabilities.env_vars.allowed_read, kSameVariable); }},
+    {"capabilities.env_vars.allowed_write", "allow list", [](Laying& r) {
+        return meet(r.mine.capabilities.env_vars.allowed_write, r.app.capabilities.env_vars.allowed_write, kSameVariable); }},
+
+    {"languages.blocked", "list", [](Laying& r) {
+        const size_t was = r.app.blocked_languages.size();
+        r.app.blocked_languages.insert(r.mine.blocked_languages.begin(), r.mine.blocked_languages.end());
+        return r.app.blocked_languages.size() != was; }},
+    {"languages.allowed", "allow list", [](Laying& r) {
+        std::vector<std::string> has(r.app.allowed_languages.begin(), r.app.allowed_languages.end());
+        const bool fewer = meet({r.mine.allowed_languages.begin(), r.mine.allowed_languages.end()}, has,
+            [](const std::string& e, const std::vector<std::string>& list) { return naab::lang::languageListAdmits(list, e); });
+        r.app.allowed_languages = {has.begin(), has.end()};
+        return fewer; }},
+    USER_BAN(banned_functions),
+    USER_BAN(banned_commands),
+    USER_BAN(banned_keywords),
+    USER_BAN(banned_globals),
+    USER_BAN(banned_namespaces),
+    {"codegen.enabled", "yes/no", [](Laying& r) { return turn(false, r.mine.codegen.enabled, r.app.codegen.enabled); }},
+
+    {"runtime.timeout", "number", layRunTime},
+    {"limits.timeout.global", "number", layRunTime},
+    {"limits.execution.timeout_seconds", "number", layRunTime},
+    {"runtime.memory_limit", "number", [](Laying& r) { return layMemory(r.mine.runtime.memory_limit, r); }},
+    {"limits.memory.total_mb", "number", [](Laying& r) { return layMemory(static_cast<size_t>(r.mine.memory_limit_mb), r); }},
+    {"limits.execution.call_depth", "number", [](Laying& r) { return lower(r.mine.max_call_depth, r.app.max_call_depth); }},
+    {"limits.data.array_size", "number", [](Laying& r) { return lower(r.mine.max_array_size, r.app.max_array_size); }},
+    {"limits.timeout.per_block", "number", [](Laying& r) {
+        return lowerEach(r.mine.limits.timeout.per_block, r.app.limits.timeout.per_block, &LanguageConfig::timeout, r.app.languages); }},
+    {"limits.code.max_lines_per_block", "number", [](Laying& r) {
+        return lowerEach(r.mine.limits.code.max_lines_per_block, r.app.limits.code.max_lines_per_block,
+                         &LanguageConfig::max_lines, r.app.languages); }},
+    USER_LIMIT(timeout.total_polyglot),
+    USER_LIMIT(execution.loop_iterations),
+    USER_LIMIT(execution.polyglot_blocks),
+    USER_LIMIT(data.dict_size),
+    USER_LIMIT(data.output_size),
+    USER_LIMIT(code.max_total_polyglot_lines),
+    USER_LIMIT(rate.max_polyglot_per_second),
+    USER_LIMIT(rate.max_stdlib_calls_per_second),
+    USER_LIMIT(rate.max_file_ops_per_second),
+
+    USER_BUDGET(max_calls_per_run),
+    USER_BUDGET(max_tokens_per_run),
+    USER_BUDGET(max_agent_time_ms),
+    USER_AGENT(max_turns),
+    USER_AGENT(max_total_tokens),
+    USER_AGENT(max_tool_calls_per_turn),
+    USER_AGENT(max_tool_loop_turns),
+
+    USER_CHECK(code_quality, no_secrets),
+    USER_CHECK(code_quality, no_pii),
+    USER_CHECK(code_quality, no_placeholders),
+    USER_CHECK(code_quality, no_hardcoded_results),
+    USER_CHECK(code_quality, no_unsafe_deserialization),
+    USER_CHECK(code_quality, no_sql_injection),
+    USER_CHECK(code_quality, no_path_traversal),
+    USER_CHECK(restrictions, dangerous_calls),
+    USER_CHECK(restrictions, shell_injection),
+    USER_CHECK(restrictions, code_injection),
+    USER_CHECK(restrictions, privilege_escalation),
+    USER_CHECK(restrictions, data_exfiltration),
+    USER_CHECK(restrictions, resource_abuse),
+    USER_CHECK(restrictions, information_disclosure),
+    USER_CHECK(restrictions, crypto),
+    USER_CHECK(restrictions, obfuscation),
+    USER_CHECK(restrictions, vcs_secret_extraction),
+
+    {"security.sandbox_level", "restricted|standard|elevated|unrestricted", laySandbox},
+    {"security.os_confinement", "auto|required", [](Laying& r) {
+        if (r.mine.os_confinement_config != "required" || r.app.os_confinement_config == "required") return false;
+        r.app.os_confinement_config = "required";
+        return true; }},
+};
+#undef USER_CHECK
+#undef USER_LIMIT
+#undef USER_BUDGET
+#undef USER_AGENT
+#undef USER_BAN
+
+using KeyPath = std::vector<std::string>;
+
+std::string joined(const std::vector<std::string>& parts, const char* between) {
+    std::string all;
+    for (const auto& p : parts) all += (all.empty() ? "" : between) + p;
+    return all;
+}
+
+// Whether `key` is the setting at `path`, or with `below` one inside it. `name`
+// is what stands for its "<>".
+bool isAt(const char* key, const KeyPath& path, bool below, std::string& name) {
+    std::istringstream parts(key);
+    std::string part;
+    size_t i = 0;
+    for (; std::getline(parts, part, '.'); ++i) {
+        if (i == path.size()) return below;
+        if (part == "<>") name = path[i];
+        else if (part != path[i]) return false;
+    }
+    return !below && i == path.size();
+}
+
+// "" when `v` is a value the setting takes, else what it takes. A value the
+// loader would drop, read as "no limit" or read as "everything" is none.
+std::string whatItTakes(const std::string& takes, const nlohmann::json& v) {
+    EnforcementLevel level;
+    const auto known = [&](const nlohmann::json& l) { return l.is_string() && matchEnforcementLevel(l.get<std::string>(), level); };
+    if (takes == "number") {
+        constexpr auto most = static_cast<uint64_t>(std::numeric_limits<int>::max());
+        const bool fits = v.is_number_unsigned() && v.get<uint64_t>() >= 1 && v.get<uint64_t>() <= most;
+        return fits ? "" : fmt::format("takes a whole number from 1 to {}", most);
+    }
+    if (takes == "yes/no") return v.is_boolean() ? "" : "takes true or false";
+    if (takes == "list" || takes == "allow list") {
+        const bool texts = v.is_array() && std::all_of(v.begin(), v.end(), [](const nlohmann::json& e) {
+            return e.is_string() && !e.get<std::string>().empty(); });
+        if (!texts) return "takes a list of texts";
+        return takes == "allow list" && v.empty() ? "is an empty list, which would allow everything" : "";
+    }
+    if (takes == "check") {
+        bool ok = v.is_boolean() || known(v);
+        if (v.is_object()) {
+            ok = true;
+            for (auto it = v.begin(); it != v.end(); ++it)
+                ok = ok && (it.key() == "enabled" ? it->is_boolean() : it.key() == "level" ? known(*it) : it.key()[0] == '_');
+        }
+        return ok ? "" : "takes true or a level: \"hard\", \"soft\", \"advisory\"";
+    }
+    std::istringstream words(takes);
+    for (std::string word, all; std::getline(words, word, '|');) {
+        if (v == word) return "";
+        all += (all.empty() ? "" : ", ") + word;
+        if (words.eof()) return "takes one of: " + all;
+    }
+    return "";
+}
+
+struct UserLine {
+    const UserRule* rule;   // null for a check written as off, which asks for nothing
+    std::string path, name;
+};
+
+// A check as {"enabled": ..., "level": ...}: the loader reads some in that form
+// only. On without a level means refused, whatever that check's own default is.
+nlohmann::json asCheck(const nlohmann::json& v) {
+    nlohmann::json check = v.is_object() ? v : nlohmann::json::object();
+    if (v.is_string()) check["level"] = v;
+    if (!check.contains("enabled")) check["enabled"] = v.is_boolean() ? v.get<bool>() : true;
+    if (!check.contains("level")) check["level"] = "hard";
+    return check;
+}
+
+// The settings `node` names, and what is wrong with it.
+void readUserLines(nlohmann::json& node, KeyPath& path, std::vector<UserLine>& lines, std::vector<std::string>& wrong) {
+    for (auto it = node.begin(); it != node.end(); ++it) {
+        const std::string& k = it.key();
+        if (k.rfind('_', 0) == 0 || k == "rationale" ||
+            (path.empty() && (k == "version" || k == "description" || k == "$schema"))) continue;
+        path.push_back(k);
+        const std::string shown = joined(path, ".");
+        std::string name;
+        const UserRule* rule = nullptr;
+        bool leads = false;
+        for (const auto& r : kUserRules) {
+            if (!rule && isAt(r.key, path, false, name)) rule = &r;
+            std::string ignored;
+            leads = leads || isAt(r.key, path, true, ignored);
+        }
+        if (leads && it->is_object()) {
+            readUserLines(*it, path, lines, wrong);
+        } else if (!rule) {
+            wrong.push_back(shown + (leads ? " takes the settings inside it: { ... }" : " is not a setting you can make stricter"));
+        } else {
+            std::string why = whatItTakes(rule->takes, *it);
+            if (path[0] == "languages") {
+                std::vector<std::string> languages;
+                if (!name.empty()) languages.push_back(name);
+                else if (why.empty()) languages = it->get<std::vector<std::string>>();
+                for (const auto& l : languages)
+                    if (!naab::lang::findLanguage(l)) why = fmt::format("names \"{}\", which is no language NAAb knows", l);
+                name = naab::lang::canonicalLanguage(name);
+            }
+            if (!why.empty()) {
+                wrong.push_back(shown + " " + why);
+            } else {
+                if (std::string(rule->takes) == "check") {
+                    *it = asCheck(*it);
+                    if (!(*it)["enabled"].get<bool>()) rule = nullptr;
+                }
+                lines.push_back({rule, shown, name});
+            }
+        }
+        path.pop_back();
+    }
+}
+
+}  // namespace
+
+bool GovernanceEngine::layUserRules(const std::string& file, GovernanceRules& app, std::string& text) {
+    const auto plain = [](const std::string& s) { return naab::sanitizeTerminalText(s, /*escape_newlines=*/true); };
+    auto refuse = [&](const std::vector<std::string>& why) {
+        std::string lines;
+        for (const auto& w : why) lines += "  - " + plain(w) + "\n";
+        naab::safePrint(stderr,
+            "Error: the app did not start, because your rules in \"{}\" cannot be used:\n\n{}\n"
+            "  Help:\n"
+            "  - The file is JSON and holds only what makes the app stricter: files, network,\n"
+            "    shell, languages, limits, budgets and checks.\n"
+            "  - NAAB_APP_RULES names it. Without that variable the app runs with its own rules.\n",
+            plain(file), lines);
+        last_error_ = "app_rules";
+        return false;
+    };
+    if (file.empty()) return refuse({"NAAB_APP_RULES names no file"});
+    std::error_code ec;
+    const auto read = std::filesystem::is_directory(file, ec) ? std::nullopt : project::readText(file, project::kMaxRulesBytes);
+    if (!read) return refuse({"the file cannot be read"});
+    text = *read;
+
+    GovernanceRules mine;
+    std::vector<UserLine> lines;
+    try {
+        // Reading rules sets the process-wide JSON depth: put back, whatever they say.
+        JsonDepthRestore json_depth_restore;
+        nlohmann::json j = nlohmann::json::parse(text);
+        if (!j.is_object()) return refuse({"it is not a JSON object: { ... }"});
+        if (!checkJsonArrayWidth(j)) return refuse({"a list in it is too long"});
+        KeyPath path;
+        std::vector<std::string> wrong;
+        readUserLines(j, path, lines, wrong);
+        if (wrong.empty() && lines.empty()) wrong.push_back("it names no setting");
+        if (!wrong.empty()) return refuse(wrong);
+        loadFromJson(j, mine);
+    } catch (const nlohmann::json::parse_error& e) {
+        const std::string what = e.what();   // "[json.exception.parse_error.101] parse error at line 3, ..."
+        const size_t at = what.find("] ");
+        return refuse({"it is not valid JSON: " + (at == std::string::npos ? what : what.substr(at + 2))});
+    } catch (const std::exception& e) {
+        return refuse({e.what()});
+    }
+
+    const GovernanceRules author = app;
+    Laying r{mine, app, "", pathEntryResolver(rule_paths_dir_)};
+    std::vector<std::string> no_effect, wrong;
+    for (const auto& line : lines) {
+        r.name = line.name;
+        try {
+            if (!line.rule || !line.rule->lay(r)) no_effect.push_back(line.path);
+        } catch (const Unusable& u) {
+            wrong.push_back(line.path + ": " + u.why);
+        }
+    }
+    if (!wrong.empty()) return refuse(wrong);
+
+    // The settings kept twice: the copies written above to the ones read elsewhere.
+    app.capabilities.shell.enabled = app.capabilities.shell.enabled && app.shell_allowed;
+    app.capabilities.network.enabled = app.capabilities.network.enabled && app.network_allowed;
+    app.capabilities.filesystem.mode = app.filesystem_mode;
+    app.languages.allowed = app.allowed_languages;
+    app.languages.blocked = app.blocked_languages;
+    app.limits.execution.call_depth = app.max_call_depth;
+    app.limits.data.array_size = app.max_array_size;
+    reconcileCapabilityMirrors(app);
+    reconcileCodeQualityMirrors(app);
+
+    // Not to be reached, since every line above keeps the stricter value. What
+    // decides a reload has the last word on it all the same.
+    std::vector<std::string> looser, stricter;
+    checkRatchetViolation(author, app, [this](const std::string& p) { return resolvePolicyPath(p); }, looser, stricter);
+    if (!looser.empty()) return refuse(looser);
+
+    std::string note = fmt::format("[app] Your rules ({}): {} of {} settings make this app stricter.\n",
+                                   plain(file), lines.size() - no_effect.size(), lines.size());
+    if (!no_effect.empty())
+        note += fmt::format("[app] No effect, because the app is as strict already: {}\n", plain(joined(no_effect, ", ")));
+    if (!mine.network_allowed && !app.agents.empty())
+        note += "[app] Without the network its program opens no connection. Its AI agents still reach their service.\n";
+    naab::safePrint(stderr, "{}", note);
+    return true;
+}
+
 static void noteFlooredSettings(const GovernanceRules& written, const GovernanceRules& floored,
                                 const std::string& parent_path);
 
@@ -11256,6 +11758,14 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
                 return false;
             }
         }
+        // What the person who runs an app adds to its rules, once, before anything
+        // reads them. Set and empty counts as given: a script whose variable was
+        // empty must not start the app without the rules it meant.
+        std::string user_rules;
+        if (const char* file = project::isPacked(path) ? std::getenv("NAAB_APP_RULES") : nullptr) {
+            if (!layUserRules(file, *new_rules, user_rules)) return false;
+            user_rules_path_ = file;
+        }
         installed_chain_texts_ = std::move(chain_texts);
         installed_chain_paths_ = std::move(chain_paths);
 
@@ -11271,6 +11781,7 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
             }
             std::string acc;
             for (const auto& [f, hash] : hashes) acc += hash + ";";
+            if (!user_rules.empty()) acc += security::CryptoUtils::sha256(user_rules) + ";";
             config_fingerprint_ = security::CryptoUtils::sha256(acc).substr(0, 16);
 
             // Mandate digest: agent name + system prompt, sorted by name so the

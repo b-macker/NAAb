@@ -71,7 +71,7 @@ List them in the project's own `govern.json`. In a file it `extends`, `app.files
 ## What it runs as
 
 - **Every argument is the program's.** `./app --help` and `./app --governance-override` reach your program; no option of NAAb's can be given to an app.
-- **The rules inside are the only rules.** A `govern.json`, `naab.toml` or `CLAUDE.md` in the folder where the app is started changes nothing. The rules cannot change while it runs.
+- **The rules inside are the only rules**, unless whoever starts the app names [stricter ones](#give-an-app-stricter-rules). A `govern.json`, `naab.toml` or `CLAUDE.md` in the folder where the app is started changes nothing. The rules cannot change while it runs.
 - **A path in the rules means the folder the app is started in.** `"allowed_paths": ["./data"]` is the `data` folder of whoever runs it. A link that leads out of the folder, a pipe and a device are refused, and the rules judge the file that was opened, so a name swapped in between gains nothing. Set `capabilities.filesystem.reject_hardlinks: true` to also reject hard-linked files (`st_nlink > 1`); otherwise standard OS hard-link permissions apply.
 - **Keys come from the declared environment variable only.** A one-file app never reads `~/.naab/keys/` or writes `~/.naab/cache` or `~/.naab/logs`.
 - **Network proxy, TLS, and startup environment.** By default, operator launch-time proxy and CA variables (`HTTPS_PROXY`, `SSL_CERT_FILE`, `CURL_CA_BUNDLE`) are honored so corporate proxies work, and `inspect` states this explicitly. Set `capabilities.network.ignore_operator_proxy: true` to require direct connections using system CAs only. OpenSSL config/module hooks (`OPENSSL_CONF`, `OPENSSL_MODULES`, `OPENSSL_ENGINES`) and `SSLKEYLOGFILE` are disabled unconditionally, and apps without Python blocks never load `libpython` or read Python environment variables.
@@ -138,6 +138,51 @@ NAAB_APP_INSPECT=1 ./app                    # the same summary from the app itse
 
 What `NAAB_APP_INSPECT` prints is the app talking about itself. It names a key, and leaves the rest to `naab-lang inspect`.
 
+## Give an app stricter rules
+
+You can hold an app to stricter rules than its author wrote. Put them in a file of your own, in the form of a `govern.json`:
+
+```json
+{
+  "capabilities": {
+    "filesystem": { "mode": "read", "allowed_paths": ["reports/"] },
+    "shell": false
+  },
+  "runtime": { "timeout": 20 },
+  "agent_dispatch": { "hard_stop": { "max_calls_per_run": 10 } }
+}
+```
+
+and name the file when you start the app:
+
+```bash
+NAAB_APP_RULES=~/my-rules.json ./app
+```
+
+In PowerShell: `$env:NAAB_APP_RULES="$HOME\my-rules.json"; .\app.exe`
+
+- **Your rules can only make the app stricter.** Where the app has a value of its own, the stricter of the two stays. The app says how many of your settings made a difference, and names the ones that did not. What you leave out stays as its author wrote it.
+- **A line that cannot be used stops the app** (exit 4), and it names the line: a setting that is not in the table below, a misspelt one, or a value that would allow everything, such as `0` or an empty list. A rule you believe in is never passed over in silence.
+- **You cannot switch off the record an app sends.** An app that sends one says so, with the address, every time it starts.
+- **`"network": false` is for the program's own connections.** Its AI agents still reach the service their author chose, and the app reminds you. A budget is what limits them.
+- **A path means the folder you start the app in**, as in the app's own rules. Keep your file somewhere else: the app may neither read nor change it, and on Linux a Python or shell block of the app cannot create files in the folder it is in.
+- The file is read once, when the app starts, and needs no signature. No argument names it, because every argument is the program's.
+
+| What | Settings |
+|---|---|
+| Files | `capabilities.filesystem`: `mode`, `allowed_paths`, `blocked_paths`, `allow_symlinks`, `reject_hardlinks` |
+| Network | `capabilities.network`: `enabled`, `https_only`, `allowed_hosts`, `blocked_hosts` |
+| Other programs | `capabilities.shell`: `enabled`, `blocked_commands` |
+| Environment variables | `capabilities.env_vars`: `read`, `write`, `allowed_read`, `allowed_write`, `blocked_read`, `blocked_write` |
+| Languages | `languages.allowed`, `languages.blocked`, `codegen.enabled`, and per language in `languages.per_language`: `banned_functions`, `banned_commands`, `banned_keywords`, `banned_globals`, `banned_namespaces` |
+| Time and memory | `runtime.timeout`, `runtime.memory_limit`, `limits.timeout`: `global`, `per_block`, `total_polyglot`; `limits.memory.total_mb`, `limits.execution.timeout_seconds` |
+| Size and number | `limits.execution`: `call_depth`, `loop_iterations`, `polyglot_blocks`; `limits.data`: `array_size`, `dict_size`, `output_size`; `limits.code`: `max_lines_per_block`, `max_total_polyglot_lines`; `limits.rate`: `max_polyglot_per_second`, `max_stdlib_calls_per_second`, `max_file_ops_per_second` |
+| AI agents | `agent_dispatch.hard_stop`: `max_calls_per_run`, `max_tokens_per_run`, `max_agent_time_ms`; for an agent of the app, `agents.NAME`: `max_turns`, `max_total_tokens`, `max_tool_calls_per_turn`, `max_tool_loop_turns` |
+| Checks, `true` or a level | `code_quality`: `no_secrets`, `no_pii`, `no_placeholders`, `no_hardcoded_results`, `no_unsafe_deserialization`, `no_sql_injection`, `no_path_traversal`; `restrictions`: `dangerous_calls`, `shell_injection`, `code_injection`, `privilege_escalation`, `data_exfiltration`, `resource_abuse`, `information_disclosure`, `crypto`, `obfuscation`, `vcs_secret_extraction` |
+| Confinement | `security.sandbox_level`, `security.os_confinement` |
+
+`"mode"` may be there and changes nothing: an app always enforces.
+
 ## What it does not protect
 
 - **The rules bind the program, not the person who has the file.** An app that is cut short, stripped or changed by accident refuses to run (exit 4). Someone who sets out to change it can repair its checksum and take the signature out. What they cannot do is sign it with your key, and that is what `naab-lang inspect` shows on a machine that trusts your key.
@@ -151,4 +196,4 @@ What `NAAB_APP_INSPECT` prints is the app talking about itself. It names a key, 
 |---|---|
 | `naab-lang build` | 0 made, 3 the project's rules refuse it, 4 anything else; no file is made unless it is 0 |
 | `naab-lang inspect` | 0 shown, 1 not an app, 4 damaged or wrong usage |
-| the app | as `naab-lang run`; 4 when it is damaged, 5 when `NAAB_APP_INSPECT=1` |
+| the app | as `naab-lang run`; 4 when it is damaged or cannot use the rules in `NAAB_APP_RULES`, 5 when `NAAB_APP_INSPECT=1` |

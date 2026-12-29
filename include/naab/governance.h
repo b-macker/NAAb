@@ -5167,6 +5167,12 @@ private:
     // path entries resolve.
     static bool applyExtendsFloor(const GovernanceRules& base, GovernanceRules& child,
                                   const std::string& run_dir, std::string& error);
+    // Lays the rules a person gives an app (NAAB_APP_RULES) over the app's own:
+    // the stricter of two values stays. False, with the reason printed, when the
+    // file cannot be read or names anything that is not a rule to tighten. `text`
+    // is what was read.
+    bool layUserRules(const std::string& file, GovernanceRules& app, std::string& text);
+    std::string user_rules_path_;   // that file, "" without one
     static std::string resolveExtendsPath(const std::string& extends_val,
                                           const std::string& config_dir);
 

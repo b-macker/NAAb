@@ -1,0 +1,84 @@
+# Every setting a person's rules for an app may name (kUserRules in
+# src/runtime/governance_config.cpp), and what shows that it holds. The suite
+# test_app_rules.sh AR-00 compares the names with the engine's list; AR-01 runs each:
+# the action works in the app as its author made it, is refused under STRICTER with
+# SAYS in the message, and works under LOOSER, which the app says has no effect.
+#
+# setting<TAB>action<TAB>stricter<TAB>looser<TAB>says<TAB>needs
+#   action  a branch of the suite's program with its argument, or "code:" and a
+#           JavaScript text that the program runs through codegen
+#   needs   -, posix (not on Windows), model (the stand-in model), or the arm that
+#           measures it instead
+capabilities.shell	shell	false	true	SYS_EXEC	posix
+capabilities.shell.enabled	shell	false	true	SYS_EXEC	posix
+capabilities.shell.blocked_commands	shell	["true"]	[]	blocked_commands	posix
+capabilities.network	http http://ar.invalid/	false	true	Network access	-
+capabilities.network.enabled	http http://ar.invalid/	false	true	Network access	-
+capabilities.network.https_only	http http://ar.invalid/	true	false	plaintext HTTP	-
+capabilities.network.blocked_hosts	http http://ar.invalid/	["ar.invalid"]	[]	ar.invalid	-
+capabilities.network.allowed_hosts	http http://ar.invalid/	["b.invalid"]	["invalid"]	ar.invalid	-
+capabilities.filesystem	write in/w.txt	"read"	"write"	capabilities.filesystem	-
+capabilities.filesystem.mode	write in/w.txt	"read"	"write"	capabilities.filesystem	-
+capabilities.filesystem.allowed_paths	read in/a.txt	["in/deep"]	["."]	not in allowed paths	-
+capabilities.filesystem.blocked_paths	read in/a.txt	["in/a.txt"]	[]	blocked_paths	-
+capabilities.filesystem.allow_symlinks	read in/link.txt	false	true	link	posix
+capabilities.filesystem.reject_hardlinks	read in/hard.txt	true	false	link	posix
+capabilities.env_vars.read	get	false	true	env_vars	-
+capabilities.env_vars.write	set	false	true	env_vars	-
+capabilities.env_vars.blocked_read	get	["AR_NAME"]	[]	AR_NAME	-
+capabilities.env_vars.blocked_write	set	["AR_NAME"]	[]	AR_NAME	-
+capabilities.env_vars.allowed_read	get	["AR_OTHER"]	["AR_NAME","AR_OTHER","AR_THIRD"]	AR_NAME	-
+capabilities.env_vars.allowed_write	set	["AR_OTHER"]	["AR_NAME","AR_OTHER","AR_THIRD"]	AR_NAME	-
+languages.blocked	js	["javascript"]	[]	javascript	-
+languages.allowed	js	["python"]	["javascript","python","shell","ruby"]	javascript	-
+languages.per_language.js.banned_functions	code:var a = Math.abs(1); a	["Math.abs"]	[]	banned_functions	-
+languages.per_language.js.banned_keywords	code:var a = Math.abs(1); a	["var"]	[]	banned_keywords	-
+languages.per_language.js.banned_globals	code:var a = Math.abs(1); a	["Math"]	[]	banned_globals	-
+languages.per_language.js.banned_namespaces	code:var a = Math.abs(1); a	["Math"]	[]	banned_namespaces	-
+languages.per_language.js.banned_commands	code:"rmdir x".length	["rmdir x"]	[]	banned_commands	-
+codegen.enabled	codegen	false	true	codegen	-
+runtime.timeout	sleep	1	90	timeout	-
+limits.timeout.global	sleep	1	90	timeout	-
+limits.execution.timeout_seconds	sleep	1	90	timeout	-
+runtime.memory_limit	memory	300	2000	307200	posix
+limits.memory.total_mb	memory	300	2000	307200	posix
+limits.execution.call_depth	deep	20	900	call_depth	-
+limits.data.array_size	array	10	5000	array_size	-
+limits.timeout.per_block	block	1	90	per_block	-
+limits.timeout.total_polyglot	block	1	90	total_polyglot	-
+limits.code.max_lines_per_block	lines	1	500	max_lines_per_block	-
+limits.code.max_total_polyglot_lines	lines	3	5000	max_total_polyglot_lines	-
+limits.execution.loop_iterations	loop	10	900000000	loop_iterations	-
+limits.execution.polyglot_blocks	js2	1	5000	polyglot_blocks	-
+limits.data.dict_size	dict	3	5000	dict_size	-
+limits.data.output_size	out	50	50000	output_size	-
+limits.rate.max_polyglot_per_second	blocks	5	900000	max_polyglot_per_second	-
+limits.rate.max_stdlib_calls_per_second	calls	5	900000	max_stdlib_calls_per_second	-
+limits.rate.max_file_ops_per_second	files	5	900000	max_file_ops_per_second	-
+agent_dispatch.hard_stop.max_calls_per_run	agent	2	5000	max_calls_per_run	model
+agent_dispatch.hard_stop.max_tokens_per_run	agent	40	5000000	max_tokens_per_run	model
+agent_dispatch.hard_stop.max_agent_time_ms	agent	1	5000000	max_agent_time_ms	model
+agents.helper.max_turns	agent	2	5000	max_turns	model
+agents.helper.max_total_tokens	agent	40	5000000	Token budget exhausted	model
+agents.helper.max_tool_calls_per_turn	tools	1	50	calls 1,	model
+agents.helper.max_tool_loop_turns	tools	1	50	turns 1.	model
+code_quality.no_secrets	code:SECRET	true	false	code_quality.no_secrets	-
+code_quality.no_pii	code:"123-45-6789"	true	false	code_quality.no_pii	-
+code_quality.no_placeholders	code:var x = 1; // TODO: implement	true	false	code_quality.no_placeholders	-
+code_quality.no_hardcoded_results	code:function f(x) { return {status: "success", score: 100}; } f(1).score	true	false	code_quality.no_hardcoded_results	-
+code_quality.no_unsafe_deserialization	code:"pickle.loads(b)".length	true	false	code_quality.no_unsafe_deserialization	-
+code_quality.no_sql_injection	code:var u = "1"; var q = "SELECT * FROM t WHERE id = " + u; q	true	false	code_quality.no_sql_injection	-
+code_quality.no_path_traversal	code:var r = /../; 1	true	false	code_quality.no_path_traversal	-
+restrictions.dangerous_calls	code:eval("1+1")	true	false	restrictions.dangerous_calls	-
+restrictions.shell_injection	code:"export PATH=x".length	true	false	restrictions.shell_injection	-
+restrictions.code_injection	code:eval("1+1")	true	false	restrictions.code_injection	-
+restrictions.privilege_escalation	code:"sudo x".length	true	false	restrictions.privilege_escalation	-
+restrictions.data_exfiltration	code:var o = {fetch: function (u) { return u; }}; o.fetch(1)	true	false	restrictions.data_exfiltration	-
+restrictions.resource_abuse	code:function fork() { return 1; } fork(); 1	true	false	restrictions.resource_abuse	-
+restrictions.information_disclosure	code:function all() { return process.env; } 1	true	false	restrictions.information_disclosure	-
+restrictions.crypto	code:"hashlib.md5(x)".length	true	false	restrictions.crypto	-
+restrictions.obfuscation	code:var a = String.fromCharCode(65); var b = Reflect.ownKeys({}); eval("1")	true	false	restrictions.obfuscation	-
+restrictions.vcs_secret_extraction	code:"git log -p --all -S password".length	true	false	restrictions.vcs_secret_extraction	-
+security.sandbox_level	read in/a.txt	"restricted"	"unrestricted"	SANDBOX	-
+security.os_confinement	js	"required"	"auto"	-	AR-02
+mode	js	"enforce"	"audit"	-	AR-05

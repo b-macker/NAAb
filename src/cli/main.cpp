@@ -2192,6 +2192,15 @@ static int naabMain(int argc, char** argv) {
             fflush(nullptr);
             naab::exitProcess(4);
         }
+        // Only an app reads it. Somebody who set it here thinks otherwise.
+        if (!in_app && std::getenv("NAAB_APP_RULES")) {
+            fprintf(stderr, "[governance] NAAB_APP_RULES has no effect here: it is for one-file apps "
+                            "(naab-lang build). This run has the rules of its govern.json.\n");
+        }
+        if (shared_governance.getLastError() == "app_rules") {
+            fflush(nullptr);
+            naab::exitProcess(4);   // layUserRules() has said what is wrong with the person's file
+        }
         if (!gov_loaded && !naab::governance::g_governance_hard_block &&
             shared_governance.getLastError() != "not_found") {
             fprintf(stderr,
