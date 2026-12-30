@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- **One-file apps have a name: kobans.** A koban is what `naab-lang build` makes, one file that holds a program, its rules and NAAb. The commands are the same. The front page shows how to make one, and links to `codebase_qa` to try.
+- **One-file apps have a name: kobans.** A koban is what `naab-lang build` makes, one file that holds a program, its rules and NAAb. The commands are the same. Koban has its own logo and its own part of the front page, with one that tries to empty a file and is refused, and a link to `codebase_qa` to try. The README, the user guide and `naab-lang --help` use the name too.
+- **The user guide's list of what does not work yet** no longer names `const`, type annotations at run time and piping into a module's function. All three work.
 
 ## [2.0.5] - 2026-12-29
 

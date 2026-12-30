@@ -31,6 +31,8 @@ Error: Governance error: Behavioral sequence 'credential_exfiltration' blocked b
 
 The run exits with code 3. The key can be any value: the refusal comes first, so no request is made. No prompt engineering, and no scanning of logs after the fact.
 
+When the program is ready for someone else, `naab-lang build` packs it into a [koban](#koban): one file with its rules inside.
+
 ---
 
 ## Quick Start
@@ -142,6 +144,39 @@ main {
 NAAb looks for a `govern.json` in the program's directory and its parents, and refuses to run a program without one (exit 4). `naab-lang init --governance-preset relaxed|standard|strict|paranoid` picks how strict the generated file is; every preset but `relaxed` turns taint tracking and sequence detection on, as plain `init` does (`relaxed` only with `--taint`). `--no-governance` waives the requirement, but a `govern.json` that is found still applies.
 
 The [user guide](USER_GUIDE.md) goes on from here: the language, modules, other languages, and working with the policy.
+
+---
+
+## Koban
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/koban-logo-dark.svg">
+  <img src="docs/assets/koban-logo-light.svg" alt="Koban" height="48">
+</picture>
+
+**The box that polices itself.** `naab-lang build helper.naab` makes a koban: one file that holds your program, its `govern.json` and NAAb. Whoever gets it starts it; they don't install NAAb, and the rules inside hold whatever is in their folder.
+
+An instruction file asks an agent to behave. A koban stops it when it doesn't. This one may only read, and tries to empty a file:
+
+```
+$ ./helper
+[governance] Loaded: the rules inside this app (mode: enforce)
+Read notes.txt: 29 characters
+Error: Governance error: Filesystem write access is not allowed [HARD-MANDATORY]
+
+  At: line 8
+  Rule: capabilities.filesystem = "read"
+...
+$ cat notes.txt
+Call Ana. Fix the login page.
+```
+
+- **Each one has its own rules.** A reviewer that can only read. A researcher that can't touch your files.
+- **See what it may do before you run it.** `naab-lang inspect helper` shows its rules and its files without starting it.
+- **Stricter, never looser.** Whoever runs it can add rules of their own, and cannot switch yours off.
+- **Sign it.** On a machine that trusts your key, a changed copy won't start, and `naab-lang inspect` says if a file is really yours.
+
+Kobans run on Linux, Windows and Macs with Apple's chips, each on the kind of system it was made on. [Try one, or make your own](docs/one-file-apps.md).
 
 ---
 
@@ -321,10 +356,6 @@ naab-lang app.naab --agent-id analyzer --governance-dashboard   # and print the 
 ### Live guidance
 
 `guidance.sources` lists where the project's own knowledge lives: markdown documents, a SQLite database, an `https://` URL, a command or an MCP server. When governance observes something (an agent's first send, a drift signal, a failed validation, a violation), the matching section goes into the agent's next request or under the message shown in the terminal. The program may not write a source, and the text is checked for secrets before delivery. See [docs/plan-live-guidance.md](docs/plan-live-guidance.md).
-
-### Kobans: one-file apps
-
-`naab-lang build app.naab` makes a koban: one file that holds NAAb, the program, its modules, its `govern.json` and the files you list in it. Whoever gets it runs it without installing NAAb, and it runs under the rules inside, whatever is in their folder. `naab-lang inspect` shows what such a file holds without running it. Build it with your signing key, and `inspect` also says, on a machine that trusts the key, whether the file is yours. On Linux, Windows and Macs with Apple's chips: [Kobans](docs/one-file-apps.md).
 
 ### MCP server
 

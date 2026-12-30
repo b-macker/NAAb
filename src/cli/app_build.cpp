@@ -882,7 +882,7 @@ int buildApp(const std::vector<std::string>& args) {
     }
     if (wrong || program.empty())
         return usage(args, "Usage: naab-lang build PROGRAM [-o FILE] [--unsigned]\n"
-                           "  Makes one file that holds NAAb, the program, its modules and its rules.\n"
+                           "  Makes a koban: one file that holds NAAb, the program, its modules and its rules.\n"
                            "  It is signed when NAAB_SIGNING_KEY names your private key.\n"
                            "  -o FILE      the file to make (the program's name without .naab)" APP_ENDING_NOTE "\n"
                            "  --unsigned   do not sign it\n");
@@ -917,7 +917,7 @@ int inspectApp(const std::vector<std::string>& args) {
     }
     if (wrong || file.empty())
         return usage(args, "Usage: naab-lang inspect FILE [--show NAME]\n"
-                           "  What an app holds, without running it; --show prints one of its files.\n");
+                           "  What a koban (a one-file app) holds, without running it; --show prints one of its files.\n");
     const auto o = app::openFile(file);
     if (o.what != app::Opened::What::App) {
         const bool damaged = o.what == app::Opened::What::Damaged;

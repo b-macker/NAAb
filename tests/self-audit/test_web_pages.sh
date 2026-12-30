@@ -10,9 +10,11 @@
 #          (c: a misspelled setting is reported)
 #   WP-04  every program and command the front page shows does what the page says: the
 #          six demos (exit code, and output line for line), the refusal taken apart, the
-#          language samples, the first command, the install steps
-#          (c: a changed word, a wrong exit code, an unmarked cut, a wrong sample and a
-#          first command that fails in an empty folder are each reported, and nothing else)
+#          language samples, the koban (made, looked into, and refused when it tries to empty a
+#          file; the README shows the same run), the first command, the install steps
+#          (c: a changed word, a wrong exit code, an unmarked cut, a wrong sample, a changed
+#          line of the koban's and a first command that fails in an empty folder are each
+#          reported, and nothing else)
 #   WP-05  in a browser: each preset of the builder, and the cleared form, writes a
 #          govern.json that loads with no complaint; "Every check" writes them all
 #   WP-06  the front page's chart is tools/protmap/baseline.json, cell for cell
@@ -56,11 +58,11 @@ trap 'rm -rf "$W"' EXIT
 cd "$ROOT" || exit 1
 facts() { python3 "$SCRIPT_DIR/doc_facts.py" "$@" 2>&1; }
 mkdir -p "$W/bad/docs" "$W/bad/src/cli"
-cp govern-template.json "$W/bad/"; cp src/cli/*.cpp "$W/bad/src/cli/"
+cp govern-template.json README.md "$W/bad/"; cp src/cli/*.cpp "$W/bad/src/cli/"
 mkdir -p "$W/bad/tools/protmap" "$W/bad/.github/workflows"
 cp tools/protmap/baseline.json "$W/bad/tools/protmap/"; cp .github/workflows/release.yml "$W/bad/.github/workflows/"
 cp docs/protection-map.md docs/API_REFERENCE.md "$W/bad/docs/"
-# Eight mistakes in the front page. PLANTED counts those whose text was there to change.
+# Nine mistakes in the front page. PLANTED counts those whose text was there to change.
 PLANTED=$(python3 -I - "$W/bad/docs/index.html" <<'PY'
 import sys
 page, n = open("docs/index.html", encoding="utf-8").read(), 0
@@ -72,7 +74,8 @@ for right, wrong in (
         (">naab-lang init</code>", ">naab-lang init &amp;&amp; naab-lang main.naab</code>"),
         ('"name": "Node", "l": ["cccc"', '"name": "Node", "l": ["ccco"'),
         ("naab-linux-x86_64.tar.gz", "naab-linux-x64.tar.gz"),
-        ("14 polyglot languages", "15 polyglot languages")):
+        ("14 polyglot languages", "15 polyglot languages"),
+        ("Read notes.txt: 29 characters", "Read notes.txt: 31 characters")):
     i = page.find(right)
     if i >= 0:
         n, page = n + 1, page[:i] + wrong + page[i + len(right):]
@@ -80,7 +83,7 @@ open(sys.argv[1], "w", encoding="utf-8").write(page)
 print(n)
 PY
 )
-[ "$PLANTED" = 8 ] || fail "WP-00: only $PLANTED of 8 mistakes could be planted; the controls below mean nothing"
+[ "$PLANTED" = 9 ] || fail "WP-00: only $PLANTED of 9 mistakes could be planted; the controls below mean nothing"
 sed 's/code_quality\.no_pii/code_quality.no_such_check/; s/naab-lang init</naab-lang --no-such-flag init</
      s/--accent: #0b57d9;/--accent: #0b57da;/; s/index.html#limits/index.html#limit/' \
     docs/governance.html > "$W/bad/docs/governance.html"
@@ -111,12 +114,12 @@ printf '{"version": "5.0", "mode": "enforce", "code_quality": {"no_secret": {"le
 
 OUT=$(facts page-runs "$ROOT" "$NAAB") && pass "WP-04: the front page's programs and commands do what it says ($(tail -1 <<<"$OUT"))" || fail "WP-04" "$OUT"
 OUT=$(facts page-runs "$W/bad" "$NAAB")
-MISSED=""; for m in "leak: the refusal differs" "honest: the page shows exit 3" "rules: the page does not mark the cut" "sample match: it exits 0" "the first command, .* exits [1-9]"; do
+MISSED=""; for m in "leak: the refusal differs" "honest: the page shows exit 3" "rules: the page does not mark the cut" "sample match: it exits 0" "the first command, .* exits [1-9]" "koban: kobanRun differs" "koban: README.md does not show"; do
     grep -q "$m" <<<"$OUT" || MISSED+="not reported: $m"$'\n'
 done
 # One more line: with a changed word, the demo is also not the refusal taken apart below it.
 N=$(grep -vc '^checked' <<<"$OUT")
-[ -z "$MISSED" ] && [ "$N" -eq 6 ] && pass "WP-04c: control: five planted mistakes are reported, and nothing else" || fail "WP-04c: $N lines, 6 expected" "$MISSED$OUT"
+[ -z "$MISSED" ] && [ "$N" -eq 8 ] && pass "WP-04c: control: six planted mistakes are reported, and nothing else" || fail "WP-04c: $N lines, 8 expected" "$MISSED$OUT"
 
 OUT=$(facts page-map "$ROOT") && pass "WP-06: the chart is the measured baseline ($(tail -1 <<<"$OUT"))" || fail "WP-06" "$OUT"
 OUT=$(facts page-map "$W/bad"); grep -q "node/exec as ccco" <<<"$OUT" && pass "WP-06c: control: one changed cell is reported" || fail "WP-06c" "$OUT"
@@ -205,7 +208,7 @@ else
         OUT=$(header "docs/$page.html")
         [[ "$OUT" == "HEADER widths=225 full="[1-9]*" bad=0" ]] && pass "WP-10: $page.html: the menu fits at every width (${OUT#HEADER })" || fail "WP-10: $page.html" "$OUT"
     done
-    sed 's/@media (max-width: 1000px)/@media (max-width: 600px)/' docs/index.html > "$W/early.html"
+    sed 's/@media (max-width: 1060px)/@media (max-width: 600px)/' docs/index.html > "$W/early.html"
     OUT=$(header "$W/early.html"); [[ "$OUT" == "HEADER widths=225 full="[1-9]*" bad="[1-9]* ]] && pass "WP-10c: control: a full menu in too narrow a window is reported (${OUT##* })" || fail "WP-10c" "$OUT"
 fi
 

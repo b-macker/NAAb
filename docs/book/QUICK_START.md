@@ -395,6 +395,7 @@ naab-lang main.naab
 1. **Read the Book:** [Chapter 1: Introduction](chapter01.md)
 2. **Take the tour:** [the language tour](../language-tour.md), every program on it checked in CI
 3. **Try larger programs:** [`examples/`](../../examples/) and `docs/book/verification/ch0_full_projects/`
+4. **Give your program to someone:** [`naab-lang build`](../one-file-apps.md) packs it with its rules into a koban, one file that runs without installing NAAb
 
 ---
 

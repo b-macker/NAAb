@@ -201,7 +201,7 @@ main {
 }
 ```
 
-`naab-lang check FILE` reports a value that does not match its annotation. A program still runs with one: the default engine does not check annotations at run time.
+`naab-lang check FILE` reports a value that does not match its annotation without running the program. A run checks them too: a value of the wrong type stops it with a type error.
 
 ### Equality
 
@@ -473,7 +473,7 @@ main {
 
 - Functions are values: pass them, return them, store them.
 - `fn(x) { ... }` is an anonymous function, and it keeps access to the variables around it (`make_counter`).
-- `value |> f` is `f(value)`. The right-hand side must be one of your own functions; piping into a standard-library function does not work yet.
+- `value |> f` is `f(value)`. The right-hand side can be a function of your own or of a module: `"abc" |> string.upper` is `"ABC"`.
 - A parameter with a default (`name = "World"`) may be left out of a call. The default is evaluated on every call and may use earlier parameters.
 
 ---
@@ -878,6 +878,8 @@ Options may go before or after the file name.
 | `naab-lang FILE` | Run a program (also `naab-lang run FILE`) |
 | `naab-lang` | Start the REPL |
 | `naab-lang check FILE` | Check type annotations without running |
+| `naab-lang build FILE` | Make a [koban](docs/one-file-apps.md): one file with the program, its rules and NAAb, for someone who doesn't have NAAb |
+| `naab-lang inspect KOBAN` | Show what a koban may do, without starting it |
 | `naab-lang fmt FILE` | Format the file in place |
 | `naab-lang parse FILE` | Parse and summarise (imports, functions, whether there is a `main`) |
 | `naab-gov lint FILE` | Run the policy checks without running the program (exit 3 on a refusal) |
@@ -891,16 +893,14 @@ Options may go before or after the file name.
 
 These do not work as written yet:
 
-- **`const`** declares a variable but does not prevent reassignment.
 - **Spread and rest** (`[...a]`, `f(...args)`) do not parse.
-- **Piping into a standard-library function** (`x |> string.upper()`) does not work; pipe into your own functions.
-- **Type annotations** are checked by `naab-lang check`, not at run time.
 - **`time.sleep()`** is not interrupted by the time limit: one long sleep runs to the end before the run is stopped.
 
 ---
 
 ## Where next
 
+- [Kobans](docs/one-file-apps.md): give your program to someone as one file, with its rules inside.
 - [Language tour](docs/language-tour.md): every feature, polyglot blocks in depth, and the standard-library table.
 - [README](README.md): the governance engine, agents, and configuration.
 - [Chapter 21: Governance](docs/book/chapter21.md): the governance reference.
