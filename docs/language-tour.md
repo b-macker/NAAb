@@ -96,7 +96,7 @@ main {
 }
 ```
 
-The right-hand side is a function of your own; piping into a standard-library function (`|> string.upper()`) does not work yet.
+The right-hand side is a function of your own or of a module: `"abc" |> string.upper` is `"ABC"`.
 
 ### If Expressions
 

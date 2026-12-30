@@ -494,8 +494,8 @@ void print_usage() {
     fmt::print("  naab-lang blocks search <query>     Search blocks\n");
     fmt::print("  naab-lang blocks info <block-id>    Show block details\n");
     fmt::print("  naab-lang blocks index [path]       Build search index\n");
-    fmt::print("  naab-lang build <file.naab> [-o F]  Make one file that holds NAAb, the program and its rules\n");
-    fmt::print("  naab-lang inspect <app>             Show what such a file holds, without running it\n");
+    fmt::print("  naab-lang build <file.naab> [-o F]  Make a koban: one file with NAAb, the program and its rules\n");
+    fmt::print("  naab-lang inspect <app>             Show what a koban holds, without running it\n");
     fmt::print("  naab-lang api [port]                Start REST API server\n");
     fmt::print("  naab-lang mcp                       Serve governed execution over MCP (stdio)\n");
     fmt::print("  naab-lang init                      Create naab.toml and a standard govern.json\n");

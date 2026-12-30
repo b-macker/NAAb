@@ -13,6 +13,7 @@ The governance engine reads the project's `govern.json` and checks what a progra
 *   **Checked types**: a declared parameter, return, variable or field type is checked when the value arrives.
 *   **Pipelines**: `|>` passes a value through a chain of functions.
 *   **Agents**: calls to language models, with budgets, tools and drift detection ([Chapter 20](chapter20.md)).
+*   **Kobans**: `naab-lang build` packs a program and its rules into one file that runs without installing NAAb ([one-file apps](../one-file-apps.md)).
 *   **Familiar constructs**: structs, enums, pattern matching, closures, generators, `async`/`await` and `try`/`catch`.
 
 ## 1.3 Setting Up Your NAAb Development Environment

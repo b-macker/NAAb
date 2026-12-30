@@ -222,7 +222,7 @@ def page_json(page, out):
     if 'id="page-data"' in read(page):
         data = page_data(os.path.join(os.path.dirname(page), ".."))
         shown += [p["code"] for p in data["policies"].values()] + [s["rule"] for s in data["scenes"]]
-        shown += [f["c"] for f in data["files"] if "c" in f]
+        shown += [f["c"] for f in data["files"] if "c" in f] + [data["koban"]["rule"]]
     for text in shown:
         if text.startswith('"'):     # one section of a policy
             text = '{"version": "5.0", "mode": "enforce",\n' + text + "}"
@@ -318,6 +318,38 @@ def page_runs(root, binary):
             rc, out, _ = program("sample_" + name, s.get("code", s.get("src")))
             if rc or out != s["out"]:
                 problems.append(f"sample {name}: it exits {rc} and prints {out!r}")
+
+        # the koban: made from the page's program and rules, looked into, then started where its file is
+        checked += 2
+        k, d = data["koban"], os.path.join(top, "koban")
+        os.mkdir(d)
+        for f, text in ((k["name"] + ".naab", k["src"] + "\n"), ("govern.json", k["rule"]), ("notes.txt", k["notes"])):
+            with open(os.path.join(d, f), "w", encoding="utf-8") as h:
+                h.write(text)
+        rc, out, err = go([os.path.abspath(binary), "build", k["name"] + ".naab"], d)
+        if rc:
+            problems.append(f"koban: build exits {rc}: {same(err)[-160:]}")
+        else:
+            for name, want in (("kobanInspect", 0), ("kobanRun", k["rc"])):
+                shown = element(name)
+                said, exits = "", []
+                for command in re.findall(r"^\$ (.*)$", shown, flags=re.M):
+                    rc, out, _ = go(["bash", "-c", "exec 2>&1; " + command], d)     # one stream, as a terminal shows it
+                    said, exits = said + "$ " + command + "\n" + out, exits + [rc]
+                if exits[:1] != [want] or any(exits[1:]):
+                    problems.append(f"koban: {name}'s commands exit {exits}, and the page shows {want}")
+                at = 0
+                for part in re.split(r"^\.\.\.$\n?", shown, flags=re.M):     # "..." marks what the page leaves out
+                    i = said.find(part.strip("\n"), at)
+                    if i < 0:
+                        problems.append(f"koban: {name} differs at {part.strip()[:80]!r}")
+                        break
+                    at = i + len(part.strip("\n"))
+            checked += 1
+            if element("kobanRun").strip() not in read(root, "README.md"):
+                problems.append("koban: README.md does not show the front page's run")
+            if read(d, "notes.txt") != k["notes"]:
+                problems.append("koban: notes.txt was changed")
 
         # what a visitor copies: the first command, then the install steps
         checked += 2

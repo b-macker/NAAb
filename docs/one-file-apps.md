@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/koban-logo-dark.svg">
+  <img src="assets/koban-logo-light.svg" alt="Koban" height="56">
+</picture>
+
 # Kobans: one-file apps
 
 A **koban** is one file that holds NAAb, your program, the modules it imports and its `govern.json`. `naab-lang build` makes one. Whoever gets the file runs it; they install nothing, and the program runs under the rules you wrote.
