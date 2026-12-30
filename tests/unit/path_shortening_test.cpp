@@ -24,7 +24,6 @@ TEST(PathShortening, APathThatBeginsWithTheFolderIsShownAsBefore) {
         {"/home/ann/shop/src/a.naab", "shop/src/a.naab"},
         {"/home/ann/a.naab", "home/ann/a.naab"},
         {"/usr/share/naab/note.md", "share/naab/note.md"},
-        {"/data/data/com.termux/files/usr/tmp/x.naab", "usr/tmp/x.naab"},
         {"Failed to open: /home/ann/p/q/r.txt (not found)", "Failed to open: p/q/r.txt (not found)"},
         {"/home/ann/p/q/r.txt:12:3", "p/q/r.txt:12:3"},
         {"no path here", "no path here"},
@@ -39,6 +38,7 @@ TEST(PathShortening, AFolderInTheMiddleShortensTheWholePath) {
         {"/tmp/X/home/ann/shop/a.naab", "ann/shop/a.naab"},
         {"/var/home/ann/shop/src/a.naab", "shop/src/a.naab"},
         {"/data/data/com.termux/files/home/tests/try-3/run-7/work/09-other", "run-7/work/09-other"},
+        {"/data/data/com.termux/files/usr/tmp/x.naab", "usr/tmp/x.naab"},
         {"../../home/ann/shop/src/a.naab", "shop/src/a.naab"},
         {"src/home/index.js", "src/home/index.js"},             // three parts: nothing to take out
         {"  Allowed (resolved): /tmp/X/home/ann/shop", "  Allowed (resolved): home/ann/shop"},
