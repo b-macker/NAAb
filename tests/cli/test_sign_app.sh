@@ -34,6 +34,10 @@
 #   SA-11  one changed byte in the NAAb part and it does not start (c: the byte is
 #          harmless, for with the page made to agree it runs)
 #   SA-12  a machine with only a legacy key refuses both: it can check neither
+#   SA-14  an app that is not signed, refused: it names the folder of the trusted keys
+#          and what the person can do, and nothing of a project or its owner, on a
+#          machine with only a legacy key too (A410; c: a project's folder run still
+#          speaks of the owner)
 #   SA-13  the app checks itself, so one built around another program is told by
 #          the machine's own inspect: all ten changed apps, and a script that
 #          prints what the app would
@@ -60,6 +64,8 @@
 #   a signed app runs where only a legacy key is      SA-12
 #   the private key packed                            SA-10
 #   the signature not seen                            SA-00 (nothing runs)
+# 2026-12-30: the folder not named, the older key called a trusted one, the project
+# owner named again, or not named in a folder run either: each SA-14.
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -271,6 +277,24 @@ export NAAB_GOVERN_KEY="legacy-key-of-this-machine"
 on "$NOKEY" "$W/plain$EXE"; a="$V"; E="$ERR"; on "$NOKEY" "$W/signed$EXE"; b="$V"; unset NAAB_GOVERN_KEY
 if [ "$a|$b" = "3 |3 " ] && has "$E" "this app is not signed" && has "$ERR" "has only a legacy key"; then pass SA-12 "a machine with only a legacy key refuses both"
 else fail SA-12 "unsigned $a, signed $b" "$E
+$ERR"; fi
+
+# ---- SA-14 --------------------------------------------------------------
+bad=""
+told() { # WHAT -- of ERR
+    has "$ERR" "this app is not signed" || bad+="$1: not why; "
+    has "$ERR" "signed app and for their public key" && has "$ERR" "build it from its source, and sign it with a key this machine trusts" || bad+="$1: not what to do; "
+    if grep -qiE "project owner|govern\.json|\.sig|delete|remove|disable" <<<"$ERR"; then bad+="$1: speaks of a project, or of undoing the check; "; fi
+}
+on "$AUTHOR" "$W/plain$EXE"; told "trusted key"; [ "$V" = "3 " ] || bad+="trusted key: $V; "; E="$ERR"
+has "${ERR//\\//}" "keys/author" || bad+="the folder is not named; "
+export NAAB_GOVERN_KEY="legacy-key-of-this-machine"; on "$NOKEY" "$W/plain$EXE"; unset NAAB_GOVERN_KEY
+told "legacy key"; [ "$V" = "3 " ] || bad+="legacy key: $V; "; has "$ERR" "older kind of key" || bad+="legacy key: not said; "
+if grep -qE "trusts are in|legacy-key-of" <<<"$ERR"; then bad+="legacy key: names a folder or the key; "; fi
+Y="$(cd "$P" && NAAB_TRUST_STORE_DIR="$AUTHOR" "$NAAB" ask.naab 2>&1 < /dev/null)"; c=$?
+[ "$c" = 3 ] && has "$Y" "Only the project owner can authorize changes" || bad+="c: a folder run: exit $c; "
+if [ -z "$bad" ]; then pass SA-14 "refused, an unsigned app says where the trusted keys are and what to do, and speaks of no project"
+else fail SA-14 "$bad" "$E
 $ERR"; fi
 
 # ---- SA-13 --------------------------------------------------------------

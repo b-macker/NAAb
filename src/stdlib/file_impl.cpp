@@ -98,7 +98,7 @@ static bool getBool(const interpreter::NaabVal& val);
 bool FileModule::hasFunction(const std::string& name) const {
     static const std::unordered_set<std::string> functions = {
         "read", "write", "append", "exists", "delete",
-        "list_dir", "create_dir", "is_file", "is_dir", "is_symlink", "can_follow",
+        "list_dir", "create_dir", "is_file", "is_dir", "is_symlink", "can_follow", "can_read",
         "read_lines", "write_lines",
         "copy", "move", "size", "basename", "dirname", "extension"
     };
@@ -317,6 +317,21 @@ interpreter::NaabVal FileModule::call(
         return interpreter::NaabVal::makeBool(security::safe_fs::mayFollow(path));
     }
 
+    if (function_name == "can_read") {
+        if (args.size() != 1) {
+            throw std::runtime_error("can_read() takes exactly 1 argument");
+        }
+        std::string path = getString(args[0]);
+        // As the gate before the call: a name the sandbox keeps from it may be asked
+        // about in a folder it may read, and in no other.
+        auto* sandbox = security::ScopedSandbox::getCurrent();
+        if (sandbox && !sandbox->canRead(path)) {
+            const std::string folder = security::safe_fs::folderOf(path);
+            checkFileSandbox(folder.empty() ? path : folder, "read");
+        }
+        return interpreter::NaabVal::makeBool(security::safe_fs::mayRead(path));
+    }
+
     if (function_name == "read_lines") {
         if (args.size() != 1) {
             throw std::runtime_error("read_lines() takes exactly 1 argument");
@@ -501,7 +516,7 @@ interpreter::NaabVal FileModule::call(
     // Fuzzy matching for typos
     static const std::vector<std::string> FUNCTIONS = {
         "read", "write", "append", "exists", "delete",
-        "list_dir", "create_dir", "is_file", "is_dir", "is_symlink", "can_follow",
+        "list_dir", "create_dir", "is_file", "is_dir", "is_symlink", "can_follow", "can_read",
         "read_lines", "write_lines",
         "copy", "move", "size", "basename", "dirname", "extension"
     };

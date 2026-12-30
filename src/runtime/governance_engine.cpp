@@ -3646,7 +3646,8 @@ std::string GovernanceEngine::filesystemAccessMode(const std::string& module,
     if (module == "file") {
         if (method == "read" || method == "read_lines" || method == "exists" ||
             method == "size" || method == "list_dir" || method == "is_file" ||
-            method == "is_dir" || method == "is_symlink" || method == "can_follow") return "read";
+            method == "is_dir" || method == "is_symlink" || method == "can_follow" ||
+            method == "can_read") return "read";
         return "write";
     }
     if (module == "csv") {
@@ -4045,6 +4046,25 @@ std::string GovernanceEngine::checkPathAccess(const std::string& filepath, const
                                               const std::string& op_name,
                                               bool follow_final_symlink) {
     ScopedRefusalPhase refusal_phase_(RefusalPhase::Before);  // A297
+    // file.can_read() asks whether these rules let the program read a name, so it may
+    // be asked about one they do not, in a folder they do: what is judged then is that
+    // folder (A409). In any other folder the name is refused, as by every reader.
+    // Reading asks again.
+    if (op_name == "file.can_read" && filepath.size() <= naab::limits::MAX_GOVERNED_PATH_LENGTH) {
+        platform::NamesOnce once;
+        const std::string name = security::safe_fs::withoutEndSlash(filepath);
+        const std::string folder = security::safe_fs::folderOf(name);
+        // Where nothing is there, with a slash too: an entry "vault/" says nothing about
+        // "vault" while there is no such folder, and the answer must not tell that.
+        const auto denied = [this](const std::string& p) {
+            std::error_code ec;
+            return !pathPolicyDenial(p, /*write=*/false).empty() ||
+                   (!std::filesystem::exists(p, ec) && !pathPolicyDenial(p + "/", /*write=*/false).empty());
+        };
+        const bool ask_folder = !folder.empty() && denied(name) && !denied(folder);
+        return checkPathAccessImpl(ask_folder ? folder : name, mode, /*decide_only=*/false,
+                                   /*program_access=*/true, op_name);
+    }
     return checkPathAccessImpl(filepath, mode, /*decide_only=*/false, /*program_access=*/true,
                                op_name, follow_final_symlink);
 }
@@ -4436,13 +4456,27 @@ std::string GovernanceEngine::checkPathAccessImpl(const std::string& filepath,
             : naab::sanitizeTerminalText(
                 (std::filesystem::path(fs_paths.allowed_paths[0]) / "file.txt").generic_string(),
                 /*escape_newlines=*/true);
+        std::string help = "This path is not under any allowed directory.\n"
+                           "Only paths under these directories are accessible: " + raw_list;
+        if (!user_rules_folders_.empty()) {
+            // An app started without a folder looks at the one it is in, and rules that
+            // leave it one folder inside that refuse the first look.
+            std::string theirs;
+            for (const auto& p : user_rules_folders_)
+                theirs += (theirs.empty() ? "" : ", ") + naab::sanitizeTerminalText(p, /*escape_newlines=*/true);
+            const std::string app = std::filesystem::path(project::appFile()).filename().string();
+            help += "\nYour own rules for this app allow only: " + theirs + "\n"
+                    "If it works on a folder, name that one when you start it: " +
+                    naab::sanitizeTerminalText(app, /*escape_newlines=*/true) + " " +
+                    naab::sanitizeTerminalText(security::safe_fs::withoutEndSlash(user_rules_folders_[0]),
+                                               /*escape_newlines=*/true);
+        }
         return deny("capabilities.filesystem.path", EnforcementLevel::HARD,
             formatError(EnforcementLevel::HARD,
                 "File path not in allowed paths: " + safe_filepath,
                 "Resolved to: " + safe_canon + "\n  Allowed (resolved): " + resolved_list,
                 "capabilities.filesystem.allowed_paths",
-                "This path is not under any allowed directory.\n"
-                "Only paths under these directories are accessible: " + raw_list,
+                help,
                 call_label + "(\"" + safe_filepath + "\", ...)",
                 call_label + "(\"" + example_path + "\", ...)"),
             "not in allowed paths: " + safe_filepath);
@@ -8047,9 +8081,17 @@ bool GovernanceEngine::verifySignatureImpl(
     if (!sig_text) {
         // Trust store has keys → BLOCK (core V-SC-009 security fix)
         if (in_app && (have_trust_keys || have_hmac_key)) {
+            const std::string keys = have_trust_keys
+                ? "  The keys it trusts are in " + security::TrustStore::getStorePath() + "\n"
+                : "  It has only an older kind of key, which cannot check an app.\n";
             sigDiag(
                 "[governance] INTEGRITY BLOCK: this app is not signed, and this machine runs\n"
-                "  only what is signed by a key it trusts.\n");
+                "  only what is signed by a key it trusts.\n%s\n"
+                "  What you can do:\n"
+                "  - Ask whoever made it for a signed app and for their public key, and decide\n"
+                "    whether this machine is to trust that key.\n"
+                "  - Or build it from its source, and sign it with a key this machine trusts.\n",
+                keys.c_str());
             return false;
         }
         if (have_trust_keys) {

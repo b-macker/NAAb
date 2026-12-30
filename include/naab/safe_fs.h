@@ -83,6 +83,18 @@ struct ReadResult {
 // a link that leads nowhere; true for a path that is not a link.
 bool mayFollow(const std::string& path);
 
+// Would file.read() be let read `path`, or file.list_dir() list it? For
+// file.can_read(): the rules and the sandbox about what the name leads to, links as
+// file.read() takes them, and a second name where the rules refuse one. Nothing is
+// opened, refused or recorded, and reading asks again. True for a name they allow
+// that is not there: it asks the rules, not the disk.
+bool mayRead(const std::string& path);
+
+// The folder a name is in: a link's own, and an app's own file's. "" when the system
+// cannot say. "vault/" is a name in the folder around it, whether it is there or not.
+std::string folderOf(const std::string& path);
+std::string withoutEndSlash(std::string path);
+
 // What an app itself has at a name, for a function that asks about a file and
 // opens none; nullopt when the disk is to answer. Every such function asks this
 // before the disk: one that does not would answer for a file of the person's

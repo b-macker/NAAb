@@ -11469,6 +11469,8 @@ bool GovernanceEngine::layUserRules(const std::string& file, GovernanceRules& ap
     checkRatchetViolation(author, app, [this](const std::string& p) { return resolvePolicyPath(p); }, looser, stricter);
     if (!looser.empty()) return refuse(looser);
 
+    user_rules_folders_ = mine.capabilities.filesystem.allowed_paths;
+
     std::string note = fmt::format("[app] Your rules ({}): {} of {} settings make this app stricter.\n",
                                    plain(file), lines.size() - no_effect.size(), lines.size());
     if (!no_effect.empty())

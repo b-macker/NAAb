@@ -12,7 +12,8 @@ use math
 //   cd ~/my-project && path/to/codebase_qa
 //
 // It needs GEMINI_API_KEY. The rules beside this file let it read one folder:
-// for the app, the one it is started in; run as it is, this one.
+// for the app, the one it is started in; run as it is, this one. What the rules do
+// not let it read, and every name that starts with a dot, is left out, and it says so.
 
 // Exact lowercase filenames that always load first
 fn is_priority_file(name) {
@@ -99,19 +100,100 @@ fn push_tiered(all_files, items) {
     return all_files
 }
 
-// Collect interesting files via BFS up to depth 3, skipping noise directories
-// and outside/cyclic directory symlinks while recursing into real directories
-// (including ones like next.js/) and bounding probes on very large folders.
+// Whether a name is that of a source file, by its extension
+fn is_source(name) {
+    const EXTS = "|.naab|.json|.md|.py|.js|.jsx|.ts|.tsx|.go|.rs|.c|.cc|.cpp|.cxx|.h|.hh|.hpp|.java|.kt|.rb|.sh|.php|.sql|.cs|.swift|.toml|.yaml|.yml|"
+    let ext = path.extension(name)
+    if ext == "" {
+        let low = string.lower(name)
+        return low == "makefile" || low == "dockerfile"
+    }
+    return string.contains(EXTS, "|" + string.lower(ext) + "|")
+}
+
+fn is_noise(name) {
+    const NOISE_DIRS = "|.git|.hg|.svn|.venv|venv|node_modules|__pycache__|dist|build|target|.naab_cache|.next|.pytest_cache|.mypy_cache|"
+    return string.contains(NOISE_DIRS, "|" + name + "|")
+}
+
+// What is at a path: "no" when this program may not read it, else "link", "folder"
+// or "file". can_read() comes first: it is the one that may be asked about a name
+// the rules block. The others end the run there.
+fn kind_of(full) {
+    try {
+        if !file.can_read(full) { return "no" }
+        if file.is_symlink(full) { return "link" }
+        if file.is_dir(full) { return "folder" }
+    } catch (e) {
+        return "gone"
+    }
+    return "file"
+}
+
+// Whether a link leads to a file with a hidden name, or in a hidden folder: whether a
+// part of its path starts with a dot, after what it has in common with root's
+fn leads_to_hidden(full, root) {
+    try {
+        let from = string.split(path.resolve(root), "/")
+        let to = string.split(path.resolve(full), "/")
+        let together = true
+        for i in 0..len(to) {
+            together = together && i < len(from) && to[i] == from[i]
+            if !together && string.starts_with(to[i], ".") { return true }
+        }
+        return false
+    } catch (e) {
+        return true
+    }
+}
+
+// How many source files are in these folders, which have a name that starts with a
+// dot. They are counted by name; none is read or sent.
+fn count_hidden(dirs, max_depth) {
+    const MAX_NAMES = 300
+    let count = 0
+    let looked = 0
+    let i = 0
+    while i < len(dirs) {
+        let node = dirs[i]
+        i = i + 1
+        let entries = []
+        try { entries = file.list_dir(node.get("dir")) } catch (e) { continue }
+        for name in entries {
+            if is_noise(name) { continue }
+            let source = is_source(name) && !is_skippable(name)
+            if !source && path.extension(name) != "" { continue }
+            if looked >= MAX_NAMES { return {"count": count, "more": true} }
+            looked = looked + 1
+            let full = path.join(node.get("dir"), name)
+            let kind = kind_of(full)
+            if kind == "folder" {
+                if node.get("depth") >= max_depth { return {"count": count, "more": true} }
+                dirs.push({"dir": full, "depth": node.get("depth") + 1})
+            } else if kind == "file" && source {
+                count = count + 1
+            }
+        }
+    }
+    return {"count": count, "more": false}
+}
+
+// Collect interesting files via BFS up to depth 3, skipping noise directories,
+// every name that starts with a dot, and what the rules do not let it read, while
+// recursing into real directories (including ones like next.js/) and bounding
+// probes on very large folders. What was left out is counted, to be said.
 fn collect_files(root_dir) {
     const MAX_DEPTH = 3
     const MAX_FILES_COLLECTED = 300
     const MAX_DIR_PROBES = 300
     const MAX_DOTTED_PROBES = 64
-    const INTERESTING_EXTS = "|.naab|.json|.md|.py|.js|.jsx|.ts|.tsx|.go|.rs|.c|.cc|.cpp|.cxx|.h|.hh|.hpp|.java|.kt|.rb|.sh|.php|.sql|.cs|.swift|.toml|.yaml|.yml|"
-    const NOISE_DIRS = "|.git|.hg|.svn|.venv|venv|node_modules|__pycache__|dist|build|target|.naab_cache|.next|.pytest_cache|.mypy_cache|"
 
     let all_files = []
     let skipped = []
+    let hidden = 0        // source files with a name that starts with a dot, and links to one
+    let hidden_dirs = []
+    let deeper = 0        // folders below the last level it looks into
+    let unprobed = false  // more names than it asks about
 
     let top = []
     try {
@@ -123,6 +205,7 @@ fn collect_files(root_dir) {
     let queue = [{"dir": root_dir, "rel": "", "depth": 0, "entries": top}]
     let q_idx = 0
     let dir_probes = 0
+    let hidden_probes = 0
 
     while q_idx < len(queue) {
         let node = queue[q_idx]
@@ -137,29 +220,30 @@ fn collect_files(root_dir) {
         let dotted_dir_candidates = []
 
         for name in entries {
-            if string.contains(NOISE_DIRS, "|" + name + "|") { continue }
-            let ext = path.extension(name)
-            let is_src = false
-            if ext == "" {
-                let low = string.lower(name)
-                is_src = (low == "makefile" || low == "dockerfile")
-            } else {
-                is_src = string.contains(INTERESTING_EXTS, "|" + string.lower(ext) + "|")
+            if is_noise(name) { continue }
+            if string.starts_with(name, ".") {
+                let source = is_source(name) && !is_skippable(name)
+                if (source || path.extension(name) == "") && hidden_probes < MAX_DIR_PROBES {
+                    hidden_probes = hidden_probes + 1
+                    let full = path.join(cur_dir, name)
+                    let kind = kind_of(full)
+                    if kind == "folder" { hidden_dirs.push({"dir": full, "depth": cur_depth + 1}) }
+                    if kind == "file" && source { hidden = hidden + 1 }
+                }
+                continue
             }
-            if is_src {
+            if is_source(name) {
                 if !is_skippable(name) {
                     interesting_names.push(name)
                 }
-            } else if cur_depth < MAX_DEPTH {
-                if ext == "" {
-                    if len(plain_dir_candidates) < MAX_DIR_PROBES {
-                        plain_dir_candidates.push(name)
-                    }
+            } else if path.extension(name) == "" {
+                if len(plain_dir_candidates) < MAX_DIR_PROBES {
+                    plain_dir_candidates.push(name)
                 } else {
-                    if len(dotted_dir_candidates) < MAX_DOTTED_PROBES {
-                        dotted_dir_candidates.push(name)
-                    }
+                    unprobed = true
                 }
+            } else if len(dotted_dir_candidates) < MAX_DOTTED_PROBES {
+                dotted_dir_candidates.push(name)
             }
         }
 
@@ -172,112 +256,62 @@ fn collect_files(root_dir) {
             let rel_p = name
             if cur_rel != "" { rel_p = cur_rel + "/" + name }
 
-            let is_link = false
-            try {
-                is_link = file.is_symlink(full)
-            } catch (e) {
-                continue
-            }
-
-            if !is_link && cur_depth < MAX_DEPTH && dir_probes < MAX_DIR_PROBES {
-                dir_probes = dir_probes + 1
-                let is_d = false
-                try {
-                    is_d = file.is_dir(full)
-                } catch (e) {
-                    is_d = false
-                }
-                if is_d {
-                    sub_dirs.push({"dir": full, "rel": rel_p})
-                    continue
-                }
-            }
-
-            // Reading a link that leads out of the folder would end the run
-            if is_link && !file.can_follow(full) {
-                skipped.push(rel_p)
-                continue
-            }
-
-            dir_files.push({"full": full, "rel": rel_p, "name": name})
+            let kind = kind_of(full)
+            if kind == "no" { skipped.push(rel_p) }
+            if kind == "folder" { sub_dirs.push({"dir": full, "rel": rel_p}) }
+            if kind == "link" && leads_to_hidden(full, root_dir) { hidden = hidden + 1  continue }
+            if kind == "file" || kind == "link" { dir_files.push({"full": full, "rel": rel_p, "name": name}) }
         }
 
         all_files = push_tiered(all_files, dir_files)
         if len(all_files) >= MAX_FILES_COLLECTED { break }
 
-        if cur_depth < MAX_DEPTH {
-            // Probe extension-less directory candidates first, then bounded dotted candidates
-            for name in plain_dir_candidates {
-                if dir_probes >= MAX_DIR_PROBES { break }
-                dir_probes = dir_probes + 1
-                let full = path.join(cur_dir, name)
-                let is_link = false
-                try {
-                    is_link = file.is_symlink(full)
-                } catch (e) {
-                    continue
-                }
-                // Never follow directory symlinks: one inside the folder is read
-                // where it really is, one that leads out of it is named
-                if is_link {
-                    if !file.can_follow(full) {
-                        let link_rel = name
-                        if cur_rel != "" { link_rel = cur_rel + "/" + name }
-                        skipped.push(link_rel)
-                    }
-                    continue
-                }
-                let is_d = false
-                try {
-                    is_d = file.is_dir(full)
-                } catch (e) {
-                    is_d = false
-                }
-                if is_d {
-                    let rel_p = name
-                    if cur_rel != "" { rel_p = cur_rel + "/" + name }
-                    sub_dirs.push({"dir": full, "rel": rel_p})
-                }
-            }
+        // Probe extension-less directory candidates first, then bounded dotted candidates
+        for name in plain_dir_candidates {
+            if dir_probes >= MAX_DIR_PROBES { unprobed = true  break }
+            dir_probes = dir_probes + 1
+            let full = path.join(cur_dir, name)
+            let rel_p = name
+            if cur_rel != "" { rel_p = cur_rel + "/" + name }
+            // Never follow directory symlinks: one inside the folder is read
+            // where it really is, one that leads out of it is named
+            let kind = kind_of(full)
+            if kind == "no" { skipped.push(rel_p) }
+            if kind == "folder" { sub_dirs.push({"dir": full, "rel": rel_p}) }
+        }
 
-            for name in dotted_dir_candidates {
-                if dir_probes >= MAX_DIR_PROBES { break }
-                dir_probes = dir_probes + 1
-                let full = path.join(cur_dir, name)
-                let is_link = false
-                try {
-                    is_link = file.is_symlink(full)
-                } catch (e) {
-                    continue
-                }
-                if is_link { continue }   // not named: rarely a folder, often a picture
-                let is_d = false
-                try {
-                    is_d = file.is_dir(full)
-                } catch (e) {
-                    is_d = false
-                }
-                if is_d {
-                    let rel_p = name
-                    if cur_rel != "" { rel_p = cur_rel + "/" + name }
-                    sub_dirs.push({"dir": full, "rel": rel_p})
-                }
-            }
+        for name in dotted_dir_candidates {
+            if dir_probes >= MAX_DIR_PROBES { break }
+            dir_probes = dir_probes + 1
+            let full = path.join(cur_dir, name)
+            let rel_p = name
+            if cur_rel != "" { rel_p = cur_rel + "/" + name }
+            // One it may not read is not named: rarely a folder, often a picture
+            if kind_of(full) == "folder" { sub_dirs.push({"dir": full, "rel": rel_p}) }
+        }
 
-            for sub in sub_dirs {
-                let sdir = sub.get("dir")
-                let sub_entries = []
-                try {
-                    sub_entries = file.list_dir(sdir)
-                } catch (e) {
-                    continue
-                }
-                queue.push({"dir": sdir, "rel": sub.get("rel"), "depth": cur_depth + 1, "entries": sub_entries})
+        if cur_depth >= MAX_DEPTH {
+            deeper = deeper + len(sub_dirs)
+            continue
+        }
+        for sub in sub_dirs {
+            let sdir = sub.get("dir")
+            let sub_entries = []
+            try {
+                sub_entries = file.list_dir(sdir)
+            } catch (e) {
+                continue
             }
+            queue.push({"dir": sdir, "rel": sub.get("rel"), "depth": cur_depth + 1, "entries": sub_entries})
         }
     }
 
-    return {"files": all_files, "skipped": skipped, "error": ""}
+    let in_hidden = count_hidden(hidden_dirs, MAX_DEPTH)
+    return {
+        "files": all_files, "skipped": skipped, "error": "", "deeper": deeper, "unprobed": unprobed,
+        "hidden": hidden + in_hidden.get("count"),
+        "hidden_more": in_hidden.get("more") || hidden_probes >= MAX_DIR_PROBES
+    }
 }
 
 // Reads source files and assembles a content-safe framed context string
@@ -381,7 +415,7 @@ fn build_context(dir) {
 
     let skipped = scan.get("skipped")
     if len(skipped) > 0 {
-        print("Skipped " + string(len(skipped)) + " link(s) that lead out of this folder, or nowhere:")
+        print("Skipped " + string(len(skipped)) + " that this program may not read:")
         let named = 0
         for name in skipped {
             if named >= MAX_SKIPPED_SHOWN {
@@ -391,6 +425,21 @@ fn build_context(dir) {
             print("  " + shown_line(name))
             named = named + 1
         }
+        print("Why: it is a link that leads out of this folder or nowhere, it has a second name")
+        print("somewhere (a hard link), or your own rules block it.")
+    }
+
+    let hidden = scan.get("hidden")
+    if hidden > 0 || scan.get("hidden_more") {
+        let count = string(hidden)
+        if scan.get("hidden_more") { count = "at least " + count }
+        print("Left out: " + count + " hidden source file(s) (their name, or a folder they are in, starts with a dot)")
+    }
+    if scan.get("deeper") > 0 {
+        print("Not looked into: " + string(scan.get("deeper")) + " folder(s) more than three levels down. To ask about one, start this in it.")
+    }
+    if scan.get("unprobed") {
+        print("Not looked into: some folders, because this one holds too many names to check each")
     }
 
     return {"context": context, "error": ""}
@@ -446,21 +495,61 @@ fn start_session(files_hold_no_key) {
 }
 
 // One question: a line, or everything between a line that holds only <<< and one
-// that holds only >>>
+// that starts with >>> and holds nothing else. An indented >>> is part of what is
+// pasted, and pasted lines are a question whatever they say, never a command.
 fn read_question() {
     let line = string.trim(io.read_line())
-    if line != "<<<" { return line }
+    if line != "<<<" { return {"text": line, "pasted": false} }
     io.write_error("(paste your lines, then type >>> on a line of its own)\n")
     let lines = []
     while true {
         let next = io.read_line()
-        if string.trim(next) == ">>>" { return string.trim(string.join(lines, "\n")) }
+        if string.starts_with(next, ">>>") && string.trim(next) == ">>>" {
+            return {"text": string.trim(string.join(lines, "\n")), "pasted": true}
+        }
         if io.at_end() {
             io.write_error("(not sent: the line with >>> never came)\n")
-            return ""
+            return {"text": "", "pasted": true}
         }
         lines.push(next)
     }
+}
+
+// Which limit on the calls to the model is used up, or "". This program's rules set
+// none, so it is one of the user's own rules.
+fn limit_reached() {
+    let now = agent.dispatch_status()
+    if now.get("calls_remaining") == 0 {
+        return "Your rules allow " + string(now.get("calls_made")) + " call(s) to the model in one session, and that is used up. Sending the files was one, and each time a busy model is asked again is one more."
+    }
+    if now.get("tokens_remaining") == 0 { return "This session has used all the tokens that your rules allow for one." }
+    if now.get("time_remaining_ms") == 0 { return "This session has used all the time with the model that your rules allow for one." }
+    if now.get("hard_stopped") { return "This session was stopped: " + now.get("stop_reason") }
+    return ""
+}
+
+// Says who answered when it was not the first model at the first try, which is what
+// a long wait was for. On stderr, as what is said while waiting.
+fn say_who(what, resp) {
+    let trace = resp.get("trace") ?? {}
+    let tries = trace.get("attempts") ?? 1
+    let other = trace.get("fallback_used") ?? false
+    if tries <= 1 && !other { return }
+    let note = what + " " + (trace.get("model") ?? "the model") + " after " + string(tries) + " tries"
+    if other { note = note + "; " + (trace.get("original_model") ?? "the first model") + " did not answer" }
+    io.write_error("(" + note + ")\n")
+}
+
+fn usage() {
+    print("Usage: codebase_qa [FOLDER]")
+    print("")
+    print("Answers questions about the source files of one folder, with a Gemini model.")
+    print("FOLDER is the one it is started in, or one inside that. Its source files, up")
+    print("to 20 of them and 40,000 characters, are sent to Google.")
+    print("")
+    print("  GEMINI_API_KEY=...     your key, needed")
+    print("  NAAB_APP_INSPECT=1     shows which version this is, what is in it and what it may do")
+    print("  NAAB_APP_RULES=FILE    your own rules for it, for example files it must not read")
 }
 
 main {
@@ -469,7 +558,14 @@ main {
     if len(args) > 0 {
         target_dir = args[0]
     }
+    if target_dir == "--help" || target_dir == "-h" || target_dir == "--version" {
+        usage()
+        return
+    }
     let display_dir = shown_line(target_dir)
+    if !file.is_dir(target_dir) {
+        throw "There is no folder with this name here: " + display_dir + "\nWith --help it says how to start it."
+    }
 
     print("")
     print("=== NAAb Codebase Q&A ===")
@@ -479,8 +575,7 @@ main {
     let res = build_context(target_dir)
     let dir_err = res.get("error") ?? ""
     if dir_err != "" {
-        print("Cannot read directory: " + display_dir + " (" + dir_err + ")")
-        return
+        throw "Cannot read directory: " + display_dir + " (" + dir_err + ")"
     }
 
     let context = res.get("context") ?? ""
@@ -501,7 +596,7 @@ main {
     waiting("sending the files to the model")
     let failed = ""
     try {
-        agent.send(handle, prime_msg)
+        say_who("the files went to", agent.send(handle, prime_msg))
     } catch (e) {
         failed = reason(e)
     }
@@ -509,25 +604,41 @@ main {
         print("Nothing was sent: one of these files holds what looks like a password or a key, and the files go to the model's provider. Take it out, or start this in another folder.")
         start_session(false)
     }
+    if failed != "" && agent.dispatch_status().get("hard_stopped") { throw "The model did not take the files. " + limit_reached() }
     if failed != "" { throw failed }
     start_session(true)
 
     print("Agent ready. Ask questions about the codebase.")
     print("Commands: 'usage' — token stats | 'quit' — exit")
     print("To paste several lines, type <<< on a line of its own, then them, then >>>.")
+    let calls = agent.dispatch_status()
+    let made = calls.get("calls_made")
+    let left = calls.get("calls_remaining")   // -1 without a limit
+    if left > 0 {
+        print("Your rules allow " + string(made + left) + " calls to the model in one session. Sending the files took " + string(made) + ", so " + string(left) + " can go to questions.")
+    }
+    if left == 0 {
+        print("Your rules allow " + string(made) + " call(s) to the model in one session, and sending the files took them all. To ask questions, allow more.")
+    }
     print("")
 
     let answered = 0
 
-    while true {
+    while left != 0 {
         let limits = agent.environment(handle).get("state")
         if limits.get("tokens_remaining") == 0 || limits.get("turns_remaining") == 0 {
             print("This session has used all the tokens it may. Start it again to ask more.")
             break
         }
+        let limit = limit_reached()
+        if limit != "" {
+            print(limit + " Start it again to ask more.")
+            break
+        }
 
         io.write("> ")
-        let question = read_question()
+        let asked = read_question()
+        let question = asked.get("text")
 
         if len(question) == 0 {
             if io.at_end() { break }
@@ -535,7 +646,8 @@ main {
         }
 
         // Case-insensitive command matching
-        let cmd = string.lower(question)
+        let cmd = ""
+        if !asked.get("pasted") { cmd = string.lower(question) }
 
         if cmd == "quit" || cmd == "exit" || cmd == "q" {
             break
@@ -569,9 +681,12 @@ main {
                 }
                 print("")
             }
+            say_who("answered by", resp)
         } catch (e) {
             let why = reason(e)
-            if !held_back(why) {
+            if agent.dispatch_status().get("hard_stopped") {
+                print("This question was not answered.")
+            } else if !held_back(why) {
                 print("The model did not answer: " + why)
             } else if (agent.usage(handle).get("total_tokens") ?? 0) == before {
                 print("Not sent: your question holds what looks like a password or a key. Ask again without it.")

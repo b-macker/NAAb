@@ -1505,6 +1505,7 @@ if(HAVE_GOOGLETEST)
         tests/unit/inline_code_cache_test.cpp  # cache files are installed atomically (fork + reader)
         tests/unit/net_proxy_snapshot_test.cpp  # agent/telemetry proxy+CA fixed at load, not live env
         tests/unit/http_body_test.cpp  # http.post/put/patch send a list or dict as JSON (A352)
+        tests/unit/path_shortening_test.cpp  # a shortened path in a message is one that is there (A408)
         tests/unit/declaration_source_test.cpp  # governance checks read the parsed text, both engines (A45)
         tests/unit/app_image_test.cpp           # an app's file format: whole, cut, changed, malformed
         tests/unit/real_name_test.cpp           # the one name the file rules know a file by (A396)

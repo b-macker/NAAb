@@ -5,7 +5,9 @@
 #include "naab/rx.h"
 #include <fmt/core.h>
 #include <algorithm>
-#include <filesystem>
+#include <cctype>
+#include <cstring>
+#include <vector>
 
 namespace naab {
 namespace error {
@@ -157,76 +159,171 @@ std::string ErrorSanitizer::redactValues(
 // File Path Sanitization
 // ============================================================================
 
+// A path that has one of these folders in it is shown as its last three parts, and
+// the whole path is what is shortened, wherever in it the folder is (A408). Only the
+// part from "/home/" on used to be, and what was left stood against what came before:
+// "/tmp/X/home/ann/shop/a.naab" read "/tmp/Xann/shop/a.naab", a path that never was.
+// No part is shown that was not shown then: what follows the folder is cut to the same
+// three parts, and what precedes it can only go
+// (tests/unit/path_shortening_test.cpp holds the two against each other).
+
+namespace {
+
+constexpr const char* kSpace = " \t\n\f\r";
+
+bool isSpace(char c) { return std::strchr(kSpace, c) != nullptr && c != '\0'; }
+
+constexpr const char* kWindowsFolders[] = {"C:\\Users\\", "C:\\Program Files\\"};
+constexpr const char* kFolders[] = {"/home/", "/usr/", "/data/data/" /* Android */};
+
+bool isSeparator(char c) {
+#ifdef _WIN32
+    if (c == '\\') return true;
+#endif
+    return c == '/';
+}
+
+// Where the path begins that has a home or system folder at `at`. Not before `floor`,
+// where the last one ended. A web address begins after its host: `web` says so.
+size_t beginOfPath(const std::string& text, size_t at, size_t floor, bool& web) {
+    web = false;
+    if (text[at] != '/') return at;   // C:\ is where one begins
+
+    size_t word = at;
+    while (word > floor && !isSpace(text[word - 1])) --word;
+    for (size_t i = at; i > word; --i) {
+        if (text.compare(i, 3, "://") != 0) continue;
+        web = true;
+        return text.find('/', i + 3);   // there is one: the folder ends with it
+    }
+
+    size_t token = at;
+    while (token > word && text[token - 1] != ':') --token;
+    // The latest place where it can begin: after a mark that text puts before a path,
+    // when a path begins there. A folder's name can hold such a mark too.
+    size_t begin = token;
+    bool only_marks = true;
+    for (size_t i = token; i < at; ++i) {
+        if (!std::strchr("\"'`(<[{=,;|", text[i])) { only_marks = false; continue; }
+        if (only_marks || std::strchr("/.~", text[i + 1])) begin = i + 1;
+    }
+    // D:/work/home/...
+    if (begin == token && token >= word + 2 && isSeparator(text[token]) &&
+        std::isalpha(static_cast<unsigned char>(text[token - 2])) &&
+        (token - 2 == word || !std::isalnum(static_cast<unsigned char>(text[token - 3]))))
+        begin = token - 2;
+    return begin;
+}
+
+// Whether a path as Windows writes them, text[at..end), has another one against it:
+// one of this system's, before or in it, or a second of Windows'. Nobody can say then
+// where which begins, so nothing of them is shown.
+bool isMixed(const std::string& text, size_t& at, size_t end, size_t floor) {
+    size_t token = at;
+    while (token > floor && !isSpace(text[token - 1]) && text[token - 1] != ':') --token;
+    const std::string word = text.substr(token, end - token);
+    size_t first = std::string::npos;
+    for (const char* folder : kFolders) first = std::min(first, word.find(folder));
+#ifdef _WIN32
+    if (first > at - token) first = std::string::npos;   // C:\Users\ann\web/home/a.js is one path here
+#endif
+    for (const char* folder : kWindowsFolders) first = std::min(first, word.find(folder, at - token + 1));
+    if (first == std::string::npos) return false;
+    if (token + first < at) {
+        bool web = false;
+        at = beginOfPath(text, token + first, floor, web);
+    }
+    return true;
+}
+
+// The last three parts of a path, or all when it has fewer. The root is not one of
+// them, and neither is a drive.
+std::string lastParts(const std::string& path, size_t& count) {
+    std::vector<std::string> parts;
+    size_t from = path.size() > 1 && path[1] == ':' ? 2 : 0;
+#ifndef _WIN32
+    // "C:\Users\ann\x" is no path here: one name without a '/', which was never shown.
+    if (from == 2 && path[2] == '\\') from = std::min(path.find('/'), path.size());
+#endif
+    std::string part;
+    for (size_t i = from; i < path.size(); ++i) {
+        if (!isSeparator(path[i])) { part += path[i]; continue; }
+        if (!part.empty()) parts.push_back(std::move(part));
+        part.clear();
+        if (i + 1 == path.size()) parts.emplace_back();   // "a/b/" ends with an empty one
+    }
+    if (!part.empty()) parts.push_back(std::move(part));
+
+    // Written as it was: on Windows a '/' in a program's own line stays one (A393).
+    const char joint = path.find('\\') == std::string::npos ? '/' : isSeparator('\\') ? '\\' : '/';
+    count = parts.size();
+    std::string shown;
+    const size_t first = count > 3 ? count - 3 : 0;
+    for (size_t i = first; i < count; ++i) {
+        if (i > first) shown += joint;
+        shown += parts[i];
+    }
+    return shown;
+}
+
+// One time through the text, for the paths with one of these folders in them.
+template <size_t N>
+std::string shortenPaths(const std::string& text, const char* const (&folders)[N]) {
+    std::string out;
+    out.reserve(text.size());
+    size_t done = 0;   // what of `text` is in `out`
+    for (size_t at = 0; at < text.size(); ++at) {
+        size_t folder = 0;
+        for (const char* f : folders) {
+            if (text[at] == f[0] && text.compare(at, std::strlen(f), f) == 0) folder = std::strlen(f);
+        }
+        if (folder == 0) continue;
+        size_t end = at + folder;
+        for (; end < text.size() && !isSpace(text[end]) && text[end] != ':'; ++end) {
+            // Another one of Windows' in the same word ends neither.
+            for (const char* f : kWindowsFolders)
+                if (text[at] == 'C' && text.compare(end, std::strlen(f), f) == 0) end += std::strlen(f) - 1;
+        }
+        if (end == at + folder) continue;   // "/home/" alone
+
+        bool web = false;
+        size_t begin = beginOfPath(text, at, done, web);
+        size_t parts = 0;
+        std::string shown = lastParts(text.substr(begin, end - begin), parts);
+        if (text[at] == 'C' && isMixed(text, begin, end, done)) shown = "...";
+        out.append(text, done, begin - done);
+        if (!web) out += shown;
+        else out += parts > 3 ? "/.../" + shown : text.substr(begin, end - begin);
+        done = end;
+        at = end - 1;
+    }
+    out.append(text, done, std::string::npos);
+    return out;
+}
+
+}  // namespace
+
 std::string ErrorSanitizer::sanitizeFilePaths(const std::string& msg) {
-    std::string sanitized = msg;
+    std::string text = msg;
 
     // If project root is set, make paths relative
     if (!project_root_.empty()) {
         size_t pos = 0;
-        while ((pos = sanitized.find(project_root_, pos)) != std::string::npos) {
-            sanitized.replace(pos, project_root_.length(), "");
+        while ((pos = text.find(project_root_, pos)) != std::string::npos) {
+            text.replace(pos, project_root_.length(), "");
             pos += 1;  // Move past the replacement
         }
     }
 
-    // Remove common absolute path prefixes
-    std::vector<std::string> prefixes = {
-        "/home/",
-        "/usr/",
-        "C:\\Users\\",
-        "C:\\Program Files\\",
-        "/data/data/",  // Android paths
-    };
-
-    // libc++ (Termux/Android) does not support the lambda overload of naab::rx::regex_replace
-    // (that is a libstdc++ extension). Use a manual search-and-replace loop instead.
-    // Also escape backslashes in the prefix literal before embedding it in a regex —
-    // "C:\Users\" fed raw to naab::rx::regex produces \U and \P which are invalid ECMAScript
-    // escapes and throw std::regex_error on libc++.
-    auto escapeForRegex = [](const std::string& s) {
-        std::string out;
-        out.reserve(s.size() * 2);
-        for (char c : s) {
-            if (c == '\\' || c == '.' || c == '^' || c == '$' || c == '*' ||
-                c == '+' || c == '?' || c == '(' || c == ')' || c == '[' ||
-                c == ']' || c == '{' || c == '}' || c == '|') {
-                out += '\\';
-            }
-            out += c;
-        }
-        return out;
-    };
-
-    for (const auto& prefix : prefixes) {
-        naab::rx::regex prefix_pattern(escapeForRegex(prefix) + R"([^\s:]+)");
-        std::string result;
-        result.reserve(sanitized.size());
-        auto it = sanitized.cbegin();
-        naab::rx::smatch m;
-        while (naab::rx::regex_search(it, sanitized.cend(), m, prefix_pattern)) {
-            result.append(it, m[0].first);  // text before the match
-            // Keep only the last 2-3 path components of the matched path
-            std::filesystem::path fs_path(m[0].str());
-            std::filesystem::path relative_path;
-            int components = 0;
-            for (auto pit = fs_path.end(); pit != fs_path.begin() && components < 3; --pit) {
-                if (pit != fs_path.end()) {
-                    // Nothing to join the last one to: "name" / "" is "name/".
-                    relative_path = components == 0 ? *pit : *pit / relative_path;
-                    components++;
-                }
-            }
-            // Written as it was: on Windows string() would turn the '/' in a
-            // program's own line into a backslash (A393).
-            result += m[0].str().find('\\') == std::string::npos ? relative_path.generic_string()
-                                                                  : relative_path.string();
-            it = m[0].second;  // advance past the match
-        }
-        result.append(it, sanitized.cend());  // remaining text
-        sanitized = std::move(result);
+    // Until nothing changes: what is left can hold such a folder still when both ways
+    // to write a path were mixed in one, and a text shortened twice has to stay the
+    // same (a record's hash is that of the shortened text).
+    for (;;) {
+        std::string next = shortenPaths(text, kWindowsFolders);
+        next = shortenPaths(next, kFolders);
+        if (next == text) return text;
+        text = std::move(next);
     }
-
-    return sanitized;
 }
 
 // ============================================================================

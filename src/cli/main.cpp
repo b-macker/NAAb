@@ -2318,9 +2318,12 @@ static int naabMain(int argc, char** argv) {
         {
 
             if (!gov_loaded && naab::governance::g_governance_hard_block) {
-                fprintf(stderr,
-                    "[governance] INTEGRITY BLOCK: Governance configuration is tamper-protected.\n"
-                    "  Execution is blocked. Only the project owner can authorize changes.\n");
+                // The person who runs an app has no project and no owner to ask. What
+                // refused it has said why, and what they can do.
+                fprintf(stderr, "%s", in_app
+                    ? "[app] It was not started.\n"
+                    : "[governance] INTEGRITY BLOCK: Governance configuration is tamper-protected.\n"
+                      "  Execution is blocked. Only the project owner can authorize changes.\n");
                 fflush(stderr);
                 naab::exitProcess(3);
             }

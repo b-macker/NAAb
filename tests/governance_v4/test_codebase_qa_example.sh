@@ -44,6 +44,13 @@
 #          the session; lines pasted between <<< and >>> may hold """, and a paste
 #          that never ended is not sent; long files share the room evenly; an app
 #          gives no advice about a govern.json its user does not have
+#   CQ-29 to CQ-38: what a tester found in the released app (A409, A412). A name that
+#          starts with a dot is not sent; an indented >>> is part of a paste; a file or
+#          a folder the rules block, and a file with a second name, are skipped and named
+#          and the session goes on (31, 32, 33; each c: a program that does not ask is
+#          refused); folders too deep to look into are counted; --help and a folder that
+#          is not there; who answered and after how many tries; a limit of the user's own
+#          on the calls; the same as an app, under rules that leave it one folder
 #   CQ-08  a pipe named like a source file is passed over, and a file name or an
 #          answer is shown without its terminal codes
 #
@@ -58,6 +65,15 @@
 # each CQ-27; of the engine: a refused answer not counted CQ-25, its hints in an app
 # CQ-28. no_secrets at advisory survives by design:
 # the engine raises it to soft, which refuses too (F3).
+# 2026-12-30 (A409, A412), 23 of the program: hidden files, or a link to one, sent, or not
+# said, or those in a hidden folder not counted, CQ-29; >>> with spaces before it, or not
+# with a CR after it, ends a paste, or a pasted line is a command, CQ-30; may-I-read not
+# asked CQ-15 CQ-17 CQ-18 CQ-31 to CQ-33 with their c CQ-38; a file, a folder or the reason not
+# named CQ-15 CQ-17 CQ-31 to CQ-33 CQ-38; deeper folders not said, or one level less, CQ-34; no
+# help, none for --version, a folder that is not there ends with 0, CQ-35; who answered not
+# said, always said, or on stdout, CQ-36; a limit not said at the start, or at the end, or
+# when it leaves no question, or the model blamed, CQ-37. Of the engine: no word about the
+# one folder that is left CQ-38.
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -235,7 +251,7 @@ ask links_out "$W/clean" "$LINKS"
 req17="$(cat "$W/arm/links_out/stub"/req_* 2>/dev/null || true)"
 listed="$(sed -n '/^Skipped /,/^$/p' <<<"$OUT")"
 if [ "$RC" = 0 ] && [ "$REQS" -ge 2 ] && grep -qF INSIDE_LINK_BODY <<<"$req17" && ! grep -qF OUTSIDE_LINK_BODY <<<"$req17" \
-   && grep -q '^Skipped 3 link' <<<"$listed" && grep -qF "nowhere.py" <<<"$listed" && grep -qF "notes.py" <<<"$listed" && grep -qF "vendor" <<<"$listed" \
+   && grep -q '^Skipped 3 ' <<<"$listed" && grep -qF "nowhere.py" <<<"$listed" && grep -qF "notes.py" <<<"$listed" && grep -qF "vendor" <<<"$listed" \
    && ! grep -qF "inside.py" <<<"$listed"; then
     pass CQ-17 "links that lead out of the folder or nowhere are skipped and named, one inside it is read"
 else
@@ -244,7 +260,7 @@ fi
 
 # CQ-18: CONTROL for CQ-17: without that question the same folder ends the run, and nothing is sent
 ask links_out_ctl "$W/clean" "$LINKS"'
-assert p.count("!file.can_follow(full)") == 2; p = p.replace("!file.can_follow(full)", "false")
+assert p.count("!file.can_read(full)") == 1; p = p.replace("!file.can_read(full)", "false")
 '
 if [ "$RC" = 3 ] && [ "$REQS" = 0 ] && grep -qF "notes.py" <<<"$OUT"; then
     pass CQ-18 "control: a program that does not ask is refused, and nothing is sent"
@@ -367,9 +383,10 @@ PY
     out15="$(cd "$W/hl_work" && printf 'What does this do?\nexit\n' | timeout 30 "$W/hl_qa" 2>&1)"; rc15=$?
     reqs15=$(find "$W/hl_stub" -name 'req_*' | wc -l)
     req15_body="$(cat "$W/hl_stub"/req_* 2>/dev/null || true)"
-    if [ "$rc15" = 3 ] && [ "$reqs15" = 0 ] && grep -qF "reject_hardlinks" <<<"$out15" && \
-       ! grep -qF "HARDLINK_OUTSIDE_DATA" <<<"$req15_body"; then
-        pass CQ-15 "examples/codebase_qa refuses hard-linked file (rc=3, reqs=0, names reject_hardlinks)"
+    # Until 2026-12-30 the app ended there (3); the owner's decision: skip it, name it, go on (A392, A409)
+    if [ "$rc15" = 0 ] && [ "$reqs15" = 2 ] && grep -qx "  linked.py" <<<"$(sed -n '/^Skipped 1 /,/^Why/p' <<<"$out15")" && \
+       grep -qF "def ok()" <<<"$req15_body" && ! grep -qF -e "HARDLINK_OUTSIDE_DATA" -e "linked.py" <<<"$req15_body"; then
+        pass CQ-15 "examples/codebase_qa skips a hard-linked file and names it (rc=0, reqs=2, its text and name in neither)"
     else
         fail CQ-15 "hardlink policy failed (rc=$rc15 reqs=$reqs15)" "$out15"$'\n'"$(tail -6 "$W/hl_build.log")"
     fi
@@ -566,6 +583,148 @@ if [ "$(uname -s)" = Linux ]; then
     b="$(said "$OUT")"
     if [ "$a" = 1/1/0 ] && [ "$b" = 1/0/0 ]; then pass CQ-28 "an app says that an answer was cut off, and nothing of govern.json (c: under naab-lang run its author is told)"
     else fail CQ-28 "a cut answer: run $a (want 1/1/0), app $b (want 1/0/0)" "$(tail -12 <<<"$OUT")"; fi
+fi
+
+# CQ-29: every name that starts with a dot stays here (A412). c: the same files without the dot are sent
+HIDDEN='
+import os
+for f in (".config.json", ".hidden.py", ".hd/n.py", ".hd/in/m.py", ".git/x.py", "src/.own.sh"):
+    f = f.replace(".", DOT, 1) if f[0] == "." else f.replace("/.", "/" + DOT)
+    os.makedirs(os.path.dirname(app + "/" + f) or app, exist_ok=True)
+    open(app + "/" + f, "w").write("%s_MARK = 1\n" % os.path.basename(f).split(".")[-2].upper().replace("DOT", ""))
+open(app + "/%ssettings" % DOT, "w").write("LED_MARK = 1\n"); os.symlink("%ssettings" % DOT, app + "/led.py"); os.symlink("../%ssettings" % DOT, app + "/src/up.py")
+'
+body() { cat "$W/arm/$1/stub"/req_* 2>/dev/null || true; }
+ask hidden "$W/clean" "DOT = '.'$HIDDEN"; a=$RC; n=$REQS; hidden="$OUT"
+ask shown_ctl "$W/clean" "DOT = 'dot'$HIDDEN"; shown="$OUT"
+ask hidden_up "$W/clean" "DOT = '.'$HIDDEN" src; up="$RC/$REQS/$(grep -c '^Left out: 2 hidden' <<<"$OUT")"   # started in src: the link leads out of that one
+MARKS='(CONFIG|HIDDEN|LED|N|M|X|OWN)_MARK'
+seen="$(grep -oE "$MARKS" <<<"$(body hidden)" | sort -u | tr '\n' ' ')"
+ctl="$(grep -oE "$MARKS" <<<"$(body shown_ctl)" | sort -u | tr '\n' ' ')"
+if [ "$a" = 0 ] && [ "$n" -ge 2 ] && [ -z "$seen" ] && ! grep -qE 'config\.json|hidden\.py|\.hd|own\.sh' <<<"$hidden" &&
+   grep -q '^Left out: 7 hidden source file' <<<"$hidden" && [ "$ctl" = "CONFIG_MARK HIDDEN_MARK LED_MARK M_MARK N_MARK OWN_MARK X_MARK " ] && ! grep -q '^Left out' <<<"$shown" && [ "$up" = 0/0/1 ]; then
+    pass CQ-29 "of five hidden source files and two links to a sixth none is sent, and the number is said; c: without the dot all are sent"
+else fail CQ-29 "hidden files (exit $a, $n requests, sent: ${seen:-none}; control sent: ${ctl:-none}; started in src: $up, want 0/0/1)" "$(sed -n '/^Loaded/,/^$/p' <<<"$hidden")"; fi
+
+# CQ-30: an indented >>> is part of the paste, pasted commands are text, and a CR ends no less
+talk indented "$(cat "$W/fixture.json")" '<<<\nExplain this:\n    >>>\nx = 2\nquit\n>>>\nSay STILL_ALIVE.\n<<<\r\nquit\r\n>>> \r\nLAST_ONE\nquit\nNEVER_ASKED\n'
+want30="$(printf '%s\n' '"Explain this:\n    >>>\nx = 2\nquit"' '"Say STILL_ALIVE."' '"quit"' '"LAST_ONE"')"
+if [ "$RC" = 0 ] && [ "$REQS" = 5 ] && [ "$(tail -n +2 <<<"$LAST")" = "$want30" ] && grep -q 'Answers: 4 ' <<<"$OUT"; then
+    pass CQ-30 "only a >>> at the start of a line ends a paste, and a pasted quit is a question"
+else fail CQ-30 "a paste (exit $RC, $REQS requests)" "$(tail -n +2 <<<"$LAST")"; fi
+
+# CQ-31, CQ-32, CQ-33: a file the rules block, a folder they block and a file with a second
+# name are skipped and named, and the rest is read. Each c: a program that does not ask is
+# refused there (3), and nothing is sent.
+NOT_ASKED='
+assert p.count("!file.can_read(full)") == 1; p = p.replace("!file.can_read(full)", "false")
+'
+# passed_over ARM WHAT NAME SETUP -- NAME is what the list must hold
+passed_over() {
+    ask "over_$1" "$W/clean" "$4"; local a=$RC n=$REQS sent out="$OUT" listed bad=""
+    sent="$(body "over_$1")"; listed="$(sed -n '/^Skipped /,/^$/p' <<<"$out")"
+    ask "over_$1c" "$W/clean" "$4$NOT_ASKED"
+    [ "$a" = 0 ] && [ "$n" -ge 2 ] || bad="$bad exit=$a,requests=$n"
+    grep -q '^Skipped 1 ' <<<"$listed" && grep -qxF "  $3" <<<"$listed" || bad="$bad not-named"
+    grep -q 'a second name' <<<"$listed" && grep -q 'your own rules block it' <<<"$listed" || bad="$bad no-reason"
+    grep -qF 'def add(a, b)' <<<"$sent" || bad="$bad the-rest-not-sent"
+    ! grep -qF OVER_MARK <<<"$sent" || bad="$bad sent"
+    if [ -z "$bad" ]; then pass "$1" "$2 is skipped and named, and the rest is read"; else fail "$1" "$2:$bad" "$out"; fi
+    if [ "$RC" = 3 ] && [ "$REQS" = 0 ] && grep -qF "$5" <<<"$OUT"; then pass "$1c" "control: a program that does not ask is refused, and nothing is sent"
+    else fail "$1c" "control: exit $RC, $REQS requests" "$(tail -8 <<<"$OUT")"; fi
+}
+passed_over CQ-31 "a file the rules block" diary.md '
+open(app + "/diary.md", "w").write("OVER_MARK = 1\n"); g["capabilities"]["filesystem"]["blocked_paths"] = ["diary.md"]
+' 'blocked entry "diary.md"'
+passed_over CQ-32 "a folder the rules block" vault '
+import os; os.makedirs(app + "/vault/in"); open(app + "/vault/in/a.py", "w").write("OVER_MARK = 1\n")
+open(app + "/vault/b.py", "w").write("OVER_MARK = 2\n"); g["capabilities"]["filesystem"]["blocked_paths"] = ["vault/"]
+' 'blocked entry "vault/"'
+echo 'OVER_MARK = 1' > "$W/outside/twice.py"
+passed_over CQ-33 "a file with a second name outside" twice.py '
+import os; os.link("'"$W"'/outside/twice.py", app + "/twice.py")
+' reject_hardlinks
+
+# CQ-34: folders below the third level are not looked into, and that is said. c: without them nothing is
+DEEP='
+import os
+os.makedirs(app + "/a/b/c/d/e"); open(app + "/a/b/c/three.py", "w").write("LEVEL_3 = 1\n")
+os.makedirs(app + "/a/b/c/next.js")
+open(app + "/a/b/c/d/four.py", "w").write("LEVEL_4 = 1\n")
+'
+ask deep "$W/clean" "$DEEP"; a=$RC; deep="$OUT"; sent="$(body deep)"
+ask deep_ctl "$W/clean" "${DEEP}import shutil; shutil.rmtree(app + '/a/b/c/d'); os.rmdir(app + '/a/b/c/next.js')"
+if [ "$a$RC" = 00 ] && grep -q '^Not looked into: 2 folder(s) more than three levels down' <<<"$deep" && grep -qF LEVEL_3 <<<"$sent" && ! grep -qF LEVEL_4 <<<"$sent" &&
+   grep -qF "a/b/c/three.py" <<<"$OUT" && ! grep -q 'Not looked into' <<<"$OUT"; then
+    pass CQ-34 "folders more than three levels down are not looked into, and it says how many"
+else fail CQ-34 "deeper folders (exit $a/$RC)" "$(sed -n '/^Loaded/,/^$/p' <<<"$deep")"$'\n'"$(sed -n '/^Loaded/,/^$/p' <<<"$OUT")"; fi
+
+# CQ-35: how to start it, and a folder that is not there. c: one that is, and an empty one, end with 0
+bad35=""
+for how in --help -h --version; do   # after a "--" an option is the program's, as every one is in an app
+    OUT="$(cd "$W/arm/clean/app" && timeout 60 "$NAAB" run -- codebase_qa.naab "$how" 2>&1 </dev/null)"; RC=$?
+    [ "$RC" = 0 ] && grep -q '^Usage: codebase_qa \[FOLDER\]' <<<"$OUT" && ! grep -qE '^Loaded|sending' <<<"$OUT" || bad35="$bad35 $how:exit=$RC"
+done
+ask typo "$W/clean" 'pass' srcc; typo="$OUT"
+[ "$RC" = 1 ] && [ "$REQS" = 0 ] && grep -q 'no folder with this name here: srcc' <<<"$OUT" && ! grep -q '^Loaded' <<<"$OUT" || bad35="$bad35 typo:exit=$RC"
+ask a_file "$W/clean" 'pass' main.py; [ "$RC" = 1 ] && [ "$REQS" = 0 ] || bad35="$bad35 a-file:exit=$RC"
+ask there "$W/clean" 'import os; os.mkdir(app + "/src"); open(app + "/src/m.py", "w").write("x = 1\n")' src; [ "$RC" = 0 ] && [ "$REQS" -ge 2 ] || bad35="$bad35 c:src:exit=$RC"
+ask empty "$W/clean" 'import os; os.mkdir(app + "/none")' none; [ "$RC" = 0 ] && grep -q 'No readable source files' <<<"$OUT" || bad35="$bad35 c:empty:exit=$RC"
+if [ -z "$bad35" ]; then pass CQ-35 "--help, -h and --version say how to start it; a folder that is not there ends with exit 1"
+else fail CQ-35 "how it is started:$bad35" "$typo"; fi
+
+# CQ-36: who answered, when it took more than the first try; on stderr. c: CQ-00's run says nothing of it
+heard36() {
+    local d="$W/arm/$1"; start_stub "$2" "$d/stub"; point "$d/app" "$STUB_PORT"
+    OUT="$(cd "$d/app" && printf 'ONE\n' | timeout 60 "$NAAB" codebase_qa.naab 2> "$d/err")"; RC=$?; ERR="$(cat "$d/err")"; stop_stub
+}
+heard36 busy "$W/busy.json"; a="$RC/$(grep -cxF '(answered by gemma-4-31b-it after 2 tries; gemini-3.1-flash-lite did not answer)' <<<"$ERR")/$(grep -cxF '(the files went to gemma-4-31b-it after 2 tries; gemini-3.1-flash-lite did not answer)' <<<"$ERR")/$(grep -c 'tries' <<<"$OUT")"
+heard36 clean "$W/fixture.json"; b="$RC/$(grep -c 'tries' <<<"$ERR$OUT")"
+if [ "$a|$b" = "0/1/1/0|0/0" ]; then pass CQ-36 "when the first model is busy, stderr says who answered and after how many tries"
+else fail CQ-36 "who answered: $a (want 0/1/1/0), control $b (want 0/0)" "$ERR"; fi
+
+# CQ-37: a limit of the user's own on the calls: said when it starts, and when it is reached. c: under a limit
+# of 20 the same questions are answered. Then a limit of 1, which leaves none, and beside a model that is busy
+LIMIT='g["agent_dispatch"] = {"hard_stop": {"max_calls_per_run": %d}}; '"$QUICK"
+limited() {
+    ask "$1" "$W/clean" "$(printf "$LIMIT" "$2")"; local d="$W/arm/$1"
+    rm -f "$d/stub"/req_*; start_stub "$3" "$d/stub"; point "$d/app" "$STUB_PORT"
+    OUT="$(cd "$d/app" && printf 'ONE\nTWO\nTHREE\n' | timeout 60 "$NAAB" codebase_qa.naab 2>&1)"; RC=$?; stop_stub
+    REQS=$(find "$d/stub" -name 'req_*' | wc -l)
+}
+bad37=""
+limited limit2 2 "$W/fixture.json"; two="$OUT"
+[ "$RC" = 0 ] && [ "$REQS" = 2 ] || bad37="$bad37 exit=$RC,requests=$REQS"
+grep -q 'Your rules allow 2 calls to the model in one session. Sending the files took 1, so 1 can go to questions' <<<"$two" || bad37="$bad37 not-said-first"
+[ "$(grep -c 'Your rules allow 2 call(s) to the model in one session, and that is used up' <<<"$two")" = 1 ] || bad37="$bad37 not-said-then"
+! grep -qE 'did not answer|agent_dispatch|[Hh]ard stop' <<<"$two" || bad37="$bad37 blames-the-model"
+limited limit20 20 "$W/fixture.json"; [ "$RC" = 0 ] && [ "$REQS" = 4 ] && ! grep -q 'used up' <<<"$OUT" || bad37="$bad37 c:exit=$RC,requests=$REQS"
+limited limit1 1 "$W/fixture.json"; [ "$RC" = 0 ] && [ "$REQS" = 1 ] && grep -q 'allow 1 call(s) .* sending the files took them all' <<<"$OUT" && ! grep -qE 'used up|asking the model' <<<"$OUT" || bad37="$bad37 one:exit=$RC,requests=$REQS"
+limited limit1b 1 "$W/busy.json"; [ "$RC" = 1 ] && [ "$REQS" = 1 ] && grep -q 'The model did not take the files. Your rules allow 1 call' <<<"$OUT" || bad37="$bad37 busy:exit=$RC,requests=$REQS"
+if [ -z "$bad37" ]; then pass CQ-37 "a limit on the calls is explained when it starts and when it is reached, and the model is not blamed"
+else fail CQ-37 "a limit on the calls:$bad37" "$two"$'\n'"$(tail -5 <<<"$OUT")"; fi
+
+# CQ-38: the app under a person's own rules: a blocked file, a blocked folder, and rules that
+# leave one folder only. c: with that folder named it works. Then the app without a key
+if [ "$(uname -s)" = Linux ]; then
+    D="$W/own"; mkdir -p "$D/f/vault" "$D/f/src" "$D/src" "$D/stub"; cp "$W/clean/main.py" "$D/f/"; cp "$W/clean/main.py" "$D/f/src/part.py"
+    echo 'OVER_MARK = 1' | tee "$D/f/diary.md" > "$D/f/vault/a.py"
+    printf '{"capabilities":{"filesystem":{"blocked_paths":["diary.md","vault/"]}}}\n' > "$D/block.json"
+    printf '{"capabilities":{"filesystem":{"allowed_paths":["src/"]}}}\n' > "$D/one.json"
+    cp "$EX/codebase_qa.naab" "$EX/govern.json" "$D/src/"; start_stub "$W/fixture.json" "$D/stub"; point "$D/src" "$STUB_PORT"
+    "$NAAB" build "$D/src/codebase_qa.naab" -o "$D/qa" > "$D/build.log" 2>&1
+    own() { rm -f "$D/stub"/req_*; OUT="$(cd "$D/f" && printf 'ONE\n' | NAAB_APP_RULES="$1" timeout 60 "$D/qa" ${2:+"$2"} 2>&1)"; RC=$?; REQS=$(find "$D/stub" -name 'req_*' | wc -l); }
+    bad38=""
+    own "$D/block.json"; first="$OUT"; list="$(sed -n '/^Skipped /,/^$/p' <<<"$OUT")"
+    [ "$RC" = 0 ] && [ "$REQS" = 2 ] && grep -q '^Skipped 2 ' <<<"$list" && grep -qxF '  diary.md' <<<"$list" && grep -qxF '  vault' <<<"$list" || bad38="$bad38 blocked:exit=$RC,requests=$REQS"
+    ! grep -qF OVER_MARK <<<"$(cat "$D/stub"/req_* 2>/dev/null)" || bad38="$bad38 sent"
+    own "$D/one.json"; [ "$RC" = 3 ] && [ "$REQS" = 0 ] && grep -qF 'allow only: src/' <<<"$OUT" || { bad38="$bad38 one-folder:exit=$RC"; first="$OUT"; }
+    own "$D/one.json" src; [ "$RC" = 0 ] && [ "$REQS" = 2 ] && grep -qxF '  part.py' <<<"$OUT" || bad38="$bad38 c:named:exit=$RC"
+    out38="$(cd "$W/clean" && env -u GEMINI_API_KEY timeout 60 "$D/qa" 2>&1 </dev/null)"; k=$?
+    [ "$k" = 1 ] && grep -q 'environment variable: GEMINI_API_KEY' <<<"$out38" && ! grep -q 'naab/keys' <<<"$out38" || { bad38="$bad38 no-key:exit=$k"; first="$out38"; }
+    stop_stub
+    if [ -z "$bad38" ]; then pass CQ-38 "as an app it skips what the person's rules block, says which folder to name when they leave one, and names no key file"
+    else fail CQ-38 "the app under a person's rules:$bad38" "$first"$'\n'"$(tail -4 "$D/build.log")"; fi
 fi
 
 unset GEMINI_API_KEY; export GK1=stub-key

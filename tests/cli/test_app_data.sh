@@ -113,6 +113,7 @@ file.is_file\t[file.is_file("data/prices.csv"), file.is_file("prompts"), file.is
 file.is_dir\t[file.is_dir("data/prices.csv"), file.is_dir("prompts"), file.is_dir("data")]
 file.is_symlink\tfile.is_symlink("data/prices.csv")
 file.can_follow\tfile.can_follow("data/prices.csv")
+file.can_read\t[file.can_read("data/prices.csv"), file.can_read("prompts"), file.can_read("prompts/gone.md")]
 csv.read\tcsv.read("data/prices.csv")
 csv.read_dict\tcsv.read_dict("data/prices.csv")
 io.read_file\tio.read_file("prompts/a.md")

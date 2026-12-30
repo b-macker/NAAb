@@ -403,6 +403,17 @@ static std::string noAnswer(int tries, size_t models, std::string why, int statu
                        tries, why, models, advice);
 }
 
+// What to do about a key that is not there. An app takes one from the variable only
+// (resolveApiKey), so its user is not sent to a folder it never looks in.
+static std::string noApiKey(const std::string& name) {
+    const std::string set = "Agent error: API key not available\n\n"
+                            "  Help:\n"
+                            "  - Set the required API key environment variable";
+    if (naab::project::inApp()) return set + ": " + name + "\n";
+    return set + " (" + name + "), or\n"
+           "  - Place the key in ~/.naab/keys/" + name + "\n";
+}
+
 static std::string chargeCallBudget(
         const governance::GovernanceRules::AgentDispatchConfig::HardStopConfig& hs,
         governance::GovernanceEngine* gov_engine,
@@ -1759,11 +1770,7 @@ static NaabVal agentCreateImpl(std::vector<NaabVal>& args, bool shape_owned) {
     // Check API key availability (env var, then ~/.naab/keys/ fallback)
     std::string api_key_str = runtime::resolveApiKey(config->api_key_env);
     if (api_key_str.empty()) {
-        throw std::runtime_error(
-            "Agent error: API key not available\n\n"
-            "  Help:\n"
-            "  - Set the required API key environment variable, or\n"
-            "  - Place the key in ~/.naab/keys/" + config->api_key_env + "\n");
+        throw std::runtime_error(noApiKey(config->api_key_env));
     }
 
     // Build handle dict — mutex protects s_handle_counter and s_trackers
@@ -2357,8 +2364,8 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
             "Agent error: Hard stop active\n\n"
             "  Got: " + s_dispatch.stop_reason + "\n\n"
             "  Help:\n"
-            "  - All agent API calls are blocked for the remainder of this run\n"
-            "  - Review agent_dispatch.hard_stop configuration\n");
+            "  - All agent API calls are blocked for the remainder of this run\n" +
+            (naab::project::inApp() ? "" : "  - Review agent_dispatch.hard_stop configuration\n"));
     }
 
     // Build key list and model chain (normalize string → vector)
@@ -2372,19 +2379,7 @@ static NaabVal agentSend(std::vector<NaabVal>& args) {
     for (const auto& k : keys) {
         if (!runtime::resolveApiKey(k).empty()) { any_key = true; break; }
     }
-    if (!any_key) {
-        if (naab::project::inApp()) {
-            throw std::runtime_error(
-                "Agent error: API key not available\n\n"
-                "  Help:\n"
-                "  - Set the required API key environment variable: " + keys[0] + "\n");
-        }
-        throw std::runtime_error(
-            "Agent error: API key not available\n\n"
-            "  Help:\n"
-            "  - Set the required API key environment variable (" + keys[0] + "), or\n"
-            "  - Place the key in ~/.naab/keys/" + keys[0] + "\n");
-    }
+    if (!any_key) throw std::runtime_error(noApiKey(keys[0]));
 
     if (transcript_active) {
         nlohmann::json api_params;
@@ -7265,7 +7260,8 @@ static NaabVal agentCheck(std::vector<NaabVal>& args) {
     std::string api_key = runtime::resolveApiKey(config->api_key_env);
     if (api_key.empty()) {
         result["valid"] = NaabVal::makeBool(false);
-        result["error"] = NaabVal::makeString("API key '" + config->api_key_env + "' not found in env or ~/.naab/keys/");
+        result["error"] = NaabVal::makeString("API key '" + config->api_key_env + "' not found in env" +
+                                              (naab::project::inApp() ? "" : " or ~/.naab/keys/"));
         return NaabVal::makeDict(std::move(result));
     }
 
