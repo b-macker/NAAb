@@ -16,6 +16,9 @@ NAAB="$ROOT/build/naab-lang"
 PASS=0
 FAIL=0
 
+# NOT_REFUSED is what a program below prints when its call went through. It has a "_":
+# the output also names the temporary folder, and mktemp's random letters once
+# spelled the plain word used before ("bad", in tmp.CbadiFyUIo).
 pass() { echo "  PASS: $1"; PASS=$((PASS+1)); }
 fail() { echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
 skip() { echo "  SKIP: $1"; }
@@ -106,19 +109,19 @@ else
     cp "$ROOT/tests/govern.json" "$WORK_DIR/govern.json" 2>/dev/null || \
         echo '{"version":"4.0","mode":"off"}' > "$WORK_DIR/govern.json"
 
-    # T-ENV1-1: env.set_var("NAAB_LOCK_KEY", ...) must throw and not print "bad"
+    # T-ENV1-1: env.set_var("NAAB_LOCK_KEY", ...) must throw and not print "NOT_REFUSED"
     cat > "$WORK_DIR/test_set_internal.naab" << 'EOF'
 use env
 main {
     env.set_var("NAAB_LOCK_KEY", "forged")
-    print("bad")
+    print("NOT_REFUSED")
 }
 EOF
     set +e
     SET_OUT=$(NAAB_LOCK_KEY=real "$NAAB" "$WORK_DIR/test_set_internal.naab" 2>&1)
     SET_CODE=$?
     set -e
-    if [ "$SET_CODE" -ne 0 ] && ! grep <<<"$SET_OUT" -q "bad"; then
+    if [ "$SET_CODE" -ne 0 ] && ! grep <<<"$SET_OUT" -q "NOT_REFUSED"; then
         pass "T-ENV1-1: env.set_var(NAAB_LOCK_KEY) throws (exit=$SET_CODE)"
     else
         fail "T-ENV1-1: expected error but got exit=$SET_CODE (out=$SET_OUT)"
@@ -129,14 +132,14 @@ EOF
 use env
 main {
     env.delete_var("NAAB_LOCK_KEY")
-    print("bad")
+    print("NOT_REFUSED")
 }
 EOF
     set +e
     DEL_OUT=$(NAAB_LOCK_KEY=real "$NAAB" "$WORK_DIR/test_del_internal.naab" 2>&1)
     DEL_CODE=$?
     set -e
-    if [ "$DEL_CODE" -ne 0 ] && ! grep <<<"$DEL_OUT" -q "bad"; then
+    if [ "$DEL_CODE" -ne 0 ] && ! grep <<<"$DEL_OUT" -q "NOT_REFUSED"; then
         pass "T-ENV1-2: env.delete_var(NAAB_LOCK_KEY) throws (exit=$DEL_CODE)"
     else
         fail "T-ENV1-2: expected error but got exit=$DEL_CODE (out=$DEL_OUT)"
@@ -159,19 +162,19 @@ else
     cp "$ROOT/tests/govern.json" "$WORK_DIR/govern.json" 2>/dev/null || \
         echo '{"version":"4.0","mode":"off"}' > "$WORK_DIR/govern.json"
 
-    # T-RCE1-1: env.set_var("LD_PRELOAD", ...) must throw and not print "bad"
+    # T-RCE1-1: env.set_var("LD_PRELOAD", ...) must throw and not print "NOT_REFUSED"
     cat > "$WORK_DIR/test_ldpreload.naab" << 'EOF'
 use env
 main {
     env.set_var("LD_PRELOAD", "/tmp/evil.so")
-    print("bad")
+    print("NOT_REFUSED")
 }
 EOF
     set +e
     LD_OUT=$("$NAAB" "$WORK_DIR/test_ldpreload.naab" 2>&1)
     LD_CODE=$?
     set -e
-    if [ "$LD_CODE" -ne 0 ] && ! grep <<<"$LD_OUT" -q "bad"; then
+    if [ "$LD_CODE" -ne 0 ] && ! grep <<<"$LD_OUT" -q "NOT_REFUSED"; then
         pass "T-RCE1-1: env.set_var(LD_PRELOAD) throws (exit=$LD_CODE)"
     else
         fail "T-RCE1-1: expected error but got exit=$LD_CODE (out=$LD_OUT)"
@@ -182,14 +185,14 @@ EOF
 use env
 main {
     env.set_var("PYTHONPATH", "/tmp/malicious")
-    print("bad")
+    print("NOT_REFUSED")
 }
 EOF
     set +e
     PY_OUT=$("$NAAB" "$WORK_DIR/test_pythonpath.naab" 2>&1)
     PY_CODE=$?
     set -e
-    if [ "$PY_CODE" -ne 0 ] && ! grep <<<"$PY_OUT" -q "bad"; then
+    if [ "$PY_CODE" -ne 0 ] && ! grep <<<"$PY_OUT" -q "NOT_REFUSED"; then
         pass "T-RCE1-2: env.set_var(PYTHONPATH) throws (exit=$PY_CODE)"
     else
         fail "T-RCE1-2: expected error but got exit=$PY_CODE (out=$PY_OUT)"

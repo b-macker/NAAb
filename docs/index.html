@@ -701,6 +701,8 @@ html[data-theme="dark"] .share-bar .sw-n { background: #334155; }
   font-size: 13.5px; color: var(--ink-2);
 }
 .need-bar svg { flex: none; color: var(--accent); margin-top: 2px; }
+.koban { margin-top: 24px; }
+.koban a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .install-next { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
 .install-card {
   background: var(--card); border: 1px solid var(--border); border-radius: var(--r-lg);
@@ -1484,6 +1486,12 @@ naab-lang init</code></pre>
           <pre class="pad" tabindex="0"><code id="fcode"></code></pre>
         </div>
       </div>
+    </div>
+
+    <div class="install-card koban" id="koban">
+      <h3>Koban: the box that polices itself</h3>
+      <p>Finished a program? <code class="inline-code">naab-lang build</code> packs it, its rules and NAAb into one file: a koban, named after Japan's small neighborhood police stations. Whoever you give it to runs it without installing NAAb. They can make its rules stricter, never looser. <a href="https://github.com/b-macker/NAAb/blob/master/docs/one-file-apps.md">How to make one</a></p>
+      <p><b>Try one:</b> <code class="inline-code">codebase_qa</code> answers questions about the code in a folder, with your own Gemini key. There is nothing to install. <a href="https://github.com/b-macker/NAAb/blob/master/docs/one-file-apps.md#try-one">Get it for Linux, Windows or Mac</a></p>
     </div>
   </div>
 </section>
