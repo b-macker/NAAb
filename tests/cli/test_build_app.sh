@@ -76,6 +76,8 @@
 #          name (c: the folder run loads it)
 #   BA-36  naab-lang and naab-gov find their own file, and not another of that name
 #          that comes first in PATH (c: which starts when it is asked for by name)
+#   BA-37  build puts an app in the place of one that is just ending (c: Windows:
+#          one that runs on stays as it is, and build says so)
 #
 # On Windows a Python block of these rules is refused (python3 is a separate
 # program there), and there is no Landlock, strace, or link and permission as on
@@ -133,6 +135,8 @@
 # file nowhere, for it asked /proc:
 #   three places that ask the system on their own          BA-36s
 #   its own file found nowhere, as there                   BA-36
+# Build as it was, trying once (2027-01-01, a MinGW build under Wine): BA-37, with
+# the words GitHub's machine had.
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -916,6 +920,33 @@ else
     else fail BA-36 "control $control, build $ra, explain $rb, contracts $rc, the other started: $([ -e "$W/own/started" ] && echo yes || echo no)" "$a
 $b
 $c"; fi
+fi
+
+# ---- BA-37 --------------------------------------------------------------
+# Windows replaces no program file that something has open, and one that has just
+# run can stay open for a moment (A418). The app here ends when its line comes: half
+# a second after build has its new file ready, or only when build has given up.
+busy() { # NAME YES|NO -- does it end while build waits? -> BRC, BERR, OUT of what is there then
+    local d="$W/$1" i
+    project "$1" '{"mode":"enforce","security":{"sandbox_level":"elevated"}}'
+    printf 'use io\nmain { io.write_error("up") io.read_line() }\n' > "$d/p/bots/ask.naab"; build "$1"
+    printf 'main { print("the new one") }\n' > "$d/p/bots/ask.naab"; mkdir -p "$d/u"
+    { for i in $(seq 600); do
+          [ ! -e "$d/built" ] || break
+          if [ "$2" = YES ] && compgen -G "$d/app$EXE.tmp-*" > /dev/null; then sleep 0.5; break; fi
+          sleep 0.05
+      done; echo; } | ( cd "$d/u" && timeout 60 "$d/app$EXE" ) > /dev/null 2> "$d/up" &
+    for i in $(seq 200); do ! grep -q up "$d/up" 2>/dev/null || break; sleep 0.05; done
+    build "$1"; : > "$d/built"; wait $!
+    run_app "$1"
+}
+busy ends YES
+if [ "$BRC|$OUT" = "0|the new one" ]; then pass BA-37 "build replaces an app that is just ending"
+else fail BA-37 "build $BRC, then the app says: $OUT" "$BERR"; fi
+if [ -n "$EXE" ]; then
+    busy stays NO; left="$(ls "$W/stays" | grep -c 'tmp-')"
+    if [ "$BRC|$left" = "4|0" ] && has "$ERR" up && has "$BERR" "cannot write"; then pass BA-37c "CONTROL: one that runs on stays as it is, and build says that it could not write"
+    else fail BA-37c "build $BRC, files left: $left, then the app says: $OUT$ERR" "$BERR"; fi
 fi
 
 echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="

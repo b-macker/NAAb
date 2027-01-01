@@ -13,6 +13,10 @@
 // new one, and an existing mapping keeps the old inode alive. On any failure
 // the temporary is removed and the destination is left as it was.
 //
+// Windows replaces no file that something has open, and a program that has just
+// ended, or that a virus scanner reads, is open for a moment longer (A418). A
+// writer that may wait says for how long. The others do not: some hold a lock.
+//
 // What this does not do: make concurrent writers agree. The last rename wins.
 // For identical content (the same block compiled twice) that is harmless; for
 // metadata.txt it means one process's entries can replace another's.
@@ -20,12 +24,14 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <random>
 #include <string>
 #include <system_error>
+#include <thread>
 #ifdef _WIN32
 #include <process.h>
 #else
@@ -65,8 +71,15 @@ inline void removeQuietly(const std::filesystem::path& p) {
 
 // Renames our finished temporary over dest; on failure removes it.
 inline bool commit(const std::filesystem::path& tmp, const std::filesystem::path& dest,
-                   std::error_code& ec) {
+                   std::error_code& ec, [[maybe_unused]] std::chrono::milliseconds wait_while_open = {}) {
     std::filesystem::rename(tmp, dest, ec);
+#ifdef _WIN32
+    const auto until = std::chrono::steady_clock::now() + wait_while_open;
+    while (ec == std::errc::permission_denied && std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        std::filesystem::rename(tmp, dest, ec);
+    }
+#endif
     if (ec) {
         removeQuietly(tmp);
         return false;
@@ -96,7 +109,8 @@ inline bool copyFileAtomically(const std::filesystem::path& src,
 // Writes content to dest so that dest is never observed partially written.
 inline bool writeFileAtomically(const std::filesystem::path& dest,
                                 const std::string& content,
-                                std::error_code& ec) {
+                                std::error_code& ec,
+                                std::chrono::milliseconds wait_while_open = {}) {
     ec.clear();
     auto tmp = atomic_file_detail::uniqueSibling(dest);
     {
@@ -109,7 +123,7 @@ inline bool writeFileAtomically(const std::filesystem::path& dest,
             return false;
         }
     }
-    return atomic_file_detail::commit(tmp, dest, ec);
+    return atomic_file_detail::commit(tmp, dest, ec, wait_while_open);
 }
 
 } // namespace runtime
