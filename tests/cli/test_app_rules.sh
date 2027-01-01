@@ -50,6 +50,13 @@
 #          a project's author (c: naab-lang run gives it)
 #   AR-19  a refusal by the sandbox level speaks of the app's rules and the person's (c: in
 #          a project, of its owner)
+#   AR-20  a person who takes away what the app's rules allow does not stop it by that (c: a
+#          project whose own rules say both; the author's own contradiction is still said)
+#   AR-21  each refusal of AR-01 that names a rule names the person's line behind it, and
+#          gives no programmer's example (c: a refusal by the app's own rules)
+#   AR-22  the limit on the time of a run is said in plain words, with whose it is
+#   AR-23  a name to block that is outside of what the app reads, or not there, is said to
+#          be (c: names that are there)
 #   AR-15  the table in docs/one-file-apps.md names these settings and no other
 #
 # Kill table: at the end of this file.
@@ -229,6 +236,7 @@ sweep() {
                 unset NAAB_APP_RULES
                 if [ "$v" != made ]; then value "$key" "$rules" > ../mine.json; export NAAB_APP_RULES="$(native_path "$d/mine.json")"; fi
                 out="$(timeout 60 "$W/$name/app$EXE" "${args[@]}" 2>&1 < /dev/null)"; rc=$?
+                printf '%s\n' "$key" "$out" > "../said.$v"   # for AR-21
                 case "$v" in
                     strict) has "$out" "1 of 1 settings make this app stricter" && has "$out" "$says" &&
                             { case "$act" in tools|memory|http*) true ;; *) ! grep -q '^DONE' <<<"$out" && [ $rc != 0 ] ;; esac; } ;;
@@ -589,6 +597,66 @@ c+="/$(cd "$W/box/p" && timeout 60 "$NAAB" run ask.naab 2>&1 < /dev/null | grep 
 if [ "$a $c" = "1/0/1/0 0/1/1" ]; then pass AR-19 "a refusal by the sandbox level names the rules that set it (c: in a project, its owner)"
 else fail AR-19 "the app $a, without the person's rules and as a project $c (want 1/0/1/0 0/1/1)" "$o"; fi
 
+# ---- AR-20 --------------------------------------------------------------
+# An app that may use shell, and a person who takes that away: a decision, no mistake in a project.
+TWO='use env
+main { let a = env.get_args()
+  if a[0] == "js" { let v = <<javascript
+1
+>>
+  }
+  if a[0] == "sh" { let v = <<shell
+echo hi
+>>
+  }
+  print("DONE") }'
+SHELLS='"mode":"enforce","security":{"sandbox_level":"elevated"},"languages":{"allowed":["javascript","shell"]}'
+project contra '{'"$SHELLS"',"capabilities":{"shell":{"enabled":true}}}' <<<"$TWO"
+app contra '{"capabilities":{"shell":false}}' js; a="$RC/$(grep -c '^DONE' <<<"$OUT")/$(grep -c 'CONTRA-0' <<<"$OUT")"; first="$OUT"
+app contra '{"capabilities":{"shell":false}}' sh; a+=" $([ "$RC" = 0 ] && echo ran || echo stopped)/$(grep -c '^DONE' <<<"$OUT")"
+app contra '{"capabilities":{"shell":{"blocked_commands":["reboot"]}}}' js; b="$RC/$(grep -c 'WARNING contradiction.CONTRA-010' <<<"$OUT")/$(grep -c 'Your rules can refuse that too' <<<"$OUT")/$(grep -c 'Enable restrictions' <<<"$OUT")"; second="$OUT"
+mkdir -p "$W/contra/own"; cp "$W/contra/p/ask.naab" "$W/contra/own/"; printf '%s\n' '{'"$SHELLS"',"capabilities":{"shell":{"enabled":false}}}' > "$W/contra/own/govern.json"
+OUT="$(cd "$W/contra/own" && timeout 60 "$NAAB" run ask.naab js 2>&1 < /dev/null)"; c="$([ $? = 0 ] && echo ran || echo stopped)/$(grep -c 'Rule: contradiction.CONTRA-001' <<<"$OUT")"
+# The author's own contradiction is still said when the person's rules are about something else.
+project contra2 '{'"$SHELLS"',"capabilities":{"shell":{"enabled":true,"blocked_commands":["reboot"]}}}' <<<"$TWO"
+app contra2 '{"limits":{"execution":{"call_depth":50}}}' js; d="$RC/$(grep -c 'WARNING contradiction.CONTRA-010' <<<"$OUT")/$(grep -c 'Your rules can refuse that too' <<<"$OUT")"
+if [ "$a | $b | $c | $d" = "0/1/0 stopped/0 | 0/1/1/0 | stopped/1 | 0/1/0" ]; then
+    pass AR-20 "what a person takes away is no mistake in the app's rules: it runs on without it (c: in a project, and by the app's author, it is said)"
+else fail AR-20 "shell off '$a' (want 0/1/0 stopped/0), a blocked command $b (want 0/1/1/0), a project $c (want stopped/1), the author's own $d (want 0/1/0)" "$first"$'\n'"$second"; fi
+
+# ---- AR-21 --------------------------------------------------------------
+# Every refusal of AR-01's stricter values that names its rule.
+n=0; bad=""
+for f in "$W"/all/r/*/said.strict "$W"/bare/r/*/said.strict; do
+    [ -f "$f" ] && grep -q '^  Rule: ' "$f" || continue
+    n=$((n+1)); grep -q 'Your own rules for this app' "$f" || bad+="$(head -1 "$f"): the person's rule is not named"$'\n'
+    ! grep -qE '^  Example:|[Cc]ontact the project owner' "$f" || bad+="$(head -1 "$f"): advice for a programmer"$'\n'
+done
+app mode "" write in/w.txt; c="$RC/$(grep -c 'Your own rules' <<<"$OUT")/$(grep -c '^  Help:' <<<"$OUT")"
+if [ -z "$bad" ] && [ "$n" -ge 50 ] && [ "$c" = 3/0/1 ]; then pass AR-21 "$n refusals each name the person's rule behind them, without a programmer's example (c: one by the app's own rules says what it did)"
+else fail AR-21 "$n refusals, by the app's own rules $c (want 3/0/1)" "$bad"; fi
+
+# ---- AR-22 --------------------------------------------------------------
+project late '{"mode":"enforce","limits":{"execution":{"timeout_seconds":2}}}' <<<'main { while true { let i = 1 } }'
+app late '{"runtime":{"timeout":1}}'; a="$RC/$(grep -c 'is used up (1 seconds)' <<<"$OUT")/$(grep -c 'have a line about this: runtime.timeout' <<<"$OUT")/$(grep -cE 'script|ask.naab' <<<"$OUT")"; first="$OUT"
+app late ""; b="$RC/$(grep -c 'is used up (2 seconds)' <<<"$OUT")/$(grep -c 'Your own rules' <<<"$OUT")/$(grep -cE 'script|ask.naab' <<<"$OUT")"
+if [ "$a $b" = "1/1/1/0 1/1/0/0" ]; then pass AR-22 "an app that is out of time says so, and whether the person's rules set that"
+else fail AR-22 "the person's second $a (want 1/1/1/0), the author's two $b (want 1/1/0/0)" "$first"$'\n'"$OUT"; fi
+
+# ---- AR-23 --------------------------------------------------------------
+# blocked LIST -- settings counted / said to lie outside / said not to be there
+blocked() { app paths "$(fs "\"blocked_paths\":[$1]")" read in/a.txt; printf '%s/%s/%s ' "$(grep -oE '[01] of 1 settings' <<<"$OUT" | cut -c1)" "$(grep -c 'changes nothing: that is outside' <<<"$OUT")" "$(grep -c 'Not there now' <<<"$OUT")"; }
+there="$(blocked '"in/a.txt"'; blocked '"in"'; blocked '"in/deep/open/o.txt"')"
+out="$(blocked '"/ar-nowhere.txt"'; blocked '"../a.txt"')"; not="$(blocked '"in/b.txt"'; blocked '"in/$USER/a.txt","in/a.txt"')"
+app paths "$(fs '"blocked_paths":["in/b.txt","in/a.txt","/c.txt"]')" read in/a.txt; e="$RC/$(grep -cE 'Blocking "/c.txt" changes' <<<"$OUT")/$(grep -cE 'blocked by it: "in/b.txt"$' <<<"$OUT")"; mixed="$OUT"
+project noshell '{"mode":"enforce","capabilities":{"shell":{"enabled":false}}}' <<<"$SMALL"
+app noshell '{"capabilities":{"shell":{"blocked_commands":["rm"]}}}' read in/a.txt; g="$(grep -oE '[01] of 1 settings' <<<"$OUT" | cut -c1)"   # an app that starts no program
+app all '{"capabilities":{"shell":{"blocked_commands":["rm"]}}}' js; g+="$(grep -oE '[01] of 1 settings' <<<"$OUT" | cut -c1)"
+refused paths "$(fs '"blocked_paths":[""]')" 'has an empty text in its list, "", which names nothing'; f=$?
+if [ "$there|$out|$not|$e|$g|$f" = "1/0/0 1/0/0 1/0/0 |0/1/0 0/1/0 |1/0/1 1/0/1 |3/1/1|01|0" ]; then pass AR-23 "a name that blocks nothing is named: outside of what the app reads, or not there; and blocked commands count where a program can be started (c: names that are there, an app that starts one)"
+else fail AR-23 "there '$there' outside '$out' not there '$not' mixed $e commands $g empty $f" "want 1/0/0 1/0/0 1/0/0 |0/1/0 0/1/0 |1/0/1 1/0/1 |3/1/1|01|0
+$mixed"; fi
+
 # ---- AR-15 --------------------------------------------------------------
 WRITTEN="$(python3 -I - "$REPO/docs/one-file-apps.md" <<'P'
 import re, sys
@@ -651,3 +719,12 @@ echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="
 #   for what the app sets, or without an agent                         AR-17
 #   a check written as off is handed on to the loader                  AR-18
 #   the sandbox's refusal words an app as a project, or the reverse    AR-19
+# The same day (A424):
+#   the two sides' rules are held against each other, or the author's
+#   own contradiction is not said, or the advice is a project's        AR-20
+#   the person's line is not named, or the help for a programmer is
+#   shown; a check, a language or a limit under its other name         AR-21
+#   the end of the time is a place in the program, or whose limit it
+#   was is not said                                                    AR-22
+#   a name outside, or not there, is not named, or counts; "" has the
+#   words of a list; blocked commands count where nothing is started   AR-23

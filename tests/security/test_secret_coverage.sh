@@ -32,6 +32,10 @@
 #           owner's decision of 2027-01-01, which loosens the check)
 #   SC-15   CONTROL: nothing else does: a word, a digit, a dot, SuperMonkey, a .env file,
 #           and the same name in quotes
+#   SC-16   a password of several words, one of four to seven characters, and one given to a
+#           program (--password, mysql -p, sshpass -p, curl -u, <password>) (A423)
+#   SC-17   what stands there in their place passes: a label, a sentence, a type, a number,
+#           a placeholder, a port
 #   SC-09   ReDoS & performance: 200 KB adversarial input finishes cleanly in < 5s (rc=0)
 #
 # Kill table of SC-11 to SC-13 (2027-01-01, each fault alone): no Basic, no Telegram or no
@@ -41,6 +45,10 @@
 # for each of these: a digit or a dot allowed in the name, no last word asked for, one that
 # is only the end of another (SuperMonkey), nothing asked for before it, and the exception
 # in the older rule (.env) or for a value in quotes too.
+# Kill table of SC-16 and SC-17 (2027-01-01, each fault alone): each of the eight rules taken
+# out SC-16; and SC-17 for each of these: a word that programs say, a capital letter or two words
+# allowed in a phrase, the name of a message not asked for, no letter and digit asked for, 0x1000
+# taken, what something else fills in taken (in each of the three forms), user:pass taken.
 # ============================================================
 set -uo pipefail
 
@@ -378,6 +386,46 @@ check_group SC-15 3 "a password without quotes is still blocked" \
     "env-camel"     'DB_PASSWORD=MySecretPassword' \
     "env-key"       'API_KEY=my_secret_key_value' \
     "in-quotes"     'password: "hashedPassword"'
+
+# SC-16, SC-17: a passphrase, a short password, and one given to a program (A423)
+GIVEN="Winter""2026""Prod99"
+check_group SC-16 3 "a password of several words, a short one and one given to a program are blocked" \
+    "words-json"    '{"password": "my blue dog runs fast"}' \
+    "words-yaml"    $'db:\n  password: \'seven wet cats sing 9 songs\'' \
+    "phrase-words"  'passphrase = "correct horse battery staple"' \
+    "phrase"        "passphrase = \"$GIVEN\"" \
+    "phrase-bare"   "ssh_passphrase: $GIVEN" \
+    "phrase-env"    "SSH_KEY_PASSPHRASE=$GIVEN" \
+    "short"         'password = "hunter2"' \
+    "short-sign"    'password = "abc123!"' \
+    "short-json"    '{"user":"a","password":"abc12"}' \
+    "short-bare"    'password: hunter2' \
+    "short-env"     'DB_PASSWORD=abc123' \
+    "option"        "mytool --password $GIVEN --host db.local" \
+    "option-quoted" "mytool --db-password \"$GIVEN\"" \
+    "option-list"   "run([\"x\", \"--password\", \"$GIVEN\"])" \
+    "option-key"    "x --api-key $GIVEN" \
+    "mysql"         "mysql -u root -p$GIVEN app" \
+    "mysqldump"     "mysqldump -u root -p$GIVEN app > x.sql" \
+    "sshpass"       "sshpass -p '$GIVEN' ssh a@b" \
+    "curl-user"     "curl -u admin:$GIVEN https://example.com/api" \
+    "curl-lines"    $'curl -X POST \\\n  -u "admin:letmeinnow" https://example.com' \
+    "xml"           "<config><user>admin</user><password>$GIVEN</password></config>"
+check_group SC-17 0 "what stands there in their place passes" \
+    "sentence"      '{"password": "Enter your password", "b": {"password": "enter your password here"}}' \
+    "sentence-2"    'password: "at least eight characters long please"' \
+    "sentence-3"    '{"password": "Choose something strong here", "password": "parola utente"}' \
+    "label"         '{"password": "Mot de passe", "passphrase": "the passphrase of the key"}' \
+    "message"       '{"error_password": "three small words"}' \
+    "code"          $'def f(passphrase: Optional[bytes] = None, password: str | None = None): self.passphrase = passphrase' \
+    "asked-for"     'passphrase = ask_for_password "Passphrase:"' \
+    "number"        $'password = 0x1000\npassword: 12345' \
+    "filled-in"     $'password="%s1" password=\'{p1}\'\nWHERE password = :pass1 AND password = $123a' \
+    "url"           'https://x.y/?password=abc123' \
+    "option-none"   $'mytool --password <password>; x --password $DB_PASS1; y --password --other1x; --max-tokens 4096abc' \
+    "ports"         $'docker run --name mysql -p3306:3306 mysql:8\nmysql -h db1 -P33060 -u root -p app_db1\ndocker run -u 1000:1000 x' \
+    "curl-other"    $'curl -u user:pass https://x\ncurl -u "$USER:$PASS" https://x\ncurl -L https://a.b:8080/x1\ncurl -u admin:%DB_PASS% https://x\ncurl -u "admin:{password}" https://x' \
+    "xml-other"     '<password>${env.PW1}</password><label for="password">Password 1</label><NextToken>abc123xyz789</NextToken><Password>string</Password><Password>Use 8 letters</Password>'
 
 # SC-13: where it is
 bad_at=""

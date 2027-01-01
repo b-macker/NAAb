@@ -844,7 +844,14 @@ static bool startAsApp(int argc, char** argv, std::vector<std::string>& args) {
 
 // A thrown error nobody caught, as an app shows it: the words its author threw,
 // without "Uncaught exception" and the places in a program its user cannot open.
-static std::string thrownWords(const std::string& message) {
+static std::string appWords(const std::string& message, unsigned int seconds) {
+    if (message.rfind("Execution timeout: script exceeded", 0) == 0) {
+        const auto* gov = naab::governance::GovernanceEngine::getCurrent();
+        const std::string theirs = gov ? gov->userRuleLine({"runtime.timeout", "limits.timeout.global",
+                                                            "limits.execution.timeout_seconds"}) : "";
+        return fmt::format("The time limit for one run is used up ({} seconds).\n{}", seconds,
+                           theirs.empty() ? "  Start it again to go on.\n" : theirs);
+    }
     const std::string mark = "Uncaught exception: ";
     if (message.rfind(mark, 0) != 0) return message;
     return message.substr(mark.size(), message.find("\n  at ") - mark.size());
@@ -3986,7 +3993,7 @@ static int naabMain(int argc, char** argv) {
             flushGovernanceOnFatalExit();
             std::string raw_msg = e.what();
             std::string msg = naab::error::ErrorSanitizer::sanitize(raw_msg);
-            naab::safePrint(own_output, "Error: {}\n", in_app ? thrownWords(msg) : msg);
+            naab::safePrint(own_output, "Error: {}\n", in_app ? appWords(msg, timeout) : msg);
             fflush(stdout);
             fflush(stderr);
             if (naab::governance::g_governance_hard_block) {

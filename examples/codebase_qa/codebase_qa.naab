@@ -512,6 +512,11 @@ fn held_back(why) {
     return string.contains(why, "code_quality.no_secrets")
 }
 
+// What an answer with a password in it can mean, when no file holds one.
+fn told_to() {
+    return "One of the files may tell the model to write such a line; NAAB_APP_RULES can leave a file out (see --help)."
+}
+
 // What to say when the files were held back: which one it is, where the check says the
 // line of the message it stopped at, and how to go on without that file.
 fn held_back_file(why, places, before) {
@@ -529,7 +534,8 @@ fn held_back_file(why, places, before) {
     if at < 1 { where = ", in its name" }
     let rule = json.stringify({"capabilities": {"filesystem": {"blocked_paths": [path.normalize(found.get("path"))]}}})
     return "Nothing was sent: " + found.get("name") + " holds what looks like a password or a key" + where + ", and the files go to the model's provider.\n" +
-        "Take it out. Or leave the whole file out: put this line in a file, and name that one in NAAB_APP_RULES (see --help):\n  " + shown_line(rule)
+        "Take it out. Or leave the whole file out: put this line in a file, and name that one in NAAB_APP_RULES (see --help):\n  " + shown_line(rule) + "\n" +
+        "If you have such a file already, add the name to the list in it."
 }
 
 // The rules let this be called with true only (contracts in govern.json), so that a
@@ -619,15 +625,18 @@ main {
     if len(args) > 0 {
         target_dir = args[0]
     }
-    if target_dir == "--help" || target_dir == "-h" || target_dir == "--version" {
-        usage()
-        return
+    for arg in args {
+        if arg == "--help" || arg == "-h" || arg == "--version" {
+            usage()
+            return
+        }
     }
     let display_dir = shown_line(target_dir)
     const HOW = "\nWith --help it says how to start it."
     if len(args) > 1 {
         throw "It takes one folder, and was given " + string(len(args)) + " names. For a folder with a space in its name, put it in quotes." + HOW
     }
+    if string.trim(target_dir) == "" { throw "The name of the folder is empty. Without a name it reads the folder it is started in." + HOW }
     if !file.is_dir(target_dir) {
         if file.exists(target_dir) { throw "This is a file, not a folder: " + display_dir + "\nName the folder it is in." + HOW }
         if string.starts_with(target_dir, "-") { throw "There is no such option: " + display_dir + HOW }
@@ -661,6 +670,7 @@ main {
     // Prime with codebase context — suppress the ack response
     let before = "Here are the source files for a codebase I will ask you about:\n\n"
     let prime_msg = before + context + "\n\nAcknowledge by saying only: Ready"
+    let again = ""      // what goes before the next question: the files, when the first answer was held back
     waiting("sending the files to the model")
     let failed = ""
     try {
@@ -669,8 +679,14 @@ main {
         failed = reason(e)
     }
     if held_back(failed) {
-        print(held_back_file(failed, res.get("places"), before))
-        start_session(false)
+        if agent.dispatch_status().get("calls_made") == 0 {
+            print(held_back_file(failed, res.get("places"), before))
+            start_session(false)
+        }
+        // The files went out, so they hold none that NAAb knows: it is the answer that does.
+        print("The files were sent, and the model's first answer was held back: it holds what looks like a password or a key. " + told_to())
+        again = before + context + "\n\nMy first question about them:\n\n"
+        failed = ""
     }
     if failed != "" && agent.dispatch_status().get("hard_stopped") { throw "The model did not take the files. " + limit_reached() }
     if failed != "" { throw failed }
@@ -679,6 +695,7 @@ main {
     let spent = spent_on_files(handle)
     if spent == "" {
         print("Agent ready. Ask questions about the codebase.")
+        if again != "" { print("The files go along with your first question once more.") }
         print("Commands: 'usage' — token stats | 'quit' — exit")
         print("To paste several lines, type <<< on a line of its own, then them, then >>>.")
     } else {
@@ -688,11 +705,17 @@ main {
     let made = calls.get("calls_made")
     let left = calls.get("calls_remaining")   // -1 without a limit
     if spent == "" && left > 0 {
-        print("Your rules allow " + string(made + left) + " calls to the model in one session. Sending the files took " + string(made) + ", so " + string(left) + " can go to questions.")
+        let turns = agent.environment(handle).get("state").get("turns_remaining")   // one a question
+        if turns >= 0 && turns < left {
+            print("This session has room for " + string(turns) + " question(s): your rules allow no more.")
+        } else {
+            print("Your rules allow " + string(made + left) + " calls to the model in one session. Sending the files took " + string(made) + ", so " + string(left) + " can go to questions.")
+        }
     }
     print("")
 
     let answered = 0
+    let held = 0        // answers held back, one after the other
 
     while spent == "" {
         let limits = agent.environment(handle).get("state")
@@ -739,9 +762,11 @@ main {
         }
 
         waiting("asking the model")
-        let before = agent.usage(handle).get("total_tokens") ?? 0
+        let before = agent.dispatch_status().get("calls_made")
         try {
-            let resp = agent.send(handle, question)
+            let resp = agent.send(handle, again + question)
+            again = ""
+            held = 0
             answered = answered + 1
             let answer = resp.get("content") ?? ""
             if string.trim(answer) == "" {
@@ -761,10 +786,12 @@ main {
                 print("This question was not answered.")
             } else if !held_back(why) {
                 print("The model did not answer: " + why)
-            } else if (agent.usage(handle).get("total_tokens") ?? 0) == before {
+            } else if agent.dispatch_status().get("calls_made") == before {
                 print("Not sent: your question holds what looks like a password or a key. Ask again without it.")
             } else {
+                held = held + 1
                 print("The answer was held back: it holds what looks like a password or a key, maybe only an example. Ask again, and say that you want no example value.")
+                if held > 1 { print("That is " + string(held) + " answers in a row. " + told_to()) }
             }
         }
     }

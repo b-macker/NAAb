@@ -293,7 +293,9 @@ std::string GovernanceEngine::formatError(
         oss << "\n";
     }
 
-    if (!bad_example.empty() || !good_example.empty()) {
+    // Who runs an app cannot change its code, and does not know the project's owner.
+    const bool in_app = project::inApp();
+    if (!in_app && (!bad_example.empty() || !good_example.empty())) {
         oss << "  Example:\n";
         if (!bad_example.empty()) {
             oss << "    ✗ Blocked:\n";
@@ -313,7 +315,7 @@ std::string GovernanceEngine::formatError(
         }
     }
 
-    if (level == EnforcementLevel::SOFT) {
+    if (level == EnforcementLevel::SOFT && !in_app) {
         oss << "\n  This rule is enforced by the project's governance configuration.\n";
         oss << "  Contact the project owner if this check needs review.\n";
     } else if (level == EnforcementLevel::ADVISORY) {
@@ -11197,6 +11199,8 @@ struct Laying {
     // What the app's own rules let it do; a list for what they switch off holds nothing back.
     bool app_opens_connections, app_reads_variables, app_writes_variables;
     bool app_hands_variables_on;   // to a program it starts or a Python block of it
+    bool app_starts_programs;
+    std::vector<std::string> outside, absent;   // names in blocked_paths that block nothing now, and why
 };
 
 // Why a line cannot be kept.
@@ -11275,10 +11279,25 @@ bool layAllowedPaths(Laying& r) {
 
 bool layBlockedPaths(Laying& r) {
     FilesystemCapability& app = r.app.capabilities.filesystem;
+    bool more = false;
+    for (const auto& name : r.mine.capabilities.filesystem.blocked_paths) {
+        const std::string at = r.resolve(name);
+        const bool reached = app.allowed_paths.empty() ||
+            std::any_of(app.allowed_paths.begin(), app.allowed_paths.end(), [&](const std::string& a) {
+                return pathPrefixMatch(at, r.resolve(a)) || pathPrefixMatch(r.resolve(a), at); });
+        const auto packed = project::packedData(name);
+        std::error_code ec;
+        if (!reached) r.outside.push_back(name);
+        else if (std::filesystem::symlink_status(at, ec).type() == std::filesystem::file_type::not_found &&
+                 !(packed && packed->is != project::PackedName::Is::Nothing)) r.absent.push_back(name);
+        more = more || (reached && std::find(app.blocked_paths.begin(), app.blocked_paths.end(), name) == app.blocked_paths.end());
+    }
+    // All of them are laid: the above decides only what is said.
     const size_t was = app.blocked_paths.size();
     unionInto(app.blocked_paths, r.mine.capabilities.filesystem.blocked_paths);
+    const size_t with_theirs = app.blocked_paths.size();
     blockWhatParentRefuses(r.mine.capabilities.filesystem, app, r.resolve);
-    return app.blocked_paths.size() != was;
+    return (with_theirs != was && more) || app.blocked_paths.size() != with_theirs;
 }
 
 bool layFilesystemMode(Laying& r) {
@@ -11353,7 +11372,8 @@ const UserRule kUserRules[] = {
     {"capabilities.shell", "yes/no", [](Laying& r) { return turn(false, r.mine.shell_allowed, r.app.shell_allowed); }},
     {"capabilities.shell.enabled", "yes/no", [](Laying& r) { return turn(false, r.mine.shell_allowed, r.app.shell_allowed); }},
     {"capabilities.shell.blocked_commands", "list", [](Laying& r) {
-        return add(r.mine.capabilities.shell.blocked_commands, r.app.capabilities.shell.blocked_commands); }},
+        return add(r.mine.capabilities.shell.blocked_commands, r.app.capabilities.shell.blocked_commands) &&
+               r.app_starts_programs; }},
 
     {"capabilities.network", "yes/no", [](Laying& r) { return turn(false, r.mine.network_allowed, r.app.network_allowed); }},
     {"capabilities.network.enabled", "yes/no", [](Laying& r) { return turn(false, r.mine.network_allowed, r.app.network_allowed); }},
@@ -11501,9 +11521,9 @@ std::string whatItTakes(const std::string& takes, const nlohmann::json& v) {
     }
     if (takes == "yes/no") return v.is_boolean() ? "" : "takes true or false";
     if (takes == "list" || takes == "allow list") {
-        const bool texts = v.is_array() && std::all_of(v.begin(), v.end(), [](const nlohmann::json& e) {
-            return e.is_string() && !e.get<std::string>().empty(); });
+        const bool texts = v.is_array() && std::all_of(v.begin(), v.end(), [](const nlohmann::json& e) { return e.is_string(); });
         if (!texts) return "takes a list of texts";
+        if (std::find(v.begin(), v.end(), "") != v.end()) return "has an empty text in its list, \"\", which names nothing";
         return takes == "allow list" && v.empty() ? "is an empty list, which would allow everything" : "";
     }
     if (takes == "check") {
@@ -11527,6 +11547,7 @@ std::string whatItTakes(const std::string& takes, const nlohmann::json& v) {
 struct UserLine {
     const UserRule* rule;   // null for a check written as off, which asks for nothing
     std::string path, name;
+    std::string setting;    // the path as a refusal names it, a language by its first name
 };
 
 // A check as {"enabled": ..., "level": ...}: the loader reads some in that form
@@ -11570,6 +11591,8 @@ void readUserLines(nlohmann::json& node, KeyPath& path, std::vector<UserLine>& l
                     if (!naab::lang::findLanguage(l)) why = fmt::format("names \"{}\", which is no language NAAb knows", l);
                 name = naab::lang::canonicalLanguage(name);
             }
+            KeyPath named = path;
+            if (named.size() > 3 && named[1] == "per_language") named[2] = name;
             if (!why.empty()) {
                 wrong.push_back(shown + " " + why);
             } else {
@@ -11577,7 +11600,7 @@ void readUserLines(nlohmann::json& node, KeyPath& path, std::vector<UserLine>& l
                     *it = asCheck(*it);
                     if (!(*it)["enabled"].get<bool>()) { rule = nullptr; off.push_back(k); }
                 }
-                lines.push_back({rule, shown, name});
+                lines.push_back({rule, shown, name, joined(named, ".")});
             }
         }
         path.pop_back();
@@ -11636,12 +11659,14 @@ bool GovernanceEngine::layUserRules(const std::string& file, GovernanceRules& ap
     const auto& vars = app.capabilities.env_vars;
     Laying r{mine, app, "", pathEntryResolver(rule_paths_dir_), app.network_allowed, vars.read, vars.write,
              // Where NAAb can load no Python (always on Windows), a Python block is a program it starts.
-             (app.shell_allowed && (project::appNeedsSubprocess() || project::appNeedsPython())) || embeddedPythonReachable(app)};
-    std::vector<std::string> no_effect, wrong;
+             (app.shell_allowed && (project::appNeedsSubprocess() || project::appNeedsPython())) || embeddedPythonReachable(app),
+             app.shell_allowed, {}, {}};
+    std::vector<std::string> no_effect, wrong, keys_that_count;
     for (const auto& line : lines) {
         r.name = line.name;
         try {
             if (!line.rule || !line.rule->lay(r)) no_effect.push_back(line.path);
+            else keys_that_count.push_back(line.setting);
         } catch (const Unusable& u) {
             wrong.push_back(line.path + ": " + u.why);
         }
@@ -11666,11 +11691,24 @@ bool GovernanceEngine::layUserRules(const std::string& file, GovernanceRules& ap
     if (!looser.empty()) return refuse(looser);
 
     user_rules_folders_ = mine.capabilities.filesystem.allowed_paths;
+    user_rules_keys_ = keys_that_count;
+    for (const auto& c : contradictionsIn(author)) author_contradictions_.insert(c.pattern_id + c.description);
 
     std::string note = fmt::format("[app] Your rules ({}): {} of {} settings make this app stricter.\n",
                                    plain(file), lines.size() - no_effect.size(), lines.size());
     if (!no_effect.empty())
         note += fmt::format("[app] No effect, because the app is as strict already: {}\n", plain(joined(no_effect, ", ")));
+    const auto names = [&](const std::vector<std::string>& all) {
+        constexpr size_t kMost = 5;
+        std::vector<std::string> some;
+        for (size_t i = 0; i < all.size() && i < kMost; ++i) some.push_back("\"" + all[i] + "\"");
+        return plain(joined(some, ", ")) + (all.size() > kMost ? fmt::format(" and {} more", all.size() - kMost) : "");
+    };
+    if (!r.outside.empty())
+        note += fmt::format("[app] Blocking {} changes nothing: that is outside of what this app may read. "
+                            "A name starts in the folder you start the app in, without a \"/\" in front.\n", names(r.outside));
+    if (!r.absent.empty())
+        note += fmt::format("[app] Not there now, so nothing is blocked by it: {}\n", names(r.absent));
     if (!mine.network_allowed && !app.agents.empty())
         note += "[app] Without the network its program opens no connection. Its AI agents still reach their service.\n";
     else if (!app.agents.empty() && std::any_of(lines.begin(), lines.end(), [](const UserLine& l) {
