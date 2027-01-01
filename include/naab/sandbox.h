@@ -272,6 +272,10 @@ private:
                                      const std::string& reason);
 };
 
+// The last line of a refusal by the sandbox: whose rules to change. Whoever runs a
+// one-file app has no project, and maybe wrote the rule (NAAB_APP_RULES).
+std::string whoSetsTheSandbox();
+
 } // namespace security
 } // namespace naab
 

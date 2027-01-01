@@ -50,8 +50,8 @@ static void checkCsvSandbox(const std::string& path, const std::string& operatio
         throw std::runtime_error(
             "Security: csv." + operation + "() denied by sandbox\n\n"
             "  Path: " + path + "\n\n"
-            "  The current sandbox level does not permit this file operation.\n"
-            "  The project owner can adjust the sandbox level in the project configuration.\n"
+            "  The current sandbox level does not permit this file operation.\n" +
+            security::whoSetsTheSandbox()
         );
     }
 }

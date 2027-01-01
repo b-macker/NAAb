@@ -389,8 +389,7 @@ interpreter::NaabVal PersistentProcessExecutor::executeWithReturn(
             "Security: {} execution denied by sandbox\n\n"
             "  Polyglot blocks can execute arbitrary code.\n"
             "  For security, execution is disabled by default.\n\n"
-            "  The project owner can adjust the sandbox level in the project configuration.\n",
-            language_id_));
+            "{}", language_id_, security::whoSetsTheSandbox()));
     }
 
     // Get timeout from sandbox config

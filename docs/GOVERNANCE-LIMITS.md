@@ -96,11 +96,17 @@ On a Mac and on Linux, a rule for a file that is not there yet takes only the le
 
 **Test:** `tests/security/test_one_file_many_names.sh`
 
-### 5.5 The Override Covers Every Soft Rule
+### 5.5 A Rule Names Files, Not Kinds of Files
+
+There is no rule for a file ending, and none for the beginning of a variable's name, except `blocked_subprocess_prefixes`, which covers the programs NAAb starts and not the program itself. A `*`, a `?`, a `~/`, a variable such as `$HOME/` or `%USERPROFILE%` at the start, and a space before or after the name are refused in a list of paths or variables when `govern.json` is read (exit 4), because such a line would cover nothing. A name that is only misspelt is not noticed, nor are `[abc]`, `{a,b}`, `$id/` and `~ann/`: files and folders can be called that.
+
+**Test:** `tests/governance_v4/test_names_not_patterns.sh`
+
+### 5.6 The Override Covers Every Soft Rule
 
 `--governance-override` lifts all soft rules at once. To accept one finding, change that rule's level instead. `"governance": {"require_override_reason": true}` makes a run say why it overrides.
 
-### 5.6 Another Copy of NAAb Reads Another Policy
+### 5.7 Another Copy of NAAb Reads Another Policy
 
 NAAb finds `govern.json` from the program's own directory. A program that may start other programs can write a `.naab` file somewhere else and run it there under no policy. On Linux, the operating system's file rules still hold it. Turning the shell off prevents it. Blocking the command `naab-lang` does not, because the program can be copied under another name.
 

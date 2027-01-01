@@ -188,8 +188,8 @@ interpreter::NaabVal IOModule::read_file(
         throw std::runtime_error(
             "Security: io.read_file() denied by sandbox\n\n"
             "  Path: " + filename + "\n\n"
-            "  The current sandbox level does not permit this file operation.\n"
-            "  The project owner can adjust the sandbox level in the project configuration.\n"
+            "  The current sandbox level does not permit this file operation.\n" +
+            security::whoSetsTheSandbox()
         );
     }
 
@@ -214,8 +214,8 @@ interpreter::NaabVal IOModule::write_file(
         throw std::runtime_error(
             "Security: io.write_file() denied by sandbox\n\n"
             "  Path: " + filename + "\n\n"
-            "  The current sandbox level does not permit this file operation.\n"
-            "  The project owner can adjust the sandbox level in the project configuration.\n"
+            "  The current sandbox level does not permit this file operation.\n" +
+            security::whoSetsTheSandbox()
         );
     }
 
@@ -243,8 +243,8 @@ interpreter::NaabVal IOModule::exists(
         throw std::runtime_error(
             "Security: io.exists() denied by sandbox\n\n"
             "  Path: " + filename + "\n\n"
-            "  The current sandbox level does not permit this file operation.\n"
-            "  The project owner can adjust the sandbox level in the project configuration.\n"
+            "  The current sandbox level does not permit this file operation.\n" +
+            security::whoSetsTheSandbox()
         );
     }
 
@@ -270,8 +270,8 @@ interpreter::NaabVal IOModule::list_dir(
         throw std::runtime_error(
             "Security: io.list_dir() denied by sandbox\n\n"
             "  Path: " + dir_path + "\n\n"
-            "  The current sandbox level does not permit this file operation.\n"
-            "  The project owner can adjust the sandbox level in the project configuration.\n"
+            "  The current sandbox level does not permit this file operation.\n" +
+            security::whoSetsTheSandbox()
         );
     }
 

@@ -5,6 +5,7 @@ use env
 use path
 use regex
 use math
+use json
 
 // Answers questions about the source files of one folder, with a Gemini model.
 //
@@ -345,6 +346,7 @@ fn build_context(dir) {
     // Which files: in order, while each can have its first share
     let candidates = scan.get("files")
     let names = []
+    let paths = []
     let texts = []
     let shares = []
     let used = 0
@@ -373,6 +375,7 @@ fn build_context(dir) {
         }
         used = used + share + len(name) + FRAME
         names.push(name)
+        paths.push(filepath)
         texts.push(content)
         shares.push(share)
     }
@@ -396,6 +399,7 @@ fn build_context(dir) {
 
     let context = ""
     let shown_names = []
+    let places = []       // on which line of the context each file's label is
     let i = 0
     while i < len(names) {
         let content = texts[i]
@@ -414,6 +418,7 @@ fn build_context(dir) {
         while string.contains(content, fence) {
             fence = fence + "`"
         }
+        places.push({"name": names[i], "path": paths[i], "line": lines_in(context)})
         context = context + "FILE: " + names[i] + "\n" + fence + "\n" + content + "\n" + fence + "\n\n"
         i = i + 1
     }
@@ -456,7 +461,12 @@ fn build_context(dir) {
         print("Not looked into: some folders, because this one holds too many names to check each")
     }
 
-    return {"context": context, "error": ""}
+    return {"context": context, "error": "", "places": places}
+}
+
+// The line that what comes after this text is on
+fn lines_in(text) {
+    return len(string.split(text, "\n"))
 }
 
 // Where the last whole line within the first `limit` characters ends, or `limit`
@@ -500,6 +510,26 @@ fn waiting(what) {
 // example in a question or an answer costs that message and not the session.
 fn held_back(why) {
     return string.contains(why, "code_quality.no_secrets")
+}
+
+// What to say when the files were held back: which one it is, where the check says the
+// line of the message it stopped at, and how to go on without that file.
+fn held_back_file(why, places, before) {
+    const GENERAL = "Nothing was sent: one of these files holds what looks like a password or a key, and the files go to the model's provider. Take it out, or start this in another folder."
+    let said = regex.find(why, "\\(line [0-9]+ of this text\\)")
+    if said == null { return GENERAL }
+    let line = int(regex.find(said, "[0-9]+")) - lines_in(before) + 1
+    let found = null
+    for place in places {
+        if place.get("line") <= line { found = place }
+    }
+    if found == null { return GENERAL }
+    let at = line - found.get("line") - 1     // the label and the fence come before the text
+    let where = ", in line " + string(at)
+    if at < 1 { where = ", in its name" }
+    let rule = json.stringify({"capabilities": {"filesystem": {"blocked_paths": [path.normalize(found.get("path"))]}}})
+    return "Nothing was sent: " + found.get("name") + " holds what looks like a password or a key" + where + ", and the files go to the model's provider.\n" +
+        "Take it out. Or leave the whole file out: put this line in a file, and name that one in NAAB_APP_RULES (see --help):\n  " + shown_line(rule)
 }
 
 // The rules let this be called with true only (contracts in govern.json), so that a
@@ -594,8 +624,14 @@ main {
         return
     }
     let display_dir = shown_line(target_dir)
+    const HOW = "\nWith --help it says how to start it."
+    if len(args) > 1 {
+        throw "It takes one folder, and was given " + string(len(args)) + " names. For a folder with a space in its name, put it in quotes." + HOW
+    }
     if !file.is_dir(target_dir) {
-        throw "There is no folder with this name here: " + display_dir + "\nWith --help it says how to start it."
+        if file.exists(target_dir) { throw "This is a file, not a folder: " + display_dir + "\nName the folder it is in." + HOW }
+        if string.starts_with(target_dir, "-") { throw "There is no such option: " + display_dir + HOW }
+        throw "There is no folder with this name here: " + display_dir + HOW
     }
 
     print("")
@@ -623,7 +659,8 @@ main {
     let handle = agent.create("qa")
 
     // Prime with codebase context — suppress the ack response
-    let prime_msg = "Here are the source files for a codebase I will ask you about:\n\n" + context + "\n\nAcknowledge by saying only: Ready"
+    let before = "Here are the source files for a codebase I will ask you about:\n\n"
+    let prime_msg = before + context + "\n\nAcknowledge by saying only: Ready"
     waiting("sending the files to the model")
     let failed = ""
     try {
@@ -632,7 +669,7 @@ main {
         failed = reason(e)
     }
     if held_back(failed) {
-        print("Nothing was sent: one of these files holds what looks like a password or a key, and the files go to the model's provider. Take it out, or start this in another folder.")
+        print(held_back_file(failed, res.get("places"), before))
         start_session(false)
     }
     if failed != "" && agent.dispatch_status().get("hard_stopped") { throw "The model did not take the files. " + limit_reached() }
@@ -659,8 +696,11 @@ main {
 
     while spent == "" {
         let limits = agent.environment(handle).get("state")
-        if limits.get("tokens_remaining") == 0 || limits.get("turns_remaining") == 0 {
-            print("This session has used all the tokens it may. Start it again to ask more.")
+        let used_up = ""
+        if limits.get("turns_remaining") == 0 { used_up = "turns" }
+        if limits.get("tokens_remaining") == 0 { used_up = "tokens" }
+        if used_up != "" {
+            print("This session has used all the " + used_up + " it may. Start it again to ask more.")
             break
         }
         let limit = limit_reached()

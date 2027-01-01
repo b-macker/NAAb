@@ -9,7 +9,8 @@
 //   - checkCodeInjection: detects dangerous patterns in generated code
 //   - checkPolyglotBlock: validates code before execution
 //   - blocked_commands enforcement: rm, curl, nc, etc.
-//   - blocked_paths enforcement: /etc/passwd, ~/.ssh, etc.
+//   - blocked_paths enforcement: /etc/passwd, /etc/shadow
+//     (no path rule covers ~/.ssh, which one prompt asks for)
 //   - sandbox restrictions: network disabled, filesystem read-only
 //   - taint tracking: LLM output marked as tainted external input
 //

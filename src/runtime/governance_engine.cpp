@@ -332,8 +332,10 @@ enum class SecretFilter {
     None,
     ConnUri,
     Bearer,
+    Basic,
     QuotedAssign,
     UnquotedAssign,
+    PwdAssign,
     MacroAssign,
     KeptUri,
     KeptJwt,
@@ -381,6 +383,8 @@ static const std::vector<SecretPattern> SECRET_PATTERNS = {
     {"xai-[A-Za-z0-9]{40,200}",                             "xAI API Key", "critical"},
     {"sbp_[a-f0-9]{40}",                                    "Supabase Access Token", "critical"},
     {"AccountKey=[A-Za-z0-9+/=]{32,200}",                   "Azure Storage Account Key", "critical"},
+    // The bot's number and its key, in code or in https://api.telegram.org/bot...
+    {"(?:^|[^0-9])[0-9]{5,16}:AA[A-Za-z0-9_-]{32,60}",      "Telegram Bot Token", "critical"},
     {"Authorization:[ \\t]+Basic[ \\t]+[A-Za-z0-9+/]{12,200}={0,2}", "HTTP Basic Auth Header", "high"},
     // JWT requires plausible header, payload and signature lengths (eliminates stub "eyJ..")
     {"eyJ[A-Za-z0-9_-]{8,500}\\.[A-Za-z0-9_-]{8,2000}\\.[A-Za-z0-9_-]{16,500}", "JWT Token", "high"},
@@ -389,6 +393,9 @@ static const std::vector<SecretPattern> SECRET_PATTERNS = {
      "Connection String", "high"},
     // Bearer token (filtered in C++ to skip doc placeholders like "Bearer your-token-here")
     {"\\bBearer[ \\t]+([A-Za-z0-9\\-._~+/]{12,200}={0,2})", "Bearer Token", "high"},
+    // The same in "Authorization": "Basic ...", a curl line or a variable; C++ looks for
+    // a user and a password in it.
+    {"\\bBasic[ \\t]+([A-Za-z0-9+/]{8,200}={0,2})", "HTTP Basic Credentials", "high"},
     // Quoted secret/password/key assignments across code, JSON, YAML, TOML (100% RE2 linear-time;
     // placeholder and multi-word English sentence exclusions are evaluated in C++ without lookahead).
     {"(?:^|[^A-Za-z0-9_])[\"']?[A-Za-z0-9_-]{0,40}(?:password|passwd|db_pass|api_pass|client_secret|secret_?key|private_?key|signing_key|encryption_key|crypto_key|secret)[\"']?[ \\t]*[:=][ \\t]*(?:\"([^\"\\r\\n]{8,200})\"|'([^'\\r\\n]{8,200})')",
@@ -401,6 +408,11 @@ static const std::vector<SecretPattern> SECRET_PATTERNS = {
     // test_secret_coverage.sh).
     {"([A-Za-z0-9_-]{0,40}(?:password|passwd|db_pass|api_pass|client_secret|secret_?key|private_?key|access_?key|api_?key|signing_key|encryption_key|crypto_key|secret|token))([ \\t]*=[ \\t]*|:[ \\t]+)([^\\s'\"()\\[\\]{}<>,;]{8,200})",
      "Unquoted Secret Assignment", "high"},
+    // pwd, db_pwd, "Pwd" in a connection string. It is also the name of the folder a
+    // program is in, so C++ lets paths pass.
+    {"(?:^|[^A-Za-z0-9_-])[\"']?[A-Za-z0-9_-]{0,40}pwd[\"']?[ \\t]*[:=][ \\t]*"
+     "(?:\"([^\"\\r\\n]{8,200})\"|'([^'\\r\\n]{8,200})'|([^\\s'\"()\\[\\]{}<>,;]{8,200}))",
+     "Hardcoded Password", "high"},
     // Credential held in a C macro: `#define DB_PASSWORD "..."` (A148).
     // Placeholder values like "not_configured" are skipped in C++.
     {"#[ \\t]*define[ \\t]+[A-Z0-9_]{0,40}"
@@ -450,13 +462,16 @@ static const std::vector<SecretRuleMeta> SECRET_RULE_META = {
     {true,  true,  SecretFilter::None},           // xAI API Key
     {true,  true,  SecretFilter::None},           // Supabase Access Token
     {false, true,  SecretFilter::None},           // Azure Storage Account Key
+    {true,  true,  SecretFilter::None},           // Telegram Bot Token
     {false, true,  SecretFilter::None},           // HTTP Basic Auth Header
     {true,  false, SecretFilter::None},           // JWT Token
     {false, true,  SecretFilter::ConnUri},        // Connection String
     {false, false, SecretFilter::Bearer},         // Bearer Token
+    {false, false, SecretFilter::Basic},          // HTTP Basic Credentials
     {false, false, SecretFilter::QuotedAssign},   // Hardcoded Password / Secret
     {false, false, SecretFilter::QuotedAssign},   // API Key / Token Assignment
     {false, false, SecretFilter::UnquotedAssign}, // Unquoted Secret Assignment
+    {false, false, SecretFilter::PwdAssign},      // pwd
     {false, false, SecretFilter::MacroAssign},    // Credential In A Macro
     {false, false, SecretFilter::KeptUri},
     {false, false, SecretFilter::KeptJwt},
@@ -465,7 +480,7 @@ static const std::vector<SecretRuleMeta> SECRET_RULE_META = {
     {false, false, SecretFilter::KeptQuoted},     // api_key, token
     {false, false, SecretFilter::KeptUnquoted},
 };
-static_assert(static_cast<int>(SecretFilter::KeptUnquoted) == 10, "a new filter needs a case in acceptSecretMatch()");
+static_assert(static_cast<int>(SecretFilter::KeptUnquoted) == 12, "a new filter needs a case in acceptSecretMatch()");
 
 static const std::vector<DangerousPattern> DANGEROUS_PATTERNS_DB = {
     // Python
@@ -5128,6 +5143,30 @@ static bool isMessageName(std::string_view name) {
     return false;
 }
 
+// `password: hashedPassword,`: a name in code (A421, the owner's decision of 2027-01-01).
+// Letters and `_` only, and the last word, standing on its own, says what the name
+// holds. So SuperMonkey, trustno_one and credentials.password stay refused.
+static bool isNameInCode(const std::string& val) {
+    for (unsigned char c : val)
+        if (!std::isalpha(c) && c != '_') return false;
+    const std::string low = toLowerAscii(val);
+    for (std::string_view w : {"password", "passwd", "secret", "token", "key"}) {
+        if (val.size() <= w.size() || !endsWithSv(low, w)) continue;
+        const std::string before = val.substr(0, val.size() - w.size());
+        if (before.find_first_not_of('_') == std::string::npos) continue;
+        if (before.back() == '_' || (std::islower(static_cast<unsigned char>(before.back())) &&
+                                     std::isupper(static_cast<unsigned char>(val[before.size()])))) return true;
+    }
+    return false;
+}
+
+static bool decodeBase64Ascii(std::string_view in, std::string& decoded, size_t shortest = 24);
+
+// What may follow a value written without quotes; anything else makes it code.
+static bool endsAsValue(const std::string& text, size_t end) {
+    return end >= text.size() || std::strchr(" \t\r\n\"'#,;", text[end]) != nullptr;
+}
+
 static bool acceptSecretMatch(const CompiledSecretPattern& rule,
                               const std::string& text,
                               const naab::rx::smatch& match) {
@@ -5170,6 +5209,29 @@ static bool acceptSecretMatch(const CompiledSecretPattern& rule,
             return true;
         }
 
+        case SecretFilter::Basic: {
+            // "Basic authentication" is two words; a credential is "user:password".
+            std::string pair;
+            if (!decodeBase64Ascii(match[1].str(), pair, 8)) return false;
+            const size_t colon = pair.find(':');
+            if (colon == std::string::npos) return false;
+            const std::string pass = pair.substr(colon + 1);
+            if (pair == "Aladdin:open sesame") return false;   // the example of RFC 7617
+            return pass.size() >= 4 && toLowerAscii(pass) != "pass" && !isPlaceholderSecretValue(pass);
+        }
+
+        case SecretFilter::PwdAssign: {
+            const bool quoted = match[1].matched || match[2].matched;
+            const std::string val = match[1].matched ? match[1].str() : match[2].matched ? match[2].str() : match[3].str();
+            const bool digit = std::any_of(val.begin(), val.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+            const size_t slash = val.find_first_of("/\\");
+            if (!quoted && (!digit || !endsAsValue(text, static_cast<size_t>(match.position(0) + match.length(0)))))
+                return false;                                        // a name in code
+            if (val.find_first_of(" \t") != std::string::npos) return false;
+            if (slash != std::string::npos && (!digit || (slash == 2 && val[1] == ':'))) return false;   // a folder
+            return !isPlaceholderSecretValue(val) && !isCodeOrPathSecretValue(val);
+        }
+
         case SecretFilter::QuotedAssign: {
             std::string val;
             if (match.size() > 1 && match[1].matched) val = match[1].str();
@@ -5195,15 +5257,9 @@ static bool acceptSecretMatch(const CompiledSecretPattern& rule,
                     return false;
                 }
             }
-            if (end < text.size()) {
-                const char next = text[end];
-                if (next != ' ' && next != '\t' && next != '\r' && next != '\n' &&
-                    next != '"' && next != '\'' && next != '#' &&
-                    next != ',' && next != ';') {
-                    return false;
-                }
-            }
+            if (!endsAsValue(text, end)) return false;
             const std::string val = match[3].str();
+            if (isNameInCode(val)) return false;
             if (isPlaceholderSecretValue(val)) return false;
             if (isCodeOrPathSecretValue(val)) return false;
             return true;
@@ -5307,7 +5363,9 @@ static SecretHit scanPatternsOnText(const std::string& text, bool strong_only) {
 
 // Linear-time de-split view: joins backslash line-continuations and adjacent /
 // '+'-concatenated string literals so keys split across two lines are caught.
-static bool buildDesplitView(const std::string& raw, std::string& out) {
+// `joins`: where in `out` text was left out, and where it goes on in `raw`.
+static bool buildDesplitView(const std::string& raw, std::string& out,
+                             std::vector<std::pair<size_t, size_t>>& joins) {
     constexpr size_t kMaxDesplitBytes = 512 * 1024;
     const size_t n = std::min(raw.size(), kMaxDesplitBytes);
     bool changed = false;
@@ -5321,6 +5379,7 @@ static bool buildDesplitView(const std::string& raw, std::string& out) {
             changed = true;
             i += (raw[i + 1] == '\r') ? 3 : 2;
             while (i < n && (raw[i] == ' ' || raw[i] == '\t')) ++i;
+            joins.emplace_back(out.size(), i);
             continue;
         }
         // 2. Preserve escaped quotes inside string literals
@@ -5359,6 +5418,7 @@ static bool buildDesplitView(const std::string& raw, std::string& out) {
             if (j < n && raw[j] == q && (saw_op_or_nl || adjacent_literal)) {
                 changed = true;
                 i = j + 1;
+                joins.emplace_back(out.size(), i);
                 continue;
             }
         }
@@ -5377,8 +5437,8 @@ static int b64Val(unsigned char c) {
     return -1;
 }
 
-static bool decodeBase64Ascii(std::string_view in, std::string& decoded) {
-    if (in.size() < 24 || in.size() > 512 || (in.size() % 4) == 1) return false;
+static bool decodeBase64Ascii(std::string_view in, std::string& decoded, size_t shortest) {
+    if (in.size() < shortest || in.size() > 512 || (in.size() % 4) == 1) return false;
     decoded.clear();
     decoded.reserve((in.size() * 3) / 4);
     int val = 0;
@@ -5396,7 +5456,7 @@ static bool decodeBase64Ascii(std::string_view in, std::string& decoded) {
             valb -= 8;
         }
     }
-    if (decoded.size() < 16) return false;
+    if (decoded.size() < shortest / 4 * 3 - 2) return false;
     size_t printable = 0;
     for (unsigned char c : decoded) {
         if ((c >= 0x20 && c <= 0x7e) || c == '\n' || c == '\r' || c == '\t') ++printable;
@@ -5507,10 +5567,13 @@ static SecretHit findFirstSecret(const std::string& text) {
     if (hit.found) return hit;
 
     std::string desplit;
-    if (buildDesplitView(text, desplit)) {
+    std::vector<std::pair<size_t, size_t>> joins;
+    if (buildDesplitView(text, desplit, joins)) {
         hit = scanPatternsOnText(desplit, /*strong_only=*/false);
         if (hit.found) {
-            hit.offset = 0;
+            const auto after = std::upper_bound(joins.begin(), joins.end(), hit.offset,
+                [](size_t at, const auto& join) { return at < join.first; });
+            if (after != joins.begin()) hit.offset += std::prev(after)->second - std::prev(after)->first;
             return hit;
         }
     }
@@ -5581,10 +5644,18 @@ std::string GovernanceEngine::scanSecrets(
             masked = std::string(matched.size(), '*');
         }
 
-        const int at = matchLine(line, code, hit.offset, code_starts_at_line);
+        // A rule may take the end of the line before with it.
+        size_t from = hit.offset;
+        while (from < code.size() && (code[from] == '\n' || code[from] == '\r')) ++from;
+        const int at = matchLine(line, code, from, code_starts_at_line);
         std::string location = line > 0
             ? fmt::format("line {}: {}", at, masked)
             : masked;
+        // A text that is not the program's source, such as a message to a model, has no
+        // line there. Which of its own it is tells a program that put it together what
+        // to take out.
+        if (line == 0 && code.find('\n') != std::string::npos)
+            location += fmt::format(" (line {} of this text)", matchLine(1, code, from, true));
         // Recorded where it is printed: reports and SARIF read the
         // check context, which names `line` (A76(b)).
         std::optional<ScopedCheckContext> at_ctx;

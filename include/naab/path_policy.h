@@ -17,6 +17,66 @@
 namespace naab {
 namespace governance {
 
+// A path in the rules is a name, compared as written. "*.key" covers nothing but
+// a file called that, "~" is a folder called that (A414, A416).
+
+// How long the part is that a shell would fill in at the start of a path: "~",
+// "$HOME", "${HOME}", "$env:TEMP", "%APPDATA%"; 0 without one (A419). A bare name
+// counts in capitals only: a folder may be called "$id".
+inline size_t standInLength(const std::string& path) {
+    const auto name = [&](size_t from, bool small_too) {
+        size_t i = from;
+        while (i < path.size() && (path[i] == '_' || (path[i] >= 'A' && path[i] <= 'Z') || (path[i] >= '0' && path[i] <= '9') ||
+                                   (small_too && path[i] >= 'a' && path[i] <= 'z'))) ++i;
+        return i > from ? i : path.size() + 1;
+    };
+    const auto closed = [&](size_t end, char by) { return end < path.size() && path[end] == by ? end + 1 : path.size() + 1; };
+    size_t end = path.size() + 1;
+    if (path.rfind("~", 0) == 0) end = 1;
+    else if (path.rfind("${", 0) == 0) end = closed(name(2, true), '}');
+    else if (path.rfind("$env:", 0) == 0) end = name(5, true);
+    else if (path.rfind("$", 0) == 0) end = name(1, false);
+    else if (path.rfind("%", 0) == 0) end = closed(name(1, true), '%');
+    return end == path.size() || (end < path.size() && (path[end] == '/' || path[end] == '\\')) ? end : 0;
+}
+// The variable in such a part: "HOME" in "${HOME}". "" for "~".
+inline std::string standInName(const std::string& stand_in) {
+    std::string n = stand_in.substr(stand_in.rfind("$env:", 0) == 0 ? 5 : 0);
+    n.erase(0, n.find_first_not_of("~${%"));
+    return n.substr(0, n.find_first_of("}%"));
+}
+inline bool isPathPattern(const std::string& path) {
+    return standInLength(path) > 0 || path.find_first_of("*?") != std::string::npos;
+}
+
+// A name without the spaces around it, which are part of it here: "notes.txt " is
+// another file than "notes.txt", but on Windows (A419).
+inline std::string withoutOuterSpaces(const std::string& name) {
+    const size_t from = name.find_first_not_of(" \t\r\n");
+    return from == std::string::npos ? "" : name.substr(from, name.find_last_not_of(" \t\r\n") + 1 - from);
+}
+
+// The folders a pattern names before its first '*' or '?': "src/*.py" is in
+// "src/". "" when it starts with one, or with a part a shell would fill in.
+inline std::string folderBefore(const std::string& pattern) {
+    if (standInLength(pattern) > 0) return "";
+    std::string f = pattern.substr(0, pattern.find_first_of("*?"));
+    f.resize(f.find_last_of("/\\") + 1);   // npos + 1 is 0
+    for (char& c : f) if (c == '\\') c = '/';
+    return f;
+}
+
+// The name that says what the pattern means: "secrets/*" and "secrets/**" are
+// "secrets/", "*" is ".". "" when no name does ("*.key", "src/*.py").
+inline std::string folderMeant(const std::string& pattern) {
+    const size_t star = pattern.find_first_of("*?");
+    if (standInLength(pattern) > 0 || star == std::string::npos ||
+        pattern.find_first_not_of("*/\\", star) != std::string::npos) return "";
+    if (star == 0) return ".";
+    const std::string f = folderBefore(pattern);
+    return f.size() == star ? f : "";
+}
+
 // A32: does this resolved path name a process's own environment block?
 // /proc/<id>/environ (and the task-level /proc/<pid>/task/<tid>/environ) hands
 // a program the full environment as file bytes, past env_vars.blocked_read and

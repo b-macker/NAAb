@@ -65,6 +65,7 @@ Memory per block is 512 MB unless `runtime.memory_limit` says otherwise. On a Ma
 ```
 
 - `filesystem.mode` is `none`, `read` or `write`.
+- A path or a variable in a list is a name, not a pattern. `"secrets/"` covers everything in that folder. A file ending such as `*.key` cannot be blocked today: name each file, or put them in one folder. Nothing is filled in either, so write out your home folder. A list that holds a `*`, a `?`, a `~/`, a `$HOME/` or a name with a space at its end stops NAAb at the start, and the message says what to write.
 - When an allowed and a blocked path both match, the longer one decides. When they are equally long, the block wins.
 - Links and `..` are resolved before a path is compared.
 - `govern.json`, its signature, the files it inherits from, the trusted keys and the run's own records can never be written by the program.

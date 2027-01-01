@@ -21,7 +21,26 @@
 #   SC-08   D1 false-positive precision: credential-free URIs (redis://, postgres://),
 #           eyJ.., Bearer your-token-here, placeholder/sentence passwords,
 #           URL ?token=refresh_flow, and #define DEFAULT_PASSWORD "not_configured" all pass (rc=0)
+#   SC-11   a user and password in Base64 after "Basic" wherever it stands (a header in
+#           code, a variable, curl), a Telegram bot's token, and a value called pwd:
+#           each blocked (A419; a tester sent made-up ones of each with codebase_qa)
+#   SC-12   ordinary text beside them passes: "Basic authentication", a documentation
+#           example, a folder called pwd, a name in code
+#   SC-13   the refusal says on which line: of the program, also when the key is put
+#           together from two lines; of a message, in a text a program can catch
+#   SC-14   a name in code without quotes passes: `password: hashedPassword,` (A421, the
+#           owner's decision of 2027-01-01, which loosens the check)
+#   SC-15   CONTROL: nothing else does: a word, a digit, a dot, SuperMonkey, a .env file,
+#           and the same name in quotes
 #   SC-09   ReDoS & performance: 200 KB adversarial input finishes cleanly in < 5s (rc=0)
+#
+# Kill table of SC-11 to SC-13 (2027-01-01, each fault alone): no Basic, no Telegram or no
+# pwd rule SC-11; whatever follows "Basic ", or any password in it, SC-12; a folder, or a
+# name in code, under pwd SC-12; the line before the key named SC-13.
+# Kill table of SC-14 and SC-15 (2027-01-01, each fault alone): no exception SC-14; and SC-15
+# for each of these: a digit or a dot allowed in the name, no last word asked for, one that
+# is only the end of another (SuperMonkey), nothing asked for before it, and the exception
+# in the older rule (.env) or for a value in quotes too.
 # ============================================================
 set -uo pipefail
 
@@ -303,6 +322,92 @@ if [ -d "$W/mt" ] && mkdir -p "$W/aq_stub" && start_stub "$W/mt_fixture.json" "$
 else skip SC-10b "the stand-in model did not start: the split over two messages is not measured"; fi
 if [ -z "$bad_aq" ]; then pass SC-10 "Google's newer Gemini key is blocked alone, in text and over two messages"
 else fail SC-10 "newer Gemini key:$bad_aq" "$OUT"; fi
+
+# SC-11, SC-12: three shapes the check did not know (A419)
+b64() { python3 -c 'import base64,sys; sys.stdout.write(base64.b64encode(sys.argv[1].encode()).decode())' "$1"; }
+CRED="$(b64 "admin:""Made-up-4711-pass")"
+K_TG="1234567890:""AA""Hmadeup0123456789_abcdefghij-klmno"
+check_group SC-11 3 "credentials after Basic, a Telegram token and a value called pwd are blocked" \
+    "basic-header"  "headers = {\"Authorization\": \"Basic $CRED\"}" \
+    "basic-var"     "HDR = \"Basic $CRED\"" \
+    "basic-curl"    "curl -H 'Authorization:Basic $CRED' https://example.com" \
+    "basic-short"   "auth = 'basic $(b64 "me:""x9y8")'" \
+    "telegram"      "BOT_CFG = \"$K_TG\"" \
+    "telegram-url"  "https://api.telegram.org/bot$K_TG/getMe" \
+    "pwd-yaml"      $'service:\n  user: svc\n  pwd: "Winter2026Prod99"' \
+    "pwd-yaml-bare" $'service:\n  pwd: Winter2026Prod99' \
+    "pwd-single"    "db_pwd = 'Winter-Prod-Abc'" \
+    "pwd-env"       'MYSQL_PWD=Winter2026Prod99' \
+    "pwd-conn"      'Server=db;Uid=sa;Pwd=Winter2026Prod99;Database=x' \
+    "pwd-slash"     '"pwd": "Win/ter2026/Prod"'
+check_group SC-12 0 "ordinary text beside them passes" \
+    "basic-words"   'Basic authentication is a simple scheme. Get a basic understanding first: basic configuration, basic requirements' \
+    "basic-doc"     "Authorization-header: Basic $(b64 "username:password") and Basic $(b64 "user:pass")" \
+    "basic-rfc"     "Authorization-header: Basic $(b64 "Aladdin:open sesame")" \
+    "basic-text"    "Basic $(b64 "hello world, this is text")" \
+    "number-text"   'at 1234567890:AAPL closed higher; id 12345:AAbcdef' \
+    "pwd-folder"    'PWD=/home/me/project1' \
+    "pwd-folder-w"  'pwd: "C:/Users/me/project1", OLDPWD=C:\Users\me\project1' \
+    "pwd-folder-r"  '{"pwd": "packages/frontend"}' \
+    "pwd-code"      'const pwd = process.cwd(); run({ pwd: currentDirectory, env })' \
+    "pwd-type"      'interface Login { user: string; pwd: string | undefined }' \
+    "pwd-example"   'pwd: "your-password-here"' \
+    "pwd-shell"     'pwd=$(pwd); cd "$pwd"'
+
+# SC-14, SC-15: a name in code is not a password (A421)
+check_group SC-14 0 "a name in code without quotes passes" \
+    "js-camel"      'const user = { name, password: hashedPassword, role }' \
+    "py-argument"   'create_user(name, password=hashed_password, active=True)' \
+    "java-field"    'Login password: userPassword; next' \
+    "js-token"      'return fetch(url, { token: accessToken, retry })' \
+    "py-token"      'session.renew(token=refresh_token, now=True)' \
+    "py-key"        'api_key = settings_api_key' \
+    "constant"      'connect({ password: DEFAULT_PASSWORD, secret: clientSecret })'
+check_group SC-15 3 "a password without quotes is still blocked" \
+    "two-words"     'password: SuperSecretPass' \
+    "joined-words"  'password: trustno_one' \
+    "monkey"        'password: SuperMonkey' \
+    "monkey-low"    'password: bluemonkey' \
+    "one-word"      'password: mypassword' \
+    "underscore"    'password: __password' \
+    "digit"         'password: w1nterPassword' \
+    "digit-end"     'password: Winter2026Prod99' \
+    "dot"           'run({ password: credentials.userPassword, x })' \
+    "not-the-end"   'run({ password: userPasswordInput, x })' \
+    "env-lower"     'DB_PASSWORD=prod_db_password' \
+    "env-camel"     'DB_PASSWORD=MySecretPassword' \
+    "env-key"       'API_KEY=my_secret_key_value' \
+    "in-quotes"     'password: "hashedPassword"'
+
+# SC-13: where it is
+bad_at=""
+K_PWD="Winter""2026""Prod99"
+where() { grep -oE "line [0-9]+: |\(line [0-9]+ of this text\)" <<<"$OUT" | head -1; }
+run_raw_naab $'// one\n// two\n/*\npassword = "'"$K_PWD"$'"\n*/\nmain { print(1) }'
+[ "$RC/$(where)" = "3/line 4: " ] || bad_at="$bad_at [a line that starts with it: $RC, $(where)]"
+run_raw_naab $'// one\nmain {\n    let a = 1\n    let k = "'"${K_AIZA:0:16}"$'"\n    let b = 2\n}'
+[ "$RC" = 0 ] || bad_at="$bad_at [c: half a key: $RC]"
+run_raw_naab $'// one\nmain {\n    let a = "x" +\n        "y"\n    let k = "'"${K_AIZA:0:16}"$'" +\n        "'"${K_AIZA:16}"$'"\n}'
+[ "$RC/$(where)" = "3/line 5: " ] || bad_at="$bad_at [a key over two lines: $RC, $(where)]"
+if mkdir -p "$W/at" "$W/at_stub" && start_stub "$W/mt_fixture.json" "$W/at_stub"; then
+    sed "s|http://127.0.0.1:[0-9]*|http://127.0.0.1:$STUB_PORT|; s|\"hard\"|\"detect\"|" "$W/mt/govern.json" > "$W/at/govern.json"
+    cat > "$W/at/t.naab" <<NAAB
+use agent
+main {
+  let h = agent.create("qa")
+  let key = "Winter" + string(2026) + "Prod99"
+  for text in ["one\ntwo\npassword: " + key + "\nfour", "password: " + key, "one\ntwo"] {
+    try { agent.send(h, text)  print("SENT") } catch (e) { print("HELD " + string(e)) }
+  }
+}
+NAAB
+    OUT="$(cd "$W/at" && GEMINI_API_KEY=stub timeout 30 "$NAAB" run t.naab 2>/dev/null)"; RC=$?; stop_stub
+    at="$RC/$(grep -cE '^HELD|^Error|Governance error: Secret' <<<"$OUT")/$(where)/$(grep -c 'of this text' <<<"$OUT")/$(grep -c '^SENT' <<<"$OUT")"
+    grep -qF "$K_PWD" <<<"$OUT" && at="$at, and the value is shown"
+    [ "$at" = "0/2/(line 3 of this text)/1/1" ] || bad_at="$bad_at [a message: $at]"
+else skip SC-13b "the stand-in model did not start: a message is not measured"; fi
+if [ -z "$bad_at" ]; then pass SC-13 "the refusal names the line, in a program and in a message, and not the value"
+else fail SC-13 "the line:$bad_at" "$OUT"; fi
 
 # SC-09: ReDoS & performance on 200 KB adversarial input
 python3 - "$W/redos.naab" <<'PY'

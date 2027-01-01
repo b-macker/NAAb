@@ -466,5 +466,10 @@ std::string SandboxViolationException::formatMessage(const std::string& op,
     return fmt::format("Sandbox violation: {} on '{}' - {}", op, res, reason);
 }
 
+std::string whoSetsTheSandbox() {
+    return project::inApp() ? "  The rules of this app, or your own rules for it, set that level.\n"
+                            : "  The project owner can adjust the sandbox level in the project configuration.\n";
+}
+
 } // namespace security
 } // namespace naab
