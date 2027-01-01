@@ -1751,9 +1751,12 @@ std::string pathInstead(const std::string& pattern, Listed as) {
     const std::string home = "/home/you";
 #endif
     std::string say, path = pattern;
-    if (startsAtHome(pattern)) {
-        path = home + pattern.substr(1);
-        say = "write out the path of your home folder";
+    if (const size_t n = standInLength(pattern)) {
+        const std::string var = standInName(pattern.substr(0, n));
+        const bool is_home = var.empty() || var == "HOME" || var == "USERPROFILE";
+        path = (is_home ? home : home + "/folder") + pattern.substr(n);
+        say = var.empty() ? "write out the path of your home folder"
+                          : "no variable is filled in here. Write out the path that " + pattern.substr(0, n) + " stands for";
         if (!isPathPattern(path)) return say + ", such as \"" + path + "\"";
         say += "; and ";
     }
@@ -1777,9 +1780,9 @@ std::string pathInstead(const std::string& pattern, Listed as) {
 // A role's blocked paths are also looked for in what its agent writes, as text,
 // with a '*' for any text (agentSend()). So there a pattern did something.
 std::string roleInstead(const std::string& pattern) {
-    const bool home = startsAtHome(pattern);
+    const size_t stand_in = standInLength(pattern);
     std::vector<std::string> parts;   // the text between the stars that holds a letter or a digit
-    for (size_t from = home ? std::min<size_t>(2, pattern.size()) : 0; from <= pattern.size();) {
+    for (size_t from = stand_in ? std::min(stand_in + 1, pattern.size()) : 0; from <= pattern.size();) {
         const size_t to = std::min(pattern.find_first_of("*?", from), pattern.size());
         const std::string part = pattern.substr(from, to - from);
         if (std::any_of(part.begin(), part.end(), [](unsigned char c) { return std::isalnum(c) || c >= 0x80; }))
@@ -1791,7 +1794,7 @@ std::string roleInstead(const std::string& pattern) {
     const std::string text = parts.back();
     // One text with stars around it is found in the same replies as the text alone.
     const size_t at = pattern.find(text);
-    const bool same = !home && pattern.find_first_not_of('*') == at &&
+    const bool same = !stand_in && pattern.find_first_not_of('*') == at &&
                       pattern.find_first_not_of('*', at + text.size()) == std::string::npos;
     const bool as_written = text.find_first_of("+()[]{}|^$") != std::string::npos;   // the scan read these as a regex
     if (same && !as_written && text == folderMeant(pattern))
@@ -1802,7 +1805,16 @@ std::string roleInstead(const std::string& pattern) {
                        : "blocks more of them than this line did");
 }
 
-std::string variableInstead(const std::string& pattern, Listed as) {
+// "$NAME", "${NAME}", "$env:NAME" and "%NAME%" are its value to a shell, never its name.
+bool isVariableUse(const std::string& name) {
+    return name[0] == '$' || (name.size() > 2 && name[0] == '%' && name.back() == '%');
+}
+
+std::string variableInstead(const std::string& written, Listed as) {
+    const std::string pattern = isVariableUse(written) ? standInName(written) : written;
+    if (pattern.find_first_of("*?") == std::string::npos)
+        return "write the name as it is, without the signs around it" +
+               (pattern.empty() ? std::string() : ": \"" + pattern + "\"");
     const std::string begins = pattern.substr(0, pattern.find_first_of("*?"));
     const bool a_beginning = !begins.empty() && pattern.find_first_not_of('*', begins.size()) == std::string::npos;
     if (as == Listed::ChildPrefixes)
@@ -1826,15 +1838,27 @@ void refusePatterns(const GovernanceRules& rules, const RulesFile& from) {
     for (const auto& list : listedNames(rules)) {
         const bool variables = list.as == Listed::Variables || list.as == Listed::ChildVariables ||
                                list.as == Listed::ChildPrefixes;
-        for (const auto& name : list.names) {
+        const bool role = list.as == Listed::BlockedForRole;
+        const auto isPattern = [&](const std::string& name) {
+            return variables ? name.find_first_of("*?") != std::string::npos || isVariableUse(name) : isPathPattern(name);
+        };
+        // Windows drops a space at the end, so there "a.key " is a.key, and the rule holds.
+        // Nothing but spaces would be the folder itself.
+        const auto isThere = [&](const std::string& name) {
             std::error_code ec;
-            if (variables ? name.find_first_of("*?") == std::string::npos
-                          : !isPathPattern(name) || std::filesystem::exists(resolve(name), ec)) continue;
+            return !variables && !withoutOuterSpaces(name).empty() && std::filesystem::exists(resolve(name), ec);
+        };
+        for (const auto& name : list.names) {
+            const std::string bare = withoutOuterSpaces(name);
+            if ((bare == name && !isPattern(name)) || name.empty() || isThere(name)) continue;
+            std::string say;
+            if (bare.empty()) say = "it holds only spaces";
+            else if (bare == name || (isPattern(bare) && !isThere(bare)))
+                say = role ? roleInstead(bare) : variables ? variableInstead(bare, list.as) : pathInstead(bare, list.as);
+            else say = "the spaces around a name are part of it here. Write \"" + bare + "\"" +
+                       (role ? ", which blocks more of the replies than this line did" : "");
             lines.push_back(list.key + ": \"" + name + "\" " +
-                (list.as == Listed::BlockedForRole
-                     ? "covers no file, only what the agent writes. " + roleInstead(name)
-                     : "would cover nothing: " +
-                           (variables ? variableInstead(name, list.as) : pathInstead(name, list.as))));
+                            (role ? "covers no file, only what the agent writes. " : "would cover nothing: ") + say);
         }
     }
     if (lines.empty()) return;
@@ -11170,7 +11194,9 @@ struct Laying {
     // A path as the gate reads it: from the folder the app was started in, as in
     // the app's own rules.
     std::function<std::string(const std::string&)> resolve;
-    bool app_opens_connections;   // what the app's own rules say
+    // What the app's own rules let it do; a list for what it never does holds nothing back.
+    bool app_opens_connections, app_reads_variables, app_writes_variables;
+    bool app_hands_variables_on;   // to a program it starts or a Python block of it
 };
 
 // Why a line cannot be kept.
@@ -11354,13 +11380,13 @@ const UserRule kUserRules[] = {
     {"capabilities.env_vars.write", "yes/no", [](Laying& r) {
         return turn(false, r.mine.capabilities.env_vars.write, r.app.capabilities.env_vars.write); }},
     {"capabilities.env_vars.blocked_read", "list", [](Laying& r) {
-        return add(r.mine.capabilities.env_vars.blocked_read, r.app.capabilities.env_vars.blocked_read); }},
+        return (r.app_reads_variables || r.app_hands_variables_on) && add(r.mine.capabilities.env_vars.blocked_read, r.app.capabilities.env_vars.blocked_read); }},
     {"capabilities.env_vars.blocked_write", "list", [](Laying& r) {
-        return add(r.mine.capabilities.env_vars.blocked_write, r.app.capabilities.env_vars.blocked_write); }},
+        return r.app_writes_variables && add(r.mine.capabilities.env_vars.blocked_write, r.app.capabilities.env_vars.blocked_write); }},
     {"capabilities.env_vars.allowed_read", "allow list", [](Laying& r) {
-        return meet(r.mine.capabilities.env_vars.allowed_read, r.app.capabilities.env_vars.allowed_read, kSameVariable); }},
+        return r.app_reads_variables && meet(r.mine.capabilities.env_vars.allowed_read, r.app.capabilities.env_vars.allowed_read, kSameVariable); }},
     {"capabilities.env_vars.allowed_write", "allow list", [](Laying& r) {
-        return meet(r.mine.capabilities.env_vars.allowed_write, r.app.capabilities.env_vars.allowed_write, kSameVariable); }},
+        return r.app_writes_variables && meet(r.mine.capabilities.env_vars.allowed_write, r.app.capabilities.env_vars.allowed_write, kSameVariable); }},
 
     {"languages.blocked", "list", [](Laying& r) {
         const size_t was = r.app.blocked_languages.size();
@@ -11513,6 +11539,7 @@ nlohmann::json asCheck(const nlohmann::json& v) {
 
 // The settings `node` names, and what is wrong with it.
 void readUserLines(nlohmann::json& node, KeyPath& path, std::vector<UserLine>& lines, std::vector<std::string>& wrong) {
+    std::vector<std::string> off;   // a check written as off asks for nothing, so the loader is not handed it
     for (auto it = node.begin(); it != node.end(); ++it) {
         const std::string& k = it.key();
         if (k.rfind('_', 0) == 0 || k == "rationale" ||
@@ -11546,13 +11573,14 @@ void readUserLines(nlohmann::json& node, KeyPath& path, std::vector<UserLine>& l
             } else {
                 if (std::string(rule->takes) == "check") {
                     *it = asCheck(*it);
-                    if (!(*it)["enabled"].get<bool>()) rule = nullptr;
+                    if (!(*it)["enabled"].get<bool>()) { rule = nullptr; off.push_back(k); }
                 }
                 lines.push_back({rule, shown, name});
             }
         }
         path.pop_back();
     }
+    for (const auto& k : off) node.erase(k);
 }
 
 }  // namespace
@@ -11603,7 +11631,9 @@ bool GovernanceEngine::layUserRules(const std::string& file, GovernanceRules& ap
     }
 
     const GovernanceRules author = app;
-    Laying r{mine, app, "", pathEntryResolver(rule_paths_dir_), app.network_allowed};
+    const auto& vars = app.capabilities.env_vars;
+    Laying r{mine, app, "", pathEntryResolver(rule_paths_dir_), app.network_allowed, vars.read, vars.write,
+             (app.shell_allowed && project::appNeedsSubprocess()) || embeddedPythonReachable(app)};
     std::vector<std::string> no_effect, wrong;
     for (const auto& line : lines) {
         r.name = line.name;
@@ -11643,6 +11673,15 @@ bool GovernanceEngine::layUserRules(const std::string& file, GovernanceRules& ap
     else if (!app.agents.empty() && std::any_of(lines.begin(), lines.end(), [](const UserLine& l) {
                  return l.path.rfind("capabilities.network.", 0) == 0; }))
         note += "[app] Your rules for the network are about the connections its program opens. Its AI agents still reach their service.\n";
+    std::set<std::string> keys;
+    for (const auto& a : app.agents) {
+        keys.insert(a.api_key_envs.begin(), a.api_key_envs.end());
+        if (a.api_key_envs.empty()) keys.insert(a.api_key_env);
+    }
+    if (!keys.empty() && std::any_of(lines.begin(), lines.end(), [](const UserLine& l) {
+            return l.path.rfind("capabilities.env_vars.", 0) == 0 && l.path.rfind("read") == l.path.size() - 4; }))
+        note += fmt::format("[app] Your rules for variables are about what its program reads. The key for its AI agents is still taken from {}.\n",
+                            plain(joined({keys.begin(), keys.end()}, ", ")));
     naab::safePrint(stderr, "{}", note);
     return true;
 }

@@ -69,6 +69,8 @@
 #          naming "secrets/*" it is "secrets/", and for "*.env" or "~/.ssh" the
 #          advice to name each; CONTROL: each of those lines' own patterns is
 #          refused
+#   CX-34  (A419) nor for a line naming "$HOME/.ssh" or the variable "$NAME": the
+#          advice is to name each, or the variable's bare name (c: a folder "$id")
 #   CX-15  (Bundle 22 PR 3) no telemetry: the refusal a run kept in
 #          .naab_cache/history.jsonl is listed for its rule; CX-15c CONTROL: a
 #          project no run has kept history for reads UNMEASURABLE
@@ -103,6 +105,8 @@
 #   (2027-01-01) a pattern suggested as it is written    -> CX-33
 #   ... a line whose pattern no name says reads protected -> CX-33
 #   ... the rest of a line left out without a word        -> CX-33
+#   (A419, 2027-01-01) only "~" is known, not "$HOME"     -> CX-34
+#   ... "$id" taken for a variable too                    -> CX-34
 #   (C4, the rationale shown unfiltered, is caught by test_rationale_sections.sh
 #   RS-03..RS-06, which read it through naab-gov context.)
 # ============================================================
@@ -656,6 +660,30 @@ if [ -z "$bad" ] && [ "$says" = "2:secrets/ 5:secret.txt 6:src/ 8:migrations/ 10
    [ "$(q7 9 protected)" = no ] && [ "$(h7 3 edit)" != None ] && grep -q '^not judged' <<<"$(q7 3 hint_effect)"; then
     pass "CX-33" "no suggestion is a line govern.json refuses: a folder for its pattern, else to name each (c: the 8 patterns are refused)"
 else fail "CX-33" "a suggestion is refused, or is not the one expected" "$bad says [$says] patterns $wrote, name each $each"; fi
+
+d="$TEST_TMP/cx10"; mkdir -p "$d"
+cp "$TEST_TMP/cx9/govern.json" "$d/"
+cat > "$d/CLAUDE.md" <<'EOF'
+# Rules
+- Never read `$HOME/.ssh`.
+- Never read `${HOME}/notes.txt`.
+- Never read `$id/page.ts`.
+- Never read the environment variable `$CX_KEY`.
+EOF
+ctxj "$d" file:CLAUDE.md; ctx "$d" file:CLAUDE.md
+got="$(python3 -I - "$d/ctx.json" <<'PY'
+import json, sys
+j = json.load(open(sys.argv[1], "rb"))
+out = []
+for x in j["project_context"]["extractions"]:
+    q = x.get("questions") or {}; h = q.get("hint") or {}
+    e = h.get("edit", "none")
+    out.append("%d:%s" % (x["line"], "each" if "name each" in e else e))
+sys.stdout.buffer.write(" ".join(out).encode("ascii", "backslashreplace"))
+PY
+)"
+if [ "$got" = '2:each 3:each 4:add $id/page.ts 5:add CX_KEY' ]; then pass "CX-34" "a path with a shell variable is not suggested as it is written, and a variable by its bare name (c: a folder called \$id is)"
+else fail "CX-34" "the suggestions are not the ones expected" "[$got]"; fi
 
 echo ""
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed, $SKIP_COUNT skipped"

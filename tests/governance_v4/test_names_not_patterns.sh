@@ -24,6 +24,10 @@
 #          name none does); signing too, so no such file gets a new signature
 #   NP-08  a role's blocked paths are also looked for in replies: the message
 #          gives the line for the files and the one for the replies
+#   NP-12  a name with a shell's "$HOME" or "%USERPROFILE%" in front, or with spaces
+#          around it, covers nothing either (A419): refused, with what to write; for a
+#          variable "$NAME" is its value (c: a folder called "$id", a name with a space or
+#          a $ inside, and such a name that is really there, load)
 #   NP-09  ... and those lines hold: the same replies are refused (c: a reply
 #          without the name is shown; c: the old line, where a file is called that)
 #   NP-10  no config in this repository holds one, and every preset of
@@ -384,6 +388,61 @@ E
 [ -z "$bad" ] && [ "$n" = 7 ] && pass "NP-08" "a role's pattern: one line for the files and one for the replies, and whether it blocks more" \
               || fail "NP-08" "the two lines are not the ones expected (of $n)" "$bad"
 
+# --- NP-12 ------------------------------------------------------------------
+bad=""; n=0
+while IFS='|' read -r list entry want; do
+    [ -n "$list" ] || continue
+    n=$((n+1)); role=""
+    case "$list" in
+        *_read|*_write|*_vars|*_prefixes) at ran.naab "$(vars "\"$list\":[\"$entry\"]")"; key="capabilities.env_vars.$list" ;;
+        files) at ran.naab "{\"mode\":\"enforce\",\"app\":{\"files\":[\"$entry\"]}}"; key="app.files" ;;
+        role) at ran.naab "$(fs '"blocked_paths":[]' "$(role "\"$entry\"")")"; key="agents.w.blocked_paths"; role=1 ;;
+        *) at ran.naab "$(fs "\"$list\":[\"$entry\"]")"; key="capabilities.filesystem.$list" ;;
+    esac
+    says="would cover nothing: "; [ -z "$role" ] || says="covers no file, only what the agent writes. "
+    line=$(grep -F -- "- $key: \"$entry\" $says" <<<"$OUT")
+    { [ "$RC" = 4 ] && ! grep -q '^RAN' <<<"$OUT" && grep -qE -- "$want" <<<"$line"; } || bad+="$key $entry: exit $RC, $line"$'\n'
+done <<E
+blocked_paths|\$HOME/.ssh|no variable is filled in here\. Write out the path that \\\$HOME stands for, such as "$HOME_EX/\.ssh"\.\$
+blocked_paths|\${HOME}/notes.txt|path that \\\$\{HOME\} stands for, such as "$HOME_EX/notes\.txt"\.\$
+blocked_paths|\$HOME|such as "$HOME_EX"\.\$
+blocked_paths|%USERPROFILE%/Desktop|path that %USERPROFILE% stands for, such as "$HOME_EX/Desktop"\.\$
+blocked_paths|\$env:TEMP/x|path that \\\$env:TEMP stands for, such as "$HOME_EX/folder/x"\.\$
+allowed_paths|\$PROJECT/src|path that \\\$PROJECT stands for
+blocked_paths|\$HOME/keys/*|stands for; and a path .* Write "$HOME_EX/keys/" for everything in that folder\.\$
+blocked_paths|b.key |the spaces around a name are part of it here\. Write "b\.key"\.\$
+blocked_paths| vault/|Write "vault/"\.\$
+blocked_paths|   |it holds only spaces\.\$
+blocked_paths|*.key |A file ending cannot be blocked today
+files|gone/ |Write "gone/"\.\$
+blocked_read|\$NP_ONE|write the name as it is, without the signs around it: "NP_ONE"\.\$
+allowed_read|\${NP_ONE}|without the signs around it: "NP_ONE"\.\$
+blocked_write|%NP_ONE%|without the signs around it: "NP_ONE"\.\$
+blocked_subprocess_vars|\$env:NP_ONE|without the signs around it: "NP_ONE"\.\$
+blocked_read|NP_ONE |spaces around a name are part of it here\. Write "NP_ONE"\.\$
+role|\$HOME/.ssh|For the files: no variable .* such as "$HOME_EX/\.ssh"\. For the replies: write "\.ssh", which blocks more
+role|b.key |Write "b\.key", which blocks more of the replies than this line did\.\$
+E
+# What it advises holds, and each such name covered nothing: the file is read without a rule.
+bad+="$(holds "$NATIVE_HOME/.ssh/id" '$HOME/.ssh' "$NATIVE_HOME/.ssh")"
+if [ -z "$WIN" ]; then bad+="$(holds a.key 'a.key ' 'a.key')"
+else export NP_FILE=a.key; at read.naab "$(fs '"blocked_paths":["a.key "]')"; [ "$RC" = 3 ] && ! grep -q TOK <<<"$OUT" || bad+="a.key with a space at its end, which is a.key on Windows: exit $RC"$'\n'; fi
+at var.naab "$(vars '"blocked_read":["$NP_ONE"]')"; [ "$RC" = 4 ] && ! grep -q TOK <<<"$OUT" || bad+=" \$NP_ONE: exit $RC"
+if [ -z "$bad" ] && [ "$n" = 19 ]; then pass "NP-12" "$n names with a shell variable or spaces around them are refused, each with what to write"
+else fail "NP-12" "such a name was taken, or the advice is not the one expected (of $n)" "$bad"; fi
+bad=""
+for e in '$id' 'routes/$id/page.ts' '$id/x' 'my notes/a b.txt' 'a$HOME' 'x/$HOME/y' '100%' '%d' '$' '$HOMEwork'; do
+    at ran.naab "$(fs "\"blocked_paths\":[\"$e\"]")"; grep -q '^RAN' <<<"$OUT" || bad+="$e: exit $RC"$'\n'
+done
+if [ -z "$WIN" ]; then
+    mkdir -p "$P/\$REAL"; echo TOK-DOLLAR > "$P/\$REAL/f"; echo TOK-SPACE > "$P/end "
+    for e in '$REAL/f' 'end '; do
+        export NP_FILE="$e"; at read.naab "$(fs "\"blocked_paths\":[\"$e\"]")"; [ "$RC" = 3 ] && ! grep -q TOK <<<"$OUT" || bad+="$e, which is there: exit $RC"$'\n'
+    done
+    rm -rf "$P/\$REAL" "$P/end "
+fi
+[ -z "$bad" ] && pass "NP-12c" "CONTROL: a \$ or a space inside a name, and such a name that is there, are names" || fail "NP-12c" "a name was refused" "$bad$OUT"
+
 # --- NP-09 ------------------------------------------------------------------
 if [ -n "$WIN" ]; then skip "NP-09" "the stand-in model does not run there (stub_platform.sh)"; else
 cat > "$W/fx.json" <<'E'
@@ -516,3 +575,10 @@ echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="
 #   a folder advised where only files are read      -> NP-01
 #   a folder advised for "*.key"                    -> NP-01 NP-08
 #   blocked_subprocess_prefixes without its limit   -> NP-01
+# The same day (A419):
+#   a "$HOME" or "%X%" in front does not count      -> NP-12
+#   a "$id" counts too                              -> NP-12c
+#   spaces around a name do not count               -> NP-12
+#   "$NAME" taken for a variable's name             -> NP-12
+#   a role's line worded as any other               -> NP-08 NP-12
+#   a name that is really there is refused too      -> NP-05 NP-09 NP-11 NP-12c

@@ -98,7 +98,7 @@ On a Mac and on Linux, a rule for a file that is not there yet takes only the le
 
 ### 5.5 A Rule Names Files, Not Kinds of Files
 
-There is no rule for a file ending, and none for the beginning of a variable's name, except `blocked_subprocess_prefixes`, which covers the programs NAAb starts and not the program itself. A `*`, a `?` or a `~/` in a list of paths or variables is refused when `govern.json` is read (exit 4), because such a line would cover nothing. A name that is only misspelt is not noticed, nor are `[abc]`, `{a,b}`, `$HOME/` and `~ann/`: files and folders can be called that.
+There is no rule for a file ending, and none for the beginning of a variable's name, except `blocked_subprocess_prefixes`, which covers the programs NAAb starts and not the program itself. A `*`, a `?`, a `~/`, a variable such as `$HOME/` or `%USERPROFILE%` at the start, and a space before or after the name are refused in a list of paths or variables when `govern.json` is read (exit 4), because such a line would cover nothing. A name that is only misspelt is not noticed, nor are `[abc]`, `{a,b}`, `$id/` and `~ann/`: files and folders can be called that.
 
 **Test:** `tests/governance_v4/test_names_not_patterns.sh`
 

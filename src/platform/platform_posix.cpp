@@ -231,11 +231,37 @@ std::string realName(const std::string& path, bool follow_last) {
     return it->second;
 }
 
+#ifndef __APPLE__
+// The same for a file whose folder this NamesOnce has been asked for, or will be again:
+// many rules name files of one folder, and each asked for every folder above it (A420).
+// "" where only the long way tells: a link, a name that is not there, "..".
+static std::string inAKnownFolder(const std::filesystem::path& full) {
+    std::filesystem::path plain;
+    for (const auto& part : full) {
+        if (part == "..") return "";
+        if (part != ".") plain /= part;
+    }
+    const std::string name = plain.filename().string(), around = plain.parent_path().string();
+    if (name.empty() || (!t_names->count("f" + around) && !isThere(around))) return "";
+    std::string folder = realName(around);
+    if (folder.back() != '/') folder += '/';
+    struct stat st;
+    if (!isThere(folder + name, &st) || S_ISLNK(st.st_mode)) return "";
+    return folder + asTheDiskHasIt(folder, name);
+}
+#endif
+
 static std::string askRealName(const std::string& path, bool follow_last) {
     namespace fs = std::filesystem;
     if (path.empty()) return path;
     fs::path full(path);
     if (full.is_relative()) full = fs::absolute(full);
+#ifndef __APPLE__
+    if (t_names && follow_last) {
+        std::string known = inAKnownFolder(full);
+        if (!known.empty()) return known;
+    }
+#endif
     fs::path real;
     std::error_code ec;
     if (!follow_last && fs::is_symlink(fs::symlink_status(full.lexically_normal(), ec))) {

@@ -94,8 +94,8 @@ For some of these lines, `naab-gov context` names the closest setting as a
   `capabilities.filesystem.blocked_paths`.
 
 Name files and folders in such a line. Lists in `govern.json` take names, not
-patterns: for `secrets/*` the hint is `secrets/`, and for `*.env` it can only
-tell you to name each file.
+patterns: for `secrets/*` the hint is `secrets/`, and for `*.env` or `$HOME/.ssh` it can
+only tell you to name each file.
 
 A hint is never protection. Its "protected now" answer stays "no". The hint
 comes from matching words, so it can be wrong. What the edit would do is

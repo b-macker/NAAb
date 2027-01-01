@@ -103,8 +103,8 @@ interpreter::NaabVal ProcessModule::call(
             throw std::runtime_error(
                 "Security: process.run() denied by sandbox\n\n"
                 "  Command: " + cmd + "\n\n"
-                "  process.run() requires SYS_EXEC capability.\n"
-                "  The project owner can adjust the sandbox level in the project configuration.\n"
+                "  process.run() requires SYS_EXEC capability.\n" +
+                security::whoSetsTheSandbox()
             );
         }
 
@@ -231,8 +231,8 @@ interpreter::NaabVal ProcessModule::call(
             throw std::runtime_error(
                 "Security: process.kill() denied by sandbox\n\n"
                 "  PID: " + std::to_string(pid) + "\n\n"
-                "  process.kill() requires SYS_EXEC capability.\n"
-                "  The project owner can adjust the sandbox level in the project configuration.\n"
+                "  process.kill() requires SYS_EXEC capability.\n" +
+                security::whoSetsTheSandbox()
             );
         }
 

@@ -1,5 +1,6 @@
 #include "naab/interpreter.h"  // Phase 2.3: MUST be first for Value definition
 #include "naab/csharp_executor.h"
+#include "naab/sandbox.h"
 #include "naab/governance.h"  // GovernanceHardError (decision 25)
 #include "naab/subprocess_helpers.h"
 #include "naab/scoped_temp_dir.h"
@@ -26,8 +27,8 @@ void refuseWhereMonoCannotStart() {
         throw std::runtime_error(
             "Security: csharp execution denied by sandbox\n\n"
             "  C# runs on Mono, which starts threads, and this sandbox level does not\n"
-            "  let a block start any.\n\n"
-            "  The project owner can adjust the sandbox level in the project configuration.\n");
+            "  let a block start any.\n\n" +
+            security::whoSetsTheSandbox());
     }
 }
 }  // namespace

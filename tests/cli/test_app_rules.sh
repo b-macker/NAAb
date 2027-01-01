@@ -41,6 +41,14 @@
 #   AR-16  rules for the network say that the app's AI agents still reach their service,
 #          which they do, and count for nothing in an app that opens no connection
 #          (c: an app that does)
+#   AR-17  rules for variables say where the key for the app's AI agents still comes from,
+#          and count for nothing in an app that reads (or sets) none (c: one that does; an
+#          app without an agent); b: in one whose Python block could still see a variable
+#          "blocked_read" counts, and the block does not see it
+#   AR-18  a check written as off is said to have no effect, without the loader's advice to
+#          a project's author (c: naab-lang run gives it)
+#   AR-19  a refusal by the sandbox level speaks of the app's rules and the person's (c: in
+#          a project, of its owner)
 #   AR-15  the table in docs/one-file-apps.md names these settings and no other
 #
 # Kill table: at the end of this file.
@@ -526,6 +534,49 @@ app mode "$HOSTS" x; c+="/$RC/$(grep -cF "$SAYS" <<<"$OUT")"   # an app without 
 if [ "$a $b $c" = "0/1/1/1/1/0 0/1/1/1 0/0/0/0" ]; then pass AR-16 "rules for hosts say that the AI agents still reach their service ($how), and nothing more in an app without a network"
 else fail AR-16 "an app without a network $a, with one $b, no such rule, and no agent, $c (want 0/1/1/1/1/0 0/1/1/1 0/0/0/0)" "$q"$'\n'"$o"; fi
 
+# ---- AR-17 --------------------------------------------------------------
+VARS='{"capabilities":{"env_vars":{"blocked_read":["AR_KEY"],"allowed_read":["AR_OTHER"],"blocked_write":["AR_KEY"],"allowed_write":["AR_OTHER"]}}}'
+KEYS="The key for its AI agents is still taken from AR_KEY."
+project hush '{"mode":"enforce","capabilities":{"env_vars":{"read":false,"write":false}},'"$(helper)"'}' <<<"$TALK"
+app hush "$VARS" "$how"; q="$OUT"; a="$RC/$(grep -c '^DONE' <<<"$q")/$(grep -cF "$KEYS" <<<"$q")/$(grep -c ': 0 of 4 settings' <<<"$q")/$(grep -c 'No effect.*allowed_read.*allowed_write.*blocked_read.*blocked_write' <<<"$q")"
+app open "$VARS" "$how"; o="$OUT"; b="$RC/$(grep -c '^DONE' <<<"$o")/$(grep -cF "$KEYS" <<<"$o")/$(grep -c ': 4 of 4 settings' <<<"$o")"
+app open '{"capabilities":{"env_vars":{"blocked_write":["AR_KEY"]}}}' "$how"; c="$RC/$(grep -cF "$KEYS" <<<"$OUT")"   # about what it sets
+app mode "$VARS" x; c+="/$RC/$(grep -cF 'AI agents' <<<"$OUT")"
+if [ "$a $b $c" = "0/1/1/1/1 0/1/1/1 0/0/0/0" ]; then pass AR-17 "rules for variables say where the agents' key still comes from ($how), and count for nothing in an app that reads none"
+else fail AR-17 "an app that reads none $a, one that does $b, a list for what it sets, and no agent, $c (want 0/1/1/1/1 0/1/1/1 0/0/0/0)" "$q"$'\n'"$o"; fi
+project seen '{"mode":"enforce","capabilities":{"env_vars":{"read":false}}}' <<'N'
+main { let v = <<python
+import os
+os.environ.get("AR_NAME", "nothing")
+>>
+  print("SAW " + v) }
+N
+app seen ""; a="$RC/$(grep '^SAW' <<<"$OUT")"; no_py="$OUT"
+app seen '{"capabilities":{"env_vars":{"blocked_read":["AR_NAME"]}}}'; b="$RC/$(grep '^SAW' <<<"$OUT")/$(grep -c ': 1 of 1 settings' <<<"$OUT")"
+if [ "${a%%/*}" != 0 ]; then skip AR-17b "no Python block runs here: $(grep -m1 -iE 'python|error' <<<"$no_py")"
+elif [ "$a $b" = "0/SAW there 0/SAW nothing/1" ]; then pass AR-17b "a variable a Python block could see is kept from it, and that counts"
+else fail AR-17b "without a rule $a, with one $b (want 0/SAW there and 0/SAW nothing/1)" "$OUT"; fi
+
+# ---- AR-18 --------------------------------------------------------------
+OFF='{"code_quality":{"no_secrets":{"enabled":false}},"restrictions":{"crypto":false}}'
+ADVICE="presence of its block"
+app mode "$OFF" x; a="$RC/$(grep -c ': 0 of 2 settings' <<<"$OUT")/$(grep -c 'No effect.*no_secrets.*crypto' <<<"$OUT")/$(grep -c "$ADVICE" <<<"$OUT")"; o="$OUT"
+mkdir -p "$W/plain"; printf '%s' '{"mode":"enforce","code_quality":{"no_secrets":{"enabled":false}}}' > "$W/plain/govern.json"; echo 'main { print("DONE") }' > "$W/plain/p.naab"
+c="$(cd "$W/plain" && timeout 60 "$NAAB" run p.naab 2>&1 < /dev/null | grep -c "$ADVICE")"
+if [ "$a $c" = "0/1/1/0 1" ]; then pass AR-18 "a check written as off has no effect, and no advice is given about a project's file (c: in a project it is)"
+else fail AR-18 "the app $a, a project $c (want 0/1/1/0 1)" "$o"; fi
+
+# ---- AR-19 --------------------------------------------------------------
+BOX='{"security":{"sandbox_level":"restricted"}}'
+project box '{"mode":"enforce"}' <<<'use file
+main { print("GOT " + file.read("in/a.txt")) }'
+app box "$BOX"; o="$OUT"; a="$RC/$(grep -c '^GOT' <<<"$o")/$(grep -c 'The rules of this app, or your own rules for it, set that level' <<<"$o")/$(grep -ciE 'project (owner|configuration)' <<<"$o")"
+app box ""; c="$RC/$(grep -c '^GOT' <<<"$OUT")"
+printf '%s' "$BOX" | sed 's/{/{"mode":"enforce",/' > "$W/box/p/govern.json"; mkdir -p "$W/box/p/in"; echo a > "$W/box/p/in/a.txt"
+c+="/$(cd "$W/box/p" && timeout 60 "$NAAB" run ask.naab 2>&1 < /dev/null | grep -c 'The project owner can adjust the sandbox level')"
+if [ "$a $c" = "1/0/1/0 0/1/1" ]; then pass AR-19 "a refusal by the sandbox level names the rules that set it (c: in a project, its owner)"
+else fail AR-19 "the app $a, without the person's rules and as a project $c (want 1/0/1/0 0/1/1)" "$o"; fi
+
 # ---- AR-15 --------------------------------------------------------------
 WRITTEN="$(python3 -I - "$REPO/docs/one-file-apps.md" <<'P'
 import re, sys
@@ -578,3 +629,10 @@ echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="
 #   one of the two path lists, or of the variables, is not looked at   AR-04c
 #   hosts count in an app without a network                            AR-16
 #   the word about the agents is missing, or said without an agent     AR-16
+# The same day (A419):
+#   a list for variables counts in an app that reads, or sets, none    AR-17
+#   ... does not count where a Python block could see one              AR-17b
+#   the word about the agents' key is missing, is said about a list
+#   for what the app sets, or without an agent                         AR-17
+#   a check written as off is handed on to the loader                  AR-18
+#   the sandbox's refusal words an app as a project, or the reverse    AR-19

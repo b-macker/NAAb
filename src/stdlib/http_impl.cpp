@@ -224,8 +224,8 @@ interpreter::NaabVal performRequest(
                 "  URL: " + url + "\n"
                 "  Host: " + host + "\n"
                 "  Method: " + method + "\n\n"
-                "  The current sandbox level does not permit network connections.\n"
-                "  The project owner can adjust the sandbox level in the project configuration.\n"
+                "  The current sandbox level does not permit network connections.\n" +
+                security::whoSetsTheSandbox()
             );
         }
     }

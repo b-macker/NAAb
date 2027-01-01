@@ -62,8 +62,8 @@ naab::interpreter::NaabVal ShellExecutor::executeWithReturn(
         throw std::runtime_error(
             "Security: Shell command execution denied by sandbox\n\n"
             "  Shell blocks can execute arbitrary system commands.\n"
-            "  For security, shell execution is disabled by default.\n\n"
-            "  The project owner can adjust the sandbox level in the project configuration.\n"
+            "  For security, shell execution is disabled by default.\n\n" +
+            security::whoSetsTheSandbox()
         );
     }
 

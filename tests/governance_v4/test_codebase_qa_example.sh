@@ -55,6 +55,10 @@
 #          is counted with the hidden ones; when sending the files took all the tokens,
 #          turns or time the user's rules allow, no question is offered; of many files the
 #          same ones are sent, and only the first 60 are asked about in full
+#   CQ-42 to CQ-44: what the tester found after that (A419). When a file holds what looks
+#          like a password it says which one and on which line, and the line it gives to
+#          leave that file out does so; a session that ran out of turns says turns, not
+#          tokens; two names, a file or an unknown option are said to be that
 #   CQ-08  a pipe named like a source file is passed over, and a file name or an
 #          answer is shown without its terminal codes
 #
@@ -82,6 +86,11 @@
 # folder, not counted CQ-39; each of the four limits not looked at, or "Agent ready" all the
 # same, CQ-40; all files asked about in full, the first 60 taken before the best ones come
 # first, a blocked one after them not named, or the rest not counted, CQ-41.
+# The same day (A419), 10 of the program: the line one off, or counted without the words
+# before the files, the first file instead of the right one, no file named, the rule with
+# the file's name instead of its path, CQ-42; tokens for turns, or turns for tokens, CQ-43; a
+# second name passed over, a file or an option called a missing folder, CQ-44. Of the
+# engine: no line in the refusal, or the wrong one for a key in two parts, CQ-42.
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -784,6 +793,60 @@ if [ "$a $RC/$REQS" = "0/2 0/2" ] && [ "$asked" = 60/201 ] && grep -qF "x = 17" 
    grep -qxF '  f190.py' <<<"$many" && grep -q '^Not sent: at least 181 more' <<<"$many" && grep -qxF '  main.py' <<<"$many"; then
     pass CQ-41 "of 202 files 60 are asked about in full, and the same 20 are sent as when all are"
 else fail CQ-41 "many files (exit/requests $a and $RC/$REQS, asked $asked)" "$(list "$many")"$'\n'"$(list "$OUT")"; fi
+
+# CQ-42: which file it is, and on which line; and the line it gives leaves that file out
+HELD="Winter""2026""Prod99"
+LINES='
+import os
+open(app + "/aa.py", "w").write("a = 1\n" * 30)
+open(app + "/compose.yml", "w").write("services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: %s\n")
+open(app + "/zz.py", "w").write("z = 1\n" * 5)
+'
+named42() { grep -oE '^Nothing was sent: .* (holds what looks like a password or a key, in [a-z 0-9]+)' <<<"$OUT"; }
+bad42=""
+ask named "$W/clean" "${LINES/\%s/$HELD}"; held="$OUT"; a="$RC/$REQS/$(named42)"
+[ "$a" = "3/0/Nothing was sent: compose.yml holds what looks like a password or a key, in line 4" ] || bad42="$bad42 a-file:$a"
+! grep -qF "$HELD" <<<"$OUT" || bad42="$bad42 the-value-is-shown"
+RULE="$(grep -E '^  \{"capabilities"' <<<"$OUT" | sed 's/^  //')"
+ask named_split "$W/clean" '
+import os; os.makedirs(app + "/src")
+open(app + "/src/split.py", "w").write("one = 1\ntwo = (\"%s\"\n       \"%s\")\n" % ("sk-ant-" + "api03-", "b" * 40))
+' src; a="$RC/$REQS/$(named42)/$(grep -cF '"blocked_paths":["src/split.py"]' <<<"$OUT")"
+[ "$a" = "3/0/Nothing was sent: split.py holds what looks like a password or a key, in line 2/1" ] || bad42="$bad42 a-key-in-two-parts:$a"
+ask named_name "$W/clean" 'open(app + "/AKIA" + "Q3EGR7WWXYZA4BC2.py", "w").write("x = 1\n")'; a="$RC/$REQS/$(named42)"
+[ "$a" = "3/0/Nothing was sent: AKIA""Q3EGR7WWXYZA4BC2.py holds what looks like a password or a key, in its name" ] || bad42="$bad42 a-name:$a"
+if [ "$(uname -s)" = Linux ]; then
+    D="$W/own"; rm -f "$D/stub"/req_*; start_stub "$W/fixture.json" "$D/stub"; point "$D/src" "$STUB_PORT"
+    "$NAAB" build "$D/src/codebase_qa.naab" -o "$D/qa" > "$D/build.log" 2>&1
+    mkdir "$D/named"; cp "$W/clean/main.py" "$W/arm/named/app/compose.yml" "$D/named/"; printf '%s\n' "$RULE" > "$D/leave_out.json"
+    leave() { rm -f "$D/stub"/req_*; OUT="$(cd "$D/named" && printf 'ONE\n' | env ${1:+NAAB_APP_RULES="$1"} timeout 60 "$D/qa" 2>&1)"; RC=$?; REQS=$(find "$D/stub" -name 'req_*' | wc -l); }
+    leave; [ "$RC/$REQS" = 3/0 ] || bad42="$bad42 c:the-app:$RC/$REQS"
+    leave "$D/leave_out.json"; [ "$RC/$REQS" = 0/2 ] && grep -qxF '  compose.yml' <<<"$(sed -n '/^Skipped 1 /,/^$/p' <<<"$OUT")" && ! grep -qF "$HELD" <<<"$(cat "$D/stub"/req_*)" || bad42="$bad42 the-line-it-gives:$RC/$REQS"
+    stop_stub
+fi
+if [ -z "$bad42" ]; then pass CQ-42 "the file with a password is named, with the line, and the line it gives leaves that file out"
+else fail CQ-42 "which file it is:$bad42" "$held"$'\n'"$RULE"$'\n'"$(tail -5 <<<"$OUT")"; fi
+
+# CQ-43: two turns, one for the files: it says turns. c: with the tokens used up, in CQ-24's session, tokens
+ask turns2 "$W/clean" 'g["agents"]["qa"]["max_turns"] = 2'
+if [ "$RC/$REQS" = 0/2 ] && grep -q '^This session has used all the turns it may' <<<"$OUT" && ! grep -q 'all the tokens' <<<"$OUT" &&
+   grep -q '^This session has used all the tokens it may' <<<"$out24"; then
+    pass CQ-43 "a session says whether it has used its turns or its tokens"
+else fail CQ-43 "two turns (exit $RC, $REQS requests)" "$(tail -8 <<<"$OUT")"$'\n'"$(tail -4 <<<"$out24")"; fi
+
+# CQ-44: what is wrong with what it was started with. c: one folder works (CQ-35)
+bad44=""
+wrong44() {   # wrong44 WHAT-IT-SAYS ARGUMENTS...
+    local says="$1"; shift
+    OUT="$(cd "$W/arm/there/app" && timeout 60 "$NAAB" run -- codebase_qa.naab "$@" 2>&1 </dev/null)"; RC=$?
+    [ "$RC" = 1 ] && grep -qF "$says" <<<"$OUT" && grep -q 'With --help it says how to start it' <<<"$OUT" && ! grep -qE '^Loaded|sending' <<<"$OUT" || bad44="$bad44 $*:exit=$RC"
+}
+wrong44 'It takes one folder, and was given 2 names' src other
+wrong44 'It takes one folder, and was given 2 names' my folder
+wrong44 'This is a file, not a folder: main.py' main.py
+wrong44 'There is no such option: --unknown' --unknown
+if [ -z "$bad44" ]; then pass CQ-44 "two names, a file and an unknown option are said to be that"
+else fail CQ-44 "how it is started:$bad44" "$OUT"; fi
 
 unset GEMINI_API_KEY; export GK1=stub-key
 ask nokey "$W/clean" 'pass'
