@@ -17,6 +17,36 @@
 namespace naab {
 namespace governance {
 
+// A path in the rules is a name, compared as written. "*.key" covers nothing but
+// a file called that, "~" is a folder called that (A414, A416).
+inline bool startsAtHome(const std::string& path) {
+    return path == "~" || path.rfind("~/", 0) == 0 || path.rfind("~\\", 0) == 0;
+}
+inline bool isPathPattern(const std::string& path) {
+    return startsAtHome(path) || path.find_first_of("*?") != std::string::npos;
+}
+
+// The folders a pattern names before its first '*' or '?': "src/*.py" is in
+// "src/". "" when it starts with one, or in the home folder, which has no name here.
+inline std::string folderBefore(const std::string& pattern) {
+    if (startsAtHome(pattern)) return "";
+    std::string f = pattern.substr(0, pattern.find_first_of("*?"));
+    f.resize(f.find_last_of("/\\") + 1);   // npos + 1 is 0
+    for (char& c : f) if (c == '\\') c = '/';
+    return f;
+}
+
+// The name that says what the pattern means: "secrets/*" and "secrets/**" are
+// "secrets/", "*" is ".". "" when no name does ("*.key", "src/*.py").
+inline std::string folderMeant(const std::string& pattern) {
+    const size_t star = pattern.find_first_of("*?");
+    if (startsAtHome(pattern) || star == std::string::npos ||
+        pattern.find_first_not_of("*/\\", star) != std::string::npos) return "";
+    if (star == 0) return ".";
+    const std::string f = folderBefore(pattern);
+    return f.size() == star ? f : "";
+}
+
 // A32: does this resolved path name a process's own environment block?
 // /proc/<id>/environ (and the task-level /proc/<pid>/task/<tid>/environ) hands
 // a program the full environment as file bytes, past env_vars.blocked_read and

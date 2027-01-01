@@ -103,6 +103,7 @@
     },
     "filesystem": {
       "mode": "write",
+      "_comment_paths": "Each entry is a name, not a pattern: a file, or a folder for everything in it (\"secrets/\"). A '*', a '?' or a '~/' here, in a role's paths, app.files, patch_check, project_context's file lists or the env_vars lists refuses the file (exit 4), because such a line would cover nothing. A file ending such as *.key cannot be blocked today.",
       "allowed_paths": [],
       "blocked_paths": ["/etc/shadow", "/etc/passwd"],
       "_comment_blocked_extensions": "RESERVED, not in this template: blocked_extensions is parsed and enforced by nothing (the loader warns). Use blocked_paths for path-based blocking.",

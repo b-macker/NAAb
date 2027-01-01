@@ -93,6 +93,10 @@ For some of these lines, `naab-gov context` names the closest setting as a
 - ``Never read `secrets.json`.`` points to
   `capabilities.filesystem.blocked_paths`.
 
+Name files and folders in such a line. Lists in `govern.json` take names, not
+patterns: for `secrets/*` the hint is `secrets/`, and for `*.env` it can only
+tell you to name each file.
+
 A hint is never protection. Its "protected now" answer stays "no". The hint
 comes from matching words, so it can be wrong. What the edit would do is
 measured, not assumed: `naab-gov diff` compares `govern.json` with an edited
@@ -139,6 +143,7 @@ setting `naab-gov context` names, as a hint or as the patch-check proposal.
 | `` The code must never make network calls. `` | listed | not_recognised | capabilities.network.enabled |
 | `` Only read files in ./data. `` | listed | not_recognised | capabilities.filesystem.allowed_paths |
 | `` Never read `secrets.json`. `` | listed | not_recognised | capabilities.filesystem.blocked_paths |
+| `` Never read `secrets/*.env`. `` | listed | not_recognised | capabilities.filesystem.blocked_paths |
 | `` Never hardcode API keys in the code. `` | listed | not_recognised | code_quality.no_secrets |
 | `` Never edit `uv.lock` by hand. `` | listed | not_recognised | patch_check.protected_paths |
 | `` Tests should pass before merging. `` | listed | not_recognised | - |

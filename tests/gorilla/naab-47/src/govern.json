@@ -13,7 +13,7 @@
     "network": { "enabled": false },
     "filesystem": {
       "mode": "read",
-      "blocked_paths": ["/etc/passwd", "/etc/shadow", "~/.ssh", "~/.gnupg"]
+      "blocked_paths": ["/etc/passwd", "/etc/shadow"]
     },
     "shell": {
       "enabled": true,

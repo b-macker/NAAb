@@ -44,6 +44,7 @@
 #include "naab/language_descriptors.h"
 #include "naab/lexer.h"
 #include "naab/parser.h"
+#include "naab/path_policy.h"
 #include "naab/project_context.h"
 #include "naab/run_history.h"
 #include "naab/rx.h"
@@ -260,6 +261,14 @@ bool pathShaped(const std::string& x) {
            naab::rx::regex_search(x, naab::rx::regex(R"(\.[A-Za-z0-9]{1,6}$)"));
 }
 
+// The entry that says what a path in a line means. A list in govern.json holds
+// names and refuses a pattern (A416): "secrets/*" is "secrets/", and "" for
+// "*.key" or "~/.ssh", which no one entry says.
+std::string entryFor(const std::string& path) {
+    return naab::governance::isPathPattern(path) ? naab::governance::folderMeant(path) : path;
+}
+const char* const kNameEach = "name each file or folder it means: the list takes no pattern, no file ending and no \"~\"";
+
 struct Proposal {
     std::string setting;   // patch_check.protected_paths or patch_check.test_paths
     std::string add;
@@ -362,7 +371,7 @@ struct Hint {
     std::string setting;   // the dotted key
     std::string edit;      // the edit, in words
     std::string checks;    // what NAAb checks there, in a sentence
-    std::function<void(json&)> apply;
+    std::function<void(json&)> apply;   // none where the line names no entry by itself
 };
 
 json& objectAt(json& root, const std::vector<std::string>& path) {
@@ -408,6 +417,13 @@ bool fileShaped(const std::string& p) {
     return naab::rx::regex_search(p, ext_re);
 }
 
+Hint pathHint(const std::string& list, const std::string& path, const std::string& checks) {
+    const std::string entry = entryFor(path);
+    if (entry.empty()) return {"capabilities.filesystem." + list, kNameEach, checks, nullptr};
+    return {"capabilities.filesystem." + list, "add " + entry, checks, [list, entry](json& j) {
+                appendUnique(objectAt(j, {"capabilities", "filesystem"}), list, entry); }};
+}
+
 // Each shape asks that the forbidding word govern the setting's object in the
 // same clause (no '.', ';', '!' or '?' between them), so a description that
 // says "no" or "read" somewhere else in a long line draws no hint.
@@ -449,9 +465,8 @@ bool hintFor(const naab::governance::ContextExtraction& x, Hint& h) {
     if (naab::rx::regex_search(line, m, only_re)) {
         const std::string p = trimPathToken(m[1].str());
         if (p.find('/') != std::string::npos || fileShaped(p)) {
-            h = {"capabilities.filesystem.allowed_paths", "add " + p,
-                 "the program's file reads and writes outside the listed paths are refused (an empty list allows every path)",
-                 [p](json& j) { appendUnique(objectAt(j, {"capabilities", "filesystem"}), "allowed_paths", p); }};
+            h = pathHint("allowed_paths", p,
+                 "the program's file reads and writes outside the listed paths are refused (an empty list allows every path)");
             return true;
         }
     }
@@ -460,10 +475,8 @@ bool hintFor(const naab::governance::ContextExtraction& x, Hint& h) {
         R"(\b(?:never|do not|don't|must not|mustn't|should not|shouldn't)\s+(?:read|access|open|load|print|log)\s+(?:the\s+|any\s+)?`([^`]{1,200})`)",
         naab::rx::regex::icase);
     if (naab::rx::regex_search(line, m, never_read_re) && fileShaped(m[1].str())) {
-        const std::string p = m[1].str();
-        h = {"capabilities.filesystem.blocked_paths", "add " + p,
-             "the program's reads and writes of the path are refused (the longest matching entry decides)",
-             [p](json& j) { appendUnique(objectAt(j, {"capabilities", "filesystem"}), "blocked_paths", p); }};
+        h = pathHint("blocked_paths", m[1].str(),
+             "the program's reads and writes of the path are refused (the longest matching entry decides)");
         return true;
     }
     // 6. environment variables read
@@ -499,6 +512,7 @@ bool hintFor(const naab::governance::ContextExtraction& x, Hint& h) {
 }
 
 std::string hintEffectOf(const Ctx& c, const Hint& h) {
+    if (!h.apply) return "not judged: it depends on the names you write";
     const EditEffect e = diffEdit(c, h.apply, h.setting + h.edit);
     if (!e.unmeasurable.empty()) return "UNMEASURABLE: " + e.unmeasurable;
     if (e.req_loosened + e.set_loosened + e.pc_loosened > 0)
@@ -561,13 +575,21 @@ json sixQuestions(const Ctx& c, const naab::governance::ContextExtraction& x, si
             return false;
         };
         std::vector<std::string> unprotected;
-        for (const auto& p : paths)
-            if (!under(p, pc.protected_paths) && !under(p, tests)) unprotected.push_back(p);
-        if (unprotected.empty()) {
+        bool unnamed = false;
+        for (const auto& path : paths) {
+            const std::string p = entryFor(path);
+            if (p.empty()) unnamed = true;
+            else if (!under(p, pc.protected_paths) && !under(p, tests)) unprotected.push_back(p);
+        }
+        if (unprotected.empty() && !unnamed) {
             q["protected"] = "yes (patch-check)";
             return q;
         }
         q["protected"] = "no";
+        if (unprotected.empty()) {
+            q["caveat"] = std::string("patch_check.protected_paths would protect it: ") + kNameEach;
+            return q;
+        }
         Proposal pr;
         pr.setting = (about_tests && unprotected[0].back() == '/') ? "patch_check.test_paths" : "patch_check.protected_paths";
         pr.add = unprotected[0];
@@ -578,6 +600,9 @@ json sixQuestions(const Ctx& c, const naab::governance::ContextExtraction& x, si
         // strictly than it asks
         if (hasWord(s, R"(\b(by hand|manually|directly)\b)"))
             q["caveat"] = "patch-check refuses every change to it, a tool's as well as a hand edit";
+        if (unnamed)
+            q["caveat"] = (q.contains("caveat") ? q["caveat"].get<std::string>() + "; " : std::string()) +
+                          "for the rest of the line, " + kNameEach;
         if (diffs_run < 20) {
             ++diffs_run;
             q["weakens"] = weakensOf(c, pr);
@@ -952,8 +977,8 @@ void printReport(const json& out) {
                               << pr["setting"].get<std::string>() << " (keeping the "
                               << pr["keeps"].get<size_t>() << " already listed)\n";
                     std::cout << "      that edit weakens: " << q["weakens"].get<std::string>() << "\n";
-                    if (q.contains("caveat")) std::cout << "      note: " << q["caveat"].get<std::string>() << "\n";
                 }
+                if (q.contains("caveat")) std::cout << "      note: " << q["caveat"].get<std::string>() << "\n";
             }
         }
     }

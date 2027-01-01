@@ -1689,7 +1689,164 @@ static void refuseSignedAsAnotherKind(const nlohmann::json& file) {
         "  the project's own rules file back in its place.");
 }
 
-static void loadFromJson(const nlohmann::json& j, GovernanceRules& rules_) {
+// ----------------------------------------------------------------------------
+// A path or a variable in a list is a name, compared as written (A414, A416).
+// "*.key", "secrets/*", "~/.ssh" or "AWS_*" covers nothing but a thing called
+// that, and who wrote it believes in a rule that is none. Every rules file is
+// read through loadFromJson(), and this is its one check for all such lists: a
+// new list is a line in listedNames(). Hosts: checkRestrictionTypes() (A147).
+// ----------------------------------------------------------------------------
+static std::function<std::string(const std::string&)> pathEntryResolver(const std::string& run_dir);
+
+namespace {
+
+// Where a rules file was read, and the folder its relative paths start from.
+struct RulesFile {
+    std::string path;      // "" for rules given as text
+    std::string folder;
+    bool packed = false;   // in an app: `naab-lang build` has judged its names where the files are
+};
+
+enum class Listed { Blocked, Allowed, Named, Files, BlockedForRole, Variables, ChildVariables, ChildPrefixes };
+
+struct NameList {
+    std::string key;
+    const std::vector<std::string>& names;
+    Listed as;
+};
+
+std::vector<NameList> listedNames(const GovernanceRules& r) {
+    const auto& fs = r.capabilities.filesystem;
+    const auto& env = r.capabilities.env_vars;
+    std::vector<NameList> lists{
+        {"capabilities.filesystem.blocked_paths", fs.blocked_paths, Listed::Blocked},
+        {"capabilities.filesystem.allowed_paths", fs.allowed_paths, Listed::Allowed},
+        {"app.files", r.app_files, Listed::Named},
+        {"patch_check.protected_paths", r.patch_check.protected_paths, Listed::Named},
+        {"patch_check.test_paths", r.patch_check.test_paths, Listed::Named},
+        {"project_context.watch_files", r.project_context.watch_files, Listed::Files},
+        {"project_context.ignore_files", r.project_context.ignore_files, Listed::Files},
+        {"capabilities.env_vars.blocked_read", env.blocked_read, Listed::Variables},
+        {"capabilities.env_vars.allowed_read", env.allowed_read, Listed::Variables},
+        {"capabilities.env_vars.blocked_write", env.blocked_write, Listed::Variables},
+        {"capabilities.env_vars.allowed_write", env.allowed_write, Listed::Variables},
+        {"capabilities.env_vars.blocked_subprocess_vars", env.blocked_subprocess_vars, Listed::ChildVariables},
+        {"capabilities.env_vars.allowed_subprocess_vars", env.allowed_subprocess_vars, Listed::Variables},
+        {"capabilities.env_vars.blocked_subprocess_prefixes", env.blocked_subprocess_prefixes, Listed::ChildPrefixes},
+    };
+    for (const auto& a : r.agents) {
+        lists.push_back({"agents." + a.name + ".blocked_paths", a.blocked_paths, Listed::BlockedForRole});
+        lists.push_back({"agents." + a.name + ".allowed_paths", a.allowed_paths, Listed::Allowed});
+    }
+    return lists;
+}
+
+// What to write for the files that a pattern means.
+std::string pathInstead(const std::string& pattern, Listed as) {
+#if defined(_WIN32)
+    const std::string home = "C:/Users/you";
+#elif defined(__APPLE__)
+    const std::string home = "/Users/you";
+#else
+    const std::string home = "/home/you";
+#endif
+    std::string say, path = pattern;
+    if (startsAtHome(pattern)) {
+        path = home + pattern.substr(1);
+        say = "write out the path of your home folder";
+        if (!isPathPattern(path)) return say + ", such as \"" + path + "\"";
+        say += "; and ";
+    }
+    say += "a path is a name here, not a pattern. ";
+    if (as == Listed::Files) return say + "Write the name of each file";   // no folder is read
+    const std::string folder = folderMeant(path);
+    if (folder == ".") return say + "Write \".\" for everything in the folder that relative paths start from";
+    if (!folder.empty()) return say + "Write \"" + folder + "\" for everything in that folder";
+
+    const std::string last = path.substr(path.find_last_of("/\\") + 1);
+    const size_t ending = last.find_first_not_of('*');
+    if (ending != 0 && ending != std::string::npos && last[ending] == '.' &&
+        last.find_first_of("*?", ending) == std::string::npos)
+        say += std::string("A file ending cannot be ") +
+               (as == Listed::Allowed ? "allowed" : as == Listed::Named ? "named" : "blocked") + " today. ";
+    const std::string in = folderBefore(path);
+    return say + (last.find_first_of("*?") == std::string::npos ? "Write each path in full, or " : "Write the name of each file, or ") +
+           (in.empty() ? "of the folder they are in" : "\"" + in + "\" for everything in that folder");
+}
+
+// A role's blocked paths are also looked for in what its agent writes, as text,
+// with a '*' for any text (agentSend()). So there a pattern did something.
+std::string roleInstead(const std::string& pattern) {
+    const bool home = startsAtHome(pattern);
+    std::vector<std::string> parts;   // the text between the stars that holds a letter or a digit
+    for (size_t from = home ? std::min<size_t>(2, pattern.size()) : 0; from <= pattern.size();) {
+        const size_t to = std::min(pattern.find_first_of("*?", from), pattern.size());
+        const std::string part = pattern.substr(from, to - from);
+        if (std::any_of(part.begin(), part.end(), [](unsigned char c) { return std::isalnum(c) || c >= 0x80; }))
+            parts.push_back(part);
+        from = to + 1;
+    }
+    const std::string files = pathInstead(pattern, Listed::BlockedForRole);
+    if (parts.empty()) return "For the files: " + files + ". For the replies no other line says the same";
+    const std::string text = parts.back();
+    // One text with stars around it is found in the same replies as the text alone.
+    const size_t at = pattern.find(text);
+    const bool same = !home && pattern.find_first_not_of('*') == at &&
+                      pattern.find_first_not_of('*', at + text.size()) == std::string::npos;
+    const bool as_written = text.find_first_of("+()[]{}|^$") != std::string::npos;   // the scan read these as a regex
+    if (same && !as_written && text == folderMeant(pattern))
+        return "Write \"" + text + "\": it covers everything in that folder and the same replies";
+    return "For the files: " + files + ". For the replies: write \"" + text + "\", which " +
+           (as_written ? "is looked for as it is written"
+            : same     ? "is found in the same ones"
+                       : "blocks more of them than this line did");
+}
+
+std::string variableInstead(const std::string& pattern, Listed as) {
+    const std::string begins = pattern.substr(0, pattern.find_first_of("*?"));
+    const bool a_beginning = !begins.empty() && pattern.find_first_not_of('*', begins.size()) == std::string::npos;
+    if (as == Listed::ChildPrefixes)
+        return "write the beginning of the names as it is" + (a_beginning ? ", \"" + begins + "\"" : std::string());
+    std::string say = "write the whole name of each variable";
+    if (as == Listed::ChildVariables && a_beginning)
+        say += ", or \"" + begins + "\" in blocked_subprocess_prefixes, which covers the programs NAAb starts "
+               "and not the program itself";
+    return say;
+}
+
+struct NamesNothing : std::runtime_error {
+    std::vector<std::string> lines;
+    NamesNothing(const std::string& what, std::vector<std::string> l) : std::runtime_error(what), lines(std::move(l)) {}
+};
+
+void refusePatterns(const GovernanceRules& rules, const RulesFile& from) {
+    if (from.packed) return;
+    const auto resolve = pathEntryResolver(from.folder);
+    std::vector<std::string> lines;
+    for (const auto& list : listedNames(rules)) {
+        const bool variables = list.as == Listed::Variables || list.as == Listed::ChildVariables ||
+                               list.as == Listed::ChildPrefixes;
+        for (const auto& name : list.names) {
+            std::error_code ec;
+            if (variables ? name.find_first_of("*?") == std::string::npos
+                          : !isPathPattern(name) || std::filesystem::exists(resolve(name), ec)) continue;
+            lines.push_back(list.key + ": \"" + name + "\" " +
+                (list.as == Listed::BlockedForRole
+                     ? "covers no file, only what the agent writes. " + roleInstead(name)
+                     : "would cover nothing: " +
+                           (variables ? variableInstead(name, list.as) : pathInstead(name, list.as))));
+        }
+    }
+    if (lines.empty()) return;
+    std::string what = "it has a line that does not do what it says, and is refused rather than loaded with it.\n";
+    if (!from.path.empty()) what += "  Correct " + from.path + ":\n";
+    for (const auto& l : lines) what += "\n  - " + l + ".";
+    throw NamesNothing(what, std::move(lines));
+}
+
+}  // namespace
+
+static void loadFromJson(const nlohmann::json& j, GovernanceRules& rules_, const RulesFile& from) {
     // Take the one load-time environment snapshot (env_snapshot.h) -- the proxy,
     // CA bundle and environment every outbound connection and guidance command
     // uses -- before any program statement can env.set it. call_once: the first
@@ -1708,6 +1865,7 @@ static void loadFromJson(const nlohmann::json& j, GovernanceRules& rules_) {
     warnTreeWalkOnlySettings(loaded);
     loadFromJsonImpl(loaded, rules_);
     checkImportAllowlists(rules_);
+    refusePatterns(rules_, from);
     reconcileCapabilityMirrors(rules_);
     reconcileCodeQualityMirrors(rules_);
 }
@@ -8098,8 +8256,13 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
     ev.chain_texts = {ev.config_text};
     ev.chain_paths = {path};
 
+    // Relative policy entries resolve against the loaded project, as the ratchet
+    // resolves them (resolvePolicyPath).
+    const auto config_dir = std::filesystem::path(path).parent_path().string();
+    const std::string run_dir = rule_paths_dir_.empty() ? config_dir : rule_paths_dir_;
+
     // Parse into temporary rules
-    loadFromJson(j, ev.rules);
+    loadFromJson(j, ev.rules, {path, run_dir});
     applyDefaultGuidance(j.contains("guidance"), ev.rules);   // Bundle 22 PR 3
 
     // Verify signature — reject unsigned changes
@@ -8130,7 +8293,6 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
     // reload only: loadWithExtends() marks a parent signature failure as a
     // startup INTEGRITY BLOCK, which a running process must not inherit.
     if (!ev.rules.extends_path.empty()) {
-        const auto config_dir = std::filesystem::path(path).parent_path().string();
         const auto resolved = resolveExtendsPath(ev.rules.extends_path, config_dir);
         bool chain_ok = !resolved.empty();
         if (!chain_ok) {
@@ -8141,9 +8303,6 @@ GovernanceEngine::ReloadEvaluation GovernanceEngine::evaluateReload(
             visited.insert(std::filesystem::weakly_canonical(path).string());
             int max_depth = ev.rules.meta.inheritance.max_depth;
             if (max_depth <= 0) max_depth = 5;
-            // Relative policy entries resolve against the loaded project, as
-            // the ratchet resolves them (resolvePolicyPath).
-            const std::string run_dir = rule_paths_dir_.empty() ? config_dir : rule_paths_dir_;
             const bool hard_block_before = g_governance_hard_block.load();
             chain_ok = loadWithExtends(resolved, 1, max_depth, visited, ev.rules, run_dir,
                                        &ev.chain_texts, &ev.chain_paths);
@@ -11073,35 +11232,9 @@ bool layCheck(Check mine, Check& app, const GovernanceRules& rules) {
     return app.enabled != was_on || app.level != was;
 }
 
-// A path or a variable in the rules is a name. "*.key" covers nothing but a file
-// called that, "~" is a folder called that, and who wrote it believes in a rule
-// that is none. Hosts: checkRestrictionTypes().
-void refusePatterns(const std::vector<std::string>& paths, const Laying& r) {
-    for (const auto& p : paths) {
-        const bool home = p == "~" || p.rfind("~/", 0) == 0 || p.rfind("~\\", 0) == 0;
-        std::error_code ec;
-        if ((!home && p.find_first_of("*?") == std::string::npos) || std::filesystem::exists(r.resolve(p), ec)) continue;
-        throw Unusable{"\"" + p + "\" would cover nothing: " +
-                       (home ? "write out the path of your home folder"
-                             : "a path is a name here, not a pattern. Write the name of each file, or of the folder they are in")};
-    }
-}
-
-void refusePatterns(const std::vector<std::string>& variables) {
-    for (const auto& v : variables)
-        if (v.find_first_of("*?") != std::string::npos)
-            throw Unusable{"\"" + v + "\" would cover nothing: write the whole name of each variable"};
-}
-
-bool addVariables(const std::vector<std::string>& mine, std::vector<std::string>& app) {
-    refusePatterns(mine);
-    return add(mine, app);
-}
-
 // Neither side's allowed folder opens one the other side blocks around it
 // (blockWhatParentRefuses, in both).
 bool layAllowedPaths(Laying& r) {
-    refusePatterns(r.mine.capabilities.filesystem.allowed_paths, r);
     FilesystemCapability& app = r.app.capabilities.filesystem;
     const FilesystemCapability author = app;
     const bool fewer = meet(r.mine.capabilities.filesystem.allowed_paths, app.allowed_paths,
@@ -11115,7 +11248,6 @@ bool layAllowedPaths(Laying& r) {
 }
 
 bool layBlockedPaths(Laying& r) {
-    refusePatterns(r.mine.capabilities.filesystem.blocked_paths, r);
     FilesystemCapability& app = r.app.capabilities.filesystem;
     const size_t was = app.blocked_paths.size();
     unionInto(app.blocked_paths, r.mine.capabilities.filesystem.blocked_paths);
@@ -11222,14 +11354,12 @@ const UserRule kUserRules[] = {
     {"capabilities.env_vars.write", "yes/no", [](Laying& r) {
         return turn(false, r.mine.capabilities.env_vars.write, r.app.capabilities.env_vars.write); }},
     {"capabilities.env_vars.blocked_read", "list", [](Laying& r) {
-        return addVariables(r.mine.capabilities.env_vars.blocked_read, r.app.capabilities.env_vars.blocked_read); }},
+        return add(r.mine.capabilities.env_vars.blocked_read, r.app.capabilities.env_vars.blocked_read); }},
     {"capabilities.env_vars.blocked_write", "list", [](Laying& r) {
-        return addVariables(r.mine.capabilities.env_vars.blocked_write, r.app.capabilities.env_vars.blocked_write); }},
+        return add(r.mine.capabilities.env_vars.blocked_write, r.app.capabilities.env_vars.blocked_write); }},
     {"capabilities.env_vars.allowed_read", "allow list", [](Laying& r) {
-        refusePatterns(r.mine.capabilities.env_vars.allowed_read);
         return meet(r.mine.capabilities.env_vars.allowed_read, r.app.capabilities.env_vars.allowed_read, kSameVariable); }},
     {"capabilities.env_vars.allowed_write", "allow list", [](Laying& r) {
-        refusePatterns(r.mine.capabilities.env_vars.allowed_write);
         return meet(r.mine.capabilities.env_vars.allowed_write, r.app.capabilities.env_vars.allowed_write, kSameVariable); }},
 
     {"languages.blocked", "list", [](Laying& r) {
@@ -11461,7 +11591,9 @@ bool GovernanceEngine::layUserRules(const std::string& file, GovernanceRules& ap
         readUserLines(j, path, lines, wrong);
         if (wrong.empty() && lines.empty()) wrong.push_back("it names no setting");
         if (!wrong.empty()) return refuse(wrong);
-        loadFromJson(j, mine);
+        loadFromJson(j, mine, {file, rule_paths_dir_});
+    } catch (const NamesNothing& e) {
+        return refuse(e.lines);
     } catch (const nlohmann::json::parse_error& e) {
         const std::string what = e.what();   // "[json.exception.parse_error.101] parse error at line 3, ..."
         const size_t at = what.find("] ");
@@ -11561,7 +11693,7 @@ bool GovernanceEngine::loadWithExtends(const std::string& path, int depth,
 
     // Parse base config into temporary rules
     GovernanceRules base_rules;
-    loadFromJson(j, base_rules);
+    loadFromJson(j, base_rules, {path, run_dir, project::isPacked(path)});
 
     // Verify signature on base config (its age judged by its own trust policy)
     if (!verifyFileSignature(path, base_rules.trust_policy)) {
@@ -11747,7 +11879,12 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
             return false;
         }
         auto new_rules = std::make_shared<GovernanceRules>();
-        loadFromJson(j, *new_rules);
+        const auto config_dir = std::filesystem::path(path).parent_path().string();
+        // What a relative path in the rules means: the config's folder, except in
+        // an app, where that is not a folder.
+        const bool packed = project::isPacked(path);
+        const std::string run_dir = packed ? rule_paths_dir_ : config_dir;
+        loadFromJson(j, *new_rules, {path, run_dir, packed});
         applyDefaultGuidance(j.contains("guidance"), *new_rules);   // Bundle 22 PR 3
         loaded_path_ = path;
         // The raw JSON a reload's declared orders are compared with
@@ -11766,7 +11903,6 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
         // --- Policy distribution: resolve extends chain ---
         const TrustPolicyConfig own_trust = new_rules->trust_policy;
         if (!new_rules->extends_path.empty()) {
-            auto config_dir = std::filesystem::path(path).parent_path().string();
             auto resolved = resolveExtendsPath(new_rules->extends_path, config_dir);
             if (resolved.empty()) {
                 naab::safePrint(stderr, "[governance] Cannot resolve extends: {}\n",
@@ -11777,9 +11913,6 @@ bool GovernanceEngine::loadFromFile(const std::string& path) {
             visited.insert(std::filesystem::weakly_canonical(path).string());
             int max_depth = new_rules->meta.inheritance.max_depth;
             if (max_depth <= 0) max_depth = 5;
-            // What a relative path in the rules means: the config's folder,
-            // except in an app, where that is not a folder.
-            const std::string run_dir = project::isPacked(path) ? rule_paths_dir_ : config_dir;
             if (!loadWithExtends(resolved, 1, max_depth, visited, *new_rules, run_dir,
                                  &chain_texts, &chain_paths)) {
                 return false;
@@ -12019,7 +12152,7 @@ bool GovernanceEngine::loadFromString(const std::string& json_config) {
             return false;
         }
         auto new_rules = std::make_shared<GovernanceRules>();
-        loadFromJson(j, *new_rules);
+        loadFromJson(j, *new_rules, {});
         loaded_path_ = "<inline>";
         active_.store(new_rules->mode != GovernanceMode::OFF);
 

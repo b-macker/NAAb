@@ -65,6 +65,10 @@
 #          project-wide; CONTROL: none on a plain line
 #   CX-31  the hints write nothing in the project, leave no scratch copy
 #   CX-32  a code span's backticks are shown; CONTROL: an escape byte reads ?
+#   CX-33  (A416) no suggestion is a line that govern.json refuses: for a line
+#          naming "secrets/*" it is "secrets/", and for "*.env" or "~/.ssh" the
+#          advice to name each; CONTROL: each of those lines' own patterns is
+#          refused
 #   CX-15  (Bundle 22 PR 3) no telemetry: the refusal a run kept in
 #          .naab_cache/history.jsonl is listed for its rule; CX-15c CONTROL: a
 #          project no run has kept history for reads UNMEASURABLE
@@ -96,6 +100,9 @@
 #   C22 the scope note never set                        -> CX-30
 #   C23 plain() back to its old character set           -> CX-32
 #   C24 the scratch copies of an edit's diff not removed -> CX-23 CX-31
+#   (2027-01-01) a pattern suggested as it is written    -> CX-33
+#   ... a line whose pattern no name says reads protected -> CX-33
+#   ... the rest of a line left out without a word        -> CX-33
 #   (C4, the rationale shown unfiltered, is caught by test_rationale_sections.sh
 #   RS-03..RS-06, which read it through naab-gov context.)
 # ============================================================
@@ -591,6 +598,64 @@ if [ "$(q7 11 written)" = '- Never edit `uv.lock` by hand.' ] && grep -q 'a?\[31
    ! LC_ALL=C grep -q $'\033' "$d/ctx.txt"; then
     pass "CX-32" "a code span's backticks are shown as written; CONTROL: an escape byte still reads ?"
 else fail "CX-32" "the written text is filtered wrongly" "$(q7 11 written)"; fi
+
+# ------------------------------------------------------------------
+# A416: a list in govern.json holds names. What this command suggests for a line
+# that holds a pattern must be one the loader takes.
+d="$TEST_TMP/cx9"; mkdir -p "$d/try"
+echo '{"version": "5.0", "mode": "enforce", "project_context": {"enabled": true}}' > "$d/govern.json"
+cat > "$d/CLAUDE.md" <<'EOF'
+# Rules
+- Never read `secrets/*`.
+- Never read `secrets/*.env`.
+- Never read `~/.ssh`.
+- Never read `secret.txt`.
+- Only write files in `src/**`.
+- Only write files in `gen/*.ts`.
+- Never edit `migrations/*`.
+- Never edit `migrations/*.sql`.
+- Never edit `uv.lock`.
+- Never edit `dist/*` or `*.min.js`.
+EOF
+ctxj "$d" file:CLAUDE.md
+ctx "$d" file:CLAUDE.md
+python3 -I - "$d" > "$d/try.tsv" <<'PY'
+import json, os, re, sys
+d = sys.argv[1]
+j = json.load(open(os.path.join(d, "ctx.json"), "rb"))
+base = json.load(open(os.path.join(d, "govern.json"), "rb"))
+n = 0
+def one(kind, line, setting, entry):
+    global n
+    n += 1
+    cfg = json.loads(json.dumps(base)); at = cfg
+    for k in setting.split(".")[:-1]: at = at.setdefault(k, {})
+    at[setting.split(".")[-1]] = [entry]
+    with open(os.path.join(d, "try", "%d.json" % n), "w", encoding="utf-8", newline="\n") as h: json.dump(cfg, h)
+    sys.stdout.buffer.write(("%d\t%s\t%d\t%s\n" % (n, kind, line, entry)).encode("ascii"))
+for x in j["project_context"]["extractions"]:
+    q = x.get("questions") or {}
+    h, p = q.get("hint"), q.get("proposal")
+    setting = entry = None
+    if h and h["edit"].startswith("add "): setting, entry = h["setting"], h["edit"][4:]
+    if p: setting, entry = p["setting"], p["add"]
+    if entry is not None: one("says", x["line"], setting, entry)
+    wrote = re.search(r"`([^`]*)`", q.get("written", ""))
+    if wrote and re.search(r"[*?]|^~", wrote.group(1)):
+        one("wrote", x["line"], "capabilities.filesystem.blocked_paths", wrote.group(1))
+PY
+says=""; bad=""; wrote=0
+while IFS=$'\t' read -r n kind line entry; do
+    entry="${entry%$'\r'}"
+    (cd "$d" && "$GOV" ratchet --ratchet-only govern.json "try/$n.json" >/dev/null 2>&1); rc=$?
+    if [ "$kind" = says ]; then says+="$line:$entry "; [ "$rc" != 4 ] || bad+="line $line suggests $entry, which is refused; "
+    else wrote=$((wrote+1)); [ "$rc" = 4 ] || bad+="CONTROL: $entry is taken (exit $rc); "; fi
+done < "$d/try.tsv"
+each="$(grep -c 'name each file or folder it means: the list takes no pattern' "$d/ctx.txt")"
+if [ -z "$bad" ] && [ "$says" = "2:secrets/ 5:secret.txt 6:src/ 8:migrations/ 10:uv.lock 11:dist/ " ] && [ "$wrote" = 8 ] && [ "$each" = 5 ] &&
+   [ "$(q7 9 protected)" = no ] && [ "$(h7 3 edit)" != None ] && grep -q '^not judged' <<<"$(q7 3 hint_effect)"; then
+    pass "CX-33" "no suggestion is a line govern.json refuses: a folder for its pattern, else to name each (c: the 8 patterns are refused)"
+else fail "CX-33" "a suggestion is refused, or is not the one expected" "$bad says [$says] patterns $wrote, name each $each"; fi
 
 echo ""
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed, $SKIP_COUNT skipped"

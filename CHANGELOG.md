@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **A `govern.json` with a `*`, a `?` or a `~/` in a list of names stops until it is corrected (A416, exit 4).** Paths and variables in the rules are names, not patterns, so `"blocked_paths": ["*.key"]`, `["secrets/*"]` or `["~/.ssh"]` blocked nothing, without a word. NAAb now refuses such a file in every mode, also when it is a parent file, and a change like that to a running program's file is not taken. It covers `allowed_paths` and `blocked_paths` (a role's too), `app.files`, `patch_check`'s two lists, `project_context`'s `watch_files` and `ignore_files`, and the variable lists under `env_vars`. **How to correct it:** the message names each line and what to write:
+  - For `secrets/*` write `secrets/`, which covers everything in that folder. For `~/.ssh` write the whole path.
+  - A file ending such as `*.key` cannot be blocked today. Name each file, or put them in one folder and name that.
+  - Write the whole name of each variable. `blocked_subprocess_prefixes` takes a beginning such as `AWS_`, but it covers only the programs NAAb starts, not the program itself.
+  - A role's `blocked_paths` are also looked for in its agent's replies, and there a `*` did work. The message gives a line for the files and one for the replies: for `*.key` that is `.key`, which finds the same replies.
+  - Sign a signed file again. A file that is really called that can still be named.
 - **One-file apps have a name: kobans.** A koban is what `naab-lang build` makes, one file that holds a program, its rules and NAAb. The commands are the same. Koban has its own logo and its own part of the front page, with one that tries to empty a file and is refused, and a link to `codebase_qa` to try. The README, the user guide and `naab-lang --help` use the name too.
 - **The user guide's list of what does not work yet** no longer names `const`, type annotations at run time and piping into a module's function. All three work.
 - **`codebase_qa` no longer sends hidden files (A412).** Every file and folder whose name starts with a dot stays on your machine, and the app says how many source files it left out for that reason. Before, it sent a file such as `.config.json` like any other.
@@ -22,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A shortened path in a message is one that exists (A408).** NAAb shortens a path with `/home/`, `/usr/`, `/data/data/`, `C:\Users\` or `C:\Program Files\` in it to its last three parts. When that folder was in the middle, the two halves were glued together: `/tmp/X/home/ann/shop/a.naab` read `/tmp/Xann/shop/a.naab`. It now reads `ann/shop/a.naab`. Nothing is shown that was hidden before.
 - **A refused app says what you can do (A410).** On a machine that trusts a key, an app that is not signed is refused as before. The message now names the folder with the trusted keys and what to ask its maker for, and no longer speaks of a project owner.
 - **An app no longer sends you to places it does not look in (A411).** A missing key named `~/.naab/keys/`, which an app never reads, and a used-up limit named a setting of `govern.json`, which is inside the app.
+- **`naab-gov context` suggests only lines that hold (A416).** For an instruction such as "Never read `secrets/*`" it suggested that pattern, and said that it "refuses more". It now suggests `secrets/`, or says to name each file where no one name says it.
 - **An app says what your rules for the network do not reach (A414).** `allowed_hosts` and `blocked_hosts` in `NAAB_APP_RULES` are about the connections the program opens, not those of its AI agents. The app said that only for `"network": false`. In an app that opens no connection they are now listed as having no effect.
 - **`codebase_qa` (A412):**
   - Only a `>>>` at the very start of a line ends a paste, and pasted lines are never taken for a command. An indented `>>>` ended it too early, and the rest of the paste ran as commands and questions of its own.
