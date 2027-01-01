@@ -11194,7 +11194,7 @@ struct Laying {
     // A path as the gate reads it: from the folder the app was started in, as in
     // the app's own rules.
     std::function<std::string(const std::string&)> resolve;
-    // What the app's own rules let it do; a list for what it never does holds nothing back.
+    // What the app's own rules let it do; a list for what they switch off holds nothing back.
     bool app_opens_connections, app_reads_variables, app_writes_variables;
     bool app_hands_variables_on;   // to a program it starts or a Python block of it
 };
@@ -11380,7 +11380,9 @@ const UserRule kUserRules[] = {
     {"capabilities.env_vars.write", "yes/no", [](Laying& r) {
         return turn(false, r.mine.capabilities.env_vars.write, r.app.capabilities.env_vars.write); }},
     {"capabilities.env_vars.blocked_read", "list", [](Laying& r) {
-        return (r.app_reads_variables || r.app_hands_variables_on) && add(r.mine.capabilities.env_vars.blocked_read, r.app.capabilities.env_vars.blocked_read); }},
+        // Always laid: what the app hands on is a judgement, and may only decide what is counted.
+        const bool more = add(r.mine.capabilities.env_vars.blocked_read, r.app.capabilities.env_vars.blocked_read);
+        return more && (r.app_reads_variables || r.app_hands_variables_on); }},
     {"capabilities.env_vars.blocked_write", "list", [](Laying& r) {
         return r.app_writes_variables && add(r.mine.capabilities.env_vars.blocked_write, r.app.capabilities.env_vars.blocked_write); }},
     {"capabilities.env_vars.allowed_read", "allow list", [](Laying& r) {
@@ -11633,7 +11635,8 @@ bool GovernanceEngine::layUserRules(const std::string& file, GovernanceRules& ap
     const GovernanceRules author = app;
     const auto& vars = app.capabilities.env_vars;
     Laying r{mine, app, "", pathEntryResolver(rule_paths_dir_), app.network_allowed, vars.read, vars.write,
-             (app.shell_allowed && project::appNeedsSubprocess()) || embeddedPythonReachable(app)};
+             // Where NAAb can load no Python (always on Windows), a Python block is a program it starts.
+             (app.shell_allowed && (project::appNeedsSubprocess() || project::appNeedsPython())) || embeddedPythonReachable(app)};
     std::vector<std::string> no_effect, wrong;
     for (const auto& line : lines) {
         r.name = line.name;

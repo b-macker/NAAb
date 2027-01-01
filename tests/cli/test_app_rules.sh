@@ -44,7 +44,8 @@
 #   AR-17  rules for variables say where the key for the app's AI agents still comes from,
 #          and count for nothing in an app that reads (or sets) none (c: one that does; an
 #          app without an agent); b: in one whose Python block could still see a variable
-#          "blocked_read" counts, and the block does not see it
+#          "blocked_read" counts, and the block does not see it; d: the same where Python
+#          is a program of its own, as always on Windows (found there by b)
 #   AR-18  a check written as off is said to have no effect, without the loader's advice to
 #          a project's author (c: naab-lang run gives it)
 #   AR-19  a refusal by the sandbox level speaks of the app's rules and the person's (c: in
@@ -552,10 +553,21 @@ os.environ.get("AR_NAME", "nothing")
   print("SAW " + v) }
 N
 app seen ""; a="$RC/$(grep '^SAW' <<<"$OUT")"; no_py="$OUT"
-app seen '{"capabilities":{"env_vars":{"blocked_read":["AR_NAME"]}}}'; b="$RC/$(grep '^SAW' <<<"$OUT")/$(grep -c ': 1 of 1 settings' <<<"$OUT")"
+HIDE='{"capabilities":{"env_vars":{"blocked_read":["AR_NAME"]}}}'
+app seen "$HIDE"; b="$RC/$(grep '^SAW' <<<"$OUT")/$(grep -c ': 1 of 1 settings' <<<"$OUT")"
 if [ "${a%%/*}" != 0 ]; then skip AR-17b "no Python block runs here: $(grep -m1 -iE 'python|error' <<<"$no_py")"
 elif [ "$a $b" = "0/SAW there 0/SAW nothing/1" ]; then pass AR-17b "a variable a Python block could see is kept from it, and that counts"
 else fail AR-17b "without a rule $a, with one $b (want 0/SAW there and 0/SAW nothing/1)" "$OUT"; fi
+# The same where NAAb loads no Python and the block is a program it starts, as always on Windows
+mkdir -p "$W/shim"; printf '#!/bin/sh\nexec "%s" "$@"\n' "$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.executable))')" > "$W/shim/python3"; chmod +x "$W/shim/python3"
+project apart '{"mode":"enforce","security":{"sandbox_level":"elevated"},"capabilities":{"env_vars":{"read":false}}}' < "$W/seen/p/ask.naab"
+apart() { PATH="$W/shim:$PATH" app apart "$1"; }
+apart ""; a="$RC/$(grep '^SAW' <<<"$OUT")"; no_py="$OUT"
+apart "$HIDE"; b="$RC/$(grep '^SAW' <<<"$OUT")/$(grep -c ': 1 of 1 settings' <<<"$OUT")"
+if grep -q '^Python blocks: inside NAAb' <<<"$(PATH="$W/shim:$PATH" "$NAAB" version 2>/dev/null)"; then skip AR-17d "Python is loaded here whatever python3 is"
+elif [ "${a%%/*}" != 0 ]; then skip AR-17d "no separate Python runs here: $(grep -m1 -iE 'python|error|confine' <<<"$no_py")"
+elif [ "$a $b" = "0/SAW there 0/SAW nothing/1" ]; then pass AR-17d "the same where the Python block is a program of its own"
+else fail AR-17d "without a rule $a, with one $b (want 0/SAW there and 0/SAW nothing/1)" "$OUT"; fi
 
 # ---- AR-18 --------------------------------------------------------------
 OFF='{"code_quality":{"no_secrets":{"enabled":false}},"restrictions":{"crypto":false}}'
@@ -632,6 +644,9 @@ echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="
 # The same day (A419):
 #   a list for variables counts in an app that reads, or sets, none    AR-17
 #   ... does not count where a Python block could see one              AR-17b
+#   ... nor where that block is a program of its own                   AR-17d
+#   (that the list is laid even when this judgement is wrong shows only
+#   with both faults: the block then does not see it, and 0 are counted)
 #   the word about the agents' key is missing, is said about a list
 #   for what the app sets, or without an agent                         AR-17
 #   a check written as off is handed on to the loader                  AR-18
