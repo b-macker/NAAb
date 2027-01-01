@@ -24,6 +24,14 @@
 #   FC-05  io.at_end() tells an empty line from the end of the input, both engines
 #   FC-06  file.list_dir and io.list_dir give the names sorted, both engines
 #   FC-07  a shortened path in a message has no slash after a file's name
+#   FC-08  a key that is not set: in a folder both places it is looked for are named,
+#          as an app the variable only, by create and by check (A411; Linux and Windows)
+#   FC-09  a run that has used up its calls: an app names no setting of govern.json (Linux)
+#   FC-10  a path with "home" in the middle is shortened whole, not cut in two (A408)
+#
+# Kill table (each fault planted, 2026-12-30): the old text of agent.create, or of
+# agent.check, in an app FC-08; the hint about hard_stop in an app FC-09; the
+# shortening of 2.0.5 FC-10 (tests/unit/path_shortening_test.cpp has its cases).
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -76,6 +84,28 @@ printf 'main { print(file.read("/usr/share/naab-no-such-folder/note.md")) }\n' >
 got="$(timeout 60 "$NAAB" p.naab 2>&1 | tr -d '\r' | grep 'Resolved to:')"
 if grep -qE 'naab-no-such-folder/note\.md$' <<<"$got"; then pass FC-07 "a shortened path ends with the file's name"
 else fail FC-07 "a shortened path" "$got"; fi
+
+H="$W/x/home/ann"; mkdir -p "$H/shop" "$H/diary"; cd "$H/shop" || exit 1
+cp "$W/short/govern.json" .; printf 'main { print(file.read("../diary/may.txt")) }\n' > p.naab
+got="$(timeout 60 "$NAAB" p.naab 2>&1 | tr -d '\r' | grep -oE '(Resolved to|Allowed \(resolved\)): .*')"
+if [ "$got" = $'Resolved to: ann/diary/may.txt\nAllowed (resolved): home/ann/shop' ]; then pass FC-10 "a path with \"home\" in the middle is shortened whole"
+else fail FC-10 "a path with \"home\" in the middle" "$got"; fi
+
+# ---- a key that is not set -----------------------------------------------------
+mkdir -p "$W/nokey"; cd "$W/nokey" || exit 1; unset FC_NONE
+printf '{"version": "3.0", "mode": "enforce", "agents": {"helper": {"provider": "gemini", "model": "m", "api_key_env": "FC_NONE"}}}\n' > govern.json
+printf 'use agent\nmain {\n    print("CHECK " + agent.check("helper")["error"])\n    agent.create("helper")\n}\n' > p.naab
+folder="$(timeout 60 "$NAAB" p.naab 2>&1)"; a=$?
+if [ "$a" != 1 ] || [ "$(grep -c 'naab/keys/' <<<"$folder")" != 2 ] || [ "$(grep -c 'FC_NONE' <<<"$folder")" -lt 3 ]; then
+    fail FC-08 "a key that is not set, in a folder (exit $a)" "$folder"
+elif [ -n "$APP_FILE" ]; then
+    "$NAAB" build p.naab -o app > build.log 2>&1
+    as_app="$(timeout 60 "./$APP_FILE" 2>&1)"; b=$?; as_app="${as_app//$'\r'/}"
+    if [ "$b" = 1 ] && ! grep -q 'naab/keys' <<<"$as_app" && grep -qx "CHECK API key 'FC_NONE' not found in env" <<<"$as_app" &&
+       grep -q 'Set the required API key environment variable: FC_NONE$' <<<"$as_app"; then
+        pass FC-08 "a key that is not set: both places in a folder, the variable only as an app"
+    else fail FC-08 "a key that is not set, as an app (exit $b)" "$as_app"$'\n'"$(tail -3 build.log)"; fi
+else echo "  SKIP [FC-08] naab-lang build makes no apps on $(uname -s)"; fi
 
 # ---- a program's own error ---------------------------------------------------
 mkdir -p "$W/own"; cd "$W/own" || exit 1
@@ -140,6 +170,17 @@ n=$(find "$W/st.twice" -name 'req_*' | wc -l)
 if [ "$RC" = 1 ] && grep -q 'API key not valid' <<<"$OUT" && grep -q 'Check the key in FC_KEY' <<<"$OUT" && [ "$n" -ge 1 ]; then
     pass FC-02 "with three tries a refused key is still said to be refused"
 else fail FC-02 "a refused key and more tries" "exit $RC, $n requests"$'\n'"$OUT"; fi
+
+if [ "$(uname -s)" = Linux ]; then
+    mkdir -p "$W/st.limit"; printf '{"responses": [{"content": "hi"}]}\n' > "$W/limit.json"; start_stub "$W/limit.json" "$W/st.limit"
+    printf 'use agent\nmain {\n    let h = agent.create("helper")\n    for i in 0..3 { try { agent.send(h, "hello") print("ANSWERED") } catch (e) { print("STOPPED " + string(e)) } }\n}\n' > p.naab
+    printf '{"version": "3.0", "mode": "enforce", "agent_dispatch": {"hard_stop": {"max_calls_per_run": 1}}, "agents": {"helper": {"provider": "gemini", "model": "m", "api_key_env": "FC_KEY", "api_base": "http://127.0.0.1:%s"}}}\n' "$STUB_PORT" > govern.json
+    "$NAAB" build p.naab -o app > build.log 2>&1
+    folder="$(timeout 60 "$NAAB" p.naab 2>&1)"; as_app="$(timeout 60 ./app 2>&1)"; stop_stub
+    both() { echo "$(grep -c '^ANSWERED' <<<"$1")/$(grep -c '^STOPPED' <<<"$1")/$(grep -c 'agent_dispatch' <<<"$1")"; }
+    if [ "$(both "$folder") $(both "$as_app")" = "1/2/1 1/2/0" ]; then pass FC-09 "calls used up: a folder's user is told of the setting, an app's is not"
+    else fail FC-09 "calls used up: folder $(both "$folder") (want 1/2/1), app $(both "$as_app") (want 1/2/0)" "$as_app"$'\n'"$(tail -3 build.log)"; fi
+else echo "  SKIP [FC-09] naab-lang build makes no apps on $(uname -s)"; fi
 
 echo "=== Results: $PASS passed, $FAIL failed ==="
 [ "$FAIL" = 0 ]

@@ -3691,6 +3691,8 @@ public:
     bool hasVMCallbacks() const { return vm_call_fn_ != nullptr; }
 
     // --- Path access control ---
+    // For "file.can_read" a name the rules keep from the program passes when the
+    // folder it is in is one they allow: it asks, and reads nothing.
     std::string checkPathAccess(const std::string& filepath, const std::string& mode,
                                 const std::string& op_name = "",
                                 bool follow_final_symlink = true);
@@ -5173,6 +5175,7 @@ private:
     // is what was read.
     bool layUserRules(const std::string& file, GovernanceRules& app, std::string& text);
     std::string user_rules_path_;   // that file, "" without one
+    std::vector<std::string> user_rules_folders_;   // the folders it allows, for the refusal that is about them
     static std::string resolveExtendsPath(const std::string& extends_val,
                                           const std::string& config_dir);
 

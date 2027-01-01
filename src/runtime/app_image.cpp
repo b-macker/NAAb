@@ -350,7 +350,7 @@ bool write(const std::string& naab_lang, const std::string& data, const std::str
         return false;
     }
     std::error_code ec;
-    if (!runtime::writeFileAtomically(out, exe, ec)) {
+    if (!runtime::writeFileAtomically(out, exe, ec, std::chrono::seconds(5))) {
         error = "cannot write " + out + ": " + ec.message();
         return false;
     }

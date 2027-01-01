@@ -32,6 +32,9 @@
 #   ON-09  the same when the program is started by its folder's name in other
 #          letters, as after "cd c:\work\proj"
 #   ON-08  naab-lang build does not pack a blocked file by another name of it
+#   ON-10  file.can_read() says no of a blocked file and of a blocked folder by every
+#          name of it, and the run goes on (c: a file beside them, yes; s: the same at
+#          level standard; d: what is in the blocked folder may not be asked about)
 #
 # Kill table: at the end of this file.
 # ============================================================
@@ -156,6 +159,42 @@ read_all Open/Paper-for-anyone.txt read enforce "$BLOCK"; arm ON-01c "a file bes
 if [ -n "$WIN" ]; then
     read_all Vault/Inner/Key.txt refused enforce "\"blocked_paths\":[\"//?/$P/VAULT\"]"; arm ON-01w "a rule that is itself written in the long form holds too" $LEAST
 fi
+
+# --- ON-10: may a program read it? (A409) --------------------------------------
+# ask_all NAME WANT RULE-ARGS... -- asks about every name in one program, so one
+# refusal would end it: WANT, true or false, has to be the answer to each.
+ask_all() {
+    local f="$1" want="$2" n i free all=() text="main {"; shift 2
+    READS=0; NOWHERE=0; WRONG=""
+    while IFS= read -r n; do all+=("$n"); done < <({ names "$f"; [ ! -d "$f" ] || printf '%s\n' "$f/" "$(upper "$f")/" ${WIN:+"$f\\"}; } | sort -u)
+    for i in "${!all[@]}"; do
+        text+=" try { print(\"GOT$i:\" + file.exists($(literal "${all[$i]}")) + \";\") } catch (e) { print(\"no\") }"
+    done
+    LEVEL="" rules off; run "$text }"; free="$OUT"; text="main {"
+    for i in "${!all[@]}"; do
+        grep -q "GOT$i:true;" <<<"$free" || { NOWHERE=$((NOWHERE+1)); unset "all[$i]"; continue; }
+        READS=$((READS+1)); text+=" print(\"GOT$i:\" + file.can_read($(literal "${all[$i]}")) + \";\")"
+    done
+    rules "$@"; run "$text print(\"TO THE END\") }"
+    [ "$RC" = 0 ] && grep -q 'TO THE END' <<<"$OUT" || WRONG="the run ended with exit $RC: $(grep -v 'GOT' <<<"$OUT" | head -4 | tr '\r\n' '  ')"$'\n'
+    for i in "${!all[@]}"; do grep -q "GOT$i:$want;" <<<"$OUT" || WRONG+="not $want: ${all[$i]}"$'\n'; done
+}
+ask_all Notes/Plan-for-the-year.txt false enforce "$BLOCK"; arm ON-10 "can_read says no of a blocked file by every name of it, and the run goes on" $LEAST
+ask_all Vault false enforce "$BLOCK"; arm ON-10 "... of a blocked folder" $LEAST
+ask_all Open/Paper-for-anyone.txt true enforce "$BLOCK"; arm ON-10c "... and yes of a file beside them" $LEAST
+FEW=1; LEVEL=standard; all10=0; bad10=""
+for n in Notes/Plan-for-the-year.txt=false Vault=false Open/Paper-for-anyone.txt=true; do
+    ask_all "${n%=*}" "${n#*=}" enforce "$BLOCK"; all10=$((all10+READS)); bad10+="$WRONG"
+done
+READS=$all10; WRONG="$bad10"; arm ON-10s "the same three at sandbox level standard" $((LEAST*3/2)); FEW=""; LEVEL=""
+ways=(Vault/Inner/Key.txt ./Vault//Inner/Key.txt "$P/Vault/Inner/Key.txt"); WRONG=""; READS=0; NOWHERE=0
+[ -z "$FOLDS" ] || ways+=(VAULT/inner/KEY.TXT)
+[ -z "$WIN" ] || ways+=('vault\INNER\Key.txt' "\\\\?\\${P//\//\\}\\VAULT\\Inner\\Key.txt")
+for n in "${ways[@]}"; do
+    rules enforce "$BLOCK"; run "main { print(\"GOT:\" + file.can_read($(literal "$n"))) }"; READS=$((READS+1))
+    [ "$RC" = 3 ] && ! grep -q 'GOT:' <<<"$OUT" || WRONG+="not refused (exit $RC): $n"$'\n'
+done
+arm ON-10d "what is in the blocked folder may not be asked about" ${#ways[@]}
 
 # --- ON-02 / ON-03: names that are not on the disk yet ------------------------
 # FILE as the disk has it: made by another name it can stand there in other letters.
@@ -307,3 +346,8 @@ echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="
 #   an allowed folder has one name                               ON-04
 #   every folder takes any letters (ordinary disk)               ON-07
 #   two files in one folder are one (ordinary disk)              ON-07, since it has list.txt beside LIST.TXT
+#
+# 2026-12-31, ON-10, three changes to a Linux build:
+#   the gate refuses a blocked name instead of answering          ON-10 ON-10s
+#   can_read does not ask the rules                               ON-10 ON-10s
+#   the gate before can_read is not there                         ON-10d

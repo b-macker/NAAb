@@ -75,11 +75,13 @@ public:
     );
 
     /**
-     * Remove absolute file paths, leaving only relative paths
+     * Shorten a path with a home or system folder in it (/home, /usr, Android's
+     * /data/data, C:\Users, C:\Program Files) to its last three parts. A web
+     * address keeps its host.
      *
      * Example:
      *   "/home/user/project/src/main.naab"
-     *   → "src/main.naab"
+     *   → "project/src/main.naab"
      */
     static std::string sanitizeFilePaths(const std::string& msg);
 

@@ -1058,6 +1058,52 @@ bool mayFollow(const std::string& path) {
     catch (const std::exception&) { return false; }
 }
 
+std::string withoutEndSlash(std::string path) {
+    const auto slash = [](char c) {
+#ifdef _WIN32
+        if (c == '\\') return true;
+#endif
+        return c == '/';
+    };
+    // "/" is a folder, and "C:/" is not "C:".
+    while (path.size() > 1 && slash(path.back()) && path[path.size() - 2] != ':') path.pop_back();
+    return path;
+}
+
+std::string folderOf(const std::string& path) {
+    const std::string name = withoutEndSlash(path);
+    try {
+        const auto own = project::packedData(name);
+        return fs::path(own ? own->path : withoutEndSlash(naab::platform::realName(name, /*follow_last=*/false)))
+            .parent_path().string();
+    } catch (const std::exception&) {
+        return "";
+    }
+}
+
+bool mayRead(const std::string& asked) {
+    const std::string path = withoutEndSlash(asked);
+    if (const auto own = packedAt(path)) return openedPathDenial(own->path, /*write=*/false).empty();
+    const ReadOptions opts = optionsFromActivePolicy();
+    std::error_code ec;
+    // As with mayFollow(), a link to nothing is no different from one to a forbidden place.
+    if (fs::is_symlink(fs::symlink_status(path, ec)) &&
+        (opts.refuse_links || (opts.no_follow_unconfined && opts.allowed_roots.empty()) || !fs::exists(path, ec)))
+        return false;
+    try {
+        naab::platform::NamesOnce once;
+        const std::string real = naab::platform::realName(path);
+        if (!openedPathDenial(real, /*write=*/false).empty()) return false;
+        // Where nothing is there, with a slash too: the gate says why.
+        if (!fs::exists(path, ec) && !openedPathDenial(real + "/", /*write=*/false).empty()) return false;
+    } catch (const std::exception&) {
+        return false;
+    }
+    // Audit reports a second name and reads on. A folder always has several.
+    if (!opts.reject_hardlinks || !enforcingEngine() || !fs::is_regular_file(path, ec)) return true;
+    return fs::hard_link_count(path, ec) == 1;
+}
+
 static ListDirResult listDisk(const std::string& path, const std::string& op_name);
 
 ListDirResult listGovernedDirectory(const std::string& path, const std::string& op_name) {

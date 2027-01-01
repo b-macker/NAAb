@@ -11011,6 +11011,7 @@ struct Laying {
     // A path as the gate reads it: from the folder the app was started in, as in
     // the app's own rules.
     std::function<std::string(const std::string&)> resolve;
+    bool app_opens_connections;   // what the app's own rules say
 };
 
 // Why a line cannot be kept.
@@ -11072,9 +11073,35 @@ bool layCheck(Check mine, Check& app, const GovernanceRules& rules) {
     return app.enabled != was_on || app.level != was;
 }
 
+// A path or a variable in the rules is a name. "*.key" covers nothing but a file
+// called that, "~" is a folder called that, and who wrote it believes in a rule
+// that is none. Hosts: checkRestrictionTypes().
+void refusePatterns(const std::vector<std::string>& paths, const Laying& r) {
+    for (const auto& p : paths) {
+        const bool home = p == "~" || p.rfind("~/", 0) == 0 || p.rfind("~\\", 0) == 0;
+        std::error_code ec;
+        if ((!home && p.find_first_of("*?") == std::string::npos) || std::filesystem::exists(r.resolve(p), ec)) continue;
+        throw Unusable{"\"" + p + "\" would cover nothing: " +
+                       (home ? "write out the path of your home folder"
+                             : "a path is a name here, not a pattern. Write the name of each file, or of the folder they are in")};
+    }
+}
+
+void refusePatterns(const std::vector<std::string>& variables) {
+    for (const auto& v : variables)
+        if (v.find_first_of("*?") != std::string::npos)
+            throw Unusable{"\"" + v + "\" would cover nothing: write the whole name of each variable"};
+}
+
+bool addVariables(const std::vector<std::string>& mine, std::vector<std::string>& app) {
+    refusePatterns(mine);
+    return add(mine, app);
+}
+
 // Neither side's allowed folder opens one the other side blocks around it
 // (blockWhatParentRefuses, in both).
 bool layAllowedPaths(Laying& r) {
+    refusePatterns(r.mine.capabilities.filesystem.allowed_paths, r);
     FilesystemCapability& app = r.app.capabilities.filesystem;
     const FilesystemCapability author = app;
     const bool fewer = meet(r.mine.capabilities.filesystem.allowed_paths, app.allowed_paths,
@@ -11088,6 +11115,7 @@ bool layAllowedPaths(Laying& r) {
 }
 
 bool layBlockedPaths(Laying& r) {
+    refusePatterns(r.mine.capabilities.filesystem.blocked_paths, r);
     FilesystemCapability& app = r.app.capabilities.filesystem;
     const size_t was = app.blocked_paths.size();
     unionInto(app.blocked_paths, r.mine.capabilities.filesystem.blocked_paths);
@@ -11171,12 +11199,13 @@ const UserRule kUserRules[] = {
 
     {"capabilities.network", "yes/no", [](Laying& r) { return turn(false, r.mine.network_allowed, r.app.network_allowed); }},
     {"capabilities.network.enabled", "yes/no", [](Laying& r) { return turn(false, r.mine.network_allowed, r.app.network_allowed); }},
+    // Without a network there is no connection these three could judge.
     {"capabilities.network.https_only", "yes/no", [](Laying& r) {
-        return turn(true, r.mine.capabilities.network.https_only, r.app.capabilities.network.https_only); }},
+        return r.app_opens_connections && turn(true, r.mine.capabilities.network.https_only, r.app.capabilities.network.https_only); }},
     {"capabilities.network.blocked_hosts", "list", [](Laying& r) {
-        return add(r.mine.capabilities.network.blocked_hosts, r.app.capabilities.network.blocked_hosts); }},
+        return r.app_opens_connections && add(r.mine.capabilities.network.blocked_hosts, r.app.capabilities.network.blocked_hosts); }},
     {"capabilities.network.allowed_hosts", "allow list", [](Laying& r) {
-        return meet(r.mine.capabilities.network.allowed_hosts, r.app.capabilities.network.allowed_hosts,
+        return r.app_opens_connections && meet(r.mine.capabilities.network.allowed_hosts, r.app.capabilities.network.allowed_hosts,
                     [](const std::string& e, const std::vector<std::string>& list) { return naab::net::hostMatchesAny(e, list); }); }},
 
     {"capabilities.filesystem", "none|read|write", layFilesystemMode},
@@ -11193,12 +11222,14 @@ const UserRule kUserRules[] = {
     {"capabilities.env_vars.write", "yes/no", [](Laying& r) {
         return turn(false, r.mine.capabilities.env_vars.write, r.app.capabilities.env_vars.write); }},
     {"capabilities.env_vars.blocked_read", "list", [](Laying& r) {
-        return add(r.mine.capabilities.env_vars.blocked_read, r.app.capabilities.env_vars.blocked_read); }},
+        return addVariables(r.mine.capabilities.env_vars.blocked_read, r.app.capabilities.env_vars.blocked_read); }},
     {"capabilities.env_vars.blocked_write", "list", [](Laying& r) {
-        return add(r.mine.capabilities.env_vars.blocked_write, r.app.capabilities.env_vars.blocked_write); }},
+        return addVariables(r.mine.capabilities.env_vars.blocked_write, r.app.capabilities.env_vars.blocked_write); }},
     {"capabilities.env_vars.allowed_read", "allow list", [](Laying& r) {
+        refusePatterns(r.mine.capabilities.env_vars.allowed_read);
         return meet(r.mine.capabilities.env_vars.allowed_read, r.app.capabilities.env_vars.allowed_read, kSameVariable); }},
     {"capabilities.env_vars.allowed_write", "allow list", [](Laying& r) {
+        refusePatterns(r.mine.capabilities.env_vars.allowed_write);
         return meet(r.mine.capabilities.env_vars.allowed_write, r.app.capabilities.env_vars.allowed_write, kSameVariable); }},
 
     {"languages.blocked", "list", [](Laying& r) {
@@ -11440,7 +11471,7 @@ bool GovernanceEngine::layUserRules(const std::string& file, GovernanceRules& ap
     }
 
     const GovernanceRules author = app;
-    Laying r{mine, app, "", pathEntryResolver(rule_paths_dir_)};
+    Laying r{mine, app, "", pathEntryResolver(rule_paths_dir_), app.network_allowed};
     std::vector<std::string> no_effect, wrong;
     for (const auto& line : lines) {
         r.name = line.name;
@@ -11469,12 +11500,17 @@ bool GovernanceEngine::layUserRules(const std::string& file, GovernanceRules& ap
     checkRatchetViolation(author, app, [this](const std::string& p) { return resolvePolicyPath(p); }, looser, stricter);
     if (!looser.empty()) return refuse(looser);
 
+    user_rules_folders_ = mine.capabilities.filesystem.allowed_paths;
+
     std::string note = fmt::format("[app] Your rules ({}): {} of {} settings make this app stricter.\n",
                                    plain(file), lines.size() - no_effect.size(), lines.size());
     if (!no_effect.empty())
         note += fmt::format("[app] No effect, because the app is as strict already: {}\n", plain(joined(no_effect, ", ")));
     if (!mine.network_allowed && !app.agents.empty())
         note += "[app] Without the network its program opens no connection. Its AI agents still reach their service.\n";
+    else if (!app.agents.empty() && std::any_of(lines.begin(), lines.end(), [](const UserLine& l) {
+                 return l.path.rfind("capabilities.network.", 0) == 0; }))
+        note += "[app] Your rules for the network are about the connections its program opens. Its AI agents still reach their service.\n";
     naab::safePrint(stderr, "{}", note);
     return true;
 }

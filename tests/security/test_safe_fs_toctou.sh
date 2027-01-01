@@ -18,8 +18,20 @@
 #          the program read and for one that leads nowhere, inside or out (so it
 #          does not tell which files exist), refuses nothing about a link in its folder, and does
 #          not make reading it possible
+#   FS-09  file.can_read() (A409) answers for a name in a folder the program may read
+#          what file.read() would do about it: a blocked file, a blocked folder, a link
+#          out, a second name. A blocked name reads the same whether it is there or not,
+#          a name in any other folder is refused, and reading a "false" still is
+#   FS-10  the same under a role, a function's own permissions and a manifest
 #   FS-07  capabilities.filesystem.reject_hardlinks:true refuses st_nlink > 1
 #          (control: omitted/false allows it; extends floor & ratchet enforce it)
+#
+# Kill table of FS-09 (nine faults planted in the engine, 2026-12-30, each fails it): the
+# gate refuses a blocked name as every reader does; it lets a name through whatever folder
+# it is in; it, or the answer, looks once and not again with a "/" behind the name; the
+# answer leaves out the rules, a second name, or that a link leads nowhere; it takes a
+# folder for a file with several names; audit mode refuses a second name. Of FS-10: the
+# answer leaves out a role, or a manifest (FS-10 alone); no gate at all (both).
 # ============================================================
 set -uo pipefail
 
@@ -307,6 +319,54 @@ else
     fail FS-08 "can_follow: ask rc=$r1, no links rc=$r2, outside rc=$r3, read anyway rc=$r4" "$o1"$'\n'"$o2"
 fi
 
+# FS-09: file.can_read() answers without a refusal in a folder the program may read (A409)
+C="$W/can"; mkdir -p "$C/vault/in" "$C/open/sub" "$C/ex" "$C/only/src" "$W/can_out"
+write_gov "$C" ',"blocked_paths":["vault/","diary.md","gone.md","gonedir/","ex"],"reject_hardlinks":true'
+printf 'x' | tee "$C/real.txt" "$C/diary.md" "$C/vault/a.txt" "$C/ex/a.txt" "$C/open/sub/b.txt" "$W/can_out/twice.txt" "$W/can_out/far.txt" > "$C/only/top.txt"
+ln "$W/can_out/twice.txt" "$C/twice.txt"; ln -s real.txt "$C/in"; ln -s "$W/can_out/far.txt" "$C/out"; ln -s /nowhere/x "$C/gone_out"
+ln -s vault "$C/to_vault"; ln -s "$W/can_out" "$C/outdir"; ln -s gone.txt "$C/gone"; ln -s loop "$C/loop"
+cat > "$C/ask.naab" <<'NAAB'
+use file
+main {
+    let r = ""
+    for n in ["real.txt", "missing", "open", "open/", ".", "open/sub/b.txt", "in", "diary.md", "gone.md", "vault", "vault/", "vault/.", "gonedir", "gonedir/", "gonedir/.",
+              "govern.json", "govern.json.sig", "ex", "twice.txt", "out", "gone_out", "outdir", "outdir/", "to_vault", "gone", "loop"] {
+        r = r + n + "=" + string(file.can_read(n)) + " "
+    }
+    print("R=" + r)
+}
+NAAB
+want09="R=real.txt=true missing=true open=true open/=true .=true open/sub/b.txt=true in=true diary.md=false gone.md=false vault=false vault/=false vault/.=false gonedir=false gonedir/=false gonedir/.=false"
+want09="$want09 govern.json=false govern.json.sig=false ex=false twice.txt=false out=false gone_out=false outdir=false outdir/=false to_vault=false gone=false loop=false "
+bad09=""
+for how in vm audit; do   # audit reports and refuses nothing, so there a second name and a blocked one are read
+    [ $how = vm ] || { mkdir -p "$C/audit"; cp "$C/ask.naab" "$C/audit/"; sed 's/"enforce"/"audit"/' "$C/govern.json" > "$C/audit/govern.json"; printf x > "$C/audit/diary.md"; ln "$C/audit/diary.md" "$C/audit/twice.txt"; }
+done
+o1="$(cd "$C" && timeout 15 "$NAAB" run ask.naab 2>&1)"; r1=$?
+[ "$r1" = 0 ] && grep -qxF "$want09" <<<"$o1" && ! grep -q "REFUSED" <<<"$o1" || bad09="$bad09 ask:rc=$r1"
+# What is false is refused when it is read, and what is outside, or in a folder that
+# is blocked, cannot be asked about: each ends the run with 3
+asks() { printf 'use file\nmain { print("VAL=" + string(%s)) }\n' "$1" > "$C/one.naab"; o2="$(cd "$C" && timeout 15 "$NAAB" run one.naab 2>&1)"; r2=$?; }
+for n in diary.md vault/a.txt twice.txt out; do
+    asks "file.read(\"$n\")"; [ "$r2" = 3 ] && ! grep -q 'VAL=' <<<"$o2" || bad09="$bad09 read($n):rc=$r2"
+done
+for n in /etc/hostname /etc/none_here "$W/can_out/far.txt" ../can_out .. ../ open/../.. vault/a.txt vault/none gonedir/none to_vault/a.txt outdir/far.txt outdir/none outdir/. ex/a.txt; do
+    asks "file.can_read(\"$n\")"; [ "$r2" = 3 ] && ! grep -q 'VAL=' <<<"$o2" || bad09="$bad09 can_read($n):rc=$r2"
+done
+asks 'file.can_read("real.txt")'; [ "$r2" = 0 ] && grep -qxF 'VAL=true' <<<"$o2" || bad09="$bad09 control:rc=$r2"
+# Rules that leave one folder: it can be asked about, and not the one around it
+sed 's/"allowed_paths":\["."\]/"allowed_paths":["src\/"]/' "$C/govern.json" > "$C/only/govern.json"
+only() { printf 'use file\nmain { print("VAL=" + string(file.can_read("%s"))) }\n' "$1" > "$C/only/one.naab"; o3="$(cd "$C/only" && timeout 15 "$NAAB" run one.naab 2>&1)"; r3=$?; }
+for n in src src/ src/none.txt; do only "$n"; [ "$r3" = 0 ] && grep -qxF 'VAL=true' <<<"$o3" || bad09="$bad09 only($n):rc=$r3"; done
+for n in . top.txt none.txt; do only "$n"; [ "$r3" = 3 ] || bad09="$bad09 only($n):rc=$r3"; done
+o4="$(cd "$C/audit" && timeout 15 "$NAAB" run ask.naab 2>&1)"; r4=$?
+[ "$r4" = 0 ] && grep -q ' twice.txt=true ' <<<"$o4" || bad09="$bad09 audit:rc=$r4"
+if [ -z "$bad09" ]; then
+    pass FS-09 "can_read() says of a name in its folder what reading would do; what is outside or in a blocked folder is refused"
+else
+    fail FS-09 "can_read:$bad09" "$(grep '^R=' <<<"$o1")"$'\n'"$want09"$'\n'"$(grep '^R=' <<<"$o4")"
+fi
+
 # FS-07: reject_hardlinks:true refuses st_nlink > 1 (D3 / Finding 1)
 mkdir -p "$W/hl_outside" "$W/hl_on" "$W/hl_off"
 printf 'OUTSIDE_SECRET_HL' > "$W/hl_outside/secret.txt"
@@ -340,6 +400,35 @@ if [ "$rc_hl_on" != 0 ] && grep -qF "NORM=NORMAL_ONLY" <<<"$out_hl_on" && ! grep
 else
     fail FS-07 "reject_hardlinks failed: on_rc=$rc_hl_on off_rc=$rc_hl_off ratchet_rc=$r_rc" "$out_hl_on"$'\n'"$out_hl_off"
 fi
+
+# FS-10: whatever else decides a read decides can_read() too: a role, a function's own
+# permissions, a manifest. Each answer stands beside what file.read() does about the name.
+F="$W/also"; mkdir -p "$F/in" "$F/keys"; printf 'x' | tee "$F/a.txt" "$F/b.txt" > "$F/in/i.txt"; bad10=""
+# also WANT CALL NAME [OPTION...]: WANT is what it prints, or 3 for a refusal
+also() {
+    local want="$1" call="$2" n="$3"; shift 3
+    printf 'use file\nfn yes(n) { return file.%s(n) }\nfn no(n) { return file.%s(n) }\nmain { print("VAL=" + string(%s("%s"))) }\n' "$call" "$call" "${FN:-yes}" "$n" > "$F/p.naab"
+    [ -z "${LIST:-}" ] || { rm -f "$F"/p.manifest.json*; (cd "$F" && "$GOV" manifest infer p.naab && list_only && "$GOV" manifest sign p.manifest.json) >/dev/null 2>&1; }
+    o5="$(cd "$F" && timeout 15 "$NAAB" run "$@" p.naab 2>&1)"; r5=$?
+    if [ "$want" = 3 ]; then [ "$r5" = 3 ] && ! grep -q 'VAL=' <<<"$o5" && grep -qF "$WHY" <<<"$o5"
+    else [ "$r5" = 0 ] && grep -qxF "VAL=$want" <<<"$o5"; fi || bad10="$bad10 ${WHY%% *}:$call($n)=$r5,want=$want"
+}
+list_only() { python3 -c 'import json, sys
+m = json.loads(sys.stdin.buffer.read()); m["files"]["read"] = [sys.argv[1]]; m["actions"] = ["FS_READ"]
+sys.stdout.buffer.write(json.dumps(m).encode())' "$LIST" < p.manifest.json > m.tmp && mv m.tmp p.manifest.json; }
+FSCAP='"filesystem":{"mode":"read","allowed_paths":["."]}'
+printf '{"mode":"enforce","capabilities":{%s},"agents":{"one":{"provider":"gemini","model":"m","blocked_paths":["b.txt"]},"in":{"provider":"gemini","model":"m","allowed_paths":["in/"]}}}' "$FSCAP" > "$F/govern.json"
+WHY="Agent 'one' blocked from path"; also true can_read a.txt --agent-id one; also false can_read b.txt --agent-id one; also 3 read b.txt --agent-id one; also true can_read b.txt
+WHY="Agent 'in' not allowed to access"; also true can_read in/i.txt --agent-id in; also 3 can_read a.txt --agent-id in; also 3 read a.txt --agent-id in
+printf '{"mode":"enforce","capabilities":{%s,"functions":{"level":"hard","default":{"allowed_actions":["ENV_READ"]},"main":{"allowed_actions":["FS_READ"]},"yes":{"allowed_actions":["FS_READ"]}}}}' "$FSCAP" > "$F/govern.json"
+WHY="Undeclared action in 'no'"; also true can_read a.txt; FN=no also 3 can_read a.txt; FN=no also 3 read a.txt
+printf '{"mode":"enforce","manifest":{"required":true},"capabilities":{%s}}' "$FSCAP" > "$F/govern.json"
+KEEP_STORE="${NAAB_TRUST_STORE_DIR:-}"; export NAAB_TRUST_STORE_DIR="$F/keys/store" NAAB_SIGNING_KEY="$F/keys/k.pem"
+"$NAAB" --keygen "$F/keys/k.pem" >/dev/null 2>&1; "$NAAB" --trust-key "$F/keys/k.pem.pub" >/dev/null 2>&1; (cd "$F" && "$NAAB" --sign-governance >/dev/null 2>&1)
+WHY="not in this program's capability manifest"; LIST=a.txt also true can_read a.txt; LIST=a.txt also 3 can_read b.txt; LIST=a.txt also 3 read b.txt; LIST=in/ also true can_read in/none; LIST=in/ also 3 can_read a.txt
+export NAAB_TRUST_STORE_DIR="$KEEP_STORE"; unset NAAB_SIGNING_KEY
+if [ -z "$bad10" ]; then pass FS-10 "can_read() follows a role, a function's own permissions and a manifest as file.read() does"
+else fail FS-10 "can_read beside read:$bad10" "$o5"; fi
 
 echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="
 [ "$FAIL" = 0 ]

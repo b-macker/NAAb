@@ -124,6 +124,7 @@ inline const StdlibEventClass kTable[] = {
     noEvent("file", "is_dir"),
     noEvent("file", "is_symlink"),
     noEvent("file", "can_follow"),     // says whether a link may be read; reads nothing
+    noEvent("file", "can_read"),       // the same for any name
     noEvent("file", "list_dir"),
     noEvent("file", "basename"),
     noEvent("file", "dirname"),
