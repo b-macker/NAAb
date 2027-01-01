@@ -7,6 +7,7 @@
 #include "naab/interpreter.h"
 #include "naab/sandbox.h"
 #include "naab/safe_fs.h"
+#include "naab/platform.h"
 #include "naab/utils/string_utils.h"
 #include <sstream>
 #include <filesystem>
@@ -322,6 +323,7 @@ interpreter::NaabVal FileModule::call(
             throw std::runtime_error("can_read() takes exactly 1 argument");
         }
         std::string path = getString(args[0]);
+        naab::platform::NamesOnce once;   // it opens nothing: one look at the disk for the whole answer
         // As the gate before the call: a name the sandbox keeps from it may be asked
         // about in a folder it may read, and in no other.
         auto* sandbox = security::ScopedSandbox::getCurrent();

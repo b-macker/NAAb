@@ -189,7 +189,7 @@ fn test_time_advanced() {
 
     // format_timestamp
     total = total + 1
-    let formatted = time.format_timestamp(ts, "%Y")
+    let formatted = time.format_timestamp(1781524800, "%Y")
     if formatted == "2026" { passed = passed + 1 }
 
     // format_timestamp with month

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One-file apps have a name: kobans.** A koban is what `naab-lang build` makes, one file that holds a program, its rules and NAAb. The commands are the same. Koban has its own logo and its own part of the front page, with one that tries to empty a file and is refused, and a link to `codebase_qa` to try. The README, the user guide and `naab-lang --help` use the name too.
 - **The user guide's list of what does not work yet** no longer names `const`, type annotations at run time and piping into a module's function. All three work.
 - **`codebase_qa` no longer sends hidden files (A412).** Every file and folder whose name starts with a dot stays on your machine, and the app says how many source files it left out for that reason. Before, it sent a file such as `.config.json` like any other.
+- **Your own rules for an app stop it when a line in them would cover nothing (A414).** A path or a variable in `NAAB_APP_RULES` is a name, not a pattern. `"blocked_paths": ["*.key"]` blocked nothing, the app said that it was stricter for it, and the files were sent. Now a `*`, a `?` or a `~/` where a name is meant stops the app at the start (exit 4), and it says what to write instead. A file that is really called that can still be named.
 - **`codebase_qa` skips a file it may not read and names it, and the session goes on (A409).** That is a file or a folder your own rules block, and a file with a second name (a hard link). One of them used to end the session with exit 3. Such a file is still never read or sent.
 
 ### Added
@@ -20,11 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A shortened path in a message is one that exists (A408).** NAAb shortens a path with `/home/`, `/usr/`, `/data/data/`, `C:\Users\` or `C:\Program Files\` in it to its last three parts. When that folder was in the middle, the two halves were glued together: `/tmp/X/home/ann/shop/a.naab` read `/tmp/Xann/shop/a.naab`. It now reads `ann/shop/a.naab`. Nothing is shown that was hidden before.
 - **A refused app says what you can do (A410).** On a machine that trusts a key, an app that is not signed is refused as before. The message now names the folder with the trusted keys and what to ask its maker for, and no longer speaks of a project owner.
 - **An app no longer sends you to places it does not look in (A411).** A missing key named `~/.naab/keys/`, which an app never reads, and a used-up limit named a setting of `govern.json`, which is inside the app.
+- **An app says what your rules for the network do not reach (A414).** `allowed_hosts` and `blocked_hosts` in `NAAB_APP_RULES` are about the connections the program opens, not those of its AI agents. The app said that only for `"network": false`. In an app that opens no connection they are now listed as having no effect.
 - **`codebase_qa` (A412):**
   - Only a `>>>` at the very start of a line ends a paste, and pasted lines are never taken for a command. An indented `>>>` ended it too early, and the rest of the paste ran as commands and questions of its own.
   - It says how many folders are more than three levels down, where it does not look.
   - `--help`, `-h` and `--version` show how to start it. A folder that is not there ends with exit 1; both used to end with exit 0 and "No readable source files".
   - After an answer that took more than one try, it says which model answered and after how many tries.
+  - When sending the files uses up all the calls, tokens, turns or time your own rules allow, it says so and offers no question. It said "Agent ready", and then to start it again, which changed nothing (A415).
+  - Of a folder with many files it looks closely at the first 60 only; one session sends 20. Which files are sent is the same (A415).
   - With a limit of your own on the calls, it says at the start how many are left for questions, and that the limit is used up when it is. It used to say that the model did not answer.
 
 ## [2.0.5] - 2026-12-29

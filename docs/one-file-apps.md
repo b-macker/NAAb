@@ -182,9 +182,10 @@ NAAB_APP_RULES=~/my-rules.json ./app
 In PowerShell: `$env:NAAB_APP_RULES="$HOME\my-rules.json"; .\app.exe`
 
 - **Your rules can only make the app stricter.** Where the app has a value of its own, the stricter of the two stays. The app says how many of your settings made a difference, and names the ones that did not. What you leave out stays as its author wrote it.
-- **A line that cannot be used stops the app** (exit 4), and it names the line: a setting that is not in the table below, a misspelt one, or a value that would allow everything, such as `0` or an empty list. A rule you believe in is never passed over in silence.
+- **A line that cannot be used stops the app** (exit 4), and it names the line: a setting that is not in the table below, a misspelt one, a pattern where a name is meant, or a value that would allow everything, such as `0` or an empty list. A rule you believe in is never passed over in silence.
 - **You cannot switch off the record an app sends.** An app that sends one says so, with the address, every time it starts.
-- **`"network": false` is for the program's own connections.** Its AI agents still reach the service their author chose, and the app reminds you. A budget is what limits them.
+- **Rules for the network are for the program's own connections**, `"network": false` and the lists of hosts alike. The app's AI agents still reach the service their author chose, and the app reminds you. A budget is what limits them. To keep a file from the service, block the file.
+- **Paths and variables are names, not patterns.** `"blocked_paths": ["*.key"]` would block nothing, so it stops the app. Name each file, or the folder they are in: a folder covers all that is in it. Write out your home folder too, not `~`.
 - **A path means the folder you start the app in**, as in the app's own rules. Keep your file somewhere else: the app may neither read nor change it, and on Linux a Python or shell block of the app cannot create files in the folder it is in.
 - **Rules that leave the app one folder need that folder named.** An app that looks at the folder it is started in is refused at its first look (exit 3) when your `allowed_paths` names only a folder inside it. The message says so. `codebase_qa` takes the folder as its argument: with `"allowed_paths": ["src/"]`, start it as `./codebase_qa src`.
 - The file is read once, when the app starts, and needs no signature. No argument names it, because every argument is the program's.

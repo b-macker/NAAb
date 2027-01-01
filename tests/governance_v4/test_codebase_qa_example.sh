@@ -51,6 +51,10 @@
 #          refused); folders too deep to look into are counted; --help and a folder that
 #          is not there; who answered and after how many tries; a limit of the user's own
 #          on the calls; the same as an app, under rules that leave it one folder
+#   CQ-39 to CQ-41: what the tester found next (A414). A hidden file with a second name
+#          is counted with the hidden ones; when sending the files took all the tokens,
+#          turns or time the user's rules allow, no question is offered; of many files the
+#          same ones are sent, and only the first 60 are asked about in full
 #   CQ-08  a pipe named like a source file is passed over, and a file name or an
 #          answer is shown without its terminal codes
 #
@@ -74,6 +78,10 @@
 # said, always said, or on stdout, CQ-36; a limit not said at the start, or at the end, or
 # when it leaves no question, or the model blamed, CQ-37. Of the engine: no word about the
 # one folder that is left CQ-38.
+# 2027-01-01 (A415), 11 of the program: a hidden file with a second name, or one in a hidden
+# folder, not counted CQ-39; each of the four limits not looked at, or "Agent ready" all the
+# same, CQ-40; all files asked about in full, the first 60 taken before the best ones come
+# first, a blocked one after them not named, or the rest not counted, CQ-41.
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -726,6 +734,56 @@ if [ "$(uname -s)" = Linux ]; then
     if [ -z "$bad38" ]; then pass CQ-38 "as an app it skips what the person's rules block, says which folder to name when they leave one, and names no key file"
     else fail CQ-38 "the app under a person's rules:$bad38" "$first"$'\n'"$(tail -4 "$D/build.log")"; fi
 fi
+
+# CQ-39: a hidden file with a second name, and a hidden link, are hidden files like any other.
+# c: with the second name the file that is not hidden is skipped, as in CQ-33
+ask hidden_twice "$W/clean" '
+import os
+for d in ("", "/.hd"):
+    os.makedirs(app + d, exist_ok=True); open(app + d + "/.dot.py", "w").write("DOT_MARK = 1\n")
+    os.link(app + d + "/.dot.py", app + ("/plain%d.py" % len(d))); os.symlink(".dot.py", app + d + "/.led.py")
+'
+if [ "$RC" = 0 ] && [ "$REQS" -ge 2 ] && grep -q '^Left out: 4 hidden source file' <<<"$OUT" && grep -q '^Skipped 2 ' <<<"$OUT" && ! grep -q DOT_MARK <<<"$(body hidden_twice)"; then
+    pass CQ-39 "hidden files with a second name, and hidden links, are counted as hidden, and none is sent"
+else fail CQ-39 "hidden files with a second name (exit $RC, $REQS requests)" "$(sed -n '/^Loaded/,/^$/p' <<<"$OUT")"; fi
+
+# CQ-40: sending the files took all that the user's rules allow: no question is offered, and not
+# the advice to start again. c: with more of each the same questions are answered
+bad40=""; printf '{"responses": [{"content": "Ready", "input_tokens": 5, "output_tokens": 5, "hold_ms": 20}]}\n' > "$W/held.json"
+for what in '"agent_dispatch"] = {"hard_stop": {"max_tokens_per_run": %d}} tokens' \
+            '"agent_dispatch"] = {"hard_stop": {"max_agent_time_ms": %d}} time' \
+            '"agents"]["qa"]["max_total_tokens"] = %d tokens' \
+            '"agents"]["qa"]["max_turns"] = %d turns'; do
+    name="${what##* }"; set_to="g[${what% *}; $QUICK"
+    for allowed in 1 50000; do
+        FIXTURE="$W/held.json" ask "spent$allowed${#what}" "$W/clean" "$(printf "$set_to" "$allowed")"
+        if [ "$allowed" = 1 ]; then
+            [ "$RC" = 0 ] && [ "$REQS" = 1 ] && grep -q "^Sending the files took all the $name " <<<"$OUT" && ! grep -qE 'Agent ready|Start it again' <<<"$OUT" || bad40="$bad40 ${what%% *}:exit=$RC,requests=$REQS"
+        else [ "$RC" = 0 ] && [ "$REQS" = 2 ] && grep -q 'Agent ready' <<<"$OUT" && ! grep -q 'Sending the files took' <<<"$OUT" || bad40="$bad40 c:${what%% *}:exit=$RC,requests=$REQS"; fi
+        [ -n "$bad40" ] && : "${first40:=$OUT}"
+    done
+done
+if [ -z "$bad40" ]; then pass CQ-40 "a limit that sending the files used up is said, and no question is offered"
+else fail CQ-40 "a limit used up by the files:$bad40" "$first40"; fi
+
+# CQ-41: of many files the first 60 are asked about in full and the others whether they may be read,
+# which is slow enough on a phone. The same files are sent as when all are asked about (c), and one
+# that may not be read is named wherever it stands
+MANY='
+for i in range(200): open(app + "/f%03d.py" % i, "w").write("x = %d\n" % i)
+g["capabilities"]["filesystem"]["blocked_paths"] = ["f190.py"]
+assert p.count("if file.is_symlink(full)") == 1
+p = p.replace("if file.is_symlink(full)", "io.write_error(\"ASKED\\n\")\n        if file.is_symlink(full)")
+'
+ask many "$W/clean" "$MANY"; a="$RC/$REQS"; many="$OUT"
+ask many_ctl "$W/clean" "${MANY}p = p.replace('const ENOUGH = 60    ', 'const ENOUGH = 999999')"   # as long: the program is one of the files it sends
+asked="$(grep -c ASKED <<<"$many")/$(grep -c ASKED <<<"$OUT")"
+sent_by() { body "$1" | sed 's/const ENOUGH = [0-9 ]*//g'; }
+list() { grep -v ASKED <<<"$1" | sed -n '/^Loaded/,/^$/p'; }
+if [ "$a $RC/$REQS" = "0/2 0/2" ] && [ "$asked" = 60/201 ] && grep -qF "x = 17" <<<"$(sent_by many)" && [ "$(sent_by many)" = "$(sent_by many_ctl)" ] && [ "$(list "$many")" = "$(list "$OUT")" ] &&
+   grep -qxF '  f190.py' <<<"$many" && grep -q '^Not sent: at least 181 more' <<<"$many" && grep -qxF '  main.py' <<<"$many"; then
+    pass CQ-41 "of 202 files 60 are asked about in full, and the same 20 are sent as when all are"
+else fail CQ-41 "many files (exit/requests $a and $RC/$REQS, asked $asked)" "$(list "$many")"$'\n'"$(list "$OUT")"; fi
 
 unset GEMINI_API_KEY; export GK1=stub-key
 ask nokey "$W/clean" 'pass'

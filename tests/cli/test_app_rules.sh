@@ -19,6 +19,8 @@
 #   AR-04  a value that would be read as "no limit" or "everything", or not at all,
 #          stops it; so does a file that is missing, empty, a folder, no JSON, or
 #          names nothing, and the variable set to nothing
+#   AR-04c a pattern ("*.key", "AR_*") or "~" where a name is meant stops it: it would
+#          cover nothing (c: plain names, and a file that is really called that)
 #   AR-05  "mode" is taken and changes nothing: "audit" and "off" switch nothing off
 #   AR-06  two allow lists leave what both allow, neither opens a folder the other side
 #          blocks around it, and nothing in common stops the app
@@ -36,6 +38,9 @@
 #   AR-13  a signed app takes them and stays signed; on a machine that trusts another
 #          key it is still refused
 #   AR-14  naab-lang run does not read the variable, and says so (c: without it, not)
+#   AR-16  rules for the network say that the app's AI agents still reach their service,
+#          which they do, and count for nothing in an app that opens no connection
+#          (c: an app that does)
 #   AR-15  the table in docs/one-file-apps.md names these settings and no other
 #
 # Kill table: at the end of this file.
@@ -483,6 +488,44 @@ plain() { OUT="$(cd "$W/paths/p" && mkdir -p in && timeout 60 "$NAAB" run ask.na
 NAAB_APP_RULES="$(native_path "$W/paths/mine.json")"; export NAAB_APP_RULES; plain; a="$RC/$(grep -c 'NAAB_APP_RULES has no effect here' <<<"$OUT")"; unset NAAB_APP_RULES; plain; b="$RC/$(grep -c NAAB_APP_RULES <<<"$OUT")"
 if [ "$a $b" = "0/1 0/0" ]; then pass AR-14 "naab-lang run does not read the variable, and says so once (c: nothing without it)"; else fail AR-14 "with it $a (want 0/1), without $b (want 0/0)" "$OUT"; fi
 
+# ---- AR-04c -------------------------------------------------------------
+vars() { printf '{"capabilities":{"env_vars":{%s}}}' "$1"; }
+bad=""; n=0
+while IFS=$'\t' read -r kind line text; do
+    n=$((n+1)); refused bare "$("$kind" "$line")" "$text" || bad+="$line ($RC): $(head -4 <<<"$OUT" | tr '\n' '|')"$'\n'
+done <<'T'
+fs	"blocked_paths":["*.txt"]	capabilities.filesystem.blocked_paths: "*.txt" would cover nothing
+fs	"blocked_paths":["in/a.txt","in/deep/*"]	capabilities.filesystem.blocked_paths: "in/deep/*" would cover nothing
+fs	"blocked_paths":["in/?.txt"]	capabilities.filesystem.blocked_paths: "in/?.txt" would cover nothing
+fs	"blocked_paths":["~/diary.md"]	write out the path of your home folder
+fs	"allowed_paths":["in/**"]	capabilities.filesystem.allowed_paths: "in/**" would cover nothing
+fs	"allowed_paths":["~"]	write out the path of your home folder
+vars	"blocked_read":["AR_*"]	capabilities.env_vars.blocked_read: "AR_*" would cover nothing
+vars	"blocked_write":["*"]	capabilities.env_vars.blocked_write: "*" would cover nothing
+vars	"allowed_read":["AR_NAM?"]	capabilities.env_vars.allowed_read: "AR_NAM?" would cover nothing
+vars	"allowed_write":["AR_*"]	capabilities.env_vars.allowed_write: "AR_*" would cover nothing
+T
+app bare "$(fs '"blocked_paths":["in/deep/","nothing/there.txt","~old.txt"]')" js; c="$RC"
+app bare "$(vars '"blocked_read":["AR_NAME"]')" js; c+="$RC"
+if [ -z "$EXE" ]; then echo odd > "$W/bare/u/in/o*d?.txt"; app bare "$(fs '"blocked_paths":["in/o*d?.txt"]')" js; c+="$RC"; rm -f "$W/bare/u/in/o*d?.txt"; else c+=0; fi
+if [ -z "$bad" ] && [ "$n$c" = 10000 ]; then pass AR-04c "$n rules that are a pattern, or start with ~, each stop the app and say what to write (c: names do not)"
+else fail AR-04c "$n rules; controls $c (want 000)" "$bad"; fi
+
+# ---- AR-16 --------------------------------------------------------------
+TALK='use agent
+use env
+main { if env.get_args()[0] == "send" { agent.send(agent.create("helper"), "hello") }  print("DONE") }'
+HOSTS='{"capabilities":{"network":{"allowed_hosts":["ar.invalid"],"blocked_hosts":["127.0.0.1"]}}}'
+SAYS="Its AI agents still reach their service"; how=plain; [ -z "$MODEL" ] || how=send
+project quiet '{"mode":"enforce","capabilities":{"network":false},'"$(helper)"'}' <<<"$TALK"
+project open '{"mode":"enforce","capabilities":{"network":true},'"$(helper)"'}' <<<"$TALK"
+app quiet "$HOSTS" "$how"; q="$OUT"; a="$RC/$(grep -c '^DONE' <<<"$q")/$(grep -cF "$SAYS" <<<"$q")/$(grep -c ': 0 of 2 settings' <<<"$q")/$(grep -c 'No effect.*allowed_hosts.*blocked_hosts' <<<"$q")/$(grep -c CONTRA <<<"$q")"
+app open "$HOSTS" "$how"; o="$OUT"; b="$RC/$(grep -c '^DONE' <<<"$o")/$(grep -cF "$SAYS" <<<"$o")/$(grep -c ': 2 of 2 settings' <<<"$o")"
+app open "{$GOOD}" "$how"; c="$RC/$(grep -cF "$SAYS" <<<"$OUT")"
+app mode "$HOSTS" x; c+="/$RC/$(grep -cF "$SAYS" <<<"$OUT")"   # an app without an agent
+if [ "$a $b $c" = "0/1/1/1/1/0 0/1/1/1 0/0/0/0" ]; then pass AR-16 "rules for hosts say that the AI agents still reach their service ($how), and nothing more in an app without a network"
+else fail AR-16 "an app without a network $a, with one $b, no such rule, and no agent, $c (want 0/1/1/1/1/0 0/1/1/1 0/0/0/0)" "$q"$'\n'"$o"; fi
+
 # ---- AR-15 --------------------------------------------------------------
 WRITTEN="$(python3 -I - "$REPO/docs/one-file-apps.md" <<'P'
 import re, sys
@@ -530,3 +573,8 @@ echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="
 #   the record does not tell the rules apart                           AR-01b AR-11
 #   any run reads the variable                                         AR-14
 #   the language lists other parts of the engine read are not written  AR-02
+# 2027-01-01 (A414):
+#   a pattern, a "?" or "~" in a path is taken, or a real name refused AR-04c
+#   one of the two path lists, or of the variables, is not looked at   AR-04c
+#   hosts count in an app without a network                            AR-16
+#   the word about the agents is missing, or said without an agent     AR-16

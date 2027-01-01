@@ -4053,7 +4053,6 @@ std::string GovernanceEngine::checkPathAccess(const std::string& filepath, const
     if (op_name == "file.can_read" && filepath.size() <= naab::limits::MAX_GOVERNED_PATH_LENGTH) {
         platform::NamesOnce once;
         const std::string name = security::safe_fs::withoutEndSlash(filepath);
-        const std::string folder = security::safe_fs::folderOf(name);
         // Where nothing is there, with a slash too: an entry "vault/" says nothing about
         // "vault" while there is no such folder, and the answer must not tell that.
         const auto denied = [this](const std::string& p) {
@@ -4061,7 +4060,8 @@ std::string GovernanceEngine::checkPathAccess(const std::string& filepath, const
             return !pathPolicyDenial(p, /*write=*/false).empty() ||
                    (!std::filesystem::exists(p, ec) && !pathPolicyDenial(p + "/", /*write=*/false).empty());
         };
-        const bool ask_folder = !folder.empty() && denied(name) && !denied(folder);
+        const std::string folder = denied(name) ? security::safe_fs::folderOf(name) : "";
+        const bool ask_folder = !folder.empty() && !denied(folder);
         return checkPathAccessImpl(ask_folder ? folder : name, mode, /*decide_only=*/false,
                                    /*program_access=*/true, op_name);
     }
