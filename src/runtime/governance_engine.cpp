@@ -337,6 +337,10 @@ enum class SecretFilter {
     UnquotedAssign,
     PwdAssign,
     MacroAssign,
+    PhraseAssign,
+    ShortAssign,
+    GivenValue,
+    GivenPair,
     KeptUri,
     KeptJwt,
     KeptBearer,
@@ -418,6 +422,25 @@ static const std::vector<SecretPattern> SECRET_PATTERNS = {
     {"#[ \\t]*define[ \\t]+[A-Z0-9_]{0,40}"
      "(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_KEY|ACCESS_KEY|SECRET_KEY|CRYPTO_KEY|ENCRYPTION_KEY|SIGNING_KEY)"
      "[ \\t]+L?\"([^\"\\s]{8,200})\"", "Credential In A Macro", "high"},
+    // A password of several words, in quotes; and whatever is called a passphrase.
+    {"(?:^|[^A-Za-z0-9_])[\"']?([A-Za-z0-9_-]{0,40})(?:password|passwd|pass_?phrase)[\"']?[ \\t]*[:=][ \\t]*"
+     "(?:\"([^\"\\r\\n]{8,200})\"|'([^'\\r\\n]{8,200})')", "Hardcoded Password", "high"},
+    {"(?:^|[^A-Za-z0-9_-])[\"']?[A-Za-z0-9_-]{0,40}pass_?phrase[\"']?[ \\t]*[:=][ \\t]*([^\\s'\"()\\[\\]{}<>,;]{8,200})",
+     "Hardcoded Password", "high"},
+    // Four to seven characters, letters and digits among them.
+    {"(?:^|[^A-Za-z0-9_?&:-])[\"']?[A-Za-z0-9_-]{0,40}(?:password|passwd|pass_?phrase)[\"']?[ \\t]*(?:=[ \\t]*|:[ \\t]+|:)"
+     "(?:\"([^\"\\s]{4,7})\"|'([^'\\s]{4,7})'|([^\\s'\"()\\[\\]{}<>,;]{5,7}))", "Hardcoded Password", "high"},
+    // Given to a program: --password x, mysql -px, curl -u user:x. In a list of arguments too.
+    {"(?:^|[\\s\"'`(\\[,=])--[A-Za-z0-9-]{0,40}(?:password|passwd|passphrase|client-secret|secret-key|token|api-?key)"
+     "(?:[\"'][ \\t]*,[ \\t]*|[ \\t]+)(?:\"([^\"\\s]{6,200})\"|'([^'\\s]{6,200})'|([^\\s'\"()\\[\\]{}<>,;`]{6,200}))",
+     "Password For A Program", "high"},
+    {"\\b(?:mysql|mariadb)[a-z-]{0,12}[ \\t](?:[^\\r\\n|;]{0,200}[ \\t])?-p([^\\s'\"-][^\\s'\"]{5,200})", "Password For A Program", "high"},
+    {"\\bsshpass[ \\t]+-p[ \\t]*[\"']?([^\\s'\"]{6,200})", "Password For A Program", "high"},
+    {"\\bcurl[ \\t](?:(?:[^\\r\\n|;]|\\\\\\r?\\n){0,300}[ \\t])?(?:-u|--user|--proxy-user)[ \\t=]{1,3}[\"']?[^\\s:'\"]{1,100}:([^\\s'\"]{4,200})",
+     "Password For A Program", "high"},
+    // <password>x</password>
+    {"<[A-Za-z0-9_:.-]{0,40}(?:password|passwd|passphrase|pwd|client_?secret|api_?key)>[ \\t]{0,8}([^\\s<]{6,200})[ \\t]{0,8}</",
+     "Hardcoded Password", "high"},
     // The rules as they stood before the ones above were written, so that no
     // text they refused passes now except the shapes the owner approved (D1,
     // SC-08): a URL without a password, a stub JWT, a documentation Bearer
@@ -473,6 +496,14 @@ static const std::vector<SecretRuleMeta> SECRET_RULE_META = {
     {false, false, SecretFilter::UnquotedAssign}, // Unquoted Secret Assignment
     {false, false, SecretFilter::PwdAssign},      // pwd
     {false, false, SecretFilter::MacroAssign},    // Credential In A Macro
+    {false, false, SecretFilter::PhraseAssign},   // several words; a passphrase
+    {false, false, SecretFilter::GivenValue},     // a passphrase without quotes
+    {false, false, SecretFilter::ShortAssign},    // four to seven characters
+    {false, false, SecretFilter::GivenValue},     // --password x
+    {false, false, SecretFilter::GivenValue},     // mysql -px
+    {false, false, SecretFilter::GivenValue},     // sshpass -p x
+    {false, false, SecretFilter::GivenPair},      // curl -u user:x
+    {false, false, SecretFilter::GivenValue},     // <password>x</password>
     {false, false, SecretFilter::KeptUri},
     {false, false, SecretFilter::KeptJwt},
     {false, false, SecretFilter::KeptBearer},
@@ -480,7 +511,7 @@ static const std::vector<SecretRuleMeta> SECRET_RULE_META = {
     {false, false, SecretFilter::KeptQuoted},     // api_key, token
     {false, false, SecretFilter::KeptUnquoted},
 };
-static_assert(static_cast<int>(SecretFilter::KeptUnquoted) == 12, "a new filter needs a case in acceptSecretMatch()");
+static_assert(static_cast<int>(SecretFilter::KeptUnquoted) == 16, "a new filter needs a case in acceptSecretMatch()");
 
 static const std::vector<DangerousPattern> DANGEROUS_PATTERNS_DB = {
     // Python
@@ -2161,6 +2192,25 @@ void GovernanceEngine::flushHeldLimitNotices() {
     }
 }
 
+std::string GovernanceEngine::userRuleLine(const std::vector<std::string>& settings) const {
+    for (const auto& s : settings)
+        if (std::find(user_rules_keys_.begin(), user_rules_keys_.end(), s) != user_rules_keys_.end())
+            return "  Your own rules for this app (NAAB_APP_RULES) have a line about this: " + s + "\n";
+    return "";
+}
+
+std::string GovernanceEngine::userRuleOf(const std::string& message) const {
+    const std::string label(naab::governance::message::kRuleLabel);
+    const size_t at = message.find(label);
+    if (user_rules_keys_.empty() || at == std::string::npos) return "";
+    const size_t b = at + label.size();
+    const std::string rule = message.substr(b, message.find_first_of(" =[\n", b) - b);
+    std::vector<std::string> settings{rule, rule + ".enabled", rule + ".mode"};
+    if (rule == "limits.call_depth") settings.push_back("limits.execution.call_depth");
+    if (rule == "limits.array_size") settings.push_back("limits.data.array_size");
+    return userRuleLine(settings);
+}
+
 std::string GovernanceEngine::refusalDisplay(const std::string& rule_name, const std::string& message) {
     // formatError() writes: the header (Error/At/Rule), a blank line, the
     // generic "  Help:" bullets, the "  Example:" block, and for SOFT a two-line
@@ -2173,6 +2223,16 @@ std::string GovernanceEngine::refusalDisplay(const std::string& rule_name, const
         "  Contact the project owner if this check needs review.\n";
     size_t gstart = message.find(kHelp);
     const bool has_help = gstart != std::string::npos;
+    // Stopped by a rule of the person who runs this app: that is the whole reason. The
+    // help is for whoever can change the program; only what names a folder to start it
+    // with is for them too.
+    const std::string theirs = userRuleOf(message);
+    if (!theirs.empty()) {
+        const size_t end = has_help ? message.find("\n\n", gstart + kHelp.size()) : std::string::npos;
+        if (end == std::string::npos || message.find("Your own rules for this app", gstart) < end)
+            return message + (has_help ? "" : theirs);
+        return message.substr(0, gstart + 1) + theirs + message.substr(end + 1);
+    }
     if (!has_help) gstart = message.find(kExample);
     std::string header = message, generic, after, help_first;
     // A message written by hand (the taint refusal) carries its help inline,
@@ -5160,6 +5220,37 @@ static bool isNameInCode(const std::string& val) {
     return false;
 }
 
+// "my blue dog runs fast", and not "Enter your password", "the key of the store" or
+// "could not be read.": three words or more in small letters, none of them one that a
+// program says to its user.
+static bool isPhrase(const std::string& val) {
+    static const std::set<std::string> spoken{
+        "a", "an", "and", "are", "at", "be", "by", "cannot", "could", "does", "enter", "field", "for", "forgot", "from",
+        "has", "if", "in", "incorrect", "invalid", "is", "it", "key", "login", "must", "new", "no", "not", "of", "on",
+        "or", "please", "required", "reset", "secret", "should", "that", "the", "this", "to", "token", "too", "used",
+        "user", "username", "was", "when", "will", "with", "without", "wrong", "you", "your"};
+    std::istringstream in(val);
+    size_t words = 0;
+    for (std::string w; in >> w; ++words) {
+        for (unsigned char c : w)
+            if (!std::islower(c) && !std::isdigit(c)) return false;
+        if (spoken.count(w) || w.find("pass") != std::string::npos) return false;
+    }
+    return words >= 3;
+}
+
+static bool hasLetterAndDigit(std::string_view val) {
+    return std::any_of(val.begin(), val.end(), [](unsigned char c) { return std::isdigit(c) != 0; }) &&
+           std::any_of(val.begin(), val.end(), [](unsigned char c) { return std::isalpha(c) != 0; });
+}
+
+// The value a rule found: the last of its groups that took part.
+static std::string lastGroup(const naab::rx::smatch& match) {
+    for (size_t i = match.size(); i-- > 1;)
+        if (match[i].matched) return match[i].str();
+    return "";
+}
+
 static bool decodeBase64Ascii(std::string_view in, std::string& decoded, size_t shortest = 24);
 
 // What may follow a value written without quotes; anything else makes it code.
@@ -5267,6 +5358,31 @@ static bool acceptSecretMatch(const CompiledSecretPattern& rule,
 
         case SecretFilter::MacroAssign:
             return match.size() > 1 && !isApprovedPlaceholder(match[1].str());
+
+        case SecretFilter::PhraseAssign: {
+            const std::string val = lastGroup(match);
+            if (val.find_first_of(" \t") != std::string::npos) return !isMessageName(match[1].str()) && isPhrase(val);
+            return !isPlaceholderSecretValue(val) && !isCodeOrPathSecretValue(val);
+        }
+
+        case SecretFilter::ShortAssign: {
+            const std::string val = lastGroup(match);
+            // Not a number, and not what something else fills in: %s1, {p1}, :p12, @p12, ?1.
+            if (!hasLetterAndDigit(val) || startsWithSv(toLowerAscii(val), "0x") || std::strchr("$<%{:@?&*", val[0])) return false;
+            if (match[3].matched && !endsAsValue(text, static_cast<size_t>(match.position(0) + match.length(0)))) return false;
+            return !isPlaceholderSecretValue(val) && !isCodeOrPathSecretValue(val);
+        }
+
+        case SecretFilter::GivenValue: {
+            const std::string val = lastGroup(match);
+            return hasLetterAndDigit(val) && !std::strchr("-$<%{", val[0]) && !isPlaceholderSecretValue(val) &&
+                   !isCodeOrPathSecretValue(val);
+        }
+
+        case SecretFilter::GivenPair: {
+            const std::string pass = lastGroup(match);
+            return !std::strchr("$<%{", pass[0]) && toLowerAscii(pass) != "pass" && !isPlaceholderSecretValue(pass);
+        }
 
         case SecretFilter::KeptUri: {
             // Exception: no password in it. One is `user:password@` before the path.
@@ -10187,16 +10303,16 @@ bool embeddedPythonReachable(const GovernanceRules& r) {
     return naabPythonLoad();
 }
 
-std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
+std::vector<ContradictionResult> GovernanceEngine::contradictionsIn(const GovernanceRules& r) const {
     std::vector<ContradictionResult> results;
-    if (!rules().contradiction_detection.enabled) return results;
+    if (!r.contradiction_detection.enabled) return results;
 
-    auto level = rules().contradiction_detection.max_level;
+    auto level = r.contradiction_detection.max_level;
 
     // CONTRA-001: shell disabled but "shell" in allowed languages
-    if (!rules().capabilities.shell.enabled) {
-        if (rules().languages.allowed.count("shell") ||
-            rules().allowed_languages.count("shell")) {
+    if (!r.capabilities.shell.enabled) {
+        if (r.languages.allowed.count("shell") ||
+            r.allowed_languages.count("shell")) {
             ContradictionResult c;
             c.pattern_id = "CONTRA-001";
             c.description = "Shell capability is disabled but 'shell' is in allowed languages";
@@ -10207,8 +10323,8 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     }
 
     // CONTRA-002: network disabled but allowed_hosts non-empty
-    if (!rules().capabilities.network.enabled &&
-        !rules().capabilities.network.allowed_hosts.empty()) {
+    if (!r.capabilities.network.enabled &&
+        !r.capabilities.network.allowed_hosts.empty()) {
         ContradictionResult c;
         c.pattern_id = "CONTRA-002";
         c.description = "Network capability is disabled but allowed_hosts is non-empty";
@@ -10218,8 +10334,8 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     }
 
     // CONTRA-003: no_hardcoded_urls enabled but allowed_hosts non-empty
-    if (rules().code_quality.no_hardcoded_urls.enabled &&
-        !rules().capabilities.network.allowed_hosts.empty()) {
+    if (r.code_quality.no_hardcoded_urls.enabled &&
+        !r.capabilities.network.allowed_hosts.empty()) {
         ContradictionResult c;
         c.pattern_id = "CONTRA-003";
         c.description = "no_hardcoded_urls is enabled but network.allowed_hosts is non-empty";
@@ -10229,11 +10345,11 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     }
 
     // CONTRA-004: high complexity_floor with very low duplicate_calls threshold
-    if (rules().code_quality.complexity_floor.enabled &&
-        rules().code_quality.complexity_floor.min_score >= 20 &&
-        rules().code_quality.duplicate_calls.enabled &&
-        rules().code_quality.duplicate_calls.threshold > 0 &&
-        rules().code_quality.duplicate_calls.threshold <= 2) {
+    if (r.code_quality.complexity_floor.enabled &&
+        r.code_quality.complexity_floor.min_score >= 20 &&
+        r.code_quality.duplicate_calls.enabled &&
+        r.code_quality.duplicate_calls.threshold > 0 &&
+        r.code_quality.duplicate_calls.threshold <= 2) {
         ContradictionResult c;
         c.pattern_id = "CONTRA-004";
         c.description = "High complexity floor (>= 20) with very low duplicate_calls threshold (<= 2)";
@@ -10243,9 +10359,9 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     }
 
     // CONTRA-005: filesystem mode=none but taint sinks include file operations
-    if (rules().capabilities.filesystem.mode == "none" &&
-        rules().taint_tracking.enabled) {
-        for (const auto& sink : rules().taint_tracking.sinks) {
+    if (r.capabilities.filesystem.mode == "none" &&
+        r.taint_tracking.enabled) {
+        for (const auto& sink : r.taint_tracking.sinks) {
             if (sink.find("file") != std::string::npos) {
                 ContradictionResult c;
                 c.pattern_id = "CONTRA-005";
@@ -10274,7 +10390,7 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     // already neutralised fail-closed by the loader; what was missing is telling
     // the operator. CONTRA-001 keeps its hardcoded SOFT deliberately: it is live
     // today, so relaxing it would be a real weakening rather than a dead knob.
-    for (const auto& lang : rules().languages.allowed_and_blocked) {
+    for (const auto& lang : r.languages.allowed_and_blocked) {
         ContradictionResult c;
         c.pattern_id = "CONTRA-007";
         c.description = fmt::format(
@@ -10286,8 +10402,8 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     }
 
     // CONTRA-008: contract defined for a function that is also banned
-    for (const auto& [func_name, contract] : rules().contracts.functions) {
-        for (const auto& [lang, lang_cfg] : rules().languages.per_language) {
+    for (const auto& [func_name, contract] : r.contracts.functions) {
+        for (const auto& [lang, lang_cfg] : r.languages.per_language) {
             for (const auto& banned : lang_cfg.banned_functions) {
                 if (banned == func_name) {
                     ContradictionResult c;
@@ -10303,7 +10419,7 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     }
 
     // CONTRA-009: audit level=full but output_file empty
-    if (rules().audit.level == "full" && rules().audit.output_file.empty()) {
+    if (r.audit.level == "full" && r.audit.output_file.empty()) {
         ContradictionResult c;
         c.pattern_id = "CONTRA-009";
         c.description = "Audit level is 'full' but audit.output_file is empty";
@@ -10324,7 +10440,7 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     // key; with no retry, the first key error still kills the call that hit it.
     //
     // Two keyed runs died this way with all six keys exported and healthy.
-    for (const auto& role : rules().agents) {
+    for (const auto& role : r.agents) {
         if (role.api_key_envs.size() > 1 && role.retry.max_attempts <= 1) {
             ContradictionResult c;
             c.pattern_id = "CONTRA-011";
@@ -10355,8 +10471,8 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     // configs (which cannot reach it) silent. This is why the check does not fire
     // on every default config — most agents set a shorter max_turns.
     {
-        const auto& cd = rules().context_drift;
-        for (const auto& role : rules().agents) {
+        const auto& cd = r.context_drift;
+        for (const auto& role : r.agents) {
             // Honour a per-agent override that switched this signal off.
             auto ov = role.context_drift_signals.find("context_growth");
             bool signal_on = (ov != role.context_drift_signals.end())
@@ -10383,8 +10499,8 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     }
 
     // CONTRA-010: blocked_commands configured but code_injection not enabled
-    if (!rules().capabilities.shell.blocked_commands.empty() &&
-        !rules().restrictions.code_injection.enabled) {
+    if (!r.capabilities.shell.blocked_commands.empty() &&
+        !r.restrictions.code_injection.enabled) {
         ContradictionResult c;
         c.pattern_id = "CONTRA-010";
         c.description = "Shell blocked_commands configured but restrictions.code_injection is disabled — "
@@ -10436,7 +10552,7 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     // can see the boundary, which is the whole defect — the file reads as though
     // the rules cover the program.
     {
-        const auto& fs_cfg = rules().capabilities.filesystem;
+        const auto& fs_cfg = r.capabilities.filesystem;
         const bool has_path_policy =
             !fs_cfg.allowed_paths.empty() || !fs_cfg.blocked_paths.empty();
         // Empty means unset, which enforce mode resolves to "standard" — still a
@@ -10451,7 +10567,7 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
         // language lists admit it (languageListBlocks/Admits). In-process:
         // QuickJS, SQLite, and Python where this build embeds it -- without
         // pybind11 a <<python>> block is a separate process.
-        const bool polyglot_reachable = separateProcessLanguageReachable(rules());
+        const bool polyglot_reachable = separateProcessLanguageReachable(r);
 
         // Bundle 24 PR 3: with OS confinement active (enforce, Landlock ABI 3
         // or later) the path rules reach a separate-process block too, and the
@@ -10521,7 +10637,6 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     // engine, which no edit of these keys removes. Silent whenever no
     // separate-process language can run (the helper CONTRA-013 shares).
     {
-        const auto& r = rules();
         const std::string& fs_mode = r.capabilities.filesystem.mode;
         // Bundle 24 PR 3: OS confinement enforces the mode on a separate-process
         // block (Landlock ABI 3+) and refuses its TCP (ABI 4+); then only UDP
@@ -10594,7 +10709,7 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
     // Unlike CONTRA-013 this names two keys that disagree, so it takes
     // contradiction_detection.max_level like its siblings.
     {
-        const auto& cb = rules().circuit_breaker;
+        const auto& cb = r.circuit_breaker;
         if (!cb.enabled) {
             std::vector<std::string> masked;
             if (cb.output_admissibility.enabled)
@@ -10616,6 +10731,32 @@ std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
             }
         }
     }
+
+    return results;
+}
+
+// A rule of the person who runs an app and one of its author may differ on the same
+// thing: that is what theirs are for, the stricter one holds, and neither has a config
+// to put right. CONTRA-001 even kept the app from starting under `"shell": false`.
+// What stays is what the author's rules say against each other, and what names the
+// limit of a protection the person asked for.
+std::vector<ContradictionResult> GovernanceEngine::contradictionsForUser() const {
+    std::vector<ContradictionResult> kept;
+    for (auto& c : contradictionsIn(rules())) {
+        const bool authors = author_contradictions_.count(c.pattern_id + c.description) > 0;
+        const bool theirs = c.pattern_id == "CONTRA-013" || c.pattern_id == "CONTRA-015" ||
+                            (c.pattern_id == "CONTRA-010" && rules().shell_allowed);
+        if (!authors && !theirs) continue;
+        if (!authors && c.pattern_id == "CONTRA-010")   // what NAAB_APP_RULES takes
+            c.resolution = "Your rules can refuse that too: {\"restrictions\": {\"code_injection\": true}}";
+        kept.push_back(std::move(c));
+    }
+    return kept;
+}
+
+std::vector<ContradictionResult> GovernanceEngine::detectContradictions() {
+    std::vector<ContradictionResult> results =
+        user_rules_path_.empty() ? contradictionsIn(rules()) : contradictionsForUser();
 
     // Record each contradiction as a governance finding.
     //

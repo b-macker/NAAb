@@ -4667,6 +4667,12 @@ public:
 
     // --- Contradiction Detection ---
     std::vector<ContradictionResult> detectContradictions();
+    std::vector<ContradictionResult> contradictionsIn(const GovernanceRules& r) const;
+    std::vector<ContradictionResult> contradictionsForUser() const;   // in an app under NAAB_APP_RULES
+
+    // For what stops an app by a rule its user gave it: the line that says which of
+    // theirs it was, the first of `settings` that made the app stricter; else "".
+    std::string userRuleLine(const std::vector<std::string>& settings) const;
 
     // Feature 4: Governance baseline regression detection
     void saveGovernanceBaseline() const;
@@ -5176,6 +5182,9 @@ private:
     bool layUserRules(const std::string& file, GovernanceRules& app, std::string& text);
     std::string user_rules_path_;   // that file, "" without one
     std::vector<std::string> user_rules_folders_;   // the folders it allows, for the refusal that is about them
+    std::vector<std::string> user_rules_keys_;      // its settings that make the app stricter, for a refusal by one
+    std::set<std::string> author_contradictions_;   // what the app's own rules say against each other
+    std::string userRuleOf(const std::string& message) const;   // the same, by a refusal's "Rule:" line
     static std::string resolveExtendsPath(const std::string& extends_val,
                                           const std::string& config_dir);
 

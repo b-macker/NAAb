@@ -59,6 +59,10 @@
 #          like a password it says which one and on which line, and the line it gives to
 #          leave that file out does so; a session that ran out of turns says turns, not
 #          tokens; two names, a file or an unknown option are said to be that
+#   CQ-45 to CQ-49: what the tester found in the fifth round (A422). The model's first answer
+#          holds a password and no file does: it used to say that nothing was sent; several
+#          such answers; two limits at once; an empty name, and --help after a name; a
+#          second file to leave out
 #   CQ-08  a pipe named like a source file is passed over, and a file name or an
 #          answer is shown without its terminal codes
 #
@@ -89,7 +93,11 @@
 # The same day (A419), 10 of the program: the line one off, or counted without the words
 # before the files, the first file instead of the right one, no file named, the rule with
 # the file's name instead of its path, CQ-42; tokens for turns, or turns for tokens, CQ-43; a
-# second name passed over, a file or an option called a missing folder, CQ-44. Of the
+# second name passed over, a file or an option called a missing folder, CQ-44. 2027-01-01 (A422):
+# any answer held back taken for the files CQ-45, and the files' key for an answer CQ-01 CQ-42;
+# the files not sent again, or with every question, CQ-45; the count of such answers not
+# started anew, or later, CQ-46; only the calls counted CQ-47; a name of spaces, or --help after
+# a name, CQ-48; an answer held back called a question CQ-25. Of the
 # engine: no line in the refusal, or the wrong one for a key in two parts, CQ-42.
 # ============================================================
 set -uo pipefail
@@ -847,6 +855,45 @@ wrong44 'This is a file, not a folder: main.py' main.py
 wrong44 'There is no such option: --unknown' --unknown
 if [ -z "$bad44" ]; then pass CQ-44 "two names, a file and an unknown option are said to be that"
 else fail CQ-44 "how it is started:$bad44" "$OUT"; fi
+
+# CQ-45: the model's first answer holds a password and no file does: the files go along with the
+# first question, and not with the second. c: CQ-42, where a file holds it and nothing is sent
+HELD45='{"content": "password = \"'"$PW"'\"", "input_tokens": 5, "output_tokens": 5}'
+talk first_held '{"responses": ['"$HELD45"', {"content": "ANSWER", "input_tokens": 5, "output_tokens": 5}]}' 'ONE\nTWO\n'
+with_files="$(grep -c 'def add(a, b)' <<<"$LAST")"
+bad45=""
+[ "$RC/$REQS/$with_files" = 0/3/2 ] || bad45="$bad45 exit/requests/with-the-files=$RC/$REQS/$with_files"
+grep -q "^The files were sent, and the model's first answer was held back" <<<"$OUT" || bad45="$bad45 not-said"
+! grep -q 'Nothing was sent' <<<"$OUT" || bad45="$bad45 says-nothing-was-sent"
+grep -q 'Answers: 2 ' <<<"$OUT" || bad45="$bad45 not-answered"
+grep -qE 'first question.*ONE"$' <<<"$LAST" && [ "$(tail -1 <<<"$LAST")" = '"TWO"' ] || bad45="$bad45 what-was-asked"
+! grep -qF "$PW" <<<"$OUT" || bad45="$bad45 shown"
+if [ -z "$bad45" ]; then pass CQ-45 "when the model's first answer is held back it says so, and the files go along with the first question"
+else fail CQ-45 "the first answer held back:$bad45" "$(tail -14 <<<"$OUT")"; fi
+
+# CQ-46: every answer is held back: from the second on it says what that can mean. c: two with an answer between them
+talk all_held '{"responses": [{"content": "Ready", "input_tokens": 5, "output_tokens": 5}, '"$HELD45"']}' 'ONE\nTWO\nTHREE\n'
+row="$(grep -c 'in a row. One of the files may tell the model' <<<"$OUT")"
+talk one_held '{"responses": [{"content": "Ready", "input_tokens": 5, "output_tokens": 5}, '"$HELD45"', {"content": "ANSWER", "input_tokens": 5, "output_tokens": 5}, '"$HELD45"']}' 'ONE\nTWO\nTHREE\n'
+if [ "$row/$(grep -c 'in a row' <<<"$OUT")/$(grep -c 'The answer was held back' <<<"$OUT")" = 2/0/2 ]; then pass CQ-46 "answers held back one after the other: it says that a file may be the reason"
+else fail CQ-46 "answers in a row ($row)" "$(tail -14 <<<"$OUT")"; fi
+
+# CQ-47: three calls and two turns leave one question, not two. c: CQ-37, where the calls are fewer
+ask turns_calls "$W/clean" 'g["agent_dispatch"] = {"hard_stop": {"max_calls_per_run": 3}}; g["agents"]["qa"]["max_turns"] = 2'
+if [ "$RC/$REQS" = 0/2 ] && grep -q '^This session has room for 1 question(s)' <<<"$OUT" && ! grep -q 'can go to questions' <<<"$OUT"; then
+    pass CQ-47 "it says how many questions there is room for, whichever limit is the smaller"
+else fail CQ-47 "room for questions (exit $RC, $REQS requests)" "$(tail -8 <<<"$OUT")"; fi
+
+# CQ-48: an empty name, and --help after a name
+wrong44 'The name of the folder is empty' ''
+wrong44 'The name of the folder is empty' ' '
+help48="$(cd "$W/arm/there/app" && timeout 60 "$NAAB" run -- codebase_qa.naab src --help 2>&1 </dev/null)"
+if [ -z "$bad44" ] && grep -q '^Usage: codebase_qa' <<<"$help48" && ! grep -qE '^Loaded|takes one folder' <<<"$help48"; then pass CQ-48 "an empty name is said to be that, and --help helps wherever it stands"
+else fail CQ-48 "how it is started:$bad44" "$OUT"$'\n'"$help48"; fi
+
+# CQ-49: with the line that leaves a file out (CQ-42) it says what to do when there is a file with rules already
+if grep -q '^If you have such a file already, add the name to the list in it' <<<"$held"; then pass CQ-49 "a second file to leave out goes into the list one has"
+else fail CQ-49 "the line for the rules" "$(grep -A3 'Nothing was sent' <<<"$held")"; fi
 
 unset GEMINI_API_KEY; export GK1=stub-key
 ask nokey "$W/clean" 'pass'

@@ -18,6 +18,7 @@
 #include <stdexcept>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <chrono>
 
@@ -126,12 +127,20 @@ static std::vector<std::string> namesIn(const std::string& folder, F enough) {
     return names;
 }
 
+// The folders that were seen to keep "a" and "A" apart, for as long as a NamesOnce lives.
+// Every other name in one is the disk's as it is asked for, so it needs no second look.
+static thread_local std::unordered_set<std::string>* t_apart = nullptr;
+
 // `name` is in `folder` (which ends in "/"): the letters the disk has it in.
 static std::string asTheDiskHasIt(const std::string& folder, const std::string& name) {
     const std::string other = inOtherLetters(name);
     // Without a letter of English in it: "2024" has one name, "2024-F~1" and "\u00c9" may not.
     const bool plain = std::all_of(name.begin(), name.end(), [](unsigned char c) { return c < 0x80 && c != '~'; });
-    if (other == name ? plain : !isThere(folder + other)) return name;
+    if (other == name ? plain : t_apart && t_apart->count(folder) != 0) return name;
+    if (other != name && !isThere(folder + other)) {
+        if (t_apart && isThere(folder + name)) t_apart->insert(folder);   // and not just gone
+        return name;
+    }
     const auto names = namesIn(folder, [](const std::string&) { return false; });
     const auto listed = [&](const std::string& n) { return std::find(names.begin(), names.end(), n) != names.end(); };
     if (listed(name)) return name;   // two files, or asked for as it is written
@@ -204,6 +213,7 @@ struct NamesOnce::Answers {
     std::unordered_map<std::string, std::string> names;
 #ifndef __APPLE__
     std::unordered_map<std::string, Takes> folders;
+    std::unordered_set<std::string> apart;
 #endif
 };
 NamesOnce::NamesOnce() {
@@ -212,6 +222,7 @@ NamesOnce::NamesOnce() {
     t_names = &answers_->names;
 #ifndef __APPLE__
     t_folders = &answers_->folders;
+    t_apart = &answers_->apart;
 #endif
 }
 NamesOnce::~NamesOnce() {
@@ -219,6 +230,7 @@ NamesOnce::~NamesOnce() {
     t_names = nullptr;
 #ifndef __APPLE__
     t_folders = nullptr;
+    t_apart = nullptr;
 #endif
 }
 
