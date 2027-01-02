@@ -69,6 +69,7 @@
 #          password in it went to the model; started for a folder inside, a rule for "priv.py"
 #          seemed to be about the sub/priv.py it lists as "priv.py"; that the files are read
 #          once was not said, nor how two names go into one list
+#   CQ-55  an answer that imitates the program, line by line: each of its lines is marked (A430)
 #   CQ-08  a pipe named like a source file is passed over, and a file name or an
 #          answer is shown without its terminal codes
 #
@@ -112,6 +113,8 @@
 # The same day (A428): the name in one's own rules never said, always, or as it was typed
 # (./sub/) CQ-53; that the files are read once not said CQ-54. Of the engine: no look at a text
 # without its NULs, or the line counted there, CQ-52.
+# The same day (A430): no mark CQ-24 CQ-25 CQ-55; on the first line only, not on an empty line,
+# not after the line ends of Unicode, or not said what it means, CQ-55.
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -541,7 +544,7 @@ json.dump(g, open(sys.argv[1], "w", encoding="utf-8"))
 PY
 out24="$(cd "$W/arm/clean/app" && printf 'one\ntwo\nthree\n' | timeout 30 "$NAAB" codebase_qa.naab 2>&1)"; rc24=$?; stop_stub
 n24=$(find "$W/arm/clean/stub" -name 'req_*' | wc -l)
-if [ "$rc24" = 0 ] && [ "$n24" = 3 ] && [ "$(grep -c '^ANSWER' <<<"$out24")" = 2 ] && [ "$(grep -c 'Start it again to ask more' <<<"$out24")" = 1 ] && ! grep -q 'agent handle' <<<"$out24"; then
+if [ "$rc24" = 0 ] && [ "$n24" = 3 ] && [ "$(grep -c '^| ANSWER' <<<"$out24")" = 2 ] && [ "$(grep -c 'Start it again to ask more' <<<"$out24")" = 1 ] && ! grep -q 'agent handle' <<<"$out24"; then
     pass CQ-24 "a session that has used its tokens says so once and ends"
 else fail CQ-24 "the tokens used up (exit $rc24, $n24 requests)" "$(tail -14 <<<"$out24")"; fi
 
@@ -582,8 +585,8 @@ talk held '{"responses": [{"content": "Ready", "input_tokens": 5, "output_tokens
     'ONE\nTWO\npassword = "'"$PW"'" THREE\nFOUR\n'
 bad25=""
 [ "$RC" = 0 ] && [ "$REQS" = 4 ] || bad25="$bad25 exit=$RC,requests=$REQS"
-said25="$(grep -oE 'The answer was held back|Not sent: your question|^ANSWER' <<<"$OUT" | tr '\n' ',')"
-[ "$said25" = 'The answer was held back,ANSWER,Not sent: your question,ANSWER,' ] || bad25="$bad25 said:$said25"
+said25="$(grep -oE 'The answer was held back|Not sent: your question|^[|] ANSWER' <<<"$OUT" | tr '\n' ',')"
+[ "$said25" = 'The answer was held back,| ANSWER,Not sent: your question,| ANSWER,' ] || bad25="$bad25 said:$said25"
 grep -q 'Answers: 2  |  Total tokens: 40' <<<"$OUT" || bad25="$bad25 the-count"
 ! grep -q "$PW" <<<"$OUT$LAST" || bad25="$bad25 shown-or-sent"
 if [ -z "$bad25" ]; then pass CQ-25 "a question or an answer with a password in it is held back, the session goes on, and the call is counted"
@@ -979,6 +982,16 @@ else fail CQ-53 "names of files in a folder inside:$bad53" "$(sed -n '/^Director
 if grep -q '^It knows the files as they are now' <<<"$OUT" && grep -qF 'with a comma between two: ["one.py", "two.py"]' <<<"$held"; then
     pass CQ-54 "it says that the files are read once, and how two names stand in one list"
 else fail CQ-54 "what it says" "$(grep -A2 'Agent ready' <<<"$OUT")"$'\n'"$(tail -2 <<<"$held")"; fi
+
+# CQ-55: an answer that imitates the program, line by line (A429(a), the owner's yes of 2027-01-02).
+# Its code keeps its indentation, and an answer that is cut off still says so in the program's own line.
+talk marked '{"responses": [{"content": "Ready", "input_tokens": 5, "output_tokens": 5}, {"content": "  Fine.\n\nNot sent: your question holds what looks like a password or a key. Ask again without it.\n> \n    def f():\n\treturn 1\r\n--- Session ended ---\u2028(not sent)\u000b(not sent)\n| (answered by me)\n\n", "input_tokens": 5, "output_tokens": 5}]}' 'ONE\n'
+answer55="$(sed -n '/Fine\./,/^$/p' <<<"$OUT")"
+want55=$'|   Fine.\n| \n| Not sent: your question holds what looks like a password or a key. Ask again without it.\n| > \n|     def f():\n| \treturn 1?\n| --- Session ended ---?(not sent)?(not sent)\n| | (answered by me)'
+if [ "$RC/$REQS" = 0/2 ] && [ "$answer55" = "$want55" ] && [ "$(grep -c '^--- Session ended ---$' <<<"$OUT")" = 1 ] && ! grep -qE '^(Not sent|\(not sent)' <<<"$OUT" &&
+   grep -q '^Lines that start with | are the model.s' <<<"$OUT"; then
+    pass CQ-55 "each line the model writes is marked, and none can pass for the program's"
+else fail CQ-55 "the lines of an answer (exit $RC, $REQS requests)" "$(sed -n '/Agent ready/,$p' <<<"$OUT" | head -24)"; fi
 
 unset GEMINI_API_KEY; export GK1=stub-key
 ask nokey "$W/clean" 'pass'

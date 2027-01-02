@@ -345,6 +345,7 @@ enum class SecretFilter {
     Generated,
     MarkedAssign,
     PassAssign,
+    NamedValue,
     KeptUri,
     KeptJwt,
     KeptBearer,
@@ -471,6 +472,13 @@ static const std::vector<SecretPattern> SECRET_PATTERNS = {
      "Password For A Program", "high"},
     {"(?:^|[\\r\\n])[ \\t]*env[ \\t]+[a-z0-9_]{0,40}(?:password|passwd|pass|passphrase|secret|token|api_?key|access_?key|private_?key|secret_?key)"
      "[ \\t]+[\"']?([^\\s'\"=]{6,200})[\"']?[ \\t]*(?:[\\r\\n\\\\]|$)", "Hardcoded Password", "high"},
+    // The name and its value apart, as Kubernetes, Helm, Terraform and forms have them:
+    // `- name: DB_PASSWORD` and `value: x` on the next line, {"name": "...", "value": "x"}.
+    {"(?:^|[^A-Za-z0-9_])[\"']?(?:name|key)[\"']?[ \\t]*[:=][ \\t]*[\"']?"
+     "([A-Za-z0-9_./-]{0,60}(?:password|passwd|pass_?phrase|passcode|pwd|secret|token|(?:api|access|private|secret|signing|encryption)[_-]?key)"
+     "|(?:[A-Za-z0-9_./-]{0,60}[_./-])?pass)[\"']?"
+     "[ \\t]*,?[ \\t]*(?:#[^\\r\\n]{0,200})?(?:\\r?\\n)?[ \\t]*[\"']?value[\"']?[ \\t]*[:=][ \\t]*"
+     "(?:\"([^\"\\r\\n]{6,200})\"|'([^'\\r\\n]{6,200})'|([^\\s'\"()\\[\\]{}<>,;]{6,200}))", "Hardcoded Password", "high"},
     // The rules as they stood before the ones above were written, so that no
     // text they refused passes now except the shapes the owner approved (D1,
     // SC-08): a URL without a password, a stub JWT, a documentation Bearer
@@ -542,6 +550,7 @@ static const std::vector<SecretRuleMeta> SECRET_RULE_META = {
     {false, false, SecretFilter::GivenValue},     // Passwort: x
     {false, false, SecretFilter::GivenValue},     // redis-cli -a x
     {false, false, SecretFilter::GivenValue},     // ENV DB_PASSWORD x
+    {false, false, SecretFilter::NamedValue},     // name: DB_PASSWORD, value: x
     {false, false, SecretFilter::KeptUri},
     {false, false, SecretFilter::KeptJwt},
     {false, false, SecretFilter::KeptBearer},
@@ -549,7 +558,7 @@ static const std::vector<SecretRuleMeta> SECRET_RULE_META = {
     {false, false, SecretFilter::KeptQuoted},     // api_key, token
     {false, false, SecretFilter::KeptUnquoted},
 };
-static_assert(static_cast<int>(SecretFilter::KeptUnquoted) == 19, "a new filter needs a case in acceptSecretMatch()");
+static_assert(static_cast<int>(SecretFilter::KeptUnquoted) == 20, "a new filter needs a case in acceptSecretMatch()");
 
 static const std::vector<DangerousPattern> DANGEROUS_PATTERNS_DB = {
     // Python
@@ -5287,19 +5296,81 @@ static bool isPhrase(const std::string& val) {
         "has", "if", "in", "incorrect", "invalid", "is", "it", "key", "login", "must", "new", "no", "not", "of", "on",
         "or", "please", "required", "reset", "secret", "should", "that", "the", "this", "to", "token", "too", "used",
         "user", "username", "was", "when", "will", "with", "without", "wrong", "you", "your"};
+    // "introduce tu nueva clave" (A430, the owner's decision of 2027-01-02): a word that asks
+    // for it and the word for a password, in the languages the rules know, and no digit.
+    static const std::set<std::string> asks{
+        "introduce", "introduzca", "ingresa", "ingrese", "escribe", "escriba", "repite", "repita", "confirma", "confirme", "elige",
+        "eingeben", "wiederholen", "entrez", "saisissez", "confirmez", "digite", "insira", "informe",
+        "inserisci", "ripeti", "conferma", "scegli", "voer", "herhaal", "bevestig", "kies", "podaj", "wpisz"};
+    static const std::set<std::string> asked_for{"clave", "contrasena", "kennwort", "senha", "chiave", "parola", "wachtwoord", "haslo"};
     std::istringstream in(val);
     size_t words = 0;
+    bool asks_for_it = false, names_it = false;
     for (std::string w; in >> w; ++words) {
+        asks_for_it = asks_for_it || asks.count(w) > 0;
+        names_it = names_it || asked_for.count(w) > 0;
         for (unsigned char c : w)
             if (!std::islower(c) && !std::isdigit(c)) return false;
         if (spoken.count(w) || w.find("pass") != std::string::npos) return false;
     }
+    if (asks_for_it && names_it && val.find_first_of("0123456789") == std::string::npos) return false;
     return words >= 3;
 }
 
 static bool hasLetterAndDigit(std::string_view val) {
     return std::any_of(val.begin(), val.end(), [](unsigned char c) { return std::isdigit(c) != 0; }) &&
            std::any_of(val.begin(), val.end(), [](unsigned char c) { return std::isalpha(c) != 0; });
+}
+
+// scheme://user:pass@localhost (or user:password), with a port and a name at most: the
+// address that guides show (A430, the owner's decisions of 2027-01-02). `uri` is all up to
+// the next space, so nothing after it but what closes a sentence or a call.
+static bool isExampleAddress(const std::string& uri) {
+    static const naab::rx::regex shown(
+        "[a-z+]{5,12}://user:pass(?:word)?@localhost(?::[0-9]{1,5})?(?:/[A-Za-z0-9_-]{0,40})?[\"'`)\\],.;>}]{0,6}");
+    return naab::rx::regex_match(uri, shown);
+}
+
+// "The token is sent as Bearer in the header", "Bearer token", "Bearer authentication"
+// (A430, the owner's decisions of 2027-01-02): "as" before it and an ordinary word after it,
+// or one of six words that name the thing, not in the header itself; no value given to it;
+// and nothing near them that looks generated, which might be the token.
+static bool isBearerInText(const std::string& text, size_t at, size_t after, std::string word) {
+    static const std::set<std::string> ordinary{
+        "a", "after", "and", "at", "auth", "authentication", "authorization", "because", "before", "by", "credentials", "for",
+        "from", "header", "headers", "if", "in", "inside", "instead", "is", "not", "on", "only", "or", "over", "scheme", "so",
+        "that", "then", "through", "to", "token", "tokens", "under", "via", "when", "where", "which", "while", "with", "within",
+        "without"};
+    static const std::set<std::string> thing{"auth", "authentication", "authorization", "scheme", "token", "tokens"};
+    if (!word.empty() && word.back() == '.') word.pop_back();
+    const auto before = [&](size_t n) { n = std::min(at, n); return text.substr(at - n, n); };
+    static const naab::rx::regex as("(?:^|[^A-Za-z0-9_])[Aa]s\\s+(?:(?:a|the)\\s+)?[\"'`*]{0,2}$");
+    if (!ordinary.count(word) || !naab::rx::regex_search(before(16), as)) {
+        if (!word.empty()) word[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(word[0])));
+        // `Authorization: Bearer token`, `setHeader("Authorization", "Bearer token")`
+        static const naab::rx::regex header("[Aa][Uu][Tt][Hh][A-Za-z_-]{0,20}[\"'`)\\]]{0,3}\\s{0,4}[:=,>]{1,2}\\s{0,8}[\"'`]{0,2}$");
+        if (!thing.count(word) || naab::rx::regex_search(before(48), header)) return false;
+    }
+    // `Bearer token: x`: one word up to the end of the line, or one with a digit in it
+    static const naab::rx::regex given("^[\"'`*]{0,3}[ \\t]{0,4}[:=][ \\t]{0,8}[\"'`]?(?:[^\\s\"'`]{1,200}[\"'`.,;]{0,3}[ \\t]{0,8}(?:[\\r\\n]|$)|[^\\s\"'`]{0,200}[0-9])");
+    if (naab::rx::regex_search(text.substr(after, 240), given)) return false;
+    constexpr size_t kNear = 300;
+    const auto in_run = [&](size_t i) {
+        return std::isalnum(static_cast<unsigned char>(text[i])) || (text[i] && std::strchr("-._~+/=", text[i]));
+    };
+    const size_t end = std::min(text.size(), at + kNear);
+    size_t i = at - std::min(at, kNear);
+    while (i > 0 && i + 2 * kNear > at && in_run(i - 1)) --i;      // not from the middle of one
+    while (i < end) {
+        size_t n = i;
+        while (n < text.size() && in_run(n)) ++n;
+        const std::string_view run = std::string_view(text).substr(i, n - i);
+        const auto upper = std::count_if(run.begin(), run.end(), [](unsigned char c) { return std::isupper(c) != 0; });
+        const auto lower = std::count_if(run.begin(), run.end(), [](unsigned char c) { return std::islower(c) != 0; });
+        if (run.size() >= 12 && !startsWithSv(run, "//") && (hasLetterAndDigit(run) || (upper >= 3 && lower >= 3))) return false;
+        i = n + 1;
+    }
+    return true;
 }
 
 // The value a rule found: the last of its groups that took part.
@@ -5337,7 +5408,7 @@ static bool acceptSecretMatch(const CompiledSecretPattern& rule,
 
         case SecretFilter::ConnUri: {
             const std::string pass = match.size() > 1 ? match[1].str() : "";
-            if (pass.empty()) return false;
+            if (pass.empty() || isExampleAddress(match[0].str())) return false;
             if (pass.front() == '<' || pass.front() == '$') return false;
             const std::string low = toLowerAscii(pass);
             if (startsWithSv(low, "your") || startsWithSv(low, "placeholder") ||
@@ -5484,9 +5555,32 @@ static bool acceptSecretMatch(const CompiledSecretPattern& rule,
                    !isPlaceholderSecretValue(val) && !isCodeOrPathSecretValue(val);
         }
 
+        case SecretFilter::NamedValue: {
+            const std::string name = match[1].str(), val = lastGroup(match);
+            // A reference, a template or a mark of YAML; the name of a file; a word for none.
+            if (std::strchr("$<%{:@?&*!|>", val[0]) || isPlaceholderSecretValue(val) || isCodeOrPathSecretValue(val)) return false;
+            if (val.find_first_of(" \t") != std::string::npos) return isPhrase(val);
+            if (match[4].matched) {
+                // `value: form.password1,` is code; a value of YAML ends its line.
+                size_t end = static_cast<size_t>(match.position(0) + match.length(0));
+                while (end < text.size() && (text[end] == ' ' || text[end] == '\t')) ++end;
+                const bool ends_its_line = end >= text.size() || std::strchr("\r\n#", text[end]);
+                if (isNameInCode(val) || (!ends_its_line && val.find('.') != std::string::npos)) return false;
+            }
+            if (hasLetterAndDigit(val))
+                return val.size() >= 8 || toLowerAscii(name).find("pass") != std::string::npos || endsWithSv(toLowerAscii(name), "pwd");
+            // Letters alone, for the name of a variable: DB_PASSWORD, not the key "password" of a form.
+            static const std::set<std::string> no_value{"disabled", "automatic", "generated", "optional"};
+            return val.size() >= 8 && std::none_of(name.begin(), name.end(), [](unsigned char c) { return std::islower(c) != 0; }) &&
+                   std::any_of(val.begin(), val.end(), [](unsigned char c) { return std::isalpha(c) != 0; }) &&
+                   !no_value.count(toLowerAscii(val));
+        }
+
         case SecretFilter::KeptUri: {
-            // Exception: no password in it. One is `user:password@` before the path.
+            // Exceptions: the example address, and no password in it. One is
+            // `user:password@` before the path.
             const std::string uri = match[0].str();
+            if (isExampleAddress(uri)) return false;
             const size_t from = uri.find("://") + 3;
             const std::string host = uri.substr(from, uri.find('/', from) - from);
             const size_t at = host.rfind('@');
@@ -5507,7 +5601,9 @@ static bool acceptSecretMatch(const CompiledSecretPattern& rule,
         }
 
         case SecretFilter::KeptBearer: {
-            return !isApprovedPlaceholder(match[1].str());
+            return !isApprovedPlaceholder(match[1].str()) &&
+                   !isBearerInText(text, static_cast<size_t>(match.position(0)),
+                                   static_cast<size_t>(match.position(0) + match.length(0)), match[1].str());
         }
 
         case SecretFilter::KeptQuoted:

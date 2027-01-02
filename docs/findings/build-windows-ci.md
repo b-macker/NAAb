@@ -308,6 +308,10 @@ and GitHub's record says which half it was.
 machine names the 50 (record A363 says how to list them, and what three losses would
 show).
 
+**Since 2027-01-02** the suites 51 to 100 run in five steps of ten: three of the five
+machines lost since the cut into blocks were lost there, all three in half 1 (observed,
+GitHub's job list; record A363).
+
 ---
 
 ## Incidental (found by luck while scanning the Windows log, not part of the request)
