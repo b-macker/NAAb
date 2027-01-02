@@ -117,6 +117,10 @@ TEST_F(RealNameTest, AFolderIsAskedForOnce) {
         fs::create_symlink("other", work / "way");
 #ifndef __APPLE__   // there each name is still asked for whole
         EXPECT_EQ(realName("way/b"), at("work/inner/b"));
+        // Names that are not there, in that folder and in one that is not there either (A428)
+        EXPECT_EQ(realName("way/gone"), at("work/inner/gone"));
+        EXPECT_EQ(realName("way/gone/b"), at("work/inner/gone/b"));
+        EXPECT_EQ(realName("way/Gone/deeper/"), at("work/inner/Gone/deeper/"));
 #endif
     }
     EXPECT_EQ(realName("way/c"), at("work/other/c"));

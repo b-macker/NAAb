@@ -63,6 +63,12 @@
 #          holds a password and no file does: it used to say that nothing was sent; several
 #          such answers; two limits at once; an empty name, and --help after a name; a
 #          second file to leave out
+#   CQ-50, CQ-51: lines pasted into a terminal (A427) are one question, sent after one more
+#          Enter; with a password in them, or given up, none is sent
+#   CQ-52 to CQ-54: what the tester found in the seventh round (A428). A file in UTF-16 with a
+#          password in it went to the model; started for a folder inside, a rule for "priv.py"
+#          seemed to be about the sub/priv.py it lists as "priv.py"; that the files are read
+#          once was not said, nor how two names go into one list
 #   CQ-08  a pipe named like a source file is passed over, and a file name or an
 #          answer is shown without its terminal codes
 #
@@ -99,6 +105,13 @@
 # started anew, or later, CQ-46; only the calls counted CQ-47; a name of spaces, or --help after
 # a name, CQ-48; an answer held back called a question CQ-25. Of the
 # engine: no line in the refusal, or the wrong one for a key in two parts, CQ-42.
+# 2027-01-02 (A427): pasted lines sent without an Enter CQ-50 CQ-51; a second paste behind the
+# first left out, or Enter asked for after one typed line, CQ-50; Ctrl-D sends them CQ-51; a
+# typed line never a command CQ-22 CQ-50 and others. Calling lines that were pasted "typed"
+# changes nothing: two lines or more are never a command.
+# The same day (A428): the name in one's own rules never said, always, or as it was typed
+# (./sub/) CQ-53; that the files are read once not said CQ-54. Of the engine: no look at a text
+# without its NULs, or the line counted there, CQ-52.
 # ============================================================
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -542,11 +555,18 @@ json.dump(g, open(sys.argv[1], "w", encoding="utf-8"))
 PY
 }
 # talk NAME FIXTURE-JSON TYPED -- a session about the clean folder -> OUT, RC, REQS; and
-# LAST, the last message of each request, one JSON string a line
+# LAST, the last message of each request, one JSON string a line. With IN_TERMINAL=1 the
+# program has a terminal, and TYPED is what tests/helpers/typed.py does in it.
 talk() {
     local d="$W/arm/$1"; mkdir -p "$d/stub"; cp -R "$W/arm/clean/app" "$d/app"; printf '%s' "$2" > "$d/fixture.json"
     start_stub "$d/fixture.json" "$d/stub"; point "$d/app" "$STUB_PORT"
-    OUT="$(cd "$d/app" && printf '%b' "$3" | timeout 60 "$NAAB" codebase_qa.naab 2>&1)"; RC=$?; stop_stub
+    if [ -n "${IN_TERMINAL:-}" ]; then
+        printf '%s' "$3" > "$d/steps.json"
+        OUT="$(cd "$d/app" && python3 "$SCRIPT_DIR/../helpers/typed.py" 60 "$d/steps.json" "$NAAB" codebase_qa.naab 2>&1)"; RC=$?
+    else
+        OUT="$(cd "$d/app" && printf '%b' "$3" | timeout 60 "$NAAB" codebase_qa.naab 2>&1)"; RC=$?
+    fi
+    stop_stub
     REQS=$(find "$d/stub" -name 'req_*' | wc -l)
     LAST="$(python3 - "$d/stub" <<'PY'
 import glob, json, sys
@@ -894,6 +914,71 @@ else fail CQ-48 "how it is started:$bad44" "$OUT"$'\n'"$help48"; fi
 # CQ-49: with the line that leaves a file out (CQ-42) it says what to do when there is a file with rules already
 if grep -q '^If you have such a file already, add the name to the list in it' <<<"$held"; then pass CQ-49 "a second file to leave out goes into the list one has"
 else fail CQ-49 "the line for the rules" "$(grep -A3 'Nothing was sent' <<<"$held")"; fi
+
+# CQ-50: in a terminal. Pasted with an Enter at the end, and without; with a question typed after
+# it; two pastes, one after the other; then a typed question, three times Enter, and commands
+ANSWERED='{"see": "It adds two numbers"}, {"see": "\r\n> "}'
+IN_TERMINAL=1 talk pasted "$(cat "$W/fixture.json")" '[{"see": "Agent ready"}, {"see": "\r\n> "},
+    "def f():\n    pass\nquit\n", {"see": "(3 lines so far"}, "\n", '"$ANSWERED"',
+    "ONE\nTWO\nTHREE", {"see": "(2 lines so far"}, "\n", '"$ANSWERED"',
+    "x = 1\n\ny = 2\n", {"see": "(3 lines so far"}, "WHAT_IS_Y\n", '"$ANSWERED"',
+    "a1\na2\n", {"see": "(2 lines so far"}, "b1\nb2\n", {"see": "(4 lines so far"}, "\n", '"$ANSWERED"',
+    "TYPED\n", '"$ANSWERED"', "\n\n\n", {"wait": 0.5}, "usage\n", {"see": "Answers: 5"}, "quit\n"]'
+want50='"def f():\n    pass\nquit"
+"ONE\nTWO\nTHREE"
+"x = 1\n\ny = 2\nWHAT_IS_Y"
+"a1\na2\nb1\nb2"
+"TYPED"'
+if [ "$RC" = 99 ]; then echo "  UNMEASURABLE [CQ-50, CQ-51] there is no terminal to be had here"
+else
+    if [ "$RC" = 0 ] && [ "$(tail -n +2 <<<"$LAST")" = "$want50" ] && [ "$(grep -c 'lines so far' <<<"$OUT")" = 5 ] && grep -q 'Session ended' <<<"$OUT"; then
+        pass CQ-50 "lines pasted into a terminal are one question, whole, and never a command; what is typed is asked at once"
+    else fail CQ-50 "a paste (exit $RC, $REQS requests)" "$(tail -n +2 <<<"$LAST")"$'\n'"$(tail -12 <<<"$OUT")"; fi
+
+    # CQ-51: a paste with a password in it; then one that is given up with Ctrl-D
+    PASTED="$(python3 -c 'import json, sys; print(json.dumps("x = 1\npassword = \"" + sys.argv[1] + "\"\ny = 2\n"))' "$PW")"
+    IN_TERMINAL=1 talk given_up "$(cat "$W/fixture.json")" '[{"see": "Agent ready"}, {"see": "\r\n> "}, '"$PASTED"', {"see": "(3 lines so far"}, "\n",
+        {"see": "Not sent: your question holds"}, {"see": "\r\n> "}, "p1\np2\n", {"see": "(2 lines so far"}, "\u0004"]'
+    if [ "$RC" = 0 ] && [ "$REQS" = 1 ] && grep -q '^(not sent)' <<<"$OUT" && grep -q 'Answers: 0 ' <<<"$OUT"; then
+        pass CQ-51 "of a paste with a password in it nothing is sent, nor of one that is given up"
+    else fail CQ-51 "a paste that must not go out (exit $RC, $REQS requests)" "$(tail -12 <<<"$OUT")"; fi
+fi
+
+# CQ-52: a file as some Windows programs save it: every letter of English has a NUL beside it. The
+# password is in line 2. c: the same file without it is sent
+bad52=""
+for enc in utf-16 utf-16-be; do
+    WIDE='open(app + "/wide.py", "wb").write(("x = 1\n" + LINE + "\ny = 2\n").encode("'$enc'"))'
+    ask "wide_$enc" "$W/clean" "LINE = 'password = \"$PW\"'; $WIDE"
+    [ "$RC/$REQS" = 3/0 ] && grep -q '^Nothing was sent: wide.py holds what looks like a password or a key, in line 2,' <<<"$OUT" || bad52="$bad52 $enc:$RC/$REQS"
+    ask "wide_c_$enc" "$W/clean" "LINE = 'colour = \"green\"'; $WIDE"
+    [ "$RC/$REQS" = 0/2 ] || bad52="$bad52 c:$enc:$RC/$REQS"
+done
+if [ -z "$bad52" ]; then pass CQ-52 "a password in a UTF-16 file stays here, and the line is named"
+else fail CQ-52 "a file in UTF-16:$bad52" "$(grep -v governance <<<"$OUT" | head -8)"; fi
+
+# CQ-53: started for a folder inside, it says by which name the user's own rules know a file there: a
+# rule for the file of that name outside is not about it, one with that name is. c: for the folder it is
+# started in there is nothing to say
+INSIDE='import os; os.makedirs(app + "/sub/deep"); [open(app + "/" + f, "w").write("x = 1\n") for f in ("priv.py", "sub/priv.py", "sub/deep/b.py")]'
+bad53=""; n53=0
+inside() {   # inside BLOCKED WANT [ARGUMENT]
+    n53=$((n53+1)); ask "inside$n53" "$W/clean" "$INSIDE"'; g["capabilities"]["filesystem"]["blocked_paths"] = ["'"$1"'"]' ${3:+"$3"}
+    local got; got="$RC/$REQS/$(sed -n 's/^In your own rules the folder is part of a name: //p' <<<"$OUT")/$(grep -cxF '  priv.py' <<<"$(sed -n '/^Loaded/,/^Skipped/p' <<<"$OUT")")"
+    [ "$got" = "$2" ] || bad53="$bad53 blocked=$1,${3:-.}:$got"
+}
+inside priv.py 0/2/sub/priv.py/1 sub
+inside priv.py 0/2/sub/priv.py/1 ./sub/
+inside sub/priv.py 0/2/sub/deep/b.py/0 sub; held53="$OUT"
+inside sub/priv.py 0/2//1
+inside priv.py 0/2//0
+if [ -z "$bad53" ]; then pass CQ-53 "started for a folder inside, it says how the user's own rules name a file there"
+else fail CQ-53 "names of files in a folder inside:$bad53" "$(sed -n '/^Directory/,/^Agent/p' <<<"$held53")"; fi
+
+# CQ-54: two things it did not say
+if grep -q '^It knows the files as they are now' <<<"$OUT" && grep -qF 'with a comma between two: ["one.py", "two.py"]' <<<"$held"; then
+    pass CQ-54 "it says that the files are read once, and how two names stand in one list"
+else fail CQ-54 "what it says" "$(grep -A2 'Agent ready' <<<"$OUT")"$'\n'"$(tail -2 <<<"$held")"; fi
 
 unset GEMINI_API_KEY; export GK1=stub-key
 ask nokey "$W/clean" 'pass'

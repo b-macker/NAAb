@@ -54,6 +54,9 @@
 #          project whose own rules say both; the author's own contradiction is still said)
 #   AR-21  each refusal of AR-01 that names a rule names the person's line behind it, and
 #          gives no programmer's example (c: a refusal by the app's own rules)
+#   AR-24  a refusal by the sandbox level the person set names their line, and no refusal of
+#          AR-21 names a place in the program (c: without their rule neither line is there,
+#          and a refusal by the app's own rules says where)
 #   AR-22  the limit on the time of a run is said in plain words, with whose it is
 #   AR-23  a name to block that is outside of what the app reads, or not there, is said to
 #          be (c: names that are there)
@@ -636,6 +639,22 @@ app mode "" write in/w.txt; c="$RC/$(grep -c 'Your own rules' <<<"$OUT")/$(grep 
 if [ -z "$bad" ] && [ "$n" -ge 50 ] && [ "$c" = 3/0/1 ]; then pass AR-21 "$n refusals each name the person's rule behind them, without a programmer's example (c: one by the app's own rules says what it did)"
 else fail AR-21 "$n refusals, by the app's own rules $c (want 3/0/1)" "$bad"; fi
 
+# ---- AR-24 --------------------------------------------------------------
+PLACE="^  At: (line [0-9]+(, in function '[^']*')?|in function '[^']*')\$"
+app box "$BOX"; a="$RC/$(grep -c 'have a line about this: security.sandbox_level' <<<"$OUT")"; o="$OUT"
+project tight '{"mode":"enforce","security":{"sandbox_level":"restricted"}}' <<<'use file
+main { print("GOT " + file.read("in/a.txt")) }'
+app tight ""; a+=" $RC/$(grep -c 'Your own rules for this app' <<<"$OUT")/$(grep -c 'The rules of this app, or your own rules' <<<"$OUT")"
+p=0; for f in "$W"/all/r/*/said.strict "$W"/bare/r/*/said.strict; do
+    [ -f "$f" ] && grep -q 'Your own rules for this app' "$f" && grep -qE "$PLACE" "$f" && { p=$((p+1)); o="$(cat "$f")"; }
+done
+project deep '{"mode":"enforce","limits":{"execution":{"call_depth":5}}}' <<<'fn f(n) { return f(n + 1) }
+main { f(0) }'
+app deep ""; c="$RC/$(grep -cE "$PLACE" <<<"$OUT")"
+app deep '{"limits":{"execution":{"call_depth":3}}}'; c+=" $RC/$(grep -cE "$PLACE" <<<"$OUT")"
+if [ "$a|$p|$c" = "1/1 1/0/1|0|3/1 3/0" ]; then pass AR-24 "the sandbox's refusal names the person's line, and no refusal by a line of theirs names a place in the program (c: the app's own do)"
+else fail AR-24 "the sandbox $a (want 1/1 1/0/1), $p refusals with a place (want 0), call depth $c (want 3/1 3/0)" "$o"; fi
+
 # ---- AR-22 --------------------------------------------------------------
 project late '{"mode":"enforce","limits":{"execution":{"timeout_seconds":2}}}' <<<'main { while true { let i = 1 } }'
 app late '{"runtime":{"timeout":1}}'; a="$RC/$(grep -c 'is used up (1 seconds)' <<<"$OUT")/$(grep -c 'have a line about this: runtime.timeout' <<<"$OUT")/$(grep -cE 'script|ask.naab' <<<"$OUT")"; first="$OUT"
@@ -728,3 +747,6 @@ echo "=== Results: $PASS passed, $FAIL failed, $SKIP skipped ==="
 #   was is not said                                                    AR-22
 #   a name outside, or not there, is not named, or counts; "" has the
 #   words of a list; blocked commands count where nothing is started   AR-23
+# 2027-01-02 (A428):
+#   the sandbox's refusal without the person's line, a place in the
+#   program in a refusal by their line, or taken out of every refusal  AR-24

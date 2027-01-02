@@ -13,6 +13,7 @@
 #include "naab/language_descriptors.h"
 #include "naab/crypto_utils.h"
 #include "naab/project_files.h"
+#include "naab/utf8_text.h"
 #include "naab/code_spelling.h"
 #include "naab/literal_entry_match.h"
 #include "naab/import_allowlist.h"
@@ -1118,7 +1119,11 @@ static bool firstPiiMatch(const NoPiiConfig& cfg, const std::string& code,
             );
         }
     }
-    return false;
+    // A text in UTF-16 has a NUL beside each letter, as for a password (A428)
+    if (code.find('\0') == std::string::npos ||
+        !firstPiiMatch(cfg, naab::text::withoutNuls(code), desc_out, found_out, pos_out)) return false;
+    if (pos_out) *pos_out = naab::text::whereWithNuls(code, *pos_out);
+    return true;
 }
 
 // Decide-only: the description of the first PII checkPii() would act on, or

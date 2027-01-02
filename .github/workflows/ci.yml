@@ -564,6 +564,8 @@ jobs:
           for suite in build_app app_data sign_app app_rules; do
             "$(brew --prefix)/bin/bash" "tests/cli/test_$suite.sh" || failed=1
           done
+          # Lines pasted into a terminal, which a Mac keeps in its own way (A427).
+          "$(brew --prefix)/bin/bash" tests/stdlib/test_line_waiting.sh || failed=1
           exit $failed
 
   # The Linux download, built and packed as release.yml does it, run on clean
