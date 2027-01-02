@@ -50,7 +50,10 @@ def main():
         if isinstance(step, str):
             data = step.encode()
             while data:      # a terminal takes only so much at once
-                data = data[os.write(fd, data[:512]):]
+                try:
+                    data = data[os.write(fd, data[:512]):]
+                except OSError:      # macOS: the program has ended, so nobody reads this
+                    break
                 read(0)
         elif "wait" in step:
             until = time.monotonic() + step["wait"]

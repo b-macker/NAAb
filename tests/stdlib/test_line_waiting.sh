@@ -21,7 +21,9 @@
 #   LW-02  it waits as long as it was told, no longer than the line takes, and the
 #          line is still there to be read; without a number it does not wait
 #   LW-03  the end of the input (Ctrl-D) is no line, and after it there is none,
-#          whatever is typed
+#          whatever is typed. A Ctrl-D that is there together with the line before it
+#          may count as a line on a Mac, which has nothing to tell the two apart; the
+#          arm says what it did. The line read for it is then "", with io.at_end()
 #   LW-04  a pipe, a file and /dev/null: none, though lines are there; and the
 #          same lines are read as ever
 #   LW-05  a number it does not take is refused with what it takes
@@ -115,7 +117,10 @@ for engine in "" "--tree-walk"; do
         else fail "LW-02/$on" "how long it waits (exit $RC)" "$OUT"; fi
 
         in_terminal "$engine" lines.naab '[{"see": "ready"}, "last\n\u0004", {"wait": 0.3}, "late\n"]'
-        if [ "$RC" = 0 ] && [ "$(seen)" = "<last:false> end:false " ]; then pass "LW-03/$on" "the end of the input is no line, and no line is waiting after it"
+        said="$(seen)"
+        if [ "$RC" = 0 ] && [ "$said" = "<last:false> end:false " ]; then pass "LW-03/$on" "the end of the input is no line, and no line is waiting after it"
+        elif [ "$RC" = 0 ] && [ "$(uname -s)" = Darwin ] && [ "$said" = "<last:true> end:false " ]; then
+            pass "LW-03/$on" "no line is waiting after the end of the input; this Mac counts a Ctrl-D that comes with a line as one more"
         else fail "LW-03/$on" "after Ctrl-D (exit $RC)" "$OUT"; fi
     fi
 

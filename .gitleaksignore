@@ -360,3 +360,7 @@ c5a6dff4c76084fb54408c86304ce4a776421515:tests/chapter verification/ch0_full_pro
 69d0cd20e6a4f1e713c8a77e3ff4d1e4964ea572:tests/mcp/mcp_stdio_arms.py:aws-access-key:318
 69d0cd20e6a4f1e713c8a77e3ff4d1e4964ea572:tests/mcp/mcp_stdio_arms.py:aws-access-key:728
 69d0cd20e6a4f1e713c8a77e3ff4d1e4964ea572:tests/mcp/mcp_stdio_arms.py:aws-access-key:730
+
+# --- Note on the secret check: a made-up example address of a database (PR #475, first commit) (1) ---
+# No such machine or password exists; the next commit says it in words.
+b0acf6f670e400cbd1383eadf775b478b1cad89f:docs/open-investigations.md:database-url:757
