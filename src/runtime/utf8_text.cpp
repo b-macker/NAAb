@@ -56,6 +56,21 @@ std::string validUtf8(std::string_view s) {
     return out;
 }
 
+std::string withoutNuls(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s)
+        if (c != '\0') out.push_back(c);
+    return out;
+}
+
+size_t whereWithNuls(std::string_view s, size_t at) {
+    size_t i = 0;
+    for (; i < s.size(); ++i)
+        if (s[i] != '\0' && at-- == 0) break;
+    return i;
+}
+
 std::string truncateUtf8(std::string_view s, size_t max) {
     if (s.size() <= max) return std::string(s);
     size_t cut = max;

@@ -95,3 +95,13 @@ TEST(Utf8Text, DumpRequestRepairsAndNeverThrows) {
     nlohmann::json ok = {{"a", "b"}};
     EXPECT_EQ(tx::dumpRequest(ok), ok.dump());
 }
+
+TEST(Utf8Text, WithoutNulsAndWhereItWas) {   // UTF-16, for the checks on a text (A428)
+    const std::string wide("a\0\n\0b\0c\0", 8);
+    EXPECT_EQ(tx::withoutNuls(wide), "a\nbc");
+    EXPECT_EQ(tx::whereWithNuls(wide, 0), 0u);
+    EXPECT_EQ(tx::whereWithNuls(wide, 3), 6u);   // "c"
+    EXPECT_EQ(tx::whereWithNuls(wide, 4), 8u);   // past the end
+    EXPECT_EQ(tx::withoutNuls("plain"), "plain");
+    EXPECT_EQ(tx::whereWithNuls("plain", 3), 3u);
+}

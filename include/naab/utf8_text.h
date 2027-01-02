@@ -32,6 +32,11 @@ bool isValidUtf8(std::string_view s);
 // `s` is valid.
 std::string validUtf8(std::string_view s);
 
+// For the checks on what is in a text: `s` without its NUL bytes, which UTF-16 puts
+// beside each letter of English, and where the character at `at` of that is in `s`.
+std::string withoutNuls(std::string_view s);
+size_t whereWithNuls(std::string_view s, size_t at);
+
 // Every string value and object key in `j` (an nlohmann::json; a template so
 // this header carries no JSON include), recursively, through validUtf8().
 // Changes nothing in a document that is already valid. A key that is not

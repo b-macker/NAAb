@@ -7,6 +7,7 @@
 #include "naab/sandbox.h"
 #include "naab/safe_fs.h"
 #include "naab/project_files.h"
+#include "naab/platform.h"
 #include <fmt/core.h>
 #include <algorithm>
 #include <atomic>
@@ -68,7 +69,7 @@ bool IOModule::hasFunction(const std::string& name) const {
            name == "write" || name == "write_error" || name == "read_line" ||
            name == "output" ||
            name == "print" || name == "println" || name == "log" ||
-           name == "input" || name == "at_end";
+           name == "input" || name == "at_end" || name == "line_waiting";
 }
 
 interpreter::NaabVal IOModule::call(
@@ -132,6 +133,20 @@ interpreter::NaabVal IOModule::call(
 
     else if (function_name == "at_end") {
         return interpreter::NaabVal::makeBool(s_input_ended);
+    }
+
+    else if (function_name == "line_waiting") {
+        constexpr int kLongest = 1000;   // it holds the program up
+        if (args.size() > 1 || (args.size() == 1 && (!args[0].isInt() || args[0].asInt() < 0 || args[0].asInt() > kLongest))) {
+            throw std::runtime_error(
+                "IO error: io.line_waiting() takes how long to wait, in milliseconds\n\n"
+                "  Got: " + (args.size() > 1 ? std::to_string(args.size()) + " arguments" : args[0].toString()) + "\n"
+                "  Expected: nothing, or a whole number from 0 to " + std::to_string(kLongest) + "\n\n"
+                "  Example:\n    v Right: if io.line_waiting(100) { lines.push(io.read_line()) }\n");
+        }
+        // After the end of the input read_line() reads no more, whatever is typed.
+        return interpreter::NaabVal::makeBool(
+            !s_input_ended && platform::lineWaiting(0, args.empty() ? 0 : static_cast<int>(args[0].asInt())));
     }
 
     else if (function_name == "input") {

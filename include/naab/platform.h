@@ -105,6 +105,12 @@ char pathSeparator();
 // Returns true if the given file descriptor is an interactive terminal.
 bool isatty(int fd);
 
+// Is another whole line already there to be read from this terminal, or there within
+// `wait_ms`? So a program can tell lines that were pasted from lines that are typed.
+// false for anything but a terminal (of a file or a pipe every line is there already),
+// at the end of the input, and always on Windows.
+bool lineWaiting(int fd, int wait_ms);
+
 // Enable ANSI escape processing on Windows console (no-op on POSIX).
 void enableAnsiConsole();
 

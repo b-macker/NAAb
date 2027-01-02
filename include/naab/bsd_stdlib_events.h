@@ -144,6 +144,7 @@ inline const StdlibEventClass kTable[] = {
     noEvent("io", "read_line"),
     noEvent("io", "input"),
     noEvent("io", "at_end"),
+    noEvent("io", "line_waiting"),
 
     // csv
     vmEvent("csv", "read",       T::FILE_READ),

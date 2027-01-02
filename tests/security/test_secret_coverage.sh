@@ -36,6 +36,14 @@
 #           program (--password, mysql -p, sshpass -p, curl -u, <password>) (A423)
 #   SC-17   what stands there in their place passes: a label, a sentence, a type, a number,
 #           a placeholder, a port
+#   SC-18   the way notes and a model's answers write one (`password`: "x", **Password:** x);
+#           pass and passcode; the word in other languages; redis-cli -a; ENV in a Dockerfile;
+#           the addresses of a Slack and a Discord webhook; a Mailgun key (A428)
+#   SC-19   what stands there in their place passes: a type, a sentence, a variable, PASS in the
+#           output of tests, bypass and compass, the examples of Slack's and Discord's own pages
+#   SC-20   a text in UTF-16 or UTF-32, by either byte first: every letter has a NUL beside it
+#           (c: the same text without a password); a person's number in one; and where a NUL
+#           only stands between two things
 #   SC-09   ReDoS & performance: 200 KB adversarial input finishes cleanly in < 5s (rc=0)
 #
 # Kill table of SC-11 to SC-13 (2027-01-01, each fault alone): no Basic, no Telegram or no
@@ -49,6 +57,10 @@
 # out SC-16; and SC-17 for each of these: a word that programs say, a capital letter or two words
 # allowed in a phrase, the name of a message not asked for, no letter and digit asked for, 0x1000
 # taken, what something else fills in taken (in each of the three forms), user:pass taken.
+# Kill table of SC-18 to SC-20 (2027-01-02, each fault alone): smtpPass not taken for one SC-18;
+# a word without a digit taken, bypass and compass, render_pass, PASS in the output of tests, "#" before
+# a value, the examples for webhooks and Mailgun's keys SC-19; no look without the NULs, or only
+# that one, in either check SC-20.
 # ============================================================
 set -uo pipefail
 
@@ -426,6 +438,83 @@ check_group SC-17 0 "what stands there in their place passes" \
     "ports"         $'docker run --name mysql -p3306:3306 mysql:8\nmysql -h db1 -P33060 -u root -p app_db1\ndocker run -u 1000:1000 x' \
     "curl-other"    $'curl -u user:pass https://x\ncurl -u "$USER:$PASS" https://x\ncurl -L https://a.b:8080/x1\ncurl -u admin:%DB_PASS% https://x\ncurl -u "admin:{password}" https://x' \
     "xml-other"     '<password>${env.PW1}</password><label for="password">Password 1</label><NextToken>abc123xyz789</NextToken><Password>string</Password><Password>Use 8 letters</Password>'
+
+# SC-18, SC-19: eight more ways (A428)
+SLACK_KEY="AbCdEfGhIjKl""MnOpQrStUvWx"
+DISCORD_KEY="$(printf 'AbCdEf0123456789%.0s' 1 2 3 4)WxYz"
+MAILGUN="key-""$(printf '0123456789abcdef%.0s' 1 2)"
+check_group SC-18 3 "a password in Markdown, under pass or in another language, redis-cli, ENV, webhooks and a Mailgun key are blocked" \
+    "md-ticks"      "- \`password\`: \"$GIVEN\"" \
+    "md-bold"       "*   **password**: \"$GIVEN\"" \
+    "md-letters"    '**password**: "SuperSecretPass"' \
+    "md-colon-in"   "**Password:** $GIVEN" \
+    "md-both"       "**API key**: \`$GIVEN\`" \
+    "md-equals"     "\`DB_PASSWORD\` = \`$GIVEN\`" \
+    "pass"          "pass = \"$GIVEN\"" \
+    "pass-log"      "INFO auth failed user=admin pass=$GIVEN" \
+    "pass-yaml"     $'smtp:\n  pass: '"$GIVEN" \
+    "pass-js"       "auth: { user: 'me', pass: '$GIVEN' }" \
+    "pass-before"   "smtp_pass: $GIVEN" \
+    "pass-camel"    "smtpPass: '$GIVEN'" \
+    "passcode"      "{\"user\":\"admin\",\"passcode\":\"$GIVEN\"}" \
+    "german"        "# Datenbank Passwort: $GIVEN" \
+    "spanish"       "# contraseña = \"$GIVEN\"" \
+    "french"        "# mot de passe: \"$GIVEN\"" \
+    "portuguese"    "senha: $GIVEN" \
+    "polish"        "hasło: $GIVEN" \
+    "russian"       "Пароль: $GIVEN" \
+    "japanese"      "# パスワード = \"$GIVEN\"" \
+    "chinese"       "密码：$GIVEN" \
+    "korean"        "비밀번호: $GIVEN" \
+    "redis"         "redis-cli -h db1 -a $GIVEN ping" \
+    "redis-list"    "execFile(\"redis-cli\", [\"-a\", \"$GIVEN\", \"ping\"])" \
+    "docker-env"    $'FROM x\nENV DB_PASSWORD '"$GIVEN"$'\nRUN y' \
+    "slack"         "https://hooks.slack.com/services/T0123456789/B0123456789/$SLACK_KEY" \
+    "discord"       "https://discord.com/api/webhooks/123456789012345678/$DISCORD_KEY" \
+    "mailgun"       "KEY = \"$MAILGUN\""
+check_group SC-19 0 "what stands there in their place passes" \
+    "md-text"       $'- `password`: the password of the user\n- **secret**: a word of yours\n- `api_key`: Required. String' \
+    "md-type"       $'| `password` | string | no |\n`password`: `string`, `pass_hash`: `varchar(255)`' \
+    "md-variable"   $'**password**: `$DB_PASS1`, `password`: <password1>, **Token:** see https://example.com/a1' \
+    "c-pointer"     'char *password = NULL; *token = next1(token);' \
+    "pass-word"     $'if x: pass\ncompass: "north1east", bypass="abc12345", pass: true, {"pass": 12345678}' \
+    "pass-steps"    $'first_pass: iteration1\nsecond pass: x264_main10\nrender_pass = "shadow_pass_01"\nrenderPass: "geometry2d"' \
+    "pass-tests"    $'--- PASS: TestParse/sub1 (0.00s)\nPASS: case12 ok\n"pass": "All 12 tests passed"' \
+    "pass-else"     $'pass: process.env.SMTP_PASS1\npass="$PASS1234" pass: "<password1>"\npass: #ff00aa11' \
+    "words"         $'{"password": "Mot de passe"}\nPasswort: erforderlich\nsenha: string\ncontraseña: "obligatoria"' \
+    "redis-none"    $'redis-cli -a $REDIS_PASS1 ping\nredis-cli --askpass -h abc123 ping' \
+    "docker-other"  $'ENV PASSWORD_FILE /run/secrets/db1\nENV DB_PASSWORD $PW1\nENV TOKEN_TTL 3600s1' \
+    "webhook-doc"   "https://hooks.slack.com/services/T00000000/B00000000/$(printf 'X%.0s' $(seq 24)) https://hooks.slack.com/services/YOUR/WEBHOOK/URL https://discord.com/api/webhooks/WEBHOOK_ID/WEBHOOK_TOKEN" \
+    "mailgun-doc"   "key-$(printf 'x%.0s' $(seq 32)) key-$(printf '0%.0s' $(seq 32)) mon""$MAILGUN"
+
+# SC-20: as it lies on the disk. The program is plain; its comment is not.
+bad20=""; mkdir -p "$W/pii"
+printf '{"mode":"enforce","code_quality":{"no_pii":{"enabled":true,"level":"hard"}}}\n' > "$W/pii/govern.json"
+run_wide() {   # run_wide ENCODING TEXT [FOLDER]
+    python3 - "$1" "$2" > "$W/${3:-.}/t.naab" <<'PY'
+import sys
+encoding, text = sys.argv[1:]
+text = text.encode() if encoding == "plain" else text.replace("\\0", "\0").encode(encoding)
+sys.stdout.buffer.write(b"/*\n" + text + b"\n*/\nmain {\n  print(1)\n}\n")
+PY
+    OUT="$(cd "$W/${3:-.}" && timeout 30 "$NAAB" run t.naab 2>&1)"; RC=$?
+}
+wide20() {   # wide20 WHAT WANT RULE ENCODING TEXT [FOLDER]
+    run_wide "${@:4}"; { [ "$RC" = "$2" ] && { [ "$2" = 0 ] || grep -q "$3" <<<"$OUT"; }; } || bad20="$bad20 [$4 $1:$RC]"
+}
+SSN="123-45""-6789"
+for enc in utf-16-le utf-16-be utf-32-le; do
+    wide20 password 3 no_secrets $enc "password = \"$GIVEN\""
+    wide20 "key in two parts" 3 no_secrets $enc "k = \"${K_AIZA:0:16}\" + \"${K_AIZA:16}\""
+    wide20 "c: label" 0 "" $enc '{"password": "Enter your password"}'
+    wide20 "a person's number" 3 no_pii $enc "ssn $SSN" pii
+    wide20 "c: another number" 0 "" $enc "ssn 12-345-6789" pii
+done
+# A NUL between two things, where taking it out makes one of them: both were found before
+wide20 "a number before a NUL" 3 no_pii utf-8 "$SSN\\07" pii
+wide20 "a key after a NUL" 3 no_secrets utf-8 "abc\\0$MAILGUN"
+if [ -z "$bad20" ]; then pass SC-20 "a password, a key and a person's number in UTF-16 and UTF-32 are blocked, and what looks like one is not"
+else fail SC-20 "a text with a NUL beside each letter:$bad20" "$OUT"; fi
 
 # SC-13: where it is
 bad_at=""

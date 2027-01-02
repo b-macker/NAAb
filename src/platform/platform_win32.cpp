@@ -315,6 +315,8 @@ bool isatty(int fd) {
     return ::_isatty(fd) != 0;
 }
 
+bool lineWaiting(int, int) { return false; }   // not looked into here: a console keeps keys, not lines
+
 void enableAnsiConsole() {
     // Enable ANSI/VT100 escape processing on Windows 10+ consoles.
     // Also set UTF-8 code pages for correct Unicode output.

@@ -48,6 +48,7 @@
 #include <sstream>
 #include <regex>
 #include "naab/rx.h"
+#include "naab/sandbox.h"
 #include <chrono>
 #include <ctime>
 #include <algorithm>
@@ -341,6 +342,9 @@ enum class SecretFilter {
     ShortAssign,
     GivenValue,
     GivenPair,
+    Generated,
+    MarkedAssign,
+    PassAssign,
     KeptUri,
     KeptJwt,
     KeptBearer,
@@ -441,6 +445,32 @@ static const std::vector<SecretPattern> SECRET_PATTERNS = {
     // <password>x</password>
     {"<[A-Za-z0-9_:.-]{0,40}(?:password|passwd|passphrase|pwd|client_?secret|api_?key)>[ \\t]{0,8}([^\\s<]{6,200})[ \\t]{0,8}</",
      "Hardcoded Password", "high"},
+    // An address that lets whoever has it write to a channel, and a provider's key that
+    // only its length tells from a word.
+    {"hooks\\.slack\\.com/(?:services|workflows|triggers)/[A-Za-z0-9]{6,20}/[A-Za-z0-9]{6,20}/([A-Za-z0-9/]{16,100})",
+     "Slack Webhook URL", "high"},
+    {"discord(?:app)?\\.com/api/(?:v[0-9]{1,2}/)?webhooks/[0-9]{15,21}/([A-Za-z0-9_-]{60,100})", "Discord Webhook URL", "high"},
+    {"(?:^|[^A-Za-z0-9_-])key-([0-9a-f]{32})(?:[^A-Za-z0-9]|$)", "Mailgun API Key", "high"},
+    // The way notes and a model's answers write it: `password`: "x", **Password:** x
+    {"(?:password|passwd|pass_?phrase|passcode|pwd|secret|(?:api|access|private)[_ -]?key|token)[\"']?"
+     "(?:[`*_]{1,3}[ \\t]*[:=]|[:=][*_]{1,3})[ \\t]*[*_]{0,2}"
+     "(?:\"([^\"\\r\\n]{6,200})\"|'([^'\\r\\n]{6,200})'|`([^\\s`'\"()\\[\\]{}<>$]{8,200})`|([^\\s`'\"()\\[\\]{}<>,;|]{8,200}))",
+     "Hardcoded Password", "high"},
+    // pass = "x", smtp_pass: x, smtpPass, "passcode": "x"; the filter tells bypass and compass apart.
+    {"([A-Za-z0-9_-]{0,40})(pass(?:code)?)[\"']?[ \\t]*[:=][ \\t]*(?:\"([^\"\\s]{6,200})\"|'([^'\\s]{6,200})'|([^\\s'\"()\\[\\]{}<>,;]{8,200}))",
+     "Hardcoded Password", "high"},
+    // The word for it in other languages: German, Spanish, French, Portuguese, Italian, Dutch,
+    // Polish, Russian, Japanese, Chinese and Korean.
+    {"(?:passwort|kennwort|contrase(?:\\xC3\\xB1|n)a|mot[ _-]?de[ _-]?passe|senha|parola[ _-]chiave|wachtwoord|has(?:\\xC5\\x82|l)o"
+     "|(?:\\xD0\\xBF|\\xD0\\x9F)\\xD0\\xB0\\xD1\\x80\\xD0\\xBE\\xD0\\xBB\\xD1\\x8C"
+     "|\\xE3\\x83\\x91\\xE3\\x82\\xB9\\xE3\\x83\\xAF\\xE3\\x83\\xBC\\xE3\\x83\\x89|\\xE5\\xAF\\x86(?:\\xE7\\xA0\\x81|\\xE7\\xA2\\xBC)"
+     "|\\xEB\\xB9\\x84\\xEB\\xB0\\x80\\xEB\\xB2\\x88\\xED\\x98\\xB8)[\"'`*_]{0,3}[ \\t]*(?:[:=]|\\xEF\\xBC\\x9A)[*_]{0,3}[ \\t]*"
+     "(?:\"([^\"\\s]{6,200})\"|'([^'\\s]{6,200})'|`([^`\\s]{6,200})`|([^\\s'\"()\\[\\]{}<>,;]{8,200}))", "Hardcoded Password", "high"},
+    // redis-cli -a x, in a list of arguments too; ENV DB_PASSWORD x in a Dockerfile.
+    {"\\bredis-cli(?:[^\\r\\n|;]{0,200}?[\\s,\\[\"'])-a(?:[ \\t]+|[\"'][ \\t]*,[ \\t]*)[\"']?([^\\s'\",\\]]{6,200})",
+     "Password For A Program", "high"},
+    {"(?:^|[\\r\\n])[ \\t]*env[ \\t]+[a-z0-9_]{0,40}(?:password|passwd|pass|passphrase|secret|token|api_?key|access_?key|private_?key|secret_?key)"
+     "[ \\t]+[\"']?([^\\s'\"=]{6,200})[\"']?[ \\t]*(?:[\\r\\n\\\\]|$)", "Hardcoded Password", "high"},
     // The rules as they stood before the ones above were written, so that no
     // text they refused passes now except the shapes the owner approved (D1,
     // SC-08): a URL without a password, a stub JWT, a documentation Bearer
@@ -504,6 +534,14 @@ static const std::vector<SecretRuleMeta> SECRET_RULE_META = {
     {false, false, SecretFilter::GivenValue},     // sshpass -p x
     {false, false, SecretFilter::GivenPair},      // curl -u user:x
     {false, false, SecretFilter::GivenValue},     // <password>x</password>
+    {false, true,  SecretFilter::Generated},      // Slack Webhook URL
+    {false, true,  SecretFilter::Generated},      // Discord Webhook URL
+    {true,  true,  SecretFilter::Generated},      // Mailgun API Key
+    {false, false, SecretFilter::MarkedAssign},   // **password**: x
+    {false, false, SecretFilter::PassAssign},     // pass = x
+    {false, false, SecretFilter::GivenValue},     // Passwort: x
+    {false, false, SecretFilter::GivenValue},     // redis-cli -a x
+    {false, false, SecretFilter::GivenValue},     // ENV DB_PASSWORD x
     {false, false, SecretFilter::KeptUri},
     {false, false, SecretFilter::KeptJwt},
     {false, false, SecretFilter::KeptBearer},
@@ -511,7 +549,7 @@ static const std::vector<SecretRuleMeta> SECRET_RULE_META = {
     {false, false, SecretFilter::KeptQuoted},     // api_key, token
     {false, false, SecretFilter::KeptUnquoted},
 };
-static_assert(static_cast<int>(SecretFilter::KeptUnquoted) == 16, "a new filter needs a case in acceptSecretMatch()");
+static_assert(static_cast<int>(SecretFilter::KeptUnquoted) == 19, "a new filter needs a case in acceptSecretMatch()");
 
 static const std::vector<DangerousPattern> DANGEROUS_PATTERNS_DB = {
     // Python
@@ -2211,7 +2249,19 @@ std::string GovernanceEngine::userRuleOf(const std::string& message) const {
     return userRuleLine(settings);
 }
 
-std::string GovernanceEngine::refusalDisplay(const std::string& rule_name, const std::string& message) {
+}  // namespace governance
+
+// What a refusal by the sandbox says of who set its level.
+std::string security::whoSetsTheSandbox() {
+    if (!project::inApp()) return "  The project owner can adjust the sandbox level in the project configuration.\n";
+    const auto* gov = governance::GovernanceEngine::getCurrent();
+    return "  The rules of this app, or your own rules for it, set that level.\n" +
+           (gov ? gov->userRuleLine({"security.sandbox_level"}) : "");
+}
+
+namespace governance {
+
+std::string GovernanceEngine::refusalDisplay(const std::string& rule_name, const std::string& refusal) {
     // formatError() writes: the header (Error/At/Rule), a blank line, the
     // generic "  Help:" bullets, the "  Example:" block, and for SOFT a two-line
     // note. A message with neither label (an escalation, a custom body) keeps
@@ -2221,12 +2271,20 @@ std::string GovernanceEngine::refusalDisplay(const std::string& rule_name, const
     static const std::string kSoftNote =
         "\n  This rule is enforced by the project's governance configuration.\n"
         "  Contact the project owner if this check needs review.\n";
+    std::string message = refusal;
+    const std::string theirs = userRuleOf(message);
+    if (!theirs.empty()) {   // a place in the program; not one in a text, which is theirs to find
+        static const naab::rx::regex place("  At: (?:line [0-9]+)?(?:, )?(?:in function '[^'\\n]*')?\\n");
+        naab::rx::smatch m;
+        if (naab::rx::regex_search(message, m, place) &&
+            static_cast<size_t>(m.position(0)) < message.find(naab::governance::message::kRuleLabel))
+            message.erase(static_cast<size_t>(m.position(0)), static_cast<size_t>(m.length(0)));
+    }
     size_t gstart = message.find(kHelp);
     const bool has_help = gstart != std::string::npos;
     // Stopped by a rule of the person who runs this app: that is the whole reason. The
     // help is for whoever can change the program; only what names a folder to start it
     // with is for them too.
-    const std::string theirs = userRuleOf(message);
     if (!theirs.empty()) {
         const size_t end = has_help ? message.find("\n\n", gstart + kHelp.size()) : std::string::npos;
         if (end == std::string::npos || message.find("Your own rules for this app", gstart) < end)
@@ -5258,6 +5316,18 @@ static bool endsAsValue(const std::string& text, size_t end) {
     return end >= text.size() || std::strchr(" \t\r\n\"'#,;", text[end]) != nullptr;
 }
 
+// first_pass, "second pass", renderPass: a step of a compiler, a video or a picture. `at` is
+// where "pass" begins. Only words that are no name of an account: root_pass is a password.
+static bool isAStepOfWork(const std::string& text, size_t at) {
+    static const std::set<std::string> steps{
+        "first", "second", "third", "two", "single", "multi", "render", "sub", "shadow", "depth", "color", "forward",
+        "backward", "deferred", "compute", "geometry", "bloom", "blur", "compile", "compiler", "optimization", "analysis"};
+    while (at > 0 && std::strchr("_- ", text[at - 1])) --at;
+    size_t from = at;
+    while (from > 0 && std::isalpha(static_cast<unsigned char>(text[from - 1]))) --from;
+    return steps.count(toLowerAscii(std::string_view(text).substr(from, at - from))) > 0;
+}
+
 static bool acceptSecretMatch(const CompiledSecretPattern& rule,
                               const std::string& text,
                               const naab::rx::smatch& match) {
@@ -5382,6 +5452,36 @@ static bool acceptSecretMatch(const CompiledSecretPattern& rule,
         case SecretFilter::GivenPair: {
             const std::string pass = lastGroup(match);
             return !std::strchr("$<%{", pass[0]) && toLowerAscii(pass) != "pass" && !isPlaceholderSecretValue(pass);
+        }
+
+        case SecretFilter::Generated:
+            return !isPlaceholderSecretValue(lastGroup(match));
+
+        case SecretFilter::MarkedAssign: {
+            const std::string val = lastGroup(match);
+            if (isPlaceholderSecretValue(val) || isCodeOrPathSecretValue(val)) return false;
+            // In quotes it is a value, as without the marks. Between backticks or bare it may
+            // be the name of a type or a word about it: `string`, `varchar(255)`, base64-encoded.
+            if (match[1].matched || match[2].matched)
+                return val.find_first_of(" \t") == std::string::npos && (val.size() >= 8 || hasLetterAndDigit(val));
+            return hasLetterAndDigit(val) && !std::strchr("-$<%{", val[0]);
+        }
+
+        case SecretFilter::PassAssign: {
+            // smtp_pass, smtpPass and pass; not bypass, compass or BYPASS.
+            const std::string before = match[1].str(), word = match[2].str(), val = lastGroup(match);
+            if (!before.empty() && std::isalpha(static_cast<unsigned char>(before.back())) &&
+                !(std::islower(static_cast<unsigned char>(before.back())) && word[0] == 'P')) return false;
+            if (isAStepOfWork(text, static_cast<size_t>(match.position(2)))) return false;
+            if (match[5].matched) {
+                // "--- PASS: TestParse/5" in the output of tests, and "# pass: #1" in YAML.
+                const bool says_passed = before.find_first_not_of('-') == std::string::npos && word == "PASS" &&
+                                         match[0].str().find('=') == std::string::npos;
+                if (says_passed || std::strchr("#:", val[0]) ||
+                    !endsAsValue(text, static_cast<size_t>(match.position(0) + match.length(0)))) return false;
+            }
+            return hasLetterAndDigit(val) && !std::strchr("-$<%{", val[0]) && !startsWithSv(toLowerAscii(val), "0x") &&
+                   !isPlaceholderSecretValue(val) && !isCodeOrPathSecretValue(val);
         }
 
         case SecretFilter::KeptUri: {
@@ -5694,7 +5794,13 @@ static SecretHit findFirstSecret(const std::string& text) {
         }
     }
 
-    return scanEncodedSecrets(text);
+    hit = scanEncodedSecrets(text);
+    if (hit.found || text.find('\0') == std::string::npos) return hit;
+    // A file in UTF-16, which some Windows programs write, has a NUL beside each letter of
+    // English. A model reads through them, and no rule did (A428).
+    hit = findFirstSecret(naab::text::withoutNuls(text));
+    if (hit.found) hit.offset = naab::text::whereWithNuls(text, hit.offset);
+    return hit;
 }
 
 // The description of the first secret checkModelOutputSecrets() would act on,
@@ -5714,8 +5820,10 @@ std::string GovernanceEngine::secretFinding(const std::string& text) const {
 
 bool GovernanceEngine::keyAcrossMessages(const std::string& before, const std::string& after) const {
     const SecretHit hit = scanPatternsOnText(before + after, /*strong_only=*/true);
-    return isJoinedKey(hit) && hit.offset < before.size() &&
-           hit.offset + hit.matched.size() > before.size();
+    if (isJoinedKey(hit) && hit.offset < before.size() &&
+        hit.offset + hit.matched.size() > before.size()) return true;
+    const std::string one = naab::text::withoutNuls(before), two = naab::text::withoutNuls(after);
+    return one.size() + two.size() < before.size() + after.size() && keyAcrossMessages(one, two);
 }
 
 std::string GovernanceEngine::firstSecretPattern(const std::string& text) const {
@@ -5762,7 +5870,7 @@ std::string GovernanceEngine::scanSecrets(
 
         // A rule may take the end of the line before with it.
         size_t from = hit.offset;
-        while (from < code.size() && (code[from] == '\n' || code[from] == '\r')) ++from;
+        while (from < code.size() && (code[from] == '\n' || code[from] == '\r' || code[from] == '\0')) ++from;
         const int at = matchLine(line, code, from, code_starts_at_line);
         std::string location = line > 0
             ? fmt::format("line {}: {}", at, masked)

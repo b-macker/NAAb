@@ -427,6 +427,10 @@ fn build_context(dir) {
     for name in shown_names {
         print("  " + name)
     }
+    if len(names) > 0 {
+        let in_rules = shown_line(path.normalize(paths[0]))
+        if in_rules != names[0] { print("In your own rules the folder is part of a name: " + in_rules) }
+    }
     if left_out > 0 {
         print("Not sent: at least " + string(left_out) + " more source file(s)")
         print("One session sends up to " + string(MAX_FILES) + " files and " + string(MAX_CONTEXT_CHARS) + " characters.")
@@ -535,7 +539,7 @@ fn held_back_file(why, places, before) {
     let rule = json.stringify({"capabilities": {"filesystem": {"blocked_paths": [path.normalize(found.get("path"))]}}})
     return "Nothing was sent: " + found.get("name") + " holds what looks like a password or a key" + where + ", and the files go to the model's provider.\n" +
         "Take it out. Or leave the whole file out: put this line in a file, and name that one in NAAB_APP_RULES (see --help):\n  " + shown_line(rule) + "\n" +
-        "If you have such a file already, add the name to the list in it."
+        "If you have such a file already, add the name to the list in it, with a comma between two: [\"one.py\", \"two.py\"]"
 }
 
 // The rules let this be called with true only (contracts in govern.json), so that a
@@ -544,12 +548,14 @@ fn start_session(files_hold_no_key) {
     return files_hold_no_key
 }
 
-// One question: a line, or everything between a line that holds only <<< and one
-// that starts with >>> and holds nothing else. An indented >>> is part of what is
-// pasted, and pasted lines are a question whatever they say, never a command.
+// One question: a line, lines that were pasted, or everything between a line that
+// holds only <<< and one that starts with >>> and holds nothing else. An indented >>>
+// is part of what is pasted, and pasted lines are a question whatever they say, never
+// a command.
 fn read_question() {
-    let line = string.trim(io.read_line())
-    if line != "<<<" { return {"text": line, "pasted": false} }
+    let first = io.read_line()
+    let line = string.trim(first)
+    if line != "<<<" { return read_pasted(first) }
     io.write_error("(paste your lines, then type >>> on a line of its own)\n")
     let lines = []
     while true {
@@ -562,6 +568,31 @@ fn read_question() {
             return {"text": "", "pasted": true}
         }
         lines.push(next)
+    }
+}
+
+// The rest, when `first` is the first of several lines that were pasted: nobody types
+// another line within a fifth of a second. A terminal keeps the last line to itself
+// when no Enter was copied with it, so they go out only after one more Enter.
+fn read_pasted(first) {
+    let lines = [first]
+    while io.line_waiting(200) { lines.push(io.read_line()) }
+    let text = string.trim(string.join(lines, "\n"))
+    if len(text.split("\n")) == 1 { return {"text": text, "pasted": false} }
+    while true {
+        io.write_error("\n(" + string(len(text.split("\n"))) + " lines so far. Press Enter to send them as one question, or type what you want to know about them first)\n")
+        lines.push(io.read_line())
+        if io.at_end() {
+            io.write_error("(not sent)\n")
+            return {"text": "", "pasted": true}
+        }
+        let more = false
+        while io.line_waiting(200) {
+            lines.push(io.read_line())
+            more = true
+        }
+        text = string.trim(string.join(lines, "\n"))
+        if !more { return {"text": text, "pasted": true} }
     }
 }
 
@@ -695,9 +726,10 @@ main {
     let spent = spent_on_files(handle)
     if spent == "" {
         print("Agent ready. Ask questions about the codebase.")
+        print("It knows the files as they are now. When you change one, start it again.")
         if again != "" { print("The files go along with your first question once more.") }
         print("Commands: 'usage' — token stats | 'quit' — exit")
-        print("To paste several lines, type <<< on a line of its own, then them, then >>>.")
+        print("Lines you paste are one question. If they become several, put a line with only <<< before them and one with only >>> after them.")
     } else {
         print(spent)
     }

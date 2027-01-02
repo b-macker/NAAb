@@ -50,6 +50,7 @@ Most functions on strings, lists and dictionaries can also be called on the valu
 | `write_error` | `msg: string` | null | Write to stderr |
 | `read_line`, `input` | `prompt?: string` | string | Read a line from stdin; `""` for an empty line and at the end of the input |
 | `at_end` | — | bool | Whether a read has found that the input has ended |
+| `line_waiting` | `milliseconds?: int` | bool | Whether another line is already there to be read, or comes within that time (0 to 1000; 0 without a number). Only for a terminal, where it tells pasted lines from typed ones: `false` for a file or a pipe, after the end of the input, and always on Windows |
 | `output` | `msg: string` | null | Write to stdout regardless of pipe mode |
 | `log` | `...args` | null | Print a line, like `println` |
 | `read_file`, `write_file` | `path: string` (`, text: string`) | string / null | Whole-file read and write, as in `file` |

@@ -12,7 +12,7 @@ main {
 }
 ```
 
-`io.read_line()` reads one line of input. It answers `""` for an empty line and at the end of the input; `io.at_end()` tells the two apart.
+`io.read_line()` reads one line of input. It answers `""` for an empty line and at the end of the input; `io.at_end()` tells the two apart. In a terminal, `io.line_waiting(200)` says whether another line comes within 200 milliseconds: nobody types that fast, so it is part of something that was pasted. A terminal hands over the last line of a paste only after Enter.
 
 ## 9.2 Files
 

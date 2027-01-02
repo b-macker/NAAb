@@ -3145,6 +3145,19 @@ else
     echo "  test_http_body.sh: not found, skipping"
 fi
 
+# io.line_waiting(): lines pasted into a terminal, told from typed ones (A427).
+LINE_WAITING_SCRIPT="tests/stdlib/test_line_waiting.sh"
+if [ -f "$LINE_WAITING_SCRIPT" ]; then
+    if run_shell_test "$LINE_WAITING_SCRIPT" 2>&1; then
+        echo "  test_line_waiting.sh: ALL PASSED"
+    else
+        FAILED=$((FAILED + 1))
+        FAILED_TESTS+=("test_line_waiting.sh")
+    fi
+else
+    echo "  test_line_waiting.sh: not found, skipping"
+fi
+
 # A program may not rewrite the file its project's govern.json inherits from
 # (A343). 7 arms RED on 3e6b4dfa.
 EXTENDS_PARENT_WRITE_SCRIPT="tests/security/test_extends_parent_write.sh"

@@ -60,6 +60,8 @@ The checks in `code_quality`, `restrictions` and `custom_rules` compare text. Th
 
 They are there for mistakes and shortcuts. What holds an unwilling program is section 2.
 
+The secret check knows the forms in which keys and passwords are usually written. A value that is split up with spaces, spelled out in words or described ("the name of my dog and 1987") passes, in a file, in a question and in a model's answer.
+
 A file a program imports gets the checks for secrets, personal data, placeholders and unfinished code. It does not get the checks that judge how much a function does, unless the same code was refused in an earlier run.
 
 ---

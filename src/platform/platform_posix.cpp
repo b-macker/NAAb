@@ -23,7 +23,10 @@
 #include <chrono>
 
 #include <dirent.h>
+#include <sys/ioctl.h>
+#include <sys/select.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -181,11 +184,27 @@ static Takes askHowItTakes(const std::string& folder) {
 
 static thread_local std::unordered_map<std::string, Takes>* t_folders = nullptr;   // NamesOnce
 
+// A folder that is not there yet takes names as the nearest one above it that is.
 static Takes howItTakes(const std::string& folder) {
-    if (!t_folders) return askHowItTakes(folder);
-    auto it = t_folders->find(folder);
-    if (it == t_folders->end()) it = t_folders->emplace(folder, askHowItTakes(folder)).first;
-    return it->second;
+    if (t_folders) {
+        const auto it = t_folders->find(folder);
+        if (it != t_folders->end()) return it->second;
+    }
+    std::string there = folder;
+    while (there.size() > 1 && !isThere(there.substr(0, there.size() - 1)))
+        there.erase(there.rfind('/', there.size() - 2) + 1);
+    const Takes takes = there == folder ? askHowItTakes(folder) : howItTakes(there);
+    if (t_folders) t_folders->emplace(folder, takes);
+    return takes;
+}
+
+// `name`, which is not in `folder` yet (that one ends in "/"), in the letters it would have there.
+static std::string asItWouldBe(const std::string& folder, std::string name) {
+    const Takes takes = howItTakes(folder);
+    if (takes != Takes::AsWritten) name = inSmallLetters(std::move(name));
+    if (takes == Takes::AnyLettersAndADot)
+        while (name.size() > 1 && name.back() == '.') name.pop_back();
+    return name;
 }
 
 static std::string inTheDisksLetters(const std::filesystem::path& real) {
@@ -196,13 +215,8 @@ static std::string inTheDisksLetters(const std::filesystem::path& real) {
     }
     std::string out = "/";
     for (const auto& name : there.relative_path()) out += asTheDiskHasIt(out, name.string()) + "/";
-    const Takes takes = rest.empty() ? Takes::AsWritten : howItTakes(out);
-    for (const auto& part : rest) {
-        std::string name = takes == Takes::AsWritten ? part.string() : inSmallLetters(part.string());
-        if (takes == Takes::AnyLettersAndADot)
-            while (name.size() > 1 && name.back() == '.') name.pop_back();
-        out += name + "/";
-    }
+    const std::string folder = out;
+    for (const auto& part : rest) out += asItWouldBe(folder, part.string()) + "/";
     if (out.size() > 1 && (rest.empty() || real.has_filename())) out.pop_back();   // "new/" stays "new/"
     return out;
 }
@@ -244,22 +258,40 @@ std::string realName(const std::string& path, bool follow_last) {
 }
 
 #ifndef __APPLE__
-// The same for a file whose folder this NamesOnce has been asked for, or will be again:
-// many rules name files of one folder, and each asked for every folder above it (A420).
-// "" where only the long way tells: a link, a name that is not there, "..".
+// The same for a path whose folder this NamesOnce has been asked for, or will be again:
+// many rules name files of one folder, and each asked for every folder above it (A420),
+// which those that are not there went on doing for every file (A428).
+// "" where only the long way tells: a link, "..", a name the system says nothing about.
 static std::string inAKnownFolder(const std::filesystem::path& full) {
     std::filesystem::path plain;
+    bool as_folder = false;                  // "x/" and "x/."
     for (const auto& part : full) {
         if (part == "..") return "";
-        if (part != ".") plain /= part;
+        as_folder = part.empty() || part == ".";
+        if (!as_folder) plain /= part;
     }
-    const std::string name = plain.filename().string(), around = plain.parent_path().string();
-    if (name.empty() || (!t_names->count("f" + around) && !isThere(around))) return "";
-    std::string folder = realName(around);
+    if (plain.filename().empty()) return "";
+    std::filesystem::path around = plain.parent_path(), rest = plain.filename();
+    bool missing = false;
+    while (!t_names->count("f" + around.string()) && !isThere(around.string())) {
+        if (errno != ENOENT || !around.has_relative_path()) return "";
+        missing = true;
+        rest = around.filename() / rest;
+        around = around.parent_path();
+    }
+    std::string folder = realName(around.string());
     if (folder.back() != '/') folder += '/';
-    struct stat st;
-    if (!isThere(folder + name, &st) || S_ISLNK(st.st_mode)) return "";
-    return folder + asTheDiskHasIt(folder, name);
+    if (!missing) {
+        const std::string name = rest.string();
+        struct stat st;
+        if (isThere(folder + name, &st))
+            return S_ISLNK(st.st_mode) ? "" : folder + asTheDiskHasIt(folder, name);
+        if (errno != ENOENT) return "";
+    }
+    std::string out = folder;
+    for (const auto& part : rest) out += asItWouldBe(folder, part.string()) + "/";
+    if (!as_folder) out.pop_back();
+    return out;
 }
 #endif
 
@@ -330,6 +362,27 @@ char pathSeparator() {
 
 bool isatty(int fd) {
     return ::isatty(fd) != 0;
+}
+
+bool lineWaiting(int fd, int wait_ms) {
+    if (!isatty(fd) || fd >= FD_SETSIZE) return false;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(wait_ms);
+    while (true) {
+        // A terminal hands out whole lines, so "readable" is a line, or the end of the
+        // input, which has no bytes. select(), since poll() knows no terminals on older Macs.
+        const auto left = std::max(std::chrono::microseconds(0), std::chrono::duration_cast<std::chrono::microseconds>(
+                                                                     until - std::chrono::steady_clock::now()));
+        timeval tv{};
+        tv.tv_sec = static_cast<decltype(tv.tv_sec)>(left.count() / 1000000);
+        tv.tv_usec = static_cast<decltype(tv.tv_usec)>(left.count() % 1000000);
+        fd_set set;
+        FD_ZERO(&set);
+        FD_SET(fd, &set);
+        const int ready = ::select(fd + 1, &set, nullptr, nullptr, &tv);
+        if (ready < 0 && errno == EINTR && left.count() > 0) continue;   // a signal: wait for what is left
+        int bytes = 0;
+        return ready > 0 && ::ioctl(fd, FIONREAD, &bytes) == 0 && bytes > 0;
+    }
 }
 
 void enableAnsiConsole() {
