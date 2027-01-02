@@ -489,6 +489,14 @@ fn shown(text) {
     return regex.replace(text, "[\\x00-\\x08\\x0b-\\x1f\\x7f]|\\xc2[\\x80-\\x9f]|\\xe2\\x80[\\x8e\\x8f\\xaa-\\xae]|\\xe2\\x81[\\xa6-\\xa9]|\\xd8\\x9c", "?")
 }
 
+// What the model wrote, with a mark before each line: a file can tell a model to write
+// "Not sent: ..." or a prompt, and without the mark it would pass for this program's.
+// The two line ends of Unicode go first, which a few terminals take for one.
+fn marked(answer) {
+    let text = regex.replace(shown(answer), "\\xe2\\x80[\\xa8\\xa9]", "?")
+    return "| " + string.replace(regex.replace(text, "\\n+$", ""), "\n", "\n| ")
+}
+
 // Same as shown(), also collapsing newlines so filenames and paths stay on one line
 fn shown_line(text) {
     return regex.replace(text, "[\\x00-\\x1f\\x7f]|\\xc2[\\x80-\\x9f]|\\xe2\\x80[\\x8e\\x8f\\xaa-\\xae]|\\xe2\\x81[\\xa6-\\xa9]|\\xd8\\x9c", "?")
@@ -727,6 +735,7 @@ main {
     if spent == "" {
         print("Agent ready. Ask questions about the codebase.")
         print("It knows the files as they are now. When you change one, start it again.")
+        print("Lines that start with | are the model's, whatever they say. All others are this program's.")
         if again != "" { print("The files go along with your first question once more.") }
         print("Commands: 'usage' — token stats | 'quit' — exit")
         print("Lines you paste are one question. If they become several, put a line with only <<< before them and one with only >>> after them.")
@@ -805,7 +814,7 @@ main {
                 print("(agent returned empty response)")
             } else {
                 print("")
-                print(shown(answer))
+                print(marked(answer))
                 if resp.get("truncated") ?? false {
                     print("[the answer was cut off here, at its length limit: ask for the rest]")
                 }

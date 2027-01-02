@@ -44,6 +44,18 @@
 #   SC-20   a text in UTF-16 or UTF-32, by either byte first: every letter has a NUL beside it
 #           (c: the same text without a password); a person's number in one; and where a NUL
 #           only stands between two things
+#   SC-21   three harmless texts pass (A430, the owner's decisions of 2027-01-02, which loosen
+#           the check): the example address user:pass@localhost (or user:password), a label in
+#           another language, and "as Bearer" before an ordinary word or "Bearer token" and
+#           five like it
+#   SC-22   CONTROL: nothing near them does: another name, password, machine or a second
+#           address; a phrase without the word for a password, or with a digit; "Bearer" and a
+#           token, an ordinary word with something generated near it, the header itself, or a
+#           value given to it
+#   SC-23   a name and its value on two lines, or beside each other in JSON, as Kubernetes and
+#           others write them: `- name: DB_PASSWORD` and `value: x` (A430)
+#   SC-24   what stands there in their place passes: a reference, a template, a switch, a
+#           number, a form in code, another name
 #   SC-09   ReDoS & performance: 200 KB adversarial input finishes cleanly in < 5s (rc=0)
 #
 # Kill table of SC-11 to SC-13 (2027-01-01, each fault alone): no Basic, no Telegram or no
@@ -61,6 +73,14 @@
 # a word without a digit taken, bypass and compass, render_pass, PASS in the output of tests, "#" before
 # a value, the examples for webhooks and Mailgun's keys SC-19; no look without the NULs, or only
 # that one, in either check SC-20.
+# Kill table of SC-21 to SC-24 (2027-01-02, each fault alone): one of the three exceptions taken
+# out SC-21; and SC-22 for each of these: any name, password, machine or ending of the address,
+# a word that asks without the word for a password, that one alone, or a digit, any word after
+# "as Bearer", none before it, nothing looked at near it, or only what follows. An address on the
+# web taken for a token SC-21. "Bearer" before any ordinary word without "as", the header not
+# looked at, a value given to it not looked at, or only one with a digit SC-22. No rule for a name on the line before SC-23; and SC-24 for each of
+# these: a reference, a placeholder, the name of a file, a name in code, a property of a form, a
+# short value of a token, letters alone under any name, a number, a word for none.
 # ============================================================
 set -uo pipefail
 
@@ -486,6 +506,80 @@ check_group SC-19 0 "what stands there in their place passes" \
     "docker-other"  $'ENV PASSWORD_FILE /run/secrets/db1\nENV DB_PASSWORD $PW1\nENV TOKEN_TTL 3600s1' \
     "webhook-doc"   "https://hooks.slack.com/services/T00000000/B00000000/$(printf 'X%.0s' $(seq 24)) https://hooks.slack.com/services/YOUR/WEBHOOK/URL https://discord.com/api/webhooks/WEBHOOK_ID/WEBHOOK_TOKEN" \
     "mailgun-doc"   "key-$(printf 'x%.0s' $(seq 32)) key-$(printf '0%.0s' $(seq 32)) mon""$MAILGUN"
+
+# SC-21, SC-22: three harmless texts, and what is near them (A430)
+check_group SC-21 0 "the example address, a label in another language and \"as Bearer\" pass" \
+    "address-code"  'DATABASE_URL = os.environ.get("DATABASE_URL", "postgres://user:pass@localhost:5432/mydb")' \
+    "address-bare"  $'DB=postgresql://user:pass@localhost/mydb\nredis://user:pass@localhost:6379/0\nmysql://user:pass@localhost' \
+    "address-password" $'DB=postgresql://user:password@localhost:5432/mydb\nmysql://user:password@localhost' \
+    "address-md"    'Set it to `mongodb://user:pass@localhost:27017/app`, or (postgres://user:pass@localhost/a).' \
+    "label-es"      '"es": {"password": "introduce tu nueva clave", "passphrase": "repite la clave otra vez"}' \
+    "label-de"      '"de": {"password": "bitte neues kennwort eingeben"}' \
+    "label-pt-it"   $'password: "digite sua nova senha"\npassword: "inserisci la tua chiave"' \
+    "label-nl"      "password: 'voer je nieuwe wachtwoord in'" \
+    "bearer-doc"    'The token is sent as Bearer in the header. It goes as a Bearer token with each request, as `Bearer` or as Bearer.' \
+    "bearer-line"   $'sent as Bearer\nauthentication, see RFC 6750 and https://example.com/docs/v2/oauth20' \
+    "bearer-token"  $'# Bearer Authentication\n\nEach request needs a Bearer token. Bearer tokens end after an hour; the Bearer scheme is RFC 6750.\nBearer token: the one you got when you signed in.' \
+    "bearer-code"   'description: Bearer token for the shop, // checks the bearer token, "Bearer authorization", (bearer auth)'
+check_group SC-22 3 "what is near them is still blocked" \
+    "password"      'postgres://user:hunter2@localhost:5432/mydb' \
+    "account"       'postgres://admin:pass@localhost:5432/mydb' \
+    "password-word" 'postgres://user:passwords@localhost/mydb postgres://root:password@localhost/mydb' \
+    "password-far"  'postgres://user:password@db1.example.com/mydb' \
+    "machine"       'postgres://user:pass@db1.example.com/mydb' \
+    "machine-like"  'postgres://user:pass@localhost.example.com/mydb' \
+    "asked"         'postgres://user:pass@localhost/mydb?sslpassword=abcdefgh' \
+    "second"        '"postgres://user:pass@localhost/a","redis://:hunter2@db1:6379"' \
+    "second-short"  'postgres://user:pass@localhost/a,redis://:abc@db1' \
+    "web"           'https://user:pass@localhost:5432/x,https://me:hunter2@example.com' \
+    "phrase"        '{"password": "tu casa es muy azul"}' \
+    "phrase-word"   '{"password": "mi clave es perro azul"}' \
+    "phrase-asks"   '{"password": "introduce tres gatos negros"}' \
+    "phrase-digit"  '{"password": "introduce tu nueva clave 4711"}' \
+    "label-equals"  'password = "introduce tu nueva clave"' \
+    "bearer"        'sent as Bearer 9f8e7d6c5b4a32109876' \
+    "bearer-word"   'sent as Bearer opensesame' \
+    "bearer-upper"  'sent as Bearer SuperSecret' \
+    "bearer-header" 'Authorization: Bearer in' \
+    "bearer-after"  'sent as Bearer token 9f8e7d6c5b4a32109876' \
+    "bearer-below"  $'sent as Bearer in the header:\n\n  9f8e7d6c5b4a32109876' \
+    "bearer-before" 'live_9f8e7d6c5b4a32109876 is sent as Bearer in the header' \
+    "bearer-other"  'it was Bearer in the header' \
+    "bearer-as-header" 'Authorization: Bearer token' \
+    "bearer-in-code" 'req.setHeader("Authorization", "Bearer token")' \
+    "bearer-map"    "headers['Authorization'] = 'Bearer token'" \
+    "bearer-given"  'The Bearer token: hunter2, is for the shop' \
+    "bearer-given-word" $'Bearer token: opensesame\nThe next line' \
+    "bearer-given-as" 'sent as Bearer token = "opensesame"' \
+    "bearer-token-near" $'Use this Bearer token:\n\n  9f8e7d6c5b4a32109876' \
+    "bearer-big"    'a Bearer TOKEN'
+
+# SC-23, SC-24: the name on one line and the value on the next (A430)
+check_group SC-23 3 "a password whose name is on the line before it is blocked" \
+    "k8s"           $'env:\n  - name: DB_PASSWORD\n    value: '"$GIVEN" \
+    "k8s-quoted"    $'env:\n  - name: "DB_PASSWORD"\n    value: "'"$GIVEN"'"' \
+    "k8s-words"     $'  - name: POSTGRES_PASSWORD\n    value: "SuperSecretPass"' \
+    "k8s-letters"   $'  - name: DB_PASS\n    value: SuperSecretPass' \
+    "k8s-short"     $'  - name: MYSQL_ROOT_PASSWORD\n    value: hunter2' \
+    "k8s-key"       $'- name: app.api-key\n  value: '"'$GIVEN'" \
+    "k8s-comment"   $'- name: JWT_SECRET   # for the login\n  value: '"$GIVEN"'  # change it' \
+    "k8s-windows"   $'- name: DB_PASSWORD\r\n  value: '"$GIVEN"$'\r\n- name: X' \
+    "json"          "{\"name\": \"DB_PASSWORD\", \"value\": \"$GIVEN\"}" \
+    "json-lines"    $'{\n  "Name": "AUTH_TOKEN",\n  "Value": "'"$GIVEN"$'"\n}' \
+    "json-key"      "{\"key\":\"client_secret\",\"value\":\"$GIVEN\"}" \
+    "terraform"     $'set {\n  name  = "auth.password"\n  value = "'"$GIVEN"$'"\n}'
+check_group SC-24 0 "what stands there in their place passes" \
+    "reference"     $'- name: DB_PASSWORD\n  valueFrom:\n    secretKeyRef:\n      name: db-secret1\n      key: password' \
+    "template"      $'- name: DB_PASSWORD\n  value: $(DB_PASS1)\n- name: DB_PASSWORD\n  value: "${DB_PASS1}"\n- name: API_KEY\n  value: {{ .Values.apiKey1 }}\n- name: API_KEY\n  value: "{{ .Values.apiKey1 }}"\n- name: API_KEY\n  value: "{{.Values.apiKey1}}"\n- name: DB_PASSWORD\n  value: "%DB_PASS1%"\n- name: DB_PASSWORD\n  value: *password1' \
+    "switch"        $'- name: ALLOW_EMPTY_PASSWORD\n  value: "yes"\n- name: USE_TOKEN\n  value: "true"\n- name: PRINT_TOKEN\n  value: disabled' \
+    "number"        $'- name: MAX_TOKEN\n  value: "1234567890"\n- name: MAX_TOKEN\n  value: 1234567890' \
+    "placeholder"   $'- name: DB_PASSWORD\n  value: changeme\n- name: API_KEY\n  value: "your-api-key1"\n- name: DB_PASSWORD\n  value: <password1>' \
+    "file"          $'- name: DB_PASSWORD_FILE\n  value: run_secrets_db1\n- name: JWT_SECRET\n  value: /run/secrets/jwt1' \
+    "form-code"     $'fields = [{ name: "password", value: form.password1 }, { name: \'token\', value: accessToken }, {name: "password", value: ""}, {name: PASSWORD, value: userPassword }]' \
+    "form-label"    $'{"key": "password", "value": "Password"}, {"key": "password", "value": "Enter your password"}, {"key": "password", "value": "Kennwort"}' \
+    "short-token"   $'- name: sort_token\n  value: page1x' \
+    "other-name"    $'- name: LOG_LEVEL1\n  value: abcdef123456\n- name: TOKENIZER\n  value: abcdef123456\n- name: password\n- name: REGION\n  value: eu1central2x' \
+    "far"           $'- name: DB_PASSWORD\n\n\n\nvalue: abcdef123456'
 
 # SC-20: as it lies on the disk. The program is plain; its comment is not.
 bad20=""; mkdir -p "$W/pii"

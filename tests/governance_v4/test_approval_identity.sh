@@ -54,7 +54,7 @@ REPO="$(cd "$SCRIPT_DIR/../.." && pwd)"
 NAAB="${NAAB:-$REPO/build/naab-lang}"
 PASS=0; FAIL=0; UNM=0
 pass() { echo "  PASS [$1] $2"; PASS=$((PASS+1)); }
-fail() { echo "  FAIL [$1] $2"; [ -n "${3:-}" ] && echo "       | ${3:0:400}"; FAIL=$((FAIL+1)); }
+fail() { echo "  FAIL [$1] $2"; [ -n "${3:-}" ] && echo "       | ${3:0:900}"; FAIL=$((FAIL+1)); }
 unm()  { echo "  UNMEASURABLE [$1] $2"; UNM=$((UNM+1)); }
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 
@@ -87,11 +87,15 @@ craft() {
     sig="$(openssl pkeyutl -sign -rawin -inkey "$key" -in "$d/canon.bin" 2>/dev/null | base64 | tr -d '\n')"
     [ -n "$sig" ] || return 1
     mkdir -p "$d/.naab"
-    python3 -c 'import json,sys
-r,i,why,e,s=sys.argv[1:6]
-json.dump({r:{"approver_id":i,"reason":why,"expiry_timestamp":int(e),"signature":s}}, sys.stdout)' \
-        "$rule" "$id" "$reason" "$exp" "$sig" > "$d/.naab/approvals.json"
+    # Not as arguments: on Windows the shell takes one that begins with "/" for a path and
+    # rewrites it, and one signature in 64 begins so (A431). Whether that is why AP-04c and
+    # AP-05c each failed once there is not shown, so a failure now prints the grant too.
+    printf '%s\n' "$rule" "$id" "$reason" "$exp" "$sig" | python3 -c 'import json,sys
+r,i,why,e,s=sys.stdin.read().splitlines()
+json.dump({r:{"approver_id":i,"reason":why,"expiry_timestamp":int(e),"signature":s}}, sys.stdout)' > "$d/.naab/approvals.json"
 }
+# grant DIR STORE -> what was asked: the grant as it lies there, and the keys
+grant() { echo "grant: $(tr -d '\n' < "$1/.naab/approvals.json" 2>&1) keys: $(NAAB_TRUST_STORE_DIR="$2" "$NAAB" --list-keys 2>&1 | grep -oE '[0-9a-f]{32}.*' | tr '\n' ' ')"; }
 sign() { (cd "$1" && NAAB_TRUST_STORE_DIR="$2" NAAB_SIGNING_KEY="$3" "$NAAB" --sign-governance >/dev/null 2>&1); }
 
 echo "=== A296: the approver is the key that signed the grant ==="
@@ -142,7 +146,7 @@ D="$T/b1"; project "$D" "\"$FQA\""; sign "$D" "$TS" "$T/qa"; R=$(run "$D" "$TS")
 D="$T/b1c"; project "$D" "\"$FQA\""; sign "$D" "$TS" "$T/qp"
 craft "$D" "$T/qa" custom_rules.APR "$FQA" reviewed; RC_=$(run "$D" "$TS"); COUT="$(cat "$D/out.txt")"
 if [ "$RC_" = 0 ] && grep -q 'RAN=7' <<<"$COUT"; then pass AP-04c "govern.json signed by the policy key runs (and the approval key's grant admits the block)"
-else fail AP-04c "CONTROL: the policy-signed project did not run" "rc=$RC_ $COUT"; fi
+else fail AP-04c "CONTROL: the policy-signed project did not run" "$(grant "$T/b1c" "$TS") rc=$RC_ $COUT"; fi
 if [ "$R" = 3 ] && grep -q 'not trusted' <<<"$OUT" && grep -q 'purposes: approval' <<<"$OUT" && ! grep -q 'RAN=' <<<"$OUT"; then
     pass AP-04 "govern.json signed by an approval-only key is an INTEGRITY BLOCK naming the purpose"
 else fail AP-04 "an approval-only key signed a running policy" "rc=$R $OUT"; fi
@@ -156,7 +160,7 @@ NAAB_TRUST_STORE_DIR="$TS3" "$NAAB" --trust-key "$T/qp.pub" --purpose policy,app
 D="$T/b2c"; project "$D" "\"$FQP\""; sign "$D" "$TS3" "$T/qp"
 craft "$D" "$T/qp" custom_rules.APR "$FQP" reviewed; R=$(run "$D" "$TS3"); OUT="$(cat "$D/out.txt")"
 if [ "$R" = 0 ] && grep -q 'RAN=7' <<<"$OUT"; then pass AP-05c "a key installed for policy,approval signs the policy and its grants"
-else fail AP-05c "CONTROL: a key for both purposes was refused" "rc=$R $OUT"; fi
+else fail AP-05c "CONTROL: a key for both purposes was refused" "$(grant "$D" "$TS3") rc=$R $OUT"; fi
 
 newkey "$T/qn"
 NAAB_TRUST_STORE_DIR="$TS" NAAB_SIGNING_KEY="$T/qa" "$NAAB" --sign-key "$T/qn.pub" >/dev/null 2>&1

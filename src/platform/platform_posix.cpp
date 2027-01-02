@@ -369,7 +369,8 @@ bool lineWaiting(int fd, int wait_ms) {
     const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(wait_ms);
     while (true) {
         // A terminal hands out whole lines, so "readable" is a line, or the end of the
-        // input, which has no bytes. select(), since poll() knows no terminals on older Macs.
+        // input, which has no bytes (one on a Mac, when it comes with a line). select(),
+        // since poll() knows no terminals on older Macs.
         const auto left = std::max(std::chrono::microseconds(0), std::chrono::duration_cast<std::chrono::microseconds>(
                                                                      until - std::chrono::steady_clock::now()));
         timeval tv{};

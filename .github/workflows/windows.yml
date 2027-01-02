@@ -215,11 +215,36 @@ jobs:
         timeout-minutes: 30
         run: NAAB_TEST_PHASE=shell-${{ matrix.part }} NAAB_TEST_UNITS=1-50 NAAB_TIMING_DIR=test-timing/shell-1 NAAB_SKIP_REPORT=test-timing/skips-windows-1.tsv bash tools/testtiming/run_timed.sh
 
-      - name: CLI tests — shell suites 51 to 100
+      # Three of the five losses since then were in this block (A363), so it runs in tens.
+      - name: CLI tests — shell suites 51 to 60
         if: ${{ !cancelled() && steps.suites.outcome != 'skipped' }}
         shell: msys2 {0}
-        timeout-minutes: 30
-        run: NAAB_TEST_PHASE=shell-${{ matrix.part }} NAAB_TEST_UNITS=51-100 NAAB_TIMING_DIR=test-timing/shell-2 NAAB_SKIP_REPORT=test-timing/skips-windows-2.tsv bash tools/testtiming/run_timed.sh
+        timeout-minutes: 20
+        run: NAAB_TEST_PHASE=shell-${{ matrix.part }} NAAB_TEST_UNITS=51-60 NAAB_TIMING_DIR=test-timing/shell-2a NAAB_SKIP_REPORT=test-timing/skips-windows-2a.tsv bash tools/testtiming/run_timed.sh
+
+      - name: CLI tests — shell suites 61 to 70
+        if: ${{ !cancelled() && steps.suites.outcome != 'skipped' }}
+        shell: msys2 {0}
+        timeout-minutes: 20
+        run: NAAB_TEST_PHASE=shell-${{ matrix.part }} NAAB_TEST_UNITS=61-70 NAAB_TIMING_DIR=test-timing/shell-2b NAAB_SKIP_REPORT=test-timing/skips-windows-2b.tsv bash tools/testtiming/run_timed.sh
+
+      - name: CLI tests — shell suites 71 to 80
+        if: ${{ !cancelled() && steps.suites.outcome != 'skipped' }}
+        shell: msys2 {0}
+        timeout-minutes: 20
+        run: NAAB_TEST_PHASE=shell-${{ matrix.part }} NAAB_TEST_UNITS=71-80 NAAB_TIMING_DIR=test-timing/shell-2c NAAB_SKIP_REPORT=test-timing/skips-windows-2c.tsv bash tools/testtiming/run_timed.sh
+
+      - name: CLI tests — shell suites 81 to 90
+        if: ${{ !cancelled() && steps.suites.outcome != 'skipped' }}
+        shell: msys2 {0}
+        timeout-minutes: 20
+        run: NAAB_TEST_PHASE=shell-${{ matrix.part }} NAAB_TEST_UNITS=81-90 NAAB_TIMING_DIR=test-timing/shell-2d NAAB_SKIP_REPORT=test-timing/skips-windows-2d.tsv bash tools/testtiming/run_timed.sh
+
+      - name: CLI tests — shell suites 91 to 100
+        if: ${{ !cancelled() && steps.suites.outcome != 'skipped' }}
+        shell: msys2 {0}
+        timeout-minutes: 20
+        run: NAAB_TEST_PHASE=shell-${{ matrix.part }} NAAB_TEST_UNITS=91-100 NAAB_TIMING_DIR=test-timing/shell-2e NAAB_SKIP_REPORT=test-timing/skips-windows-2e.tsv bash tools/testtiming/run_timed.sh
 
       - name: CLI tests — shell suites 101 to 150
         if: ${{ !cancelled() && steps.suites.outcome != 'skipped' }}
